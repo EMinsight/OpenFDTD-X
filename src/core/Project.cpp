@@ -92,6 +92,67 @@ bool ofd::isValidRcwaRaster(int raster)
     return raster >= 4 && raster <= 1024;
 }
 
+bool ofd::rcwaLatticeCell(int lattice, double a_nm, double rOverA, int layer,
+                          RcwaLatticeCell *out)
+{
+    if (!out || !std::isfinite(a_nm) || !(a_nm > 0.0) ||
+        !std::isfinite(rOverA) || !(rOverA > 0.0) || rOverA > 1.0)
+        return false;
+    const double r = rOverA * a_nm;
+    const double s3 = std::sqrt(3.0);
+    auto circle = [layer, r](double cx, double cy) {
+        RcwaShape sh;
+        sh.layer = layer;
+        sh.cx_nm = cx; sh.cy_nm = cy;
+        sh.rx_nm = sh.ry_nm = r;
+        return sh;
+    };
+    RcwaLatticeCell c;
+    switch (lattice) {
+    case 0:   // 三角: 長方形セルの角と中心
+        c.periodX_nm = a_nm;
+        c.periodY_nm = s3 * a_nm;
+        c.shapes = { circle(0.0, 0.0), circle(0.5 * a_nm, 0.5 * s3 * a_nm) };
+        break;
+    case 1:   // 正方: 中心
+        c.periodX_nm = c.periodY_nm = a_nm;
+        c.shapes = { circle(0.5 * a_nm, 0.5 * a_nm) };
+        break;
+    case 2: { // ハニカム: 三角格子の各点に y 方向に d = a/√3 離れた 2 点
+        const double d = a_nm / s3;
+        const double yc = 0.5 * s3 * a_nm;
+        c.periodX_nm = a_nm;
+        c.periodY_nm = s3 * a_nm;
+        // (0, −d/2) は周期で (0, Λy − d/2) に折り返して表のセル内に置く
+        c.shapes = { circle(0.0, 0.5 * d), circle(0.0, c.periodY_nm - 0.5 * d),
+                     circle(0.5 * a_nm, yc - 0.5 * d),
+                     circle(0.5 * a_nm, yc + 0.5 * d) };
+        break;
+    }
+    default:
+        return false;
+    }
+    *out = c;
+    return true;
+}
+
+int ofd::applyRcwaLattice(OpticalOpts &o, int layer)
+{
+    RcwaLatticeCell c;
+    if (!rcwaLatticeCell(o.phcLattice, o.phcA_nm, o.phcRoverA, layer, &c))
+        return 1;
+    if (layer < 2 || layer > o.rcwaLayerList.size() - 1)
+        return 2;
+    o.rcwaPeriodX = c.periodX_nm;
+    o.rcwaPeriodY = c.periodY_nm;
+    o.rcwa2d = true;
+    QVector<RcwaShape> kept;
+    for (const RcwaShape &sh : o.rcwaShapes)
+        if (sh.layer != layer) kept.push_back(sh);
+    o.rcwaShapes = kept + c.shapes;
+    return 0;
+}
+
 bool ofd::isValidRcwaOptions(const OpticalOpts &o)
 {
     if (!isValidRcwaConfig(o.rcwaLayerList, o.rcwaPoles)) return false;

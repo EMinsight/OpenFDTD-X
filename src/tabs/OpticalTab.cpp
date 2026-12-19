@@ -393,6 +393,27 @@ const bool s_i18nOptModes = [] {
     I18n::reg("optm_phc_ra", "穴半径 r/a", "Hole radius r/a");
     I18n::reg("optm_phc_band", "バンド構造解析", "Band structure");
     I18n::reg("optm_phc_defect", "欠陥モード", "Defect mode");
+    I18n::reg("optm_phc_rcwa_layer", "RCWA の対象層", "RCWA target layer");
+    I18n::reg("optm_phc_to_rcwa", "RCWA の円・楕円表へ反映",
+              "Apply to RCWA circle/ellipse table");
+    I18n::reg("optm_phc_rcwa_hint",
+              "格子を RCWA の長方形セル (三角・ハニカムは Λy = √3·a) と半径 r = (r/a)·a "
+              "の円に直し、RCWA の周期と対象層の形状を置き換えます (他の層の形状と層の"
+              "誘電率は変えません。円の内側 = 層の ε1、外側 = ε2)。",
+              "Converts the lattice to a rectangular RCWA cell (Λy = √3·a for triangular "
+              "and honeycomb) with circles of radius r = (r/a)·a, and replaces the RCWA "
+              "periods and the shapes of the target layer (shapes on other layers and the "
+              "layer permittivities are kept; inside the circles = ε1, outside = ε2).");
+    I18n::reg("optm_phc_rcwa_done",
+              "層 %1 に円 %2 個 (Λx = %3 nm, Λy = %4 nm) を反映しました",
+              "Applied %2 circle(s) to layer %1 (Λx = %3 nm, Λy = %4 nm)");
+    I18n::reg("optm_phc_rcwa_bad",
+              "格子定数 a > 0、0 < r/a ≤ 1 を指定してください",
+              "Lattice constant a > 0 and 0 < r/a ≤ 1 are required");
+    I18n::reg("optm_phc_rcwa_layer_err",
+              "対象層は RCWA の層表の 2..N−1 (両端以外) にしてください (層は 3 層以上必要)",
+              "The target layer must be 2..N−1 of the RCWA layer table "
+              "(not the first or last; at least 3 layers)");
     // 近傍界→遠方界変換
     I18n::reg("optm_nf_surface", "変換面", "Transform surface");
     I18n::reg("optm_nf_box", "直方体", "Box");
@@ -895,6 +916,18 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_phcDefect = makeCheck(I18n::tr("optm_phc_defect"), false, sph);
     sph->vbox()->addLayout(hrow({ m_phcBand, m_phcDefect }));
     // 格子・a・r/a・解析チェックは .ofdx "phc" へ保存
+    m_phcRcwaLayer = new QSpinBox(sph);
+    m_phcRcwaLayer->setRange(2, 1000);
+    m_phcRcwaLayer->setValue(2);
+    m_phcToRcwa = new QPushButton(I18n::tr("optm_phc_to_rcwa"), sph);
+    sph->form()->addRow(I18n::tr("optm_phc_rcwa_layer"),
+                        hrow({ m_phcRcwaLayer, m_phcToRcwa }));
+    auto *phcHint = mutedLabel(I18n::tr("optm_phc_rcwa_hint"), sph);
+    phcHint->setWordWrap(true);
+    sph->vbox()->addWidget(phcHint);
+    m_phcRcwaStatus = new QLabel(sph);
+    m_phcRcwaStatus->setWordWrap(true);
+    sph->vbox()->addWidget(m_phcRcwaStatus);
     v->addWidget(sph);
 
     // ── 近接場/遠方場変換 (mode = NF2FF) ──────────────────────────────────
@@ -1275,6 +1308,28 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
         }
         refreshRcwaShapes();
         apply();
+    });
+    connect(m_phcToRcwa, &QPushButton::clicked, this, [this] {
+        apply();                       // 編集中の a・r/a を取り込んでから変換する
+        OpticalOpts &o = m_p->optical();
+        const int layer = m_phcRcwaLayer->value();
+        const int rc = applyRcwaLattice(o, layer);
+        if (rc != 0) {
+            m_phcRcwaStatus->setStyleSheet("color: #C42B1C;");
+            m_phcRcwaStatus->setText(I18n::tr(rc == 1 ? "optm_phc_rcwa_bad"
+                                                      : "optm_phc_rcwa_layer_err"));
+            return;
+        }
+        int n = 0;
+        for (const RcwaShape &sh : o.rcwaShapes)
+            if (sh.layer == layer) ++n;
+        refresh();
+        apply();
+        m_phcRcwaStatus->setStyleSheet(QString());
+        m_phcRcwaStatus->setText(I18n::tr("optm_phc_rcwa_done")
+                                     .arg(layer).arg(n)
+                                     .arg(o.rcwaPeriodX, 0, 'g', 6)
+                                     .arg(o.rcwaPeriodY, 0, 'g', 6));
     });
     connect(m_rcwaShapeDel, &QPushButton::clicked, this, [this] {
         const int row = m_rcwaShapes->currentRow();

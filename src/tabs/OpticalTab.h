@@ -142,6 +142,10 @@ private:
     QComboBox *m_phcLattice;
     QLineEdit *m_phcA, *m_phcRa;
     QCheckBox *m_phcBand, *m_phcDefect;
+    // PhC の格子 → RCWA の円・楕円表 (ボタン操作でのみ反映、自動同期はしない)
+    QSpinBox    *m_phcRcwaLayer = nullptr;
+    QPushButton *m_phcToRcwa    = nullptr;
+    QLabel      *m_phcRcwaStatus = nullptr;
     // 近傍界→遠方界変換 (ofd_post 連携は未実装 — 設定の保存のみ)
     QComboBox *m_nfffSurface;
     QLineEdit *m_nfffDistance;
