@@ -636,6 +636,35 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
         disp->vbox()->addWidget(dispHint);
         page->vbox()->addWidget(disp);
 
+        // ── 円・楕円の層 (orcwa の rcwashape / rcwaraster キーに 1:1 対応) ──
+        auto *shp = new SectionBox(I18n::tr("opt_rcwa_shapes"), page);
+        m_rcwaShapes = new QTableWidget(0, 5, shp);
+        m_rcwaShapes->setHorizontalHeaderLabels(
+            { I18n::tr("opt_rcwa_shape_layer"), I18n::tr("opt_rcwa_shape_cx"),
+              I18n::tr("opt_rcwa_shape_cy"), I18n::tr("opt_rcwa_shape_rx"),
+              I18n::tr("opt_rcwa_shape_ry") });
+        m_rcwaShapes->horizontalHeader()->setSectionResizeMode(
+            QHeaderView::Stretch);
+        m_rcwaShapes->setSelectionBehavior(QAbstractItemView::SelectRows);
+        m_rcwaShapes->setMinimumHeight(90);
+        shp->vbox()->addWidget(m_rcwaShapes);
+        auto *sbtns = new QWidget(shp);
+        auto *sbh = new QHBoxLayout(sbtns);
+        sbh->setContentsMargins(0, 0, 0, 0);
+        m_rcwaShapeAdd = new QPushButton(I18n::tr("opt_rcwa_shape_add"), sbtns);
+        m_rcwaShapeDel = new QPushButton(I18n::tr("opt_rcwa_shape_del"), sbtns);
+        sbh->addWidget(m_rcwaShapeAdd);
+        sbh->addWidget(m_rcwaShapeDel);
+        sbh->addStretch(1);
+        shp->vbox()->addWidget(sbtns);
+        m_rcwaRaster = new QSpinBox(shp);
+        m_rcwaRaster->setRange(4, 1024);
+        shp->form()->addRow(I18n::tr("opt_rcwa_raster"), m_rcwaRaster);
+        auto *shapeHint = new QLabel(I18n::tr("opt_rcwa_shapes_hint"), shp);
+        shapeHint->setWordWrap(true);
+        shp->vbox()->addWidget(shapeHint);
+        page->vbox()->addWidget(shp);
+
         m_rcwaWarn = new QLabel(page);
         m_rcwaWarn->setWordWrap(true);
         m_rcwaWarn->setStyleSheet("color: #C42B1C;");
@@ -1229,6 +1258,32 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
         refreshRcwaPoles();
         apply();
     });
+    connect(m_rcwaShapes, &QTableWidget::cellChanged, this, applyCb);
+    connect(m_rcwaRaster, &QSpinBox::valueChanged, this, applyCb);
+    connect(m_rcwaShapeAdd, &QPushButton::clicked, this, [this] {
+        // 直前の形状をコピーして追加する (無ければ層 2 の中心の円)。
+        OpticalOpts &o = m_p->optical();
+        QVector<RcwaShape> &ss = o.rcwaShapes;
+        if (ss.isEmpty()) {
+            RcwaShape sh;
+            sh.cx_nm = 0.5 * o.rcwaPeriodX;
+            sh.cy_nm = 0.5 * o.rcwaPeriodY;
+            sh.rx_nm = sh.ry_nm = 0.25 * std::min(o.rcwaPeriodX, o.rcwaPeriodY);
+            ss.push_back(sh);
+        } else {
+            ss.push_back(ss.last());
+        }
+        refreshRcwaShapes();
+        apply();
+    });
+    connect(m_rcwaShapeDel, &QPushButton::clicked, this, [this] {
+        const int row = m_rcwaShapes->currentRow();
+        QVector<RcwaShape> &ss = m_p->optical().rcwaShapes;
+        if (row < 0 || row >= ss.size()) return;
+        ss.removeAt(row);
+        refreshRcwaShapes();
+        apply();
+    });
     connect(m_rcwaAdd, &QPushButton::clicked, this, [this] {
         // 直前の層をコピーして追加する (無ければ既定の空気層)。
         QVector<RcwaLayer> &ls = m_p->optical().rcwaLayerList;
@@ -1286,6 +1341,7 @@ void OpticalTab::apply()
     o.rcwa2d = m_rcwa2d->isChecked();
     QStringList rcwaWarns = applyRcwaTable();
     rcwaWarns << applyRcwaPoles();
+    rcwaWarns << applyRcwaShapes();
     rcwaWarns.removeDuplicates();      // 「書き出されません」は 1 回だけ
     m_rcwaWarn->setText(rcwaWarns.join('\n'));
     m_rcwaWarn->setVisible(!rcwaWarns.isEmpty());
@@ -1502,6 +1558,80 @@ void OpticalTab::refreshRcwaPoles()
     m_updating = wasUpdating;
 }
 
+// ── RCWA 円・楕円 ───────────────────────────────────────────────────────────
+// 層番号は層テーブルの行番号 (1 始まり、先頭/末尾の半無限層は不可)。
+// ry 列が空欄なら円 (半径 = rx 列)、値があれば楕円。不正な形状や範囲外の
+// rcwaraster があれば OfdIO 側の isValidRcwaOptions() ゲートが RCWA 行の
+// 書き出しを丸ごと止める (層が不正なときと同じ扱い)。
+QStringList OpticalTab::applyRcwaShapes()
+{
+    OpticalOpts &o = m_p->optical();
+    QVector<RcwaShape> shapes;
+    QStringList warns;
+    const int nLayers = o.rcwaLayerList.size();
+    for (int r = 0; r < m_rcwaShapes->rowCount(); ++r) {
+        auto cellText = [this, r](int c) {
+            QTableWidgetItem *it = m_rcwaShapes->item(r, c);
+            return it ? it->text().trimmed() : QString();
+        };
+        RcwaShape sh;
+        sh.layer = cellText(0).toInt();
+        sh.cx_nm = cellText(1).toDouble();
+        sh.cy_nm = cellText(2).toDouble();
+        sh.rx_nm = cellText(3).toDouble();
+        const QString ry = cellText(4);
+        sh.ellipse = !ry.isEmpty();
+        sh.ry_nm = sh.ellipse ? ry.toDouble() : sh.rx_nm;
+        const bool ok = isValidRcwaShape(sh, nLayers, o.rcwaPeriodX, o.rcwaPeriodY);
+        if (!ok)
+            warns << I18n::tr("opt_rcwa_warn_shape").arg(r + 1).arg(nLayers - 1);
+        for (int c = 0; c < 5; ++c) {
+            if (QTableWidgetItem *it = m_rcwaShapes->item(r, c))
+                it->setForeground(ok ? QBrush() : QBrush(QColor("#C42B1C")));
+        }
+        shapes.push_back(sh);
+    }
+    o.rcwaRaster = m_rcwaRaster->value();
+    if (!isValidRcwaRaster(o.rcwaRaster))
+        warns << I18n::tr("opt_rcwa_warn_raster");
+    if (!warns.isEmpty())
+        warns << I18n::tr("opt_rcwa_warn_skip");
+    // 形状は 2D 格子でしか表せない。書き出しは自動で 2D になる (rcwaNeeds2D)
+    // ので止めはしないが、Ny / Λy が使われることを知らせる。
+    if (!shapes.isEmpty() && !m_rcwa2d->isChecked())
+        warns << I18n::tr("opt_rcwa_warn_2d_shape");
+    o.rcwaShapes = shapes;
+    return warns;
+}
+
+void OpticalTab::refreshRcwaShapes()
+{
+    const bool wasUpdating = m_updating;
+    m_updating = true;                 // cellChanged → apply() の再入を防ぐ
+    const OpticalOpts &o = m_p->optical();
+    const QVector<RcwaShape> &ss = o.rcwaShapes;
+    const int nLayers = o.rcwaLayerList.size();
+    m_rcwaShapes->setRowCount(ss.size());
+    for (int r = 0; r < ss.size(); ++r) {
+        const QString v[5] = {
+            QString::number(ss[r].layer),
+            QString::number(ss[r].cx_nm, 'g', 8),
+            QString::number(ss[r].cy_nm, 'g', 8),
+            QString::number(ss[r].rx_nm, 'g', 8),
+            ss[r].ellipse ? QString::number(ss[r].ry_nm, 'g', 8) : QString() };
+        const bool ok = isValidRcwaShape(ss[r], nLayers, o.rcwaPeriodX,
+                                         o.rcwaPeriodY);
+        for (int c = 0; c < 5; ++c) {
+            auto *it = new QTableWidgetItem(v[c]);
+            it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            if (!ok) it->setForeground(QBrush(QColor("#C42B1C")));
+            m_rcwaShapes->setItem(r, c, it);
+        }
+    }
+    m_rcwaRaster->setValue(o.rcwaRaster);
+    m_updating = wasUpdating;
+}
+
 void OpticalTab::updateTpaWidgetState()
 {
     const bool tpa = m_tpaEnable->isChecked();
@@ -1532,6 +1662,7 @@ void OpticalTab::refresh()
     m_rcwa2d->setChecked(o.rcwa2d);
     refreshRcwaTable();
     refreshRcwaPoles();
+    refreshRcwaShapes();
     refreshOpticalSystem();
     m_rcwaWarn->setVisible(false);
     m_bpmAlgo->setCurrentIndex(o.bpmAlgorithm);
