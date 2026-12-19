@@ -71,6 +71,38 @@ bool ofd::rcwaNeeds2D(bool rcwa2d, const QVector<RcwaLayer> &layers)
     return false;
 }
 
+bool ofd::rcwaNeeds2D(const OpticalOpts &o)
+{
+    return rcwaNeeds2D(o.rcwa2d, o.rcwaLayerList) || !o.rcwaShapes.isEmpty();
+}
+
+bool ofd::isValidRcwaShape(const RcwaShape &shape, int nLayers,
+                           double periodX_nm, double periodY_nm)
+{
+    const double ry = shape.ellipse ? shape.ry_nm : shape.rx_nm;
+    return shape.layer >= 2 && shape.layer <= nLayers - 1 &&
+           std::isfinite(shape.cx_nm) && std::isfinite(shape.cy_nm) &&
+           std::isfinite(shape.rx_nm) && std::isfinite(ry) &&
+           shape.rx_nm > 0.0 && ry > 0.0 &&
+           shape.rx_nm <= periodX_nm && ry <= periodY_nm;
+}
+
+bool ofd::isValidRcwaRaster(int raster)
+{
+    return raster >= 4 && raster <= 1024;
+}
+
+bool ofd::isValidRcwaOptions(const OpticalOpts &o)
+{
+    if (!isValidRcwaConfig(o.rcwaLayerList, o.rcwaPoles)) return false;
+    if (!isValidRcwaRaster(o.rcwaRaster)) return false;
+    for (const RcwaShape &s : o.rcwaShapes)
+        if (!isValidRcwaShape(s, o.rcwaLayerList.size(), o.rcwaPeriodX,
+                              o.rcwaPeriodY))
+            return false;
+    return true;
+}
+
 bool ofd::isValidRcwaStack(const QVector<RcwaLayer> &layers)
 {
     if (layers.isEmpty()) return false;

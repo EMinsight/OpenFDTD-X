@@ -837,6 +837,16 @@ static void compareProjects(const Project &a, const Project &b)
               nearlyEq(x.ce_rad_s, y.ce_rad_s),
               "rcwadispersion params round-trip");
     }
+    check(oa.rcwaShapes.size() == ob.rcwaShapes.size(),
+          "rcwashape count round-trip");
+    for (int i = 0; i < qMin(oa.rcwaShapes.size(), ob.rcwaShapes.size()); ++i) {
+        const RcwaShape &x = oa.rcwaShapes[i], &y = ob.rcwaShapes[i];
+        check(x.layer == y.layer && x.ellipse == y.ellipse &&
+              nearlyEq(x.cx_nm, y.cx_nm) && nearlyEq(x.cy_nm, y.cy_nm) &&
+              nearlyEq(x.rx_nm, y.rx_nm) && nearlyEq(x.ry_nm, y.ry_nm),
+              "rcwashape params round-trip");
+    }
+    check(oa.rcwaRaster == ob.rcwaRaster, "rcwaraster round-trip");
 }
 
 
@@ -5814,6 +5824,235 @@ static void testRcwaIncidence()
     }
 }
 
+// RCWA の円・楕円の層 (OpenRCWA の rcwashape / rcwaraster キー)。
+//   rcwashape  = <layer> circle  <cx[m]> <cy[m]> <r[m]>
+//   rcwashape  = <layer> ellipse <cx[m]> <cy[m]> <rx[m]> <ry[m]>
+//   rcwaraster = <n>   (4..1024、既定 64 は書かない)
+// 形状があれば 2D 格子で書き出す。不正な形状は RCWA 設定を丸ごと書かない。
+static void testRcwaShapes()
+{
+    g_file = "rcwa-shape";
+    auto rcwaProject = [](Project &p) {
+        OpticalOpts &o = p.optical();
+        o.solver = OpticalSolver::RCWA;
+        o.rcwaNx = 5;
+        o.rcwaNy = 4;
+        o.rcwaPeriodX = 500.0;
+        o.rcwaPeriodY = 400.0;
+        o.rcwaLayerList = { RcwaLayer{ 1.0, 1.0, 0.5, 0.0 },
+                            RcwaLayer{ 4.0, 1.0, 0.5, 200.0 },
+                            RcwaLayer{ 2.25, 2.25, 0.5, 0.0 } };
+    };
+    auto circle = [](int layer, double cx, double cy, double r) {
+        RcwaShape sh;
+        sh.layer = layer; sh.cx_nm = cx; sh.cy_nm = cy;
+        sh.rx_nm = sh.ry_nm = r;
+        return sh;
+    };
+
+    // (a) 妥当性 (カーネルと同じ条件)
+    {
+        const RcwaShape c = circle(2, 250.0, 200.0, 150.0);
+        check(isValidRcwaShape(c, 3, 500.0, 400.0), "rcwa-shape: circle valid");
+        check(!isValidRcwaShape(circle(1, 250, 200, 150), 3, 500, 400),
+              "rcwa-shape: first (semi-infinite) layer invalid");
+        check(!isValidRcwaShape(circle(3, 250, 200, 150), 3, 500, 400),
+              "rcwa-shape: last (semi-infinite) layer invalid");
+        check(!isValidRcwaShape(circle(0, 250, 200, 150), 3, 500, 400),
+              "rcwa-shape: layer 0 invalid");
+        check(!isValidRcwaShape(circle(2, 250, 200, 150), 2, 500, 400),
+              "rcwa-shape: two-layer stack has no interior layer");
+        check(!isValidRcwaShape(circle(2, 250, 200, 0.0), 3, 500, 400),
+              "rcwa-shape: zero radius invalid");
+        check(!isValidRcwaShape(circle(2, 250, 200, -10.0), 3, 500, 400),
+              "rcwa-shape: negative radius invalid");
+        check(isValidRcwaShape(circle(2, 0, 0, 400.0), 3, 500, 400),
+              "rcwa-shape: radius = the smaller period valid");
+        check(!isValidRcwaShape(circle(2, 0, 0, 450.0), 3, 500, 400),
+              "rcwa-shape: circle radius above period_y invalid");
+        check(isValidRcwaShape(circle(2, -100, 900, 100), 3, 500, 400),
+              "rcwa-shape: center outside the period valid (wraps)");
+        check(!isValidRcwaShape(circle(2, std::nan(""), 0, 100), 3, 500, 400),
+              "rcwa-shape: NaN center invalid");
+        RcwaShape e = c;
+        e.ellipse = true; e.rx_nm = 480.0; e.ry_nm = 100.0;
+        check(isValidRcwaShape(e, 3, 500, 400), "rcwa-shape: ellipse rx <= period_x valid");
+        e.ry_nm = 401.0;
+        check(!isValidRcwaShape(e, 3, 500, 400), "rcwa-shape: ellipse ry > period_y invalid");
+        e.ry_nm = 0.0;
+        check(!isValidRcwaShape(e, 3, 500, 400), "rcwa-shape: ellipse ry 0 invalid");
+        // 円は ry_nm を見ない (rx を両方の軸に使う)
+        RcwaShape c2 = c;
+        c2.ry_nm = -5.0;
+        check(isValidRcwaShape(c2, 3, 500, 400), "rcwa-shape: circle ignores ry_nm");
+        check(isValidRcwaRaster(4) && isValidRcwaRaster(64) && isValidRcwaRaster(1024),
+              "rcwa-shape: raster 4 / 64 / 1024 valid");
+        check(!isValidRcwaRaster(3) && !isValidRcwaRaster(1025) && !isValidRcwaRaster(0),
+              "rcwa-shape: raster 3 / 1025 / 0 invalid");
+        Project p;
+        rcwaProject(p);
+        check(!rcwaNeeds2D(p.optical()), "rcwa-shape: 1D without shapes");
+        p.optical().rcwaShapes = { c };
+        check(rcwaNeeds2D(p.optical()), "rcwa-shape: shapes force a 2D grating");
+        check(isValidRcwaOptions(p.optical()), "rcwa-shape: options valid");
+    }
+
+    // (b) 既定 (形状なし・raster 64) なら従来とバイト一致: 1D のまま、行を書かない
+    {
+        Project p;
+        rcwaProject(p);
+        const QString out = OfdIO::serialize(p);
+        check(out.contains("\nrcwa = 5 5e-07\n") && !out.contains("rcwashape") &&
+                  !out.contains("rcwaraster"),
+              "rcwa-shape: no shape lines by default (1D unchanged)");
+        Project q;
+        rcwaProject(q);
+        q.optical().rcwaRaster = 64;
+        check(OfdIO::serialize(q) == out, "rcwa-shape: raster 64 writes nothing");
+    }
+
+    // (c) 円・楕円を書く: 2D になり、m 単位で書かれ、読み戻しでバイト一致
+    {
+        Project p;
+        rcwaProject(p);
+        RcwaShape e;
+        e.layer = 2; e.ellipse = true;
+        e.cx_nm = 0.0; e.cy_nm = 400.0; e.rx_nm = 120.0; e.ry_nm = 60.0;
+        p.optical().rcwaShapes = { circle(2, 250.0, 200.0, 150.0), e };
+        p.optical().rcwaRaster = 128;
+        const QString out = OfdIO::serialize(p);
+        check(out.startsWith("OpenRCWA 4 2\n"), "rcwa-shape: RCWA header");
+        check(out.contains("\nrcwa = 5 5e-07 4 4e-07\n"),
+              "rcwa-shape: written as a 2D grating");
+        check(out.contains("\nrcwashape = 2 circle 2.5e-07 2e-07 1.5e-07\n"),
+              "rcwa-shape: circle line (layer circle cx cy r in m)");
+        check(out.contains("\nrcwashape = 2 ellipse 0 4e-07 1.2e-07 6e-08\n"),
+              "rcwa-shape: ellipse line (layer ellipse cx cy rx ry in m)");
+        check(out.contains("\nrcwaraster = 128\n"), "rcwa-shape: raster written");
+        check(out.indexOf("rcwashape") > out.lastIndexOf("rcwalayer"),
+              "rcwa-shape: shapes follow the layer lines");
+        Project p2;
+        QString err;
+        check(OfdIO::parse(out, p2, &err), "rcwa-shape: reparse");
+        check(p2.extraLines().isEmpty(),
+              "rcwa-shape: shape lines are not kept as unknown lines");
+        check(p2.optical().rcwaShapes.size() == 2 &&
+                  !p2.optical().rcwaShapes[0].ellipse &&
+                  nearlyEq(p2.optical().rcwaShapes[0].cx_nm, 250.0) &&
+                  nearlyEq(p2.optical().rcwaShapes[0].rx_nm, 150.0) &&
+                  nearlyEq(p2.optical().rcwaShapes[0].ry_nm, 150.0) &&
+                  p2.optical().rcwaShapes[1].ellipse &&
+                  nearlyEq(p2.optical().rcwaShapes[1].cy_nm, 400.0) &&
+                  nearlyEq(p2.optical().rcwaShapes[1].ry_nm, 60.0),
+              "rcwa-shape: shapes parsed in nm");
+        check(p2.optical().rcwaRaster == 128, "rcwa-shape: raster parsed");
+        check(OfdIO::serialize(p2) == out, "rcwa-shape: reserialize is byte-identical");
+        // 形状で自動的に 2D になった rcwa 行 (Nx Λx Ny Λy) は、読み戻すと
+        // 2D フラグとして入る (fill_y < 1 のときと同じ)。出力は同じ
+        check(p2.optical().rcwa2d, "rcwa-shape: the 2D rcwa line reads back as 2D");
+        p.optical().rcwa2d = true;
+        check(OfdIO::serialize(p) == out, "rcwa-shape: 2D flag does not change the output");
+        compareProjects(p, p2);
+        // FMM も同じ orcwa — 同じ形状を書き、x/y とも fmmHarmonics
+        p.optical().solver = OpticalSolver::FMM;
+        p.optical().fmmHarmonics = 7;
+        const QString fmm = OfdIO::serialize(p);
+        check(fmm.contains("\nrcwa = 7 5e-07 7 4e-07\n") &&
+                  fmm.contains("\nrcwashape = 2 circle 2.5e-07 2e-07 1.5e-07\n"),
+              "rcwa-shape: FMM writes the same shapes");
+    }
+
+    // (d) 不正な形状 / raster は RCWA 設定を丸ごと書かない (層が不正なときと同じ)
+    {
+        Project p;
+        rcwaProject(p);
+        p.optical().rcwaShapes = { circle(1, 250.0, 200.0, 150.0) };
+        check(!isValidRcwaOptions(p.optical()), "rcwa-shape: invalid options");
+        QString out = OfdIO::serialize(p);
+        check(out.startsWith("OpenFDTD 4 2\n") && !out.contains("rcwa"),
+              "rcwa-shape: shape on a semi-infinite layer writes no RCWA");
+        p.optical().rcwaShapes = { circle(2, 250.0, 200.0, 600.0) };
+        check(!OfdIO::serialize(p).contains("rcwa"),
+              "rcwa-shape: radius above the period writes no RCWA");
+        p.optical().rcwaShapes = { circle(2, 250.0, 200.0, 150.0) };
+        p.optical().rcwaRaster = 2000;
+        check(!isValidRcwaOptions(p.optical()) && !OfdIO::serialize(p).contains("rcwa"),
+              "rcwa-shape: raster out of range writes no RCWA");
+        p.optical().rcwaRaster = 64;
+        check(isValidRcwaOptions(p.optical()) &&
+                  OfdIO::serialize(p).contains("rcwashape = 2 circle"),
+              "rcwa-shape: fixing the raster writes the shape again");
+        // 層を削って形状の層が末尾 (半無限) になったら無効
+        p.optical().rcwaLayerList.removeLast();
+        check(!isValidRcwaOptions(p.optical()),
+              "rcwa-shape: removing a layer invalidates a shape on the new last layer");
+    }
+
+    // (e) 形状名の分からない行・値の数が違う行は未知の行として逐語保全する
+    {
+        const QString text =
+            "OpenRCWA 4 2\nrcwa = 5 5e-07 4 4e-07\n"
+            "rcwalayer = 1 1 0.5 0\nrcwalayer = 4 1 0.5 2e-07\n"
+            "rcwalayer = 2.25 2.25 0.5 0\n"
+            "rcwashape = 2 square 0 0 1e-07\n"
+            "rcwashape = 2 circle 0 0\n"
+            "end\n";
+        Project p;
+        QString err;
+        check(OfdIO::parse(text, p, &err), "rcwa-shape: parse unknown shapes");
+        check(p.optical().rcwaShapes.isEmpty() && p.extraLines().size() == 2 &&
+                  p.extraLines().value(0) == "rcwashape = 2 square 0 0 1e-07",
+              "rcwa-shape: unknown shape lines kept verbatim");
+    }
+
+    // (f) .ofdx: 既定ならキーを書かない / ラウンドトリップ / 旧ファイル互換
+    {
+        Project p1;
+        rcwaProject(p1);
+        const QJsonObject plain = QJsonDocument::fromJson(OfdxIO::serialize(p1))
+                                      .object().value("optical").toObject()
+                                      .value("rcwa").toObject();
+        check(!plain.contains("shapes") && !plain.contains("raster"),
+              "rcwa-shape ofdx: no keys by default");
+        RcwaShape e;
+        e.layer = 2; e.ellipse = true;
+        e.cx_nm = 10.0; e.cy_nm = 20.0; e.rx_nm = 30.0; e.ry_nm = 40.0;
+        p1.optical().rcwaShapes = { circle(2, 250.0, 200.0, 150.0), e };
+        p1.optical().rcwaRaster = 96;
+        const QJsonObject rc = QJsonDocument::fromJson(OfdxIO::serialize(p1))
+                                   .object().value("optical").toObject()
+                                   .value("rcwa").toObject();
+        const QJsonArray arr = rc.value("shapes").toArray();
+        check(arr.size() == 2 &&
+                  arr[0].toObject().value("type").toString() == "circle" &&
+                  !arr[0].toObject().contains("ry_nm") &&
+                  arr[1].toObject().value("type").toString() == "ellipse" &&
+                  arr[1].toObject().value("ry_nm").toDouble() == 40.0 &&
+                  rc.value("raster").toInt() == 96,
+              "rcwa-shape ofdx: shapes / raster keys");
+        QTemporaryFile f;
+        f.setFileTemplate(QDir::tempPath() + "/ofdx_rcwa_shape_XXXXXX.ofdx");
+        if (f.open()) {
+            check(OfdxIO::save(f.fileName(), p1), "rcwa-shape ofdx save");
+            Project p2;
+            check(OfdxIO::load(f.fileName(), p2), "rcwa-shape ofdx load");
+            compareProjects(p1, p2);
+        }
+        QTemporaryFile old;
+        old.setFileTemplate(QDir::tempPath() + "/ofdx_rcwa_shape_old_XXXXXX.ofdx");
+        if (old.open()) {
+            old.write("{ \"schemaVersion\": \"1.0\", \"domain\": \"optical\","
+                      "  \"optical\": { \"solver\": 1, \"rcwa\": { \"nx\": 5 } } }");
+            old.flush();
+            Project p3;
+            check(OfdxIO::load(old.fileName(), p3) &&
+                      p3.optical().rcwaShapes.isEmpty() &&
+                      p3.optical().rcwaRaster == 64,
+                  "rcwa-shape legacy ofdx keeps no shapes / raster 64");
+        }
+    }
+}
+
 // RCWA コア設定 (OpenRCWA の rcwa / rcwalayer キー) — .ofd/.ofdx 永続化。
 // キー仕様は OpenRCWA/sol/input_data.c が正: 単位は m、GUI は nm で保持する。
 static void testRcwaCore()
@@ -10069,6 +10308,62 @@ static void testOrcwaIntegration()
         check(worst < 1e-6, "orcwa: oblique air/glass interface matches Fresnel");
         check(e.valid() && e.worstEnergyError() < 1e-6,
               "orcwa: oblique incidence conserves energy (R + T = 1)");
+    }
+
+    // (4) 円・楕円の柱 (rcwashape): 正方格子の中心の円柱は法線入射で TE = TM、
+    //     楕円柱は TE ≠ TM (複屈折)。どちらも無損失なので R + T = 1。
+    //     角に置いた円 (周期で 4 つに割れる) は中心の円と同じ結果
+    {
+        auto pillars = [&base](Project &p, const RcwaShape &sh) {
+            base(p);
+            p.optical().rcwaLayerList = { RcwaLayer{ 1.0, 1.0, 0.5, 0.0 },
+                                          RcwaLayer{ 4.0, 1.0, 0.5, 200.0 },
+                                          RcwaLayer{ 2.25, 2.25, 0.5, 0.0 } };
+            p.optical().rcwaShapes = { sh };
+            p.optical().rcwaRaster = 32;
+        };
+        RcwaShape c;
+        c.layer = 2; c.cx_nm = 250.0; c.cy_nm = 250.0;
+        c.rx_nm = c.ry_nm = 150.0;
+        Project p;
+        pillars(p, c);
+        QString log;
+        const QString d = runCase(p, QStringLiteral("circle"), &log);
+        check(log.contains("shaped layers : 1") && log.contains("raster 32x32"),
+              "orcwa: circular pillars reach the kernel");
+        const rcwa::Efficiency e = rcwa::read(d + QStringLiteral("/rcwa_efficiency.csv"));
+        double sym = e.valid() ? 0.0 : 1.0;
+        for (const rcwa::EfficiencyPoint &q : e.points)
+            sym = std::max({ sym, std::fabs(q.rTE - q.rTM), std::fabs(q.tTE - q.tTM) });
+        check(sym < 1e-6, "orcwa: circular pillars at normal incidence give TE = TM");
+        check(e.valid() && e.worstEnergyError() < 1e-6,
+              "orcwa: circular pillars conserve energy (R + T = 1)");
+
+        RcwaShape k = c;
+        k.cx_nm = 0.0; k.cy_nm = 0.0;
+        Project pk;
+        pillars(pk, k);
+        const rcwa::Efficiency ek =
+            rcwa::read(runCase(pk, QStringLiteral("corner"), nullptr) +
+                       QStringLiteral("/rcwa_efficiency.csv"));
+        double shift = (ek.points.size() == e.points.size() && e.valid()) ? 0.0 : 1.0;
+        for (int i = 0; i < std::min(ek.points.size(), e.points.size()); ++i)
+            shift = std::max({ shift, std::fabs(ek.points[i].rTE - e.points[i].rTE),
+                               std::fabs(ek.points[i].tTM - e.points[i].tTM) });
+        check(shift < 1e-6, "orcwa: a corner circle (wrapped) equals the centered circle");
+
+        RcwaShape el = c;
+        el.ellipse = true; el.rx_nm = 180.0; el.ry_nm = 90.0;
+        Project pe;
+        pillars(pe, el);
+        const rcwa::Efficiency ee =
+            rcwa::read(runCase(pe, QStringLiteral("ellipse"), nullptr) +
+                       QStringLiteral("/rcwa_efficiency.csv"));
+        double bir = 0.0;
+        for (const rcwa::EfficiencyPoint &q : ee.points)
+            bir = std::max(bir, std::fabs(q.rTE - q.rTM));
+        check(ee.valid() && bir > 1e-3 && ee.worstEnergyError() < 1e-6,
+              "orcwa: elliptical pillars are birefringent and conserve energy");
     }
 }
 
@@ -27705,6 +28000,7 @@ int main(int argc, char *argv[])
     testRcwaCore();
     testRcwaExtensions();
     testRcwaIncidence();
+    testRcwaShapes();
     testOpticsMaterials();
     testThinFilmStack();
     testFilmNotation();

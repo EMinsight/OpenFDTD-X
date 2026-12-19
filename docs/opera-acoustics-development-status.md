@@ -3986,3 +3986,60 @@ orcwa が「theta must be within (-90, 90)」で止まっていた**。RCWA の�
 - `orcwa_integration` (実カーネル): FDTD の平面波を有効 (θ = 90°) にしたまま
   RCWA の θ = 40°, φ = 30° を空気 / ガラス界面で解き、カーネルが止まらないこと、
   ログに角度が届くこと、**Fresnel 係数と 1e-6 以内**、R + T = 1。
+
+### 光 RCWA: 円・楕円の層 (柱・穴) を orcwa へ (2026-12-19)
+
+これまで `.ofd` 経路の RCWA 層は「1 周期に ε1 の矩形 1 つ」(`fill` / `fill_y`)
+しか書けず、**円柱の柱・穴のフォトニック結晶やメタサーフェスは GUI から解けな
+かった** (`.orcwa` + `orcwa_rcwa` 専用)。OpenRCWA 側 (PR #24) が `.ofd` 経路に
+円・楕円のキーを足したので、GUI から渡せるようにした。キー書式はカーネルの
+`OpenRCWA/sol/input_data.c` が正:
+
+```
+rcwashape  = <層(2..N−1)> circle  <cx[m]> <cy[m]> <r[m]>
+rcwashape  = <層(2..N−1)> ellipse <cx[m]> <cy[m]> <rx[m]> <ry[m]>
+rcwaraster = <n>     # 形状の層の格子の 1 軸のセル数 (4..1024、既定 64)
+```
+
+形状を持つ層は**形状の和集合の内側が ε1・外側が ε2** (その層の f / fy は使わない)。
+形状は周期で折り返す (中心が端の円は隣の周期にも出る) ので、六方格子は
+Λy = √3·Λx の長方形セルの中心と角に円を置けば書ける。カーネルは境界のセルを
+形状が占める面積の割合で ε1 と ε2 を混ぜる (階段近似より Fourier 係数の収束が速い)。
+
+- **モデル** (`core/Project.h`): `RcwaShape` (層・円/楕円・中心・半径 [nm])、
+  `OpticalOpts::rcwaShapes` (既定は空) と `rcwaRaster` (既定 64)。妥当性は
+  カーネルと同じ条件で `isValidRcwaShape` (層 2..N−1 — 先頭/末尾の半無限層は不可、
+  有限値、0 < rx ≤ Λx、0 < ry ≤ Λy) と `isValidRcwaRaster` (4..1024)。
+  層・分散極・形状・raster をまとめた `isValidRcwaOptions` を、.ofd 書き出し・
+  実行前ゲート・エンジン選択・Runner の 4 か所で使う (以前の
+  `isValidRcwaConfig(layers, poles)` を置き換え。不正な形状があれば層が不正な
+  ときと同じく RCWA 行を丸ごと書かず、計算も開始しない)。
+- **書き出し** (`io/OfdIO`): 形状は層・分散・入射角の後に `rcwashape` 行で書き、
+  形状があれば 2D 格子 (`Ny Λy`) にする (`rcwaNeeds2D(const OpticalOpts&)`)。
+  `rcwaraster` は 64 以外のときだけ書く。**形状が無く raster が 64 なら出力は
+  従来と 1 バイトも変わらない**。FMM も同じ orcwa なので同じ行を書く。
+- **読み込み**: 形状名・値の数がカーネルの書式に合わない `rcwashape` 行は
+  未知の行として逐語保全する (黙って捨てない)。**.ofdx**: `rcwa.shapes`
+  (`layer` / `type` = circle|ellipse / `cx_nm` / `cy_nm` / `rx_nm`、楕円だけ `ry_nm`)
+  と `rcwa.raster` を既定以外のときだけ書く。
+- **UI** (`OpticalTab`): 「円・楕円の層 (柱・穴)」節 — 層 / 中心 x / 中心 y /
+  半径 / ry (空欄 = 円) のテーブル、追加 / 削除、「形状の格子」。不正な行は赤字で
+  警告し、2D がオフなら「2D として書き出す」ことを知らせる。層構造タブ
+  (`PhotonicsSolversTab`) の層表は形状を持つ層を「円・楕円 N 個 (内 / 外の εr)」と
+  示す。
+
+検証 (selftest 11696 → 11993 checks (+297)、`OFDX_ORCWA_BIN` があればさらに +21):
+
+- `rcwa-shape`: 妥当性 (半無限層・層 0・2 層スタック・半径 0 / 負 / 周期超え、
+  円は小さい方の周期まで、中心は周期外でも可、NaN、楕円の rx / ry、円は ry を
+  見ない、raster 4 / 1024 / 3 / 1025)、既定で出力不変 (1D のまま・raster 64 は
+  書かない)、円・楕円の行が m 単位で書かれ 2D になること、読み戻しで nm の値・
+  未知行に落ちないこと・バイト一致、FMM、不正な形状 / raster / 層を削って
+  形状が末尾に来たときに RCWA を書かないこと、知らない形状名の行の逐語保全、
+  .ofdx のキーの有無・往復・旧ファイル。`compareProjects` に形状と raster を
+  追加したので既存のラウンドトリップ検査すべてで往復も見る。
+- `orcwa_integration` (実カーネル): GUI モデルで組んだ正方格子の中心の円柱が
+  **法線入射で TE = TM (1e-6)・R + T = 1**、角に置いた円 (周期で 4 つに割れる) が
+  中心の円と一致、楕円柱が **TE ≠ TM (複屈折) で R + T = 1**。
+- 光タブのモード別節 (メタサーフェスのナノ構造・PhC の格子 / r/a) は .ofdx に
+  保存されるだけで、この形状テーブルとは連動しない (`unwired-inventory.md`)。
