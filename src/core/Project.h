@@ -262,6 +262,26 @@ bool isValidRcwaShape(const RcwaShape &shape, int nLayers,
                       double periodX_nm, double periodY_nm);
 // rcwaraster の範囲 (4..1024)。
 bool isValidRcwaRaster(int raster);
+// フォトニック結晶の格子 (光タブ PhC 節の格子タイプ・a・r/a) を RCWA の
+// 長方形セルと円に直したもの。RCWA は長方形の周期しか持たないので、三角・
+// ハニカムは Λy = √3·a の長方形セル (原始セル 2 つ分) で表す。
+struct RcwaLatticeCell {
+    double periodX_nm = 0.0;
+    double periodY_nm = 0.0;
+    QVector<RcwaShape> shapes;      // 指定した層の円 (半径 r = (r/a)·a)
+};
+// lattice: 0 = 三角 (Λx = a, Λy = √3·a、角と中心に円 = 最近接 a で 6 配位)
+//          1 = 正方 (Λx = Λy = a、中心に円)
+//          2 = ハニカム (三角格子 a に 2 点の基底、最近接 a/√3 で 3 配位。
+//              Λx = a, Λy = √3·a に円 4 つ)
+// a > 0、0 < r/a ≤ 1 (カーネルの r ≤ 周期) を満たさなければ false。
+bool rcwaLatticeCell(int lattice, double a_nm, double rOverA, int layer,
+                     RcwaLatticeCell *out);
+// o の PhC 設定 (phcLattice / phcA_nm / phcRoverA) から作ったセルを RCWA に
+// 反映する: 周期 Λx / Λy と 2D フラグを設定し、layer (1 始まり) の形状を
+// 置き換える (他の層の形状と、層の誘電率は変えない)。
+// 戻り値 0 = 反映した、1 = 格子の値が不正、2 = 層が 2..N−1 でない (何も変えない)。
+int applyRcwaLattice(OpticalOpts &o, int layer);
 // RCWA 設定全体 (層スタック + 分散極 + 形状 + rcwaraster) が orcwa へ
 // 渡せる状態か。.ofd 書き出し・実行ゲート・エンジン選択はこれで判定する。
 bool isValidRcwaOptions(const OpticalOpts &o);

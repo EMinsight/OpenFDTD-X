@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QSet>
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <functional>
 #include <cstdio>
@@ -5824,6 +5825,187 @@ static void testRcwaIncidence()
     }
 }
 
+// フォトニック結晶の格子 (光タブ PhC 節) → RCWA の長方形セルと円。
+// 最近接距離 (周期像を含めて) と充填率を格子の定義と突き合わせる。
+static void testRcwaLatticeCell()
+{
+    g_file = "rcwa-lattice";
+    const double a = 430.0, ra = 0.3, s3 = std::sqrt(3.0);
+    // セル内の全円と周期像 (±1 セル) の中心間距離から、最初の円の
+    // 最近接距離と配位数を求める (距離が最小値の 1e-9 以内を数える)
+    auto neighbours = [](const RcwaLatticeCell &c, int *coord) {
+        QVector<double> ds;
+        const RcwaShape &o = c.shapes.first();
+        for (const RcwaShape &sh : c.shapes)
+            for (int i = -1; i <= 1; ++i)
+                for (int j = -1; j <= 1; ++j) {
+                    const double dx = sh.cx_nm + i * c.periodX_nm - o.cx_nm;
+                    const double dy = sh.cy_nm + j * c.periodY_nm - o.cy_nm;
+                    const double d = std::hypot(dx, dy);
+                    if (d > 1e-9) ds.push_back(d);
+                }
+        const double dmin = *std::min_element(ds.begin(), ds.end());
+        int n = 0;
+        for (double d : ds) if (d < dmin * (1.0 + 1e-9)) ++n;
+        *coord = n;
+        return dmin;
+    };
+    auto fill = [](const RcwaLatticeCell &c) {
+        double area = 0.0;
+        for (const RcwaShape &sh : c.shapes) area += M_PI * sh.rx_nm * sh.rx_nm;
+        return area / (c.periodX_nm * c.periodY_nm);
+    };
+    auto allCircles = [](const RcwaLatticeCell &c, int layer, double r) {
+        bool ok = !c.shapes.isEmpty();
+        for (const RcwaShape &sh : c.shapes)
+            ok = ok && sh.layer == layer && !sh.ellipse &&
+                 nearlyEq(sh.rx_nm, r) && nearlyEq(sh.ry_nm, r) &&
+                 sh.cx_nm >= 0.0 && sh.cx_nm < c.periodX_nm &&
+                 sh.cy_nm >= 0.0 && sh.cy_nm < c.periodY_nm;
+        return ok;
+    };
+
+    // (a) 正方: Λ = a、円 1 つ、最近接 a で 4 配位、充填率 π(r/a)²
+    {
+        RcwaLatticeCell c;
+        check(rcwaLatticeCell(1, a, ra, 2, &c), "rcwa-lattice: square ok");
+        int n = 0;
+        check(nearlyEq(c.periodX_nm, a) && nearlyEq(c.periodY_nm, a) &&
+                  c.shapes.size() == 1,
+              "rcwa-lattice: square cell is a x a with one circle");
+        check(nearlyEq(neighbours(c, &n), a) && n == 4,
+              "rcwa-lattice: square nearest neighbours = 4 at a");
+        check(nearlyEq(fill(c), M_PI * ra * ra), "rcwa-lattice: square fill = pi (r/a)^2");
+        check(allCircles(c, 2, ra * a), "rcwa-lattice: square circle r = (r/a) a in cell");
+    }
+    // (b) 三角: Λx = a, Λy = √3a、円 2 つ、最近接 a で 6 配位、
+    //     充填率 2π(r/a)²/√3
+    {
+        RcwaLatticeCell c;
+        check(rcwaLatticeCell(0, a, ra, 3, &c), "rcwa-lattice: triangular ok");
+        int n = 0;
+        check(nearlyEq(c.periodX_nm, a) && nearlyEq(c.periodY_nm, s3 * a) &&
+                  c.shapes.size() == 2,
+              "rcwa-lattice: triangular cell is a x sqrt3 a with two circles");
+        check(nearlyEq(neighbours(c, &n), a) && n == 6,
+              "rcwa-lattice: triangular nearest neighbours = 6 at a");
+        check(nearlyEq(fill(c), 2.0 * M_PI * ra * ra / s3),
+              "rcwa-lattice: triangular fill = 2 pi (r/a)^2 / sqrt3");
+        check(allCircles(c, 3, ra * a), "rcwa-lattice: triangular circles in cell");
+    }
+    // (c) ハニカム: 三角格子 a に 2 点の基底 → 円 4 つ、最近接 a/√3 で 3 配位、
+    //     充填率は三角の 2 倍
+    {
+        RcwaLatticeCell c;
+        const double rh = 0.25;          // 2r < a/√3 で円が重ならない
+        check(rcwaLatticeCell(2, a, rh, 2, &c), "rcwa-lattice: honeycomb ok");
+        int n = 0;
+        check(nearlyEq(c.periodX_nm, a) && nearlyEq(c.periodY_nm, s3 * a) &&
+                  c.shapes.size() == 4,
+              "rcwa-lattice: honeycomb cell is a x sqrt3 a with four circles");
+        check(nearlyEq(neighbours(c, &n), a / s3) && n == 3,
+              "rcwa-lattice: honeycomb nearest neighbours = 3 at a/sqrt3");
+        check(nearlyEq(fill(c), 4.0 * M_PI * rh * rh / s3),
+              "rcwa-lattice: honeycomb fill = 4 pi (r/a)^2 / sqrt3");
+        check(allCircles(c, 2, rh * a), "rcwa-lattice: honeycomb circles in cell");
+        // 全ての円が 3 配位 (2 つの副格子が等価)
+        bool all3 = true;
+        for (int k = 0; k < c.shapes.size(); ++k) {
+            RcwaLatticeCell rot = c;
+            std::swap(rot.shapes[0], rot.shapes[k]);
+            int nk = 0;
+            all3 = all3 && nearlyEq(neighbours(rot, &nk), a / s3) && nk == 3;
+        }
+        check(all3, "rcwa-lattice: every honeycomb site has 3 neighbours");
+    }
+    // (d) 不正値は拒否 (出力を変えない)
+    {
+        RcwaLatticeCell c;
+        c.periodX_nm = 7.0;
+        check(!rcwaLatticeCell(0, 0.0, ra, 2, &c), "rcwa-lattice: a = 0 rejected");
+        check(!rcwaLatticeCell(0, -a, ra, 2, &c), "rcwa-lattice: a < 0 rejected");
+        check(!rcwaLatticeCell(0, a, 0.0, 2, &c), "rcwa-lattice: r/a = 0 rejected");
+        check(!rcwaLatticeCell(0, a, 1.01, 2, &c), "rcwa-lattice: r/a > 1 rejected");
+        check(rcwaLatticeCell(1, a, 1.0, 2, &c), "rcwa-lattice: r/a = 1 accepted");
+        c.periodX_nm = 7.0;
+        check(!rcwaLatticeCell(3, a, ra, 2, &c), "rcwa-lattice: unknown lattice rejected");
+        check(!rcwaLatticeCell(0, std::nan(""), ra, 2, &c),
+              "rcwa-lattice: NaN a rejected");
+        check(!rcwaLatticeCell(0, a, std::numeric_limits<double>::infinity(), 2, &c),
+              "rcwa-lattice: infinite r/a rejected");
+        check(!rcwaLatticeCell(0, a, ra, 2, nullptr), "rcwa-lattice: null output rejected");
+        check(c.periodX_nm == 7.0, "rcwa-lattice: rejected input leaves output untouched");
+    }
+    // (e) 反映: 周期・2D フラグを設定し、対象層の形状だけ置き換える。
+    //     生成した形状はすべて isValidRcwaOptions を満たす
+    {
+        Project p;
+        OpticalOpts &o = p.optical();
+        o.solver = OpticalSolver::RCWA;
+        o.rcwaLayerList = { RcwaLayer{ 1.0, 1.0, 0.5, 0.0 },
+                            RcwaLayer{ 1.0, 4.0, 0.5, 200.0 },
+                            RcwaLayer{ 4.0, 1.0, 0.5, 100.0 },
+                            RcwaLayer{ 2.25, 2.25, 0.5, 0.0 } };
+        RcwaShape keep;
+        keep.layer = 3; keep.cx_nm = 10.0; keep.cy_nm = 20.0; keep.rx_nm = keep.ry_nm = 50.0;
+        RcwaShape old2 = keep;
+        old2.layer = 2;
+        o.rcwaShapes = { old2, keep };
+        o.phcLattice = 0; o.phcA_nm = a; o.phcRoverA = ra;
+        check(applyRcwaLattice(o, 2) == 0, "rcwa-lattice: apply ok");
+        check(nearlyEq(o.rcwaPeriodX, a) && nearlyEq(o.rcwaPeriodY, s3 * a) && o.rcwa2d,
+              "rcwa-lattice: apply sets the periods and the 2D flag");
+        int n2 = 0, n3 = 0;
+        for (const RcwaShape &sh : o.rcwaShapes) {
+            if (sh.layer == 2) ++n2;
+            if (sh.layer == 3) ++n3;
+        }
+        check(n2 == 2 && n3 == 1, "rcwa-lattice: apply replaces only the target layer");
+        bool kept = false;
+        for (const RcwaShape &sh : o.rcwaShapes)
+            if (sh.layer == 3 && sh.cx_nm == 10.0 && sh.cy_nm == 20.0 && sh.rx_nm == 50.0)
+                kept = true;
+        check(kept, "rcwa-lattice: other layers' shapes are kept");
+        check(isValidRcwaOptions(o), "rcwa-lattice: applied options are valid");
+        check(applyRcwaLattice(o, 2) == 0 && o.rcwaShapes.size() == 3,
+              "rcwa-lattice: applying twice does not duplicate");
+        o.phcLattice = 2; o.phcRoverA = 0.25;
+        check(applyRcwaLattice(o, 2) == 0 && isValidRcwaOptions(o) &&
+                  o.rcwaShapes.size() == 5,
+              "rcwa-lattice: honeycomb applied and valid");
+        const QString out = OfdIO::serialize(p);
+        check(out.count("rcwashape = 2 circle") == 4,
+              "rcwa-lattice: four circle lines for layer 2");
+        check(out.count("rcwashape = 3 circle") == 1,
+              "rcwa-lattice: layer 3 line kept in output");
+
+        // 層が範囲外なら何も変えない
+        const QVector<RcwaShape> before = o.rcwaShapes;
+        const double px = o.rcwaPeriodX;
+        o.phcLattice = 1;
+        check(applyRcwaLattice(o, 1) == 2 && applyRcwaLattice(o, 4) == 2,
+              "rcwa-lattice: semi-infinite layers rejected");
+        o.phcA_nm = -1.0;
+        check(applyRcwaLattice(o, 2) == 1, "rcwa-lattice: bad lattice rejected");
+        check(o.rcwaShapes.size() == before.size() && o.rcwaPeriodX == px,
+              "rcwa-lattice: rejected apply changes nothing");
+        Project q;
+        q.optical().rcwaLayerList = { RcwaLayer{}, RcwaLayer{} };
+        check(applyRcwaLattice(q.optical(), 2) == 2,
+              "rcwa-lattice: two-layer stack has no target layer");
+    }
+    // (f) 既定の PhC 設定は出力に影響しない (ボタンを押すまで何も書かない)
+    {
+        Project p, q;
+        p.optical().solver = q.optical().solver = OpticalSolver::RCWA;
+        q.optical().phcLattice = 2;
+        q.optical().phcA_nm = 500.0;
+        q.optical().phcRoverA = 0.2;
+        check(OfdIO::serialize(p) == OfdIO::serialize(q),
+              "rcwa-lattice: PhC settings alone do not change the .ofd");
+    }
+}
+
 // RCWA の円・楕円の層 (OpenRCWA の rcwashape / rcwaraster キー)。
 //   rcwashape  = <layer> circle  <cx[m]> <cy[m]> <r[m]>
 //   rcwashape  = <layer> ellipse <cx[m]> <cy[m]> <rx[m]> <ry[m]>
@@ -10364,6 +10546,35 @@ static void testOrcwaIntegration()
             bir = std::max(bir, std::fabs(q.rTE - q.rTM));
         check(ee.valid() && bir > 1e-3 && ee.worstEnergyError() < 1e-6,
               "orcwa: elliptical pillars are birefringent and conserve energy");
+    }
+
+    // (5) PhC 節の三角格子 (空気穴、a = 300 nm, r/a = 0.3) を applyRcwaLattice で
+    //     RCWA に反映: 長方形セルの円 2 つがカーネルに届き、無損失で R + T = 1。
+    //     六回対称なので法線入射の TE と TM はほぼ一致する (長方形セルの
+    //     ラスタ化と打ち切りの分だけずれる。実測 7.5e-5。中心の円が欠けた
+    //     長方形格子だと 6.6e-2 なので、1e-3 で取り違えを検出できる)
+    {
+        Project p;
+        base(p);
+        OpticalOpts &o = p.optical();
+        o.rcwaLayerList = { RcwaLayer{ 1.0, 1.0, 0.5, 0.0 },
+                            RcwaLayer{ 1.0, 4.0, 0.5, 200.0 },
+                            RcwaLayer{ 2.25, 2.25, 0.5, 0.0 } };
+        o.rcwaNy = 5;
+        o.rcwaRaster = 64;
+        o.phcLattice = 0; o.phcA_nm = 300.0; o.phcRoverA = 0.3;
+        check(applyRcwaLattice(o, 2) == 0, "orcwa: triangular lattice applied");
+        QString log;
+        const QString d = runCase(p, QStringLiteral("phc_tri"), &log);
+        check(log.contains("shaped layers : 1 (2 shapes"),
+              "orcwa: the triangular lattice reaches the kernel as two circles");
+        const rcwa::Efficiency e = rcwa::read(d + QStringLiteral("/rcwa_efficiency.csv"));
+        double sym = e.valid() ? 0.0 : 1.0;
+        for (const rcwa::EfficiencyPoint &q : e.points)
+            sym = std::max({ sym, std::fabs(q.rTE - q.rTM), std::fabs(q.tTE - q.tTM) });
+        check(sym < 1e-3, "orcwa: triangular hole lattice gives TE ~ TM");
+        check(e.valid() && e.worstEnergyError() < 1e-6,
+              "orcwa: triangular hole lattice conserves energy (R + T = 1)");
     }
 }
 
@@ -28001,6 +28212,7 @@ int main(int argc, char *argv[])
     testRcwaExtensions();
     testRcwaIncidence();
     testRcwaShapes();
+    testRcwaLatticeCell();
     testOpticsMaterials();
     testThinFilmStack();
     testFilmNotation();
