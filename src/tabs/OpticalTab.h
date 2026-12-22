@@ -97,7 +97,7 @@ private:
     QPushButton  *m_rcwaAdd, *m_rcwaDel;
     QTableWidget *m_rcwaPoles;      // 分散極: 層 / 材質 / ε∞ / ae / be / ce
     QPushButton  *m_rcwaPoleAdd, *m_rcwaPoleDel;
-    QTableWidget *m_rcwaShapes;     // 円・楕円: 層 / cx / cy / rx / ry (空欄 = 円) [nm]
+    QTableWidget *m_rcwaShapes;     // 形状: 層 / 種類 / cx / cy / rx (wx) / ry (wy) [nm]
     QPushButton  *m_rcwaShapeAdd, *m_rcwaShapeDel;
     QSpinBox     *m_rcwaRaster;     // 形状の層の格子 (rcwaraster)
     QLabel       *m_rcwaWarn;
@@ -138,6 +138,12 @@ private:
     // メタサーフェス
     QLineEdit *m_metaPeriod;
     QComboBox *m_metaShape, *m_metaPhase;
+    QLineEdit *m_metaD, *m_metaL, *m_metaW;     // 直径 / 十字の腕の長さ・幅 [nm]
+    // メタサーフェスの単位セル → RCWA の形状表 (ボタン操作でのみ反映)
+    QSpinBox    *m_metaRcwaLayer = nullptr;
+    QPushButton *m_metaToRcwa    = nullptr;
+    QLabel      *m_metaRcwaStatus = nullptr;
+    void updateMetaWidgetState();               // 選んだ形で使う寸法だけ有効にする
     // フォトニック結晶
     QComboBox *m_phcLattice;
     QLineEdit *m_phcA, *m_phcRa;

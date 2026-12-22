@@ -842,7 +842,7 @@ static void compareProjects(const Project &a, const Project &b)
           "rcwashape count round-trip");
     for (int i = 0; i < qMin(oa.rcwaShapes.size(), ob.rcwaShapes.size()); ++i) {
         const RcwaShape &x = oa.rcwaShapes[i], &y = ob.rcwaShapes[i];
-        check(x.layer == y.layer && x.ellipse == y.ellipse &&
+        check(x.layer == y.layer && x.ellipse == y.ellipse && x.rect == y.rect &&
               nearlyEq(x.cx_nm, y.cx_nm) && nearlyEq(x.cy_nm, y.cy_nm) &&
               nearlyEq(x.rx_nm, y.rx_nm) && nearlyEq(x.ry_nm, y.ry_nm),
               "rcwashape params round-trip");
@@ -6006,6 +6006,161 @@ static void testRcwaLatticeCell()
     }
 }
 
+// RCWA の矩形 (rcwashape rect) と、メタサーフェス節 → RCWA の単位セル。
+static void testRcwaMetaCell()
+{
+    g_file = "rcwa-meta";
+    const double nan = std::nan("");
+    auto stack = [](Project &p) {
+        OpticalOpts &o = p.optical();
+        o.solver = OpticalSolver::RCWA;
+        o.rcwaLayerList = { RcwaLayer{ 1.0, 1.0, 0.5, 0.0 },
+                            RcwaLayer{ 4.0, 1.0, 0.5, 200.0 },
+                            RcwaLayer{ 1.0, 4.0, 0.5, 100.0 },
+                            RcwaLayer{ 2.25, 2.25, 0.5, 0.0 } };
+    };
+
+    // (a) 矩形の妥当性 (全幅 ≤ 周期) と .ofd / .ofdx の往復
+    {
+        RcwaShape q;
+        q.layer = 2; q.rect = true;
+        q.cx_nm = 250.0; q.cy_nm = 200.0; q.rx_nm = 500.0; q.ry_nm = 100.0;
+        check(isValidRcwaShape(q, 3, 500, 400), "rcwa-meta: rect wx = period valid");
+        q.ry_nm = 401.0;
+        check(!isValidRcwaShape(q, 3, 500, 400), "rcwa-meta: rect wy > period invalid");
+        q.ry_nm = 0.0;
+        check(!isValidRcwaShape(q, 3, 500, 400), "rcwa-meta: rect wy = 0 invalid");
+        q.ry_nm = 100.0;
+
+        Project p;
+        stack(p);
+        p.optical().rcwaPeriodX = 500.0;
+        p.optical().rcwaPeriodY = 400.0;
+        p.optical().rcwa2d = true;
+        p.optical().rcwaShapes = { q };
+        const QString out = OfdIO::serialize(p);
+        check(out.contains("\nrcwashape = 2 rect 2.5e-07 2e-07 5e-07 1e-07\n"),
+              "rcwa-meta: rect line (layer rect cx cy wx wy in m, full widths)");
+        QTemporaryDir dir;
+        const QString ofdPath = dir.filePath("r.ofd"), ofdxPath = dir.filePath("r.ofdx");
+        QFile f(ofdPath);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Text), "rcwa-meta: temp file");
+        f.write(out.toUtf8());
+        f.close();
+        Project p2;
+        QString err;
+        check(OfdIO::load(ofdPath, p2, &err), "rcwa-meta: rect .ofd loads");
+        check(p2.extraLines().isEmpty(), "rcwa-meta: rect line is not an unknown line");
+        compareProjects(p, p2);
+        check(OfdIO::serialize(p2) == out, "rcwa-meta: rect .ofd byte round-trip");
+        check(OfdxIO::save(ofdxPath, p), "rcwa-meta: rect .ofdx saves");
+        Project p3;
+        stack(p3);
+        check(OfdxIO::load(ofdxPath, p3), "rcwa-meta: rect .ofdx loads");
+        check(p3.optical().rcwaShapes.size() == 1 && p3.optical().rcwaShapes[0].rect &&
+                  !p3.optical().rcwaShapes[0].ellipse &&
+                  p3.optical().rcwaShapes[0].rx_nm == 500.0 &&
+                  p3.optical().rcwaShapes[0].ry_nm == 100.0,
+              "rcwa-meta: rect .ofdx round-trip");
+    }
+    // (b) 単位セル: 柱・穴は直径 D の円 1 つ、十字は L × W と W × L の矩形
+    {
+        RcwaLatticeCell c;
+        for (int shape : { 0, 1 }) {
+            check(rcwaMetaCell(shape, 400, 200, nan, nan, 3, &c) &&
+                      c.periodX_nm == 400 && c.periodY_nm == 400 && c.shapes.size() == 1 &&
+                      !c.shapes[0].rect && !c.shapes[0].ellipse && c.shapes[0].layer == 3 &&
+                      c.shapes[0].rx_nm == 100 && c.shapes[0].cx_nm == 200 &&
+                      c.shapes[0].cy_nm == 200,
+                  "rcwa-meta: pillar / hole = centered circle of radius D/2");
+        }
+        check(rcwaMetaCell(2, 400, nan, 300, 100, 2, &c) && c.shapes.size() == 2 &&
+                  c.shapes[0].rect && c.shapes[1].rect &&
+                  c.shapes[0].rx_nm == 300 && c.shapes[0].ry_nm == 100 &&
+                  c.shapes[1].rx_nm == 100 && c.shapes[1].ry_nm == 300 &&
+                  c.shapes[0].cx_nm == 200 && c.shapes[1].cy_nm == 200,
+              "rcwa-meta: cross = two centered rectangles");
+        check(rcwaMetaCell(0, 400, 400, 0, 0, 2, &c), "rcwa-meta: D = period accepted");
+        check(rcwaMetaCell(2, 400, 0, 400, 400, 2, &c), "rcwa-meta: L = W = period accepted");
+        c.periodX_nm = 7.0;
+        check(!rcwaMetaCell(0, 400, 401, 0, 0, 2, &c) && !rcwaMetaCell(1, 400, 0, 0, 0, 2, &c) &&
+                  !rcwaMetaCell(0, 400, nan, 0, 0, 2, &c),
+              "rcwa-meta: bad diameter rejected");
+        check(!rcwaMetaCell(2, 400, 0, 401, 100, 2, &c) &&
+                  !rcwaMetaCell(2, 400, 0, 100, 200, 2, &c) &&
+                  !rcwaMetaCell(2, 400, 0, 300, 0, 2, &c) &&
+                  !rcwaMetaCell(2, 400, 0, nan, 100, 2, &c),
+              "rcwa-meta: bad cross sizes rejected");
+        check(!rcwaMetaCell(0, 0, 1, 0, 0, 2, &c) && !rcwaMetaCell(0, nan, 1, 0, 0, 2, &c) &&
+                  !rcwaMetaCell(3, 400, 200, 300, 100, 2, &c) &&
+                  !rcwaMetaCell(0, 400, 200, 300, 100, 2, nullptr),
+              "rcwa-meta: bad period / shape / output rejected");
+        check(c.periodX_nm == 7.0, "rcwa-meta: rejected input leaves output untouched");
+    }
+    // (c) 反映: 対象層だけ置き換え、誘電率は変えない。食い違いは判定できる
+    {
+        Project p;
+        stack(p);
+        OpticalOpts &o = p.optical();
+        RcwaShape keep;
+        keep.layer = 3; keep.rx_nm = keep.ry_nm = 50.0;
+        RcwaShape old = keep;
+        old.layer = 2;
+        o.rcwaShapes = { old, keep };
+        o.metaShape = 2;
+        check(applyRcwaMetasurface(o, 2) == 0 && applyRcwaMetasurface(o, 2) == 0,
+              "rcwa-meta: apply ok (twice)");
+        check(o.rcwaPeriodX == 400 && o.rcwaPeriodY == 400 && o.rcwa2d &&
+                  o.rcwaShapes.size() == 3 && o.rcwaShapes[0].layer == 3 &&
+                  o.rcwaShapes[1].rect && o.rcwaShapes[2].rect && isValidRcwaOptions(o),
+              "rcwa-meta: apply replaces only the target layer and is valid");
+        check(o.rcwaLayerList[1].eps1 == 4.0 && o.rcwaLayerList[1].eps2 == 1.0,
+              "rcwa-meta: apply keeps the permittivities");
+        const QString out = OfdIO::serialize(p);
+        check(out.contains("\nrcwashape = 2 rect 2e-07 2e-07 3e-07 1e-07\n") &&
+                  out.contains("\nrcwashape = 2 rect 2e-07 2e-07 1e-07 3e-07\n"),
+              "rcwa-meta: cross lines");
+        check(rcwaMetaContrastOk(o, 2) && !rcwaMetaContrastOk(o, 3),
+              "rcwa-meta: cross needs eps1 > eps2");
+        o.metaShape = 1;
+        check(!rcwaMetaContrastOk(o, 2) && rcwaMetaContrastOk(o, 3),
+              "rcwa-meta: hole needs eps1 < eps2");
+        RcwaPole pole;
+        pole.layer = 2;
+        o.rcwaPoles = { pole };
+        check(rcwaMetaContrastOk(o, 2), "rcwa-meta: dispersive layer is not judged");
+        check(applyRcwaMetasurface(o, 1) == 2 && applyRcwaMetasurface(o, 4) == 2,
+              "rcwa-meta: semi-infinite layers rejected");
+        o.metaDiameter_nm = 500.0;
+        check(applyRcwaMetasurface(o, 2) == 1 && o.rcwaShapes.size() == 3 &&
+                  o.rcwaShapes[1].rect,
+              "rcwa-meta: rejected apply changes nothing");
+    }
+    // (d) 既定の寸法は .ofdx に書かず、.ofd は寸法では変わらない
+    {
+        Project p, q;
+        p.optical().solver = q.optical().solver = OpticalSolver::RCWA;
+        q.optical().metaDiameter_nm = 123.0;
+        q.optical().metaCrossL_nm = 321.0;
+        q.optical().metaCrossW_nm = 45.0;
+        check(OfdIO::serialize(p) == OfdIO::serialize(q),
+              "rcwa-meta: metasurface sizes alone do not change the .ofd");
+        QTemporaryDir dir;
+        auto meta = [&dir](const Project &pr) {
+            const QString path = dir.filePath("m.ofdx");
+            OfdxIO::save(path, pr);
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly)) return QJsonObject();
+            return QJsonDocument::fromJson(f.readAll()).object()
+                .value("optical").toObject().value("metasurface").toObject();
+        };
+        check(meta(p).size() == 3 && meta(p).contains("period_nm"),
+              "rcwa-meta: default sizes write no new .ofdx keys");
+        check(meta(q).size() == 6 && meta(q).value("diameter_nm").toDouble() == 123.0,
+              "rcwa-meta: changed sizes are written");
+    }
+}
+
 // RCWA の円・楕円の層 (OpenRCWA の rcwashape / rcwaraster キー)。
 //   rcwashape  = <layer> circle  <cx[m]> <cy[m]> <r[m]>
 //   rcwashape  = <layer> ellipse <cx[m]> <cy[m]> <rx[m]> <ry[m]>
@@ -7528,6 +7683,9 @@ static void testOpticalModeSettings()
         o.metaPeriod_nm = 520.0;
         o.metaShape = 2;
         o.metaPhase = 1;
+        o.metaDiameter_nm = 250.0;
+        o.metaCrossL_nm = 410.0;
+        o.metaCrossW_nm = 130.0;
         o.phcLattice = 1;
         o.phcA_nm = 390.0;
         o.phcRoverA = 0.25;
@@ -7575,6 +7733,8 @@ static void testOpticalModeSettings()
                   q.mziElectro, "optmode mzi round-trip");
             check(nearlyEq(q.metaPeriod_nm, 520.0) && q.metaShape == 2 &&
                   q.metaPhase == 1, "optmode metasurface round-trip");
+            check(nearlyEq(q.metaDiameter_nm, 250.0) && nearlyEq(q.metaCrossL_nm, 410.0) &&
+                  nearlyEq(q.metaCrossW_nm, 130.0), "optmode metasurface sizes round-trip");
             check(q.phcLattice == 1 && nearlyEq(q.phcA_nm, 390.0) &&
                   nearlyEq(q.phcRoverA, 0.25) && !q.phcBand && q.phcDefect,
                   "optmode phc round-trip");
@@ -7642,6 +7802,9 @@ static void testOpticalModeSettings()
             check(q.metaPeriod_nm == 400.0 && q.metaShape == 0 &&
                   q.metaPhase == 0,
                   "optmode legacy leaves metasurface defaults");
+            check(q.metaDiameter_nm == 200.0 && q.metaCrossL_nm == 300.0 &&
+                  q.metaCrossW_nm == 100.0,
+                  "optmode legacy leaves metasurface size defaults");
             check(q.phcLattice == 0 && q.phcA_nm == 430.0 &&
                   q.phcRoverA == 0.30 && q.phcBand && !q.phcDefect,
                   "optmode legacy leaves phc defaults");
@@ -10575,6 +10738,40 @@ static void testOrcwaIntegration()
         check(sym < 1e-3, "orcwa: triangular hole lattice gives TE ~ TM");
         check(e.valid() && e.worstEnergyError() < 1e-6,
               "orcwa: triangular hole lattice conserves energy (R + T = 1)");
+    }
+
+    // (6) メタサーフェス節の十字 (矩形 2 つ) を applyRcwaMetasurface で反映:
+    //     4 回対称なので法線入射で TE = TM、無損失で R + T = 1。腕 1 本だけ
+    //     (和集合が効いていない) なら複屈折になるので区別できる
+    {
+        Project p;
+        base(p);
+        OpticalOpts &o = p.optical();
+        o.rcwaLayerList = { RcwaLayer{ 1.0, 1.0, 0.5, 0.0 },
+                            RcwaLayer{ 4.0, 1.0, 0.5, 200.0 },
+                            RcwaLayer{ 2.25, 2.25, 0.5, 0.0 } };
+        o.metaShape = 2;
+        check(applyRcwaMetasurface(o, 2) == 0, "orcwa: metasurface cross applied");
+        auto split = [](const rcwa::Efficiency &e) {
+            double s = 0.0;
+            for (const rcwa::EfficiencyPoint &q : e.points)
+                s = std::max({ s, std::fabs(q.rTE - q.rTM), std::fabs(q.tTE - q.tTM) });
+            return s;
+        };
+        QString log;
+        const rcwa::Efficiency e =
+            rcwa::read(runCase(p, QStringLiteral("meta_cross"), &log) +
+                       QStringLiteral("/rcwa_efficiency.csv"));
+        check(log.contains("shaped layers : 1 (2 shapes, exact edges"),
+              "orcwa: the cross reaches the kernel as two exact rectangles");
+        check(e.valid() && split(e) < 1e-6 && e.worstEnergyError() < 1e-6,
+              "orcwa: the cross gives TE = TM and conserves energy");
+        o.rcwaShapes.removeLast();
+        const rcwa::Efficiency bar =
+            rcwa::read(runCase(p, QStringLiteral("meta_bar"), nullptr) +
+                       QStringLiteral("/rcwa_efficiency.csv"));
+        check(bar.valid() && split(bar) > 1e-3 && bar.worstEnergyError() < 1e-6,
+              "orcwa: a single arm is birefringent and conserves energy");
     }
 }
 
@@ -28213,6 +28410,7 @@ int main(int argc, char *argv[])
     testRcwaIncidence();
     testRcwaShapes();
     testRcwaLatticeCell();
+    testRcwaMetaCell();
     testOpticsMaterials();
     testThinFilmStack();
     testFilmNotation();
