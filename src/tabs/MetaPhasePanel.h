@@ -6,6 +6,7 @@
 #pragma once
 #include "../core/MetaPhase.h"
 #include "../kernel/Runner.h"
+#include "MetaDesignPanel.h"
 
 #include <QWidget>
 #include <functional>
@@ -42,6 +43,8 @@ public:
 signals:
     void edited();
     void sweepLog(const QString &line);
+    // 表示中のライブラリが変わった (ctx.valid = false なら無くなった)
+    void libraryChanged(const MetaPhaseLibrary &lib, const MetaLibraryContext &ctx);
 
 private:
     void startOrStop();
@@ -66,8 +69,8 @@ private:
 
     QVector<MetaPhaseRun> m_runs;
     MetaPhaseLibrary      m_lib;
-    double  m_theta = 0.0, m_phi = 0.0;   // 計算に使った入射角
-    bool    m_cross = false;              // 計算に使った形 (横軸の名前)
+    MetaLibraryContext m_ctx;             // 計算したときの条件
+    double  m_phi = 0.0;                  // 計算に使った入射角 φ (θ は m_ctx)
     bool    m_stopped = false;            // 利用者が中止した
     QString m_note;                       // 計算開始時の注意 (ε の食い違い)
 };

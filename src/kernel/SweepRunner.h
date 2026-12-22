@@ -126,6 +126,8 @@ public:
     // ── 実行 ────────────────────────────────────────────────────────────
     bool isRunning() const { return m_running; }
     const QVector<SweepResult> &results() const { return m_results; }
+    // 最後に始めた掃引の元の .ofd (start() が書き出したもの)
+    QString basePath() const { return m_basePath; }
     // base を複製して N 回まわす。base は変更しない。
     // 開始できなければ false (点数不足 / 既に実行中)。
     bool start(const Project &base, const SweepConfig &cfg);

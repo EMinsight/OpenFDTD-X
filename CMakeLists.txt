@@ -418,6 +418,9 @@ set(CORE_SOURCES
     # メタサーフェスの位相ライブラリ (寸法 → 0 次透過率と位相)
     src/core/MetaPhase.cpp
     src/core/MetaPhase.h
+    # 位相設計 (場所ごとの寸法の割り当て)
+    src/core/MetaDesign.cpp
+    src/core/MetaDesign.h
     # 参照データの (x, y) CSV — 検証タブと tidy3d タブで共有
     src/io/SeriesCsv.cpp
     src/io/SeriesCsv.h
@@ -501,6 +504,8 @@ set(GUI_SOURCES
     src/tabs/Post2Tab.h
     src/tabs/MetaPhasePanel.cpp
     src/tabs/MetaPhasePanel.h
+    src/tabs/MetaDesignPanel.cpp
+    src/tabs/MetaDesignPanel.h
     src/tabs/OpticalTab.cpp
     src/tabs/OpticalTab.h
     src/tabs/AcousticTab.cpp
