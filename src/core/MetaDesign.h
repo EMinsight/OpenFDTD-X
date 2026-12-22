@@ -80,10 +80,34 @@ struct MetaField {
     double  peak = 0.0;               // cut の最大値
     double  peakPos = 0.0;            // その位置
     double  fwhm = 0.0, idealFwhm = 0.0;   // 半値全幅 (0 = 範囲内で決まらない)
+    double  axialIdealPeak = 0.0;     // レンズ: 理想の光軸上の最大値
     double  focus_um = 0.0;           // レンズ: 光軸上で最も強い位置
     double  center = 0.0;             // 渦光: 軸上の強度 (暗いほどよい)
 };
-MetaField metaDesignField(const MetaDesignSpec &s, const MetaDesign &d);
+// lateral = false ならレンズの焦点面の断面 (重い) を省き、光軸上だけ求める
+MetaField metaDesignField(const MetaDesignSpec &s, const MetaDesign &d, bool lateral = true);
+
+// 波長ごとのライブラリ (同じ掃引を複数の波長で解いたもの)
+struct MetaSpectralLibrary {
+    double           freqHz = 0.0;
+    double           exitIndex = 0.0;  // その波長での出射側の屈折率 (0 = 決められない)
+    MetaPhaseLibrary lib;
+};
+
+// 配置を変えずに別の波長で使ったときの性能
+struct MetaSpectralPoint {
+    double lambda_nm = 0.0;
+    bool   ok = false;         // false = その波長で位相を決められない寸法がある等
+    double position = 0.0;     // レンズ: 光軸上で最も強い位置 [µm]、偏向: 最も強い方向 [°]、
+                               // 渦光: 輪の角度 [°] (軸から、正)
+    double peak = 0.0;         // そこの強度 (その波長で理想的に設計した場合 = 1)
+};
+QVector<MetaSpectralPoint> metaDesignSpectrum(const MetaDesignSpec &s, const MetaDesign &d,
+                                              const QVector<MetaSpectralLibrary> &libs);
+
+// 層 (1 始まり) の材質 1 の屈折率。分散があればその周波数の値を使う (カーネルの
+// layerEps と同じ式)。無損失の誘電体 (ε > 0、虚部 0) でなければ 0。
+double rcwaLosslessIndex(const OpticalOpts &o, int layer, double freqHz);
 
 // 偏向の 1 周期分 (x 方向に N 個並ぶスーパーセル)。角度は周期 N·p に収まる値
 // (sinθ = λ/(n N p)) へ丸める。order = 光を送る回折次数 (+1 / −1)。
