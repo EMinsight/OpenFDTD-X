@@ -12,6 +12,7 @@
 #pragma once
 #include "MetaPhase.h"
 
+#include <QPointF>
 #include <QVector>
 
 namespace ofd {
@@ -63,6 +64,26 @@ struct MetaDesign {
 double metaTargetPhase_deg(const MetaDesignSpec &s, double x_nm, double y_nm);
 
 MetaDesign designMetasurface(const MetaDesignSpec &s, const MetaPhaseLibrary &lib);
+
+// 割り当てた配置を出た光の強度分布 (スカラー回折。各格子点を点光源として足す)。
+//   レンズ : 焦点面 z = f の x 方向の断面 [µm] と、光軸上の断面 [µm]
+//   偏向   : 遠方の xz 面内の角度分布 [°] (出射側の媒質中)。点の並びの繰り返しで
+//            同じ高さの見かけのピークが出る |sinθ| > λ/(2np) は含めない
+//   渦光   : 同、軸の近く
+// 強度は**理想** (同じ開口で透過率 1・位相誤差 0) のピークを 1 とする。偏光・隣接の
+// 結合・1 点の放射の角度依存は含まない。
+struct MetaField {
+    bool    valid = false;
+    bool    angular = false;          // 横軸が角度
+    QVector<QPointF> cut, ideal;      // 横軸 → 強度
+    QVector<QPointF> axial;           // レンズのみ (z → 強度)
+    double  peak = 0.0;               // cut の最大値
+    double  peakPos = 0.0;            // その位置
+    double  fwhm = 0.0, idealFwhm = 0.0;   // 半値全幅 (0 = 範囲内で決まらない)
+    double  focus_um = 0.0;           // レンズ: 光軸上で最も強い位置
+    double  center = 0.0;             // 渦光: 軸上の強度 (暗いほどよい)
+};
+MetaField metaDesignField(const MetaDesignSpec &s, const MetaDesign &d);
 
 // 偏向の 1 周期分 (x 方向に N 個並ぶスーパーセル)。角度は周期 N·p に収まる値
 // (sinθ = λ/(n N p)) へ丸める。order = 光を送る回折次数 (+1 / −1)。

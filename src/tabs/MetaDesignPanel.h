@@ -78,6 +78,10 @@ private:
     QPushButton *m_run, *m_csv, *m_gds, *m_verify;
     QLabel    *m_status, *m_verifyStatus;
     MiniPlot  *m_phasePlot, *m_sizePlot;
+    // 出た光の強度分布 (焦点面 / 遠方) と、レンズの光軸上の強度
+    QLabel    *m_fieldStatus;
+    MiniPlot  *m_fieldPlot, *m_axialPlot;
+    void showField(const MetaDesignSpec &s);
 
     Runner  *m_runner = nullptr;
     Project *m_work = nullptr;     // 検証用の複製
