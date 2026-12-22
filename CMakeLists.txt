@@ -415,6 +415,9 @@ set(CORE_SOURCES
     # orcwa の rcwa_efficiency.csv (書式はカーネルの writer が正)
     src/io/RcwaEfficiency.cpp
     src/io/RcwaEfficiency.h
+    # メタサーフェスの位相ライブラリ (寸法 → 0 次透過率と位相)
+    src/core/MetaPhase.cpp
+    src/core/MetaPhase.h
     # 参照データの (x, y) CSV — 検証タブと tidy3d タブで共有
     src/io/SeriesCsv.cpp
     src/io/SeriesCsv.h
@@ -496,6 +499,8 @@ set(GUI_SOURCES
     src/tabs/Post1Tab.h
     src/tabs/Post2Tab.cpp
     src/tabs/Post2Tab.h
+    src/tabs/MetaPhasePanel.cpp
+    src/tabs/MetaPhasePanel.h
     src/tabs/OpticalTab.cpp
     src/tabs/OpticalTab.h
     src/tabs/AcousticTab.cpp

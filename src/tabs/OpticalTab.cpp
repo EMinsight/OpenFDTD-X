@@ -12,6 +12,7 @@
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
 #include "../Theme.h"
+#include "MetaPhasePanel.h"
 #include "TabHelpers.h"
 
 #include <cstring>
@@ -422,12 +423,13 @@ const bool s_i18nOptModes = [] {
               "対象層の形状に反映します (他の層の形状と層の誘電率は変えません。構造の"
               "内側 = 層の ε1、外側 = ε2 なので、柱・十字は ε1 > ε2、穴は ε1 < ε2 に"
               "してください)。計算するのは同じ構造が並ぶ周期配列で、位相設計は反映"
-              "しません。",
+              "しません (寸法と透過位相の関係は下の位相ライブラリで求められます)。",
               "Applies the unit cell (square lattice of period p with one nanostructure at "
               "its center) to the RCWA periods and the shapes of the target layer. Shapes "
               "on other layers and the layer permittivities are kept; inside = ε1, outside "
               "= ε2, so use ε1 > ε2 for pillars and crosses and ε1 < ε2 for holes. The "
-              "calculation is for a uniform periodic array; the phase design is not applied.");
+              "calculation is for a uniform periodic array; the phase design is not applied (the "
+              "phase library below gives the size-to-phase relation).");
     I18n::reg("optm_meta_rcwa_done",
               "層 %1 に%2を反映しました (Λx = Λy = %3 nm)",
               "Applied to layer %1: %2 (Λx = Λy = %3 nm)");
@@ -947,6 +949,13 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_metaRcwaStatus = new QLabel(sms);
     m_metaRcwaStatus->setWordWrap(true);
     sms->vbox()->addWidget(m_metaRcwaStatus);
+    m_metaPhasePanel = new MetaPhasePanel(project, sms);
+    m_metaPhasePanel->setPrepare([this] {
+        apply();                       // 編集中の寸法・層を取り込んでから走らせる
+        return m_metaRcwaLayer->value();
+    });
+    connect(m_metaPhasePanel, &MetaPhasePanel::sweepLog, this, &OpticalTab::sweepLog);
+    sms->vbox()->addWidget(m_metaPhasePanel);
     connect(m_metaShape, &QComboBox::currentIndexChanged,
             this, &OpticalTab::updateMetaWidgetState);
     v->addWidget(sms);
@@ -1300,6 +1309,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
                      m_spPorts, m_spPortIn, m_spPortOut })
         connect(s, &QSpinBox::valueChanged, this, applyCb);
     connect(m_fmmLi, &QCheckBox::toggled, this, applyCb);
+    connect(m_metaPhasePanel, &MetaPhasePanel::edited, this, applyCb);
     connect(m_tpaEnable, &QCheckBox::toggled, this, applyCb);
     connect(m_psEnable, &QCheckBox::toggled, this, applyCb);
     // モード別セクションのチェック群 (Ring / 導波路 / MZI / PhC / S パラメータ)
@@ -1439,6 +1449,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     });
 
     connect(project, &Project::loaded, this, &OpticalTab::refresh);
+    connect(project, &Project::loaded, m_metaPhasePanel, &MetaPhasePanel::clearResults);
     refresh();
     // refresh() でモード index が変わらなかった場合も初期表示を確定させる
     updateModeSections();
@@ -1513,6 +1524,7 @@ void OpticalTab::apply()
     o.metaCrossL_nm = m_metaL->text().toDouble();
     o.metaCrossW_nm = m_metaW->text().toDouble();
     o.metaPhase = m_metaPhase->currentIndex();
+    m_metaPhasePanel->apply();
     o.phcLattice = m_phcLattice->currentIndex();
     o.phcA_nm = m_phcA->text().toDouble();
     o.phcRoverA = m_phcRa->text().toDouble();
@@ -1786,6 +1798,11 @@ void OpticalTab::refreshRcwaShapes()
     m_updating = wasUpdating;
 }
 
+void OpticalTab::setRunConfig(const RunConfig &cfg)
+{
+    m_metaPhasePanel->setRunConfig(cfg);
+}
+
 void OpticalTab::updateMetaWidgetState()
 {
     const bool cross = m_metaShape->currentIndex() == 2;
@@ -1869,6 +1886,7 @@ void OpticalTab::refresh()
     m_metaW->setText(QString::number(o.metaCrossW_nm, 'g', 8));
     updateMetaWidgetState();
     m_metaPhase->setCurrentIndex(o.metaPhase);
+    m_metaPhasePanel->refresh();
     m_phcLattice->setCurrentIndex(o.phcLattice);
     m_phcA->setText(QString::number(o.phcA_nm, 'g', 8));
     m_phcRa->setText(QString::number(o.phcRoverA, 'g', 8));

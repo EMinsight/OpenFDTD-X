@@ -24,8 +24,10 @@ class QTableWidget;
 namespace ofd {
 
 class Project;
+class MetaPhasePanel;
 class MiniPlot;
 class SectionBox;
+struct RunConfig;
 
 class OpticalTab : public QScrollArea {
     Q_OBJECT
@@ -41,6 +43,12 @@ public:
     //  解析解が重なる)。
     void showActivationResult(const QString &workdir, double aeff_m2,
                               double beta_cmGW, double length_m);
+
+    // ツールバーの実行設定 (スレッド数など)。位相ライブラリの掃引が使う
+    void setRunConfig(const RunConfig &cfg);
+
+signals:
+    void sweepLog(const QString &line);     // 位相ライブラリの進捗
 
 private slots:
     void refresh();
@@ -143,6 +151,7 @@ private:
     QSpinBox    *m_metaRcwaLayer = nullptr;
     QPushButton *m_metaToRcwa    = nullptr;
     QLabel      *m_metaRcwaStatus = nullptr;
+    MetaPhasePanel *m_metaPhasePanel = nullptr; // 寸法 → 透過位相の掃引
     void updateMetaWidgetState();               // 選んだ形で使う寸法だけ有効にする
     // フォトニック結晶
     QComboBox *m_phcLattice;
