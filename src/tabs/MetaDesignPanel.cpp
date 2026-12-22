@@ -6,6 +6,7 @@
 #include "../io/RcwaEfficiency.h"
 #include "../widgets/MiniPlot.h"
 
+#include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -100,6 +101,32 @@ void registerStrings()
               "中央の行 (y ≈ 0)。上: 目標位相 (破線) と選んだ寸法の位相 (点)、下: 寸法",
               "Center row (y ≈ 0). Top: target phase (dashed) and phase of the chosen sizes "
               "(dots). Bottom: size");
+    I18n::reg("mdg_field_lens",
+              "回折計算: 焦点のピーク強度は理想の %1 %、半値全幅 %2 µm (理想 %3 µm)、光軸上で"
+              "最も強い位置 %4 µm (設計 %5 µm)",
+              "Diffraction: peak at the focus %1 % of ideal, FWHM %2 µm (ideal %3 µm), "
+              "brightest point on the axis %4 µm (designed %5 µm)");
+    I18n::reg("mdg_focal_shift",
+              "開口が小さい・焦点距離が長いレンズでは、回折のため最も強い位置が設計の焦点より"
+              "レンズ側へずれます。",
+              "With a small aperture or a long focal length, diffraction moves the brightest "
+              "point from the designed focus toward the lens.");
+    I18n::reg("mdg_field_steer",
+              "回折計算: 最も強い方向 %1° (設計 %2°)、ピーク強度は理想の %3 %、半値全幅 %4°",
+              "Diffraction: brightest direction %1° (designed %2°), peak %3 % of ideal, FWHM %4°");
+    I18n::reg("mdg_field_vortex",
+              "回折計算: 輪の最大強度は理想の %1 % (軸から %2°)、軸上の強度は輪の %3 %",
+              "Diffraction: ring peak %1 % of ideal (%2° off axis), on-axis intensity %3 % of "
+              "the ring");
+    I18n::reg("mdg_field_note",
+              "各点を点光源として足し合わせたスカラー回折です。偏光と隣の構造との結合は"
+              "含みません。灰色の破線は理想 (透過率 1・位相誤差 0)。",
+              "Scalar diffraction summing each site as a point source; polarization and "
+              "coupling between neighbours are not included. Gray dashes: ideal (unit "
+              "transmission, no phase error).");
+    I18n::reg("mdg_intensity", "強度 (理想 = 1)", "Intensity (ideal = 1)");
+    I18n::reg("mdg_angle_axis", "角度 [°]", "Angle [deg]");
+    I18n::reg("mdg_z", "z [µm] (光軸上)", "z [µm] (on axis)");
     I18n::reg("mdg_wrote", "%1 に書き出しました", "Wrote %1");
 }
 
@@ -173,6 +200,16 @@ MetaDesignPanel::MetaDesignPanel(Project *project, QWidget *parent)
     m_sizePlot->setToolTip(I18n::tr("mdg_plot"));
     v->addWidget(m_phasePlot);
     v->addWidget(m_sizePlot);
+    m_fieldStatus = new QLabel(this);
+    m_fieldStatus->setObjectName(QStringLiteral("metaFieldStatus"));
+    m_fieldStatus->setWordWrap(true);
+    v->addWidget(m_fieldStatus);
+    m_fieldPlot = new MiniPlot(this);
+    m_fieldPlot->setMinimumHeight(170);
+    m_axialPlot = new MiniPlot(this);
+    m_axialPlot->setMinimumHeight(140);
+    v->addWidget(m_fieldPlot);
+    v->addWidget(m_axialPlot);
 
     m_runner = new Runner(this);
     connect(m_runner, &Runner::logLine, this, &MetaDesignPanel::logLine);
@@ -251,6 +288,9 @@ void MetaDesignPanel::invalidate()
     m_design = MetaDesign();
     m_phasePlot->setVisible(false);
     m_sizePlot->setVisible(false);
+    m_fieldStatus->setVisible(false);
+    m_fieldPlot->setVisible(false);
+    m_axialPlot->setVisible(false);
     setStatus(m_verifyStatus, QString(), false);
     QString why;
     if (!m_ctx.valid || m_lib.validCount() == 0) why = I18n::tr("mdg_need_lib");
@@ -336,7 +376,51 @@ void MetaDesignPanel::compute()
     m_sizePlot->setLabels(I18n::tr("mdg_x"), I18n::tr("mdg_size"));
     m_phasePlot->setVisible(true);
     m_sizePlot->setVisible(true);
+    showField(spec());
     updateButtons();
+}
+
+void MetaDesignPanel::showField(const MetaDesignSpec &s)
+{
+    QApplication::setOverrideCursor(Qt::WaitCursor);   // 点が多いと数秒かかる
+    const MetaField f = metaDesignField(s, m_design);
+    QApplication::restoreOverrideCursor();
+    if (!f.valid) return;
+    auto num = [](double v, int p) { return QString::number(v, 'f', p); };
+    auto width = [&](double v, int p) { return v > 0.0 ? num(v, p) : QStringLiteral("—"); };
+    QString text;
+    if (s.kind == MetaPhaseKind::Lens) {
+        text = I18n::tr("mdg_field_lens").arg(num(100.0 * f.cut[f.cut.size() / 2].y(), 1),
+                                              width(f.fwhm, 3), width(f.idealFwhm, 3),
+                                              num(f.focus_um, 2), num(s.focal_um, 2));
+        if (std::fabs(f.focus_um / s.focal_um - 1.0) > 0.02)
+            text += QLatin1Char('\n') + I18n::tr("mdg_focal_shift");
+    } else if (s.kind == MetaPhaseKind::Steering)
+        text = I18n::tr("mdg_field_steer").arg(num(f.peakPos, 2), num(s.angle_deg, 2),
+                                               num(100.0 * f.peak, 1), width(f.fwhm, 2));
+    else
+        text = I18n::tr("mdg_field_vortex").arg(num(100.0 * f.peak, 1),
+                                                num(std::fabs(f.peakPos), 2),
+                                                num(f.peak > 0.0 ? 100.0 * f.center / f.peak : 0.0, 2));
+    setStatus(m_fieldStatus, text + QLatin1Char('\n') + I18n::tr("mdg_field_note"), false);
+    MiniSeries ideal, cut, axial;
+    ideal.pts = f.ideal;
+    ideal.dashed = true;
+    ideal.color = QColor("#888888");
+    cut.pts = f.cut;
+    axial.pts = f.axial;
+    double top = 1.0;
+    for (const QPointF &q : f.axial) top = std::max(top, q.y());
+    m_fieldPlot->setYRange(0.0, 1.05);
+    m_axialPlot->setYRange(0.0, 1.05 * top);
+    m_fieldPlot->setSeries({ ideal, cut });
+    m_fieldPlot->setLabels(I18n::tr(f.angular ? "mdg_angle_axis" : "mdg_x"),
+                           I18n::tr("mdg_intensity"));
+    m_axialPlot->setSeries({ axial });
+    m_axialPlot->setLabels(I18n::tr("mdg_z"), I18n::tr("mdg_intensity"));
+    m_fieldStatus->setVisible(true);
+    m_fieldPlot->setVisible(true);
+    m_axialPlot->setVisible(!f.axial.isEmpty());
 }
 
 void MetaDesignPanel::exportCsv()

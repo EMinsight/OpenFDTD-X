@@ -6373,6 +6373,63 @@ static void testMetaDesign()
     check(designMetasurface(s, MetaPhaseLibrary()).error == MetaDesignError::NoLibrary,
           "meta-design: an empty library is refused");
 
+    // 出た光の分布 (スカラー回折)。円形開口の既知の値と比べる
+    {
+        MetaDesignSpec w = s;
+        w.kind = MetaPhaseKind::Lens;
+        w.exitIndex = 1.0;
+        w.aperture_um = 20.0;
+        w.focal_um = 60.0;                    // sinα = 0.164 (近軸とみなせる)
+        const MetaField a = metaDesignField(w, designMetasurface(w, full));
+        const double airy = 0.5145 * 0.9 / std::sin(std::atan(10.0 / 60.0));   // エアリー円盤
+        check(a.valid && !a.angular && std::fabs(a.idealFwhm / airy - 1.0) < 0.03
+                  && std::fabs(a.fwhm / airy - 1.0) < 0.03 && std::fabs(a.peakPos) < 1e-9
+                  && a.peak > 0.99 && a.peak < 1.01,
+              "meta-design: a lens focuses to the Airy width with full peak intensity");
+        // 光軸上: 近軸の閉形式 I ∝ (1/z²) sinc²(ψ/2), ψ = (k a²/2)(1/z − 1/f)。
+        // 開口が小さいと最大は焦点よりレンズ側に来る (焦点シフト)
+        auto shifted = [&](double a_um, double f_um) {
+            double best = -1.0, at = 0.0;
+            for (double z = 0.2 * f_um; z < 1.5 * f_um; z += 0.001 * f_um) {
+                const double h = 0.5 * pi / 0.9 * a_um * a_um * (1.0 / z - 1.0 / f_um);
+                const double sc = std::fabs(h) < 1e-9 ? 1.0 : std::sin(h) / h;
+                if (sc * sc / (z * z) > best) { best = sc * sc / (z * z); at = z; }
+            }
+            return at;
+        };
+        check(shifted(10.0, 60.0) < 52.0 && std::fabs(a.focus_um / shifted(10.0, 60.0) - 1.0) < 0.04,
+              "meta-design: the axial maximum shows the known focal shift");
+        MetaDesignSpec big = w;
+        big.aperture_um = 60.0;
+        big.focal_um = 90.0;
+        check(std::fabs(metaDesignField(big, designMetasurface(big, full)).focus_um - 90.0) < 1.5,
+              "meta-design: a larger lens is brightest at the designed focal length");
+        const MetaDesign dh = designMetasurface(w, ideal(180.0, 1.0));
+        const MetaField b = metaDesignField(w, dh);
+        check(std::fabs(b.cut[b.cut.size() / 2].y() - dh.efficiency) < 0.03,
+              "meta-design: the focal peak agrees with the efficiency estimate");
+
+        w.kind = MetaPhaseKind::Steering;
+        w.exitIndex = 1.5;
+        for (const double ang : { 17.0, -35.0 }) {
+            w.angle_deg = ang;
+            const MetaField c = metaDesignField(w, designMetasurface(w, ideal(360.0, 0.64)));
+            // 円形開口の遠方: 1.029 λ/(n D cosθ)
+            const double fw = 1.029 * 0.9 / (1.5 * 20.0 * std::cos(ang * pi / 180.0)) * 180.0 / pi;
+            check(c.angular && std::fabs(c.peakPos - ang) < 0.1
+                      && std::fabs(c.peak - 0.64) < 0.01 && std::fabs(c.fwhm / fw - 1.0) < 0.03,
+                  "meta-design: steering peaks at the designed angle with the aperture width");
+        }
+        w.kind = MetaPhaseKind::Vortex;
+        w.charge = 1;
+        const MetaField v = metaDesignField(w, designMetasurface(w, full));
+        // 一様な円形開口の ℓ = 1: 輪の最大は k n a sinθ = 2.46 付近
+        const double ring = std::asin(2.46 / (2 * pi * 1.5 / 0.9 * 10.0)) * 180.0 / pi;
+        check(v.center < 1e-3 * v.peak && std::fabs(std::fabs(v.peakPos) / ring - 1.0) < 0.05,
+              "meta-design: a vortex is dark on the axis with a ring at the expected angle");
+        check(!metaDesignField(w, MetaDesign()).valid, "meta-design: no design gives no field");
+    }
+
     // 偏向の 1 周期: 角度は N 個の構造に収まる値へ丸め、符号で次数が決まる
     s.kind = MetaPhaseKind::Steering;
     s.angle_deg = 14.0;                       // λ/(n p sinθ) = 6.2 → N = 6
