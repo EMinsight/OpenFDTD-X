@@ -22,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 using namespace ofd;
 
@@ -38,15 +39,15 @@ void registerStrings()
               "上の単位セルの寸法 (柱・穴は直径、十字は腕の長さ。腕の幅は固定) を振って "
               "orcwa を 1 点ずつ実行し、0 次透過光の透過率と位相を求めます。周期・層・"
               "波長・入射角は今の設定を使い、設定そのものは変えません。位相は入射と同じ"
-              "偏波の成分で、光路が長いほど増える向きです。同じ構造が並ぶ周期配列での値で、"
-              "場所ごとに寸法を割り当てる位相設計 (等位相 / 偏向 / 渦光) は行いません。",
+              "偏波の成分で、光路が長いほど増える向きです。同じ構造が並ぶ周期配列での値"
+              "です。場所ごとの寸法の割り当ては下の位相設計で行います。",
               "Sweeps the unit-cell size above (diameter for pillars and holes, arm length "
               "for crosses with the arm width fixed), runs orcwa once per point, and gives "
               "the zero-order transmittance and phase. The current period, layers, "
               "wavelengths and incidence are used and your settings are not changed. The "
               "phase is that of the component with the incident polarization and grows with "
-              "optical path. Values are for a uniform periodic array; sizes are not assigned "
-              "to positions (flat lens / steering / vortex phase design).");
+              "optical path. Values are for a uniform periodic array; the phase design "
+              "below assigns sizes to positions.");
     I18n::reg("mpl_range", "寸法の範囲", "Size range");
     I18n::reg("mpl_points", "点", "points");
     I18n::reg("mpl_run", "ライブラリを計算", "Compute library");
@@ -236,6 +237,8 @@ void MetaPhasePanel::clearResults()
     m_lib = MetaPhaseLibrary();
     m_result->setVisible(false);
     setStatus(QString(), false);
+    m_ctx = MetaLibraryContext();
+    emit libraryChanged(m_lib, m_ctx);
 }
 
 QString MetaPhasePanel::blockReason(int layer) const
@@ -277,13 +280,25 @@ void MetaPhasePanel::startOrStop()
     // 平面波の掃引 (sweep/) と混ざらない場所に置く
     cfg.baseDir = QDir(Runner::resolveWorkingDir(m_p, cfg.run))
                       .filePath(QStringLiteral("meta_sweep"));
-    m_theta = o.rcwaTheta_deg;
+    m_ctx = MetaLibraryContext();
+    m_ctx.period_nm = o.metaPeriod_nm;
+    m_ctx.theta_deg = o.rcwaTheta_deg;
+    m_ctx.shape = o.metaShape;
+    m_ctx.crossW_nm = o.metaCrossW_nm;
+    m_ctx.layer = layer;
+    m_ctx.workDir = QDir(cfg.baseDir).filePath(QStringLiteral("steering"));
+    // 出射側 = 最後の層の ε1。分散を与えた層は静的な値を使わないので決めない
+    const int last = o.rcwaLayerList.size();
+    bool pole = false;
+    for (const RcwaPole &q : o.rcwaPoles) pole = pole || q.layer == last;
+    const double eps = o.rcwaLayerList.last().eps1;
+    m_ctx.exitIndex = (!pole && eps > 0.0) ? std::sqrt(eps) : 0.0;
     m_phi = o.rcwaPhi_deg;
-    m_cross = o.metaShape == 2;
     m_note = rcwaMetaContrastOk(o, layer) ? QString() : I18n::tr("mpl_contrast");
     m_runs.clear();
     m_stopped = false;
     m_result->setVisible(false);
+    emit libraryChanged(MetaPhaseLibrary(), MetaLibraryContext());
     if (!m_sweeper->start(*m_p, cfg)) {
         setStatus(I18n::tr("mpl_start_err"), true);
         return;
@@ -337,8 +352,8 @@ void MetaPhasePanel::rebuild()
 {
     if (m_runs.isEmpty() || m_freq->count() == 0) return;
     m_lib = buildMetaPhaseLibrary(m_runs, m_freq->currentData().toDouble(),
-                                  m_pol->currentIndex() == 0, m_theta, m_phi);
-    const QString xName = I18n::tr(m_cross ? "mpl_l" : "mpl_d");
+                                  m_pol->currentIndex() == 0, m_ctx.theta_deg, m_phi);
+    const QString xName = I18n::tr(m_ctx.shape == 2 ? "mpl_l" : "mpl_d");
     m_table->setHorizontalHeaderLabels({ xName, I18n::tr("mpl_t0"), I18n::tr("mpl_phase") });
     m_table->setRowCount(m_lib.points.size());
     MiniSeries ph, tr;
@@ -362,6 +377,11 @@ void MetaPhasePanel::rebuild()
     m_csv->setEnabled(m_lib.validCount() > 0);
 
     const int good = m_lib.validCount();
+    m_ctx.valid = good > 0;
+    m_ctx.basePath = m_sweeper->basePath();
+    m_ctx.freqHz = m_freq->currentData().toDouble();
+    m_ctx.te = m_pol->currentIndex() == 0;
+    emit libraryChanged(m_lib, m_ctx);
     if (good == 0) {
         setStatus(I18n::tr("mpl_nothing"), true);
         return;

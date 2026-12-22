@@ -852,6 +852,14 @@ QByteArray OfdxIO::serialize(const Project &p)
             metaObj["sweep_to_nm"] = o.metaSweepTo_nm;
         if (o.metaSweepPoints != metaDef.metaSweepPoints)
             metaObj["sweep_points"] = o.metaSweepPoints;
+        if (o.metaAperture_um != metaDef.metaAperture_um)
+            metaObj["aperture_um"] = o.metaAperture_um;
+        if (o.metaFocal_um != metaDef.metaFocal_um)
+            metaObj["focal_um"] = o.metaFocal_um;
+        if (o.metaAngle_deg != metaDef.metaAngle_deg)
+            metaObj["angle_deg"] = o.metaAngle_deg;
+        if (o.metaCharge != metaDef.metaCharge)
+            metaObj["charge"] = o.metaCharge;
         opt["metasurface"] = metaObj;
         opt["phc"] = QJsonObject{
             {"lattice", o.phcLattice}, {"a_nm", o.phcA_nm},
@@ -1640,6 +1648,10 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.metaCrossW_nm = meta.value("cross_width_nm").toDouble(o.metaCrossW_nm);
         o.metaSweepFrom_nm = meta.value("sweep_from_nm").toDouble(o.metaSweepFrom_nm);
         o.metaSweepTo_nm = meta.value("sweep_to_nm").toDouble(o.metaSweepTo_nm);
+        o.metaAperture_um = meta.value("aperture_um").toDouble(o.metaAperture_um);
+        o.metaFocal_um = meta.value("focal_um").toDouble(o.metaFocal_um);
+        o.metaAngle_deg = meta.value("angle_deg").toDouble(o.metaAngle_deg);
+        o.metaCharge = qBound(-20, meta.value("charge").toInt(o.metaCharge), 20);
         o.metaSweepPoints = qBound(2, meta.value("sweep_points").toInt(o.metaSweepPoints), 201);
         const QJsonObject phc = opt["phc"].toObject();
         o.phcLattice = qBound(0, phc.value("lattice").toInt(o.phcLattice), 2);

@@ -214,6 +214,11 @@ struct OpticalOpts {
     double  metaSweepFrom_nm = 100.0;
     double  metaSweepTo_nm   = 300.0;
     int     metaSweepPoints  = 9;
+    // 位相設計 (core/MetaDesign)。種類は metaPhase
+    double  metaAperture_um = 20.0;  // 円形開口の直径
+    double  metaFocal_um    = 50.0;  // レンズの焦点距離
+    double  metaAngle_deg   = 15.0;  // 偏向角
+    int     metaCharge      = 1;     // 渦光のトポロジカルチャージ
     // フォトニック結晶
     int     phcLattice = 0;          // 0=三角格子 1=正方格子 2=ハニカム
     double  phcA_nm = 430.0;         // 格子定数 a [nm]
