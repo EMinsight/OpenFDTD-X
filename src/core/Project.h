@@ -210,6 +210,10 @@ struct OpticalOpts {
     double  metaDiameter_nm = 200.0; // 柱 / 穴の直径
     double  metaCrossL_nm = 300.0;   // 十字の腕の長さ (端から端まで)
     double  metaCrossW_nm = 100.0;   // 十字の腕の幅
+    // 位相ライブラリの掃引範囲 (円の直径 / 十字の腕の長さ)
+    double  metaSweepFrom_nm = 100.0;
+    double  metaSweepTo_nm   = 300.0;
+    int     metaSweepPoints  = 9;
     // フォトニック結晶
     int     phcLattice = 0;          // 0=三角格子 1=正方格子 2=ハニカム
     double  phcA_nm = 430.0;         // 格子定数 a [nm]

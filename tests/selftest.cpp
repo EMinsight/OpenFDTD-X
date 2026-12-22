@@ -109,6 +109,9 @@
 #include "core/SeriesCompare.h"
 #include "em/Directivity.h"
 #include "io/RcwaEfficiency.h"
+#include "core/MetaPhase.h"
+#include <QEventLoop>
+#include <complex>
 #include "io/SeriesCsv.h"
 #include "io/BandSpectrumCsv.h"
 #include "optics/DispersionModels.h"
@@ -6161,6 +6164,119 @@ static void testRcwaMetaCell()
     }
 }
 
+// メタサーフェスの位相ライブラリ: 複素振幅 CSV の読み取り、寸法の掃引、位相の展開
+static void testMetaPhase()
+{
+    g_file = "meta-phase";
+    // 書式はカーネルの writer が正 (17 列)
+    const rcwa::Amplitudes a = rcwa::parseAmplitudes(QStringLiteral(
+        "frequency[Hz],lambda[m],pol,m,n,rx_re,rx_im,ry_re,ry_im,rz_re,rz_im,"
+        "tx_re,tx_im,ty_re,ty_im,tz_re,tz_im\n"
+        "4e14,7.5e-07,TE,0,0,1,2,3,4,5,6,7,8,9,10,11,12\n"
+        "4e14,7.5e-07,TM,-1,1,1,2,3,4,5,6,7,8,9,10,11,-12\n"
+        "4e14,7.5e-07,TE,0,0,1,2,3,4,5,6,7,8,9,10,11\n"
+        "4e14,7.5e-07,XX,0,0,1,2,3,4,5,6,7,8,9,10,11,12\n"
+        "4e14,7.5e-07,TE,0,0,1,2,3,4,5,6,7,8,9,nan,11,12\n"));
+    check(a.points.size() == 2 && a.points[0].te && !a.points[1].te,
+          "meta-phase: header, short, unknown-pol and nan rows are dropped");
+    check(a.points.size() == 2
+              && a.points[0].r[0] == std::complex<double>(1, 2)
+              && a.points[0].r[2] == std::complex<double>(5, 6)
+              && a.points[0].t[0] == std::complex<double>(7, 8)
+              && a.points[1].t[2] == std::complex<double>(11, -12)
+              && a.points[1].m == -1 && a.points[1].n == 1,
+          "meta-phase: the 17 columns land where the kernel writes them");
+    check(!rcwa::readAmplitudes(QStringLiteral("/nonexistent/a.csv")).valid(),
+          "meta-phase: a missing file (older orcwa) yields nothing");
+
+    // 位相の展開: 真の位相 50° 刻みで 0 → 400° を (−180, 180] に畳んで渡す
+    const double pi = 3.14159265358979323846, f0 = 4e14;
+    auto run = [&](double size, double deg, double ux, double uy, double t0, bool te) {
+        MetaPhaseRun r;
+        r.size_nm = size;
+        rcwa::AmplitudePoint p;
+        p.freqHz = f0;
+        p.te = te;
+        const std::complex<double> v = std::polar(std::sqrt(t0), deg * pi / 180.0);
+        p.t[0] = v * ux;
+        p.t[1] = v * uy;
+        r.amps.points = { p };
+        rcwa::OrderPoint o;
+        o.freqHz = f0;
+        o.te = te;
+        o.t = t0;
+        r.orders.points = { o };
+        return r;
+    };
+    QVector<MetaPhaseRun> runs;
+    for (int i = 0; i <= 8; ++i) runs.push_back(run(100 + 10 * i, 50.0 * i, 0, 1, 0.9 - 0.05 * i, true));
+    const MetaPhaseLibrary lib = buildMetaPhaseLibrary(runs, f0, true, 0.0, 30.0);
+    check(lib.validCount() == 9 && nearlyEq(lib.coverage_deg(), 400.0)
+              && nearlyEq(lib.maxStep_deg(), 50.0) && nearlyEq(lib.points[8].phase_deg, 400.0),
+          "meta-phase: the phase is unwrapped across +-180 deg in size order");
+    check(nearlyEq(lib.minT0(), 0.5) && nearlyEq(lib.points[2].t0, 0.8),
+          "meta-phase: the zero-order transmittance comes from rcwa_orders.csv");
+    check(buildMetaPhaseLibrary(runs, f0, false, 0, 0).validCount() == 0
+              && buildMetaPhaseLibrary(runs, 1.1 * f0, true, 0, 0).validCount() == 0,
+          "meta-phase: another polarization or frequency is never mixed in");
+    // 欠けた点・振幅 0 の点は値を作らず、次の点は前の有効点から展開する
+    runs[3].amps.points.clear();
+    runs[5].amps.points[0].t[1] = 0.0;
+    const MetaPhaseLibrary gap = buildMetaPhaseLibrary(runs, f0, true, 0, 0);
+    check(gap.points.size() == 9 && gap.validCount() == 7 && !gap.points[3].ok
+              && !gap.points[5].ok && nearlyEq(gap.points[8].phase_deg, 400.0),
+          "meta-phase: missing points stay missing and do not break the unwrapping");
+    check(gap.toCsv().split(QLatin1Char('\n')).value(4) == QStringLiteral("130,failed,,")
+              && gap.toCsv().startsWith(QStringLiteral("size_nm,status,T0,phase_deg\n")),
+          "meta-phase: the CSV leaves failed values blank");
+    // 斜め入射: 偏波の横成分 (TE = (−sinφ, cosφ), TM ∝ (cosφ, sinφ)) へ射影する
+    const double c = std::cos(pi / 6), s = std::sin(pi / 6);
+    check(nearlyEq(buildMetaPhaseLibrary({ run(1, 70, -s, c, 0.5, true) }, f0, true, 20, 30)
+                       .points[0].phase_deg, 70.0)
+              && nearlyEq(buildMetaPhaseLibrary({ run(1, 70, c, s, 0.5, false) }, f0, false, 20, 30)
+                              .points[0].phase_deg, 70.0),
+          "meta-phase: oblique incidence projects onto the incident polarization");
+    check(MetaPhaseLibrary().coverage_deg() == 0.0 && MetaPhaseLibrary().minT0() == 0.0,
+          "meta-phase: an empty library reports zero");
+
+    // 掃引: 選んだ形の寸法だけを変えて対象層へ反映する
+    Project p;
+    OpticalOpts &o = p.optical();
+    o.solver = OpticalSolver::RCWA;
+    o.rcwaLayerList = { RcwaLayer{ 1.0, 1.0, 0.5, 0.0 }, RcwaLayer{ 1.0, 1.0, 0.5, 50.0 },
+                        RcwaLayer{ 4.0, 1.0, 0.5, 200.0 }, RcwaLayer{ 2.25, 2.25, 0.5, 0.0 } };
+    SweepRunner::applyPoint(p, SweepKind::MetaSize, 240.0, 3);
+    check(o.rcwaShapes.size() == 1 && o.rcwaShapes[0].layer == 3
+              && nearlyEq(o.rcwaShapes[0].rx_nm, 120.0) && !p.planewave().enabled,
+          "meta-phase: the sweep applies the diameter to the target layer");
+    o.metaShape = 2;
+    SweepRunner::applyPoint(p, SweepKind::MetaSize, 250.0, 3);
+    check(o.rcwaShapes.size() == 2 && nearlyEq(o.rcwaShapes[0].rx_nm, 250.0)
+              && nearlyEq(o.rcwaShapes[0].ry_nm, 100.0) && nearlyEq(o.metaDiameter_nm, 240.0),
+          "meta-phase: a cross sweeps the arm length and keeps the width");
+    check(SweepRunner::metaValuesOk(p, { 100.0, 400.0 }, 3)
+              && !SweepRunner::metaValuesOk(p, { 90.0, 200.0 }, 3)
+              && !SweepRunner::metaValuesOk(p, { 100.0, 401.0 }, 3)
+              && !SweepRunner::metaValuesOk(p, { 100.0, 200.0 }, 4)
+              && !SweepRunner::metaValuesOk(p, {}, 3),
+          "meta-phase: sizes beyond the cell and outer layers are refused up front");
+    {
+        QTemporaryDir dir;
+        SweepRunner sr;
+        SweepConfig cfg;
+        cfg.kind = SweepKind::MetaSize;
+        cfg.from = 100.0;
+        cfg.to = 900.0;
+        cfg.points = 3;
+        cfg.metaLayer = 3;
+        cfg.baseDir = dir.filePath("s");
+        check(!sr.start(p, cfg) && !QDir(cfg.baseDir).exists(),
+              "meta-phase: an out-of-range sweep does not start");
+    }
+    check(SweepRunner::pointLabel(SweepKind::MetaSize, 187.5) == QStringLiteral("187.5 nm"),
+          "meta-phase: point labels are in nm");
+}
+
 // RCWA の円・楕円の層 (OpenRCWA の rcwashape / rcwaraster キー)。
 //   rcwashape  = <layer> circle  <cx[m]> <cy[m]> <r[m]>
 //   rcwashape  = <layer> ellipse <cx[m]> <cy[m]> <rx[m]> <ry[m]>
@@ -7686,6 +7802,9 @@ static void testOpticalModeSettings()
         o.metaDiameter_nm = 250.0;
         o.metaCrossL_nm = 410.0;
         o.metaCrossW_nm = 130.0;
+        o.metaSweepFrom_nm = 90.0;
+        o.metaSweepTo_nm = 350.0;
+        o.metaSweepPoints = 27;
         o.phcLattice = 1;
         o.phcA_nm = 390.0;
         o.phcRoverA = 0.25;
@@ -7735,6 +7854,8 @@ static void testOpticalModeSettings()
                   q.metaPhase == 1, "optmode metasurface round-trip");
             check(nearlyEq(q.metaDiameter_nm, 250.0) && nearlyEq(q.metaCrossL_nm, 410.0) &&
                   nearlyEq(q.metaCrossW_nm, 130.0), "optmode metasurface sizes round-trip");
+            check(nearlyEq(q.metaSweepFrom_nm, 90.0) && nearlyEq(q.metaSweepTo_nm, 350.0) &&
+                  q.metaSweepPoints == 27, "optmode metasurface sweep round-trip");
             check(q.phcLattice == 1 && nearlyEq(q.phcA_nm, 390.0) &&
                   nearlyEq(q.phcRoverA, 0.25) && !q.phcBand && q.phcDefect,
                   "optmode phc round-trip");
@@ -10772,6 +10893,85 @@ static void testOrcwaIntegration()
                        QStringLiteral("/rcwa_efficiency.csv"));
         check(bar.valid() && split(bar) > 1e-3 && bar.worstEnergyError() < 1e-6,
               "orcwa: a single arm is birefringent and conserves energy");
+    }
+    // (7) 位相ライブラリ: SweepRunner で寸法を振り、複素振幅から位相を求める
+    {
+        auto sweep = [&](Project &p, double from, double to, int n) {
+            static int k = 0;
+            static QTemporaryDir root;
+            SweepConfig cfg;
+            cfg.kind = SweepKind::MetaSize;
+            cfg.from = from;
+            cfg.to = to;
+            cfg.points = n;
+            cfg.metaLayer = 2;
+            cfg.run.kernel = Kernel::RCWA;
+            cfg.run.mode = RunMode::Solver;
+            cfg.run.threads = 2;
+            cfg.run.binaryDir = QFileInfo(bin).absolutePath();
+            cfg.baseDir = root.filePath(QStringLiteral("s%1").arg(++k));
+            SweepRunner sr;
+            QEventLoop loop;
+            bool ok = false;
+            QObject::connect(&sr, &SweepRunner::finished, &loop, [&](bool r) {
+                ok = r;
+                loop.quit();
+            }, Qt::QueuedConnection);
+            check(sr.start(p, cfg), "orcwa: the phase sweep starts");
+            loop.exec();
+            check(ok, "orcwa: every point of the phase sweep finishes");
+            QVector<MetaPhaseRun> runs;
+            for (const SweepResult &r : sr.results())
+                runs.push_back({ r.value,
+                                 rcwa::readAmplitudes(r.dir + "/rcwa_amplitudes.csv"),
+                                 rcwa::readOrders(r.dir + "/rcwa_orders.csv") });
+            return runs;
+        };
+        const double f0 = 3.5e14, lam = 2.99792458e17 / f0, d = 600.0;   // nm
+        auto setup = [&](Project &p, double epsIn, double epsOut) {
+            base(p);
+            p.general().f1min = p.general().f1max = f0;
+            p.general().f1div = 0;
+            OpticalOpts &o = p.optical();
+            o.rcwaLayerList = { RcwaLayer{ 1.0, 1.0, 0.5, 0.0 },
+                                RcwaLayer{ epsIn, epsOut, 0.5, d },
+                                RcwaLayer{ 2.25, 2.25, 0.5, 0.0 } };
+            o.metaPeriod_nm = 350.0;
+        };
+        // 膜の解析解 (法線入射、exp(-iωt)、透過の基準は最後の界面)
+        auto filmDeg = [&](double eps) {
+            const double pi = 3.14159265358979323846;
+            const std::complex<double> i(0, 1);
+            const double n1 = std::sqrt(eps), n2 = 1.5, dl = 2 * pi / lam * n1 * d;
+            const std::complex<double> b = std::cos(dl) - i * std::sin(dl) * n2 / n1;
+            const std::complex<double> c = -i * n1 * std::sin(dl) + n2 * std::cos(dl);
+            return std::arg(2.0 / (b + c)) * 180.0 / pi;
+        };
+        auto wrap = [](double x) { return std::fabs(x - 360.0 * std::round(x / 360.0)); };
+        Project flat;
+        setup(flat, 4.0, 4.0);
+        const QVector<MetaPhaseRun> fr = sweep(flat, 100.0, 300.0, 3);
+        for (const bool te : { true, false }) {
+            const MetaPhaseLibrary l = buildMetaPhaseLibrary(fr, f0, te, 0, 0);
+            check(l.validCount() == 3 && l.coverage_deg() < 1e-3
+                      && wrap(l.points[1].phase_deg - filmDeg(4.0)) < 1e-3,
+                  "orcwa: with no contrast every size gives the film's analytic phase");
+        }
+        // 高屈折率の柱: 太いほど実効屈折率が上がり位相が遅れる (exp(-iωt) で増える)。
+        // 細い側・太い側は「柱が無い / 全部埋まった」膜の間に入る
+        Project pil;
+        setup(pil, 6.0, 1.0);
+        const MetaPhaseLibrary te = buildMetaPhaseLibrary(sweep(pil, 60.0, 340.0, 15),
+                                                          f0, true, 0, 0);
+        bool rising = te.validCount() == 15;
+        for (int k = 1; rising && k < te.points.size(); ++k)
+            rising = te.points[k].phase_deg > te.points[k - 1].phase_deg;
+        check(rising, "orcwa: the transmission phase grows with the pillar diameter");
+        check(te.coverage_deg() > 150.0 && te.maxStep_deg() < 120.0
+                  && wrap(te.points[0].phase_deg - filmDeg(1.0)) < 15.0,
+              "orcwa: the library spans a wide phase range from the empty-layer limit");
+        check(pil.optical().rcwaShapes.isEmpty() && pil.optical().metaDiameter_nm == 200.0,
+              "orcwa: the sweep leaves the project unchanged");
     }
 }
 
@@ -28411,6 +28611,7 @@ int main(int argc, char *argv[])
     testRcwaShapes();
     testRcwaLatticeCell();
     testRcwaMetaCell();
+    testMetaPhase();
     testOpticsMaterials();
     testThinFilmStack();
     testFilmNotation();

@@ -846,6 +846,12 @@ QByteArray OfdxIO::serialize(const Project &p)
             metaObj["cross_length_nm"] = o.metaCrossL_nm;
         if (o.metaCrossW_nm != metaDef.metaCrossW_nm)
             metaObj["cross_width_nm"] = o.metaCrossW_nm;
+        if (o.metaSweepFrom_nm != metaDef.metaSweepFrom_nm)
+            metaObj["sweep_from_nm"] = o.metaSweepFrom_nm;
+        if (o.metaSweepTo_nm != metaDef.metaSweepTo_nm)
+            metaObj["sweep_to_nm"] = o.metaSweepTo_nm;
+        if (o.metaSweepPoints != metaDef.metaSweepPoints)
+            metaObj["sweep_points"] = o.metaSweepPoints;
         opt["metasurface"] = metaObj;
         opt["phc"] = QJsonObject{
             {"lattice", o.phcLattice}, {"a_nm", o.phcA_nm},
@@ -1632,6 +1638,9 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.metaDiameter_nm = meta.value("diameter_nm").toDouble(o.metaDiameter_nm);
         o.metaCrossL_nm = meta.value("cross_length_nm").toDouble(o.metaCrossL_nm);
         o.metaCrossW_nm = meta.value("cross_width_nm").toDouble(o.metaCrossW_nm);
+        o.metaSweepFrom_nm = meta.value("sweep_from_nm").toDouble(o.metaSweepFrom_nm);
+        o.metaSweepTo_nm = meta.value("sweep_to_nm").toDouble(o.metaSweepTo_nm);
+        o.metaSweepPoints = qBound(2, meta.value("sweep_points").toInt(o.metaSweepPoints), 201);
         const QJsonObject phc = opt["phc"].toObject();
         o.phcLattice = qBound(0, phc.value("lattice").toInt(o.phcLattice), 2);
         o.phcA_nm = phc.value("a_nm").toDouble(o.phcA_nm);
