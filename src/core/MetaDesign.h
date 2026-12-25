@@ -7,6 +7,9 @@
 //   偏向   : φ = k sinθ · x              (出射側の媒質中で +x へ角度 θ)
 //   渦光   : φ = ℓ · atan2(y, x)
 //
+// 斜め入射 (入射面 = xz) では、入射光がすでに位相 k0 n_i sinθ_i · x を持つので、
+// 構造が与える位相は φ − k0 n_i sinθ_i x とする。
+//
 // **局所周期近似**: 各点の透過を「同じ構造が並ぶ周期配列」の値で代用する。隣と
 // 寸法が大きく違う所では隣接の結合が効くので、効率は見積りである。
 #pragma once
@@ -31,12 +34,13 @@ struct MetaDesignSpec {
     double focal_um = 50.0;        // レンズ
     double angle_deg = 15.0;       // 偏向 (負 = −x 側)
     int    charge = 1;             // 渦光 ℓ
+    double incident = 0.0;         // 入射光の x 方向の傾き n_i sinθ_i (φ = 180° なら負)
 };
 
 struct MetaSite {
     double x_nm = 0.0, y_nm = 0.0;
     double size_nm = 0.0;
-    double target_deg = 0.0;       // 目標位相 (一様なずれ offset を含まない)
+    double target_deg = 0.0;       // 構造が与えるべき位相 = 目標 − 入射光の位相 (一様なずれ offset を含まない)
     double phase_deg = 0.0;        // 選んだ寸法の透過位相 − offset
     double t0 = 0.0;
 };
@@ -57,11 +61,14 @@ struct MetaDesign {
     // 目標の波面に乗る電力の割合の見積り |Σ √T e^{i(φ−φ目標)}|² / N²
     double efficiency = 0.0;
     double rmsError_deg = 0.0;     // 位相誤差の二乗平均平方根
-    double step_deg = 0.0;         // 隣どうしの目標位相の差の最大 (渦光は 0)
+    double step_deg = 0.0;         // 隣どうしの位相の差の最大 (渦光の巻きは含まない)
     QString toCsv() const;         // x_nm,y_nm,size_nm,target_deg,phase_deg,T0
 };
 
+// 出射側の波面の目標位相 (入射光の位相を含んだ全体)
 double metaTargetPhase_deg(const MetaDesignSpec &s, double x_nm, double y_nm);
+// 構造に入る光がすでに持つ位相 (垂直入射では 0)
+double metaIncidentPhase_deg(const MetaDesignSpec &s, double x_nm);
 
 MetaDesign designMetasurface(const MetaDesignSpec &s, const MetaPhaseLibrary &lib);
 
@@ -80,6 +87,7 @@ struct MetaField {
     double  peak = 0.0;               // cut の最大値
     double  peakPos = 0.0;            // その位置
     double  fwhm = 0.0, idealFwhm = 0.0;   // 半値全幅 (0 = 範囲内で決まらない)
+    double  unit = 0.0;               // 強度 1 に当たる、規格化前の値
     double  axialIdealPeak = 0.0;     // レンズ: 理想の光軸上の最大値
     double  focus_um = 0.0;           // レンズ: 光軸上で最も強い位置
     double  center = 0.0;             // 渦光: 軸上の強度 (暗いほどよい)
@@ -92,6 +100,7 @@ struct MetaSpectralLibrary {
     double           freqHz = 0.0;
     double           exitIndex = 0.0;  // その波長での出射側の屈折率 (0 = 決められない)
     MetaPhaseLibrary lib;
+    double           incident = 0.0;   // その波長での n_i sinθ_i
 };
 
 // 配置を変えずに別の波長で使ったときの性能
@@ -100,6 +109,9 @@ struct MetaSpectralPoint {
     bool   ok = false;         // false = その波長で位相を決められない寸法がある等
     double position = 0.0;     // レンズ: 光軸上で最も強い位置 [µm]、偏向: 最も強い方向 [°]、
                                // 渦光: 輪の角度 [°] (軸から、正)
+    // 斜め入射では波長が変わると全体の向きも変わる。レンズ: 焦点の横ずれ [µm]、
+    // 渦光: 輪の中心の方向 [°]、偏向: 0 (position に含まれる)
+    double shift = 0.0;
     double peak = 0.0;         // そこの強度 (その波長で理想的に設計した場合 = 1)
 };
 QVector<MetaSpectralPoint> metaDesignSpectrum(const MetaDesignSpec &s, const MetaDesign &d,
@@ -110,7 +122,7 @@ QVector<MetaSpectralPoint> metaDesignSpectrum(const MetaDesignSpec &s, const Met
 double rcwaLosslessIndex(const OpticalOpts &o, int layer, double freqHz);
 
 // 偏向の 1 周期分 (x 方向に N 個並ぶスーパーセル)。角度は周期 N·p に収まる値
-// (sinθ = λ/(n N p)) へ丸める。order = 光を送る回折次数 (+1 / −1)。
+// (n sinθ = n_i sinθ_i ± λ/(N p)) へ丸める。order = 光を送る回折次数 (+1 / −1)。
 struct MetaSteeringCell {
     MetaDesignError error = MetaDesignError::None;
     QVector<double> sizes_nm;
@@ -123,6 +135,10 @@ MetaSteeringCell designSteeringCell(const MetaDesignSpec &s, const MetaPhaseLibr
 // スーパーセルを o の RCWA 設定へ反映する (0 = 成功、1 = 寸法、2 = 層、
 // 3 = 他の層を繰り返せない)。
 // 横に N 倍長い周期で同じ細かさを保つよう、Nx と格子も N 倍にする。
+// 2D 格子の固有値問題の大きさ 2(2Nx+1)(2Ny+1)。計算時間はほぼ 3 乗で増え、実測で
+// 518 が約 30 秒、2000 は 30 分程度になる。
+constexpr int kMetaMaxCellMatrix = 2000;
+int rcwaMatrixSize(const OpticalOpts &o);
 int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &sizes_nm);
 
 // 配置を GDS の多角形にする (図形 = ε1 の領域。円は面積の等しい正 32 角形)。

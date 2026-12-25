@@ -56,19 +56,26 @@ void registerStrings()
     I18n::reg("mdg_stop", "検証を中止", "Stop the check");
     I18n::reg("mdg_need_lib", "先に位相ライブラリを計算してください",
               "Compute the phase library first");
-    I18n::reg("mdg_need_normal",
-              "斜め入射のライブラリからは設計できません。入射角 θ を 0 にして計算し直して"
-              "ください。",
-              "A library computed at oblique incidence cannot be used. Set the incidence angle "
-              "θ to 0 and recompute it.");
+    I18n::reg("mdg_need_plane",
+              "斜め入射の設計は、入射面が x 方向 (φ = 0° または 180°) のときだけできます。φ を"
+              "直して位相ライブラリを計算し直してください。",
+              "Oblique-incidence designs need the plane of incidence along x (φ = 0° or 180°). "
+              "Change φ and recompute the phase library.");
+    I18n::reg("mdg_need_incident",
+              "入射側 (最初の層) がこの波長で無損失の誘電体 (ε > 0) ではないため、斜め入射の"
+              "設計はできません。",
+              "The incident medium (first layer) is not a lossless dielectric (ε > 0) at this "
+              "wavelength, so an oblique-incidence design is not possible.");
     I18n::reg("mdg_need_exit",
               "出射側 (最後の層) がこの波長で無損失の誘電体 (ε > 0) ではないため設計できません。",
               "The exit medium (last layer) is not a lossless dielectric (ε > 0) at this "
               "wavelength, so a design is not possible.");
     I18n::reg("mdg_err_spec",
-              "値を確認してください (焦点距離 > 0、0 < |偏向角| < 90°、ℓ は 0 以外、開口は"
+              "値を確認してください (焦点距離 > 0、|偏向角| < 90° で入射光がそのまま進む向きと"
+              "異なること、ℓ は 0 以外、開口は"
               "周期の 2 倍以上)",
-              "Check the values (focal length > 0, 0 < |angle| < 90°, ℓ not 0, aperture at "
+              "Check the values (focal length > 0, |angle| < 90° and different from the "
+              "undeflected light, ℓ not 0, aperture at "
               "least two periods)");
     I18n::reg("mdg_err_many", "点が多すぎます (上限 %1 点)。開口を小さくしてください。",
               "Too many points (limit %1). Use a smaller aperture.");
@@ -85,6 +92,11 @@ void registerStrings()
               "%1 点に割り当てました (寸法 %2〜%3 nm)。効率の見積り %4 %、位相誤差 %5° (RMS)",
               "Assigned %1 points (sizes %2 to %3 nm). Estimated efficiency %4 %, phase error "
               "%5° RMS");
+    I18n::reg("mdg_err_heavy",
+              "曲げる角度が小さく 1 周期が構造 %1 個分になるため、厳密計算は時間がかかりすぎます。"
+              "角度を大きくするか、回折次数を減らしてください。",
+              "The bend is small, so one period holds %1 structures and the rigorous run would "
+              "take too long. Use a larger bend or fewer harmonics.");
     I18n::reg("mdg_verifying", "検証中 — %1 個 × 1 周期、角度 %2°",
               "Checking — one period of %1 structures, angle %2°");
     I18n::reg("mdg_verified",
@@ -136,6 +148,11 @@ void registerStrings()
     I18n::reg("mdg_spec_a", "最も強い方向 [°]", "Brightest direction [deg]");
     I18n::reg("mdg_spec_r", "輪の角度 [°]", "Ring angle [deg]");
     I18n::reg("mdg_spec_p", "ピーク強度 [%]", "Peak intensity [%]");
+    I18n::reg("mdg_spec_x", "焦点の横ずれ x [µm]", "Focus shift x [µm]");
+    I18n::reg("mdg_spec_c", "輪の中心の方向 [°]", "Ring center direction [deg]");
+    I18n::reg("mdg_oblique",
+              "入射角 %1° の光の傾きを差し引いて割り当てました。",
+              "The tilt of the light incident at %1° is compensated in the layout.");
     I18n::reg("mdg_spec_no", "求められません", "not available");
     I18n::reg("mdg_intensity", "強度 (理想 = 1)", "Intensity (ideal = 1)");
     I18n::reg("mdg_angle_axis", "角度 [°]", "Angle [deg]");
@@ -226,7 +243,7 @@ MetaDesignPanel::MetaDesignPanel(Project *project, QWidget *parent)
     m_specNote = new QLabel(I18n::tr("mdg_spec_note"), this);
     m_specNote->setWordWrap(true);
     v->addWidget(m_specNote);
-    m_specTable = new QTableWidget(0, 3, this);
+    m_specTable = new QTableWidget(0, 4, this);
     m_specTable->setObjectName(QStringLiteral("metaSpectrumTable"));
     m_specTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_specTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
@@ -319,7 +336,8 @@ void MetaDesignPanel::invalidate()
     setStatus(m_verifyStatus, QString(), false);
     QString why;
     if (!m_ctx.valid || m_lib.validCount() == 0) why = I18n::tr("mdg_need_lib");
-    else if (m_ctx.theta_deg != 0.0)             why = I18n::tr("mdg_need_normal");
+    else if (!m_ctx.inPlane)                     why = I18n::tr("mdg_need_plane");
+    else if (!m_ctx.incidentOk)                  why = I18n::tr("mdg_need_incident");
     else if (!(m_ctx.exitIndex > 0.0))           why = I18n::tr("mdg_need_exit");
     m_run->setEnabled(why.isEmpty());
     setStatus(m_status, why, false);
@@ -346,6 +364,7 @@ MetaDesignSpec MetaDesignPanel::spec() const
     s.focal_um = m_focal->text().toDouble();
     s.angle_deg = m_angle->text().toDouble();
     s.charge = m_charge->value();
+    s.incident = m_ctx.incident;
     return s;
 }
 
@@ -376,9 +395,11 @@ void MetaDesignPanel::compute()
         hi = std::max(hi, s.size_nm);
         row = std::min(row, std::fabs(s.y_nm));
     }
+    const QString oblique = m_ctx.incident == 0.0 ? QString()
+        : QLatin1Char('\n') + I18n::tr("mdg_oblique").arg(m_ctx.theta_deg, 0, 'f', 1);
     setStatus(m_status, I18n::tr("mdg_done").arg(d.sites.size())
                   .arg(lo, 0, 'f', 0).arg(hi, 0, 'f', 0)
-                  .arg(100.0 * d.efficiency, 0, 'f', 1).arg(d.rmsError_deg, 0, 'f', 1), false);
+                  .arg(100.0 * d.efficiency, 0, 'f', 1).arg(d.rmsError_deg, 0, 'f', 1) + oblique, false);
     // 中央の行 (点数が偶数なら y = +p/2 の行)
     MiniSeries target, got, size;
     target.dashed = true;
@@ -451,7 +472,10 @@ void MetaDesignPanel::showField(const MetaDesignSpec &s)
     m_specTable->setHorizontalHeaderLabels({
         I18n::tr("mdg_spec_l"), I18n::tr(!f.angular ? "mdg_spec_f"
                  : s.kind == MetaPhaseKind::Vortex ? "mdg_spec_r" : "mdg_spec_a"),
-        I18n::tr("mdg_spec_p") });
+        I18n::tr("mdg_spec_p"),
+        I18n::tr(f.angular ? "mdg_spec_c" : "mdg_spec_x") });
+    // 斜め入射では波長で焦点・輪の向きも動く (偏向は方向そのものに含まれる)
+    m_specTable->setColumnHidden(3, m_ctx.incident == 0.0 || s.kind == MetaPhaseKind::Steering);
     m_specTable->setRowCount(sp.size());
     for (int i = 0; i < sp.size(); ++i) {
         const MetaSpectralPoint &q = sp[i];
@@ -459,6 +483,8 @@ void MetaDesignPanel::showField(const MetaDesignSpec &s)
         m_specTable->setItem(i, 1, tabhelp::roItem(q.ok ? num(q.position, 2)
                                                         : I18n::tr("mdg_spec_no")));
         m_specTable->setItem(i, 2, tabhelp::roItem(q.ok ? num(100.0 * q.peak, 1)
+                                                        : QStringLiteral("—")));
+        m_specTable->setItem(i, 3, tabhelp::roItem(q.ok ? num(q.shift, 2)
                                                         : QStringLiteral("—")));
     }
     m_specNote->setVisible(!sp.isEmpty());
@@ -513,6 +539,10 @@ void MetaDesignPanel::verifyOrStop()
         || !isValidRcwaOptions(m_work->optical())) {
         if (!err.isEmpty()) emit logLine(err);
         setStatus(m_verifyStatus, I18n::tr("mdg_verify_fail"), true);
+        return;
+    }
+    if (rcwaMatrixSize(m_work->optical()) > kMetaMaxCellMatrix) {
+        setStatus(m_verifyStatus, I18n::tr("mdg_err_heavy").arg(m_cell.sizes_nm.size()), true);
         return;
     }
     GeneralOpts &g = m_work->general();
