@@ -6428,6 +6428,50 @@ static void testMetaDesign()
         check(v.center < 1e-3 * v.peak && std::fabs(std::fabs(v.peakPos) / ring - 1.0) < 0.05,
               "meta-design: a vortex is dark on the axis with a ring at the expected angle");
         check(!metaDesignField(w, MetaDesign()).valid, "meta-design: no design gives no field");
+
+        // 別の波長: 位相が波長で変わらない構造なら焦点は f λ0/λ、角度は
+        // sinθ' = sinθ λ/λ0 (回折光学素子の色分散)
+        const double fr = 2.99792458e17;
+        QVector<MetaSpectralLibrary> sl = { { fr / 850.0, 1.5, full }, { fr / 900.0, 1.5, full },
+                                            { fr / 950.0, 1.5, full }, { fr / 900.0, 0.0, full },
+                                            { fr / 900.0, 1.5, holes } };
+        w.kind = MetaPhaseKind::Steering;
+        w.angle_deg = 17.0;
+        auto sp = metaDesignSpectrum(w, designMetasurface(w, full), sl);
+        auto ang = [&](double l) {
+            return std::asin(std::sin(17.0 * pi / 180.0) * l / 900.0) * 180.0 / pi;
+        };
+        check(sp.size() == 5 && sp[0].ok && std::fabs(sp[0].position - ang(850)) < 0.1
+                  && std::fabs(sp[1].position - 17.0) < 0.1
+                  && std::fabs(sp[2].position - ang(950)) < 0.1 && sp[2].peak > 0.99,
+              "meta-design: steering follows the grating dispersion at other wavelengths");
+        check(!sp[3].ok && !sp[4].ok,
+              "meta-design: wavelengths without an index or a usable library give no value");
+        MetaDesignSpec lens2 = w;
+        lens2.kind = MetaPhaseKind::Lens;
+        lens2.aperture_um = 60.0;
+        lens2.focal_um = 120.0;
+        sp = metaDesignSpectrum(lens2, designMetasurface(lens2, full), sl);
+        check(std::fabs(sp[0].position / (120.0 * 900 / 850) - 1) < 0.02
+                  && std::fabs(sp[2].position / (120.0 * 900 / 950) - 1) < 0.02
+                  && sp[0].position > sp[1].position && sp[1].position > sp[2].position
+                  && std::fabs(sp[1].peak - 1.0) < 0.01,
+              "meta-design: the focal length of a dispersion-free layout scales as 1/lambda");
+
+        // 出射側の屈折率: 静的な値、無損失の Lorentz 極、損失・負の誘電率
+        OpticalOpts x;
+        x.rcwaLayerList = { RcwaLayer{ 1.0, 1.0, 0.5, 0.0 }, RcwaLayer{ 2.25, 2.25, 0.5, 0.0 } };
+        const double f1 = fr / 900.0, w1 = 2 * pi * f1;
+        check(nearlyEq(rcwaLosslessIndex(x, 2, f1), 1.5) && rcwaLosslessIndex(x, 3, f1) == 0.0,
+              "meta-design: the exit index is static without dispersion");
+        x.rcwaPoles = { RcwaPole{ 2, 1, 1.5, w1, 0.0, 2 * w1 } };      // 1.5 + 1/3
+        check(std::fabs(rcwaLosslessIndex(x, 2, f1) - std::sqrt(1.5 + 1.0 / 3.0)) < 1e-9,
+              "meta-design: a lossless pole gives the index at the wavelength");
+        x.rcwaPoles[0].be_rad_s = 0.1 * w1;
+        const double lossy = rcwaLosslessIndex(x, 2, f1);
+        x.rcwaPoles[0] = RcwaPole{ 2, 1, 1.0, 3 * w1, 0.0, 0.0 };      // Drude: ε = −8
+        check(lossy == 0.0 && rcwaLosslessIndex(x, 2, f1) == 0.0,
+              "meta-design: lossy or metallic exit media are refused");
     }
 
     // 偏向の 1 周期: 角度は N 個の構造に収まる値へ丸め、符号で次数が決まる

@@ -13,6 +13,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
+class QTableWidget;
 
 namespace ofd {
 
@@ -24,7 +25,8 @@ class Project;
 struct MetaLibraryContext {
     bool    valid = false;
     double  period_nm = 0.0;
-    double  exitIndex = 0.0;       // 0 = 出射側の屈折率を決められない
+    double  exitIndex = 0.0;       // 表示中の波長での値。0 = 決められない
+    QVector<MetaSpectralLibrary> spectrum;   // 計算した全波長 (表示中の偏波)
     double  theta_deg = 0.0;
     int     shape = 0;
     double  crossW_nm = 0.0;
@@ -82,6 +84,9 @@ private:
     QLabel    *m_fieldStatus;
     MiniPlot  *m_fieldPlot, *m_axialPlot;
     void showField(const MetaDesignSpec &s);
+    // 配置を変えずに他の波長で使ったときの性能 (波長が 2 点以上のとき)
+    QLabel       *m_specNote;
+    QTableWidget *m_specTable;
 
     Runner  *m_runner = nullptr;
     Project *m_work = nullptr;     // 検証用の複製

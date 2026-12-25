@@ -5,17 +5,20 @@
 #include "../io/GdsIO.h"
 #include "../io/RcwaEfficiency.h"
 #include "../widgets/MiniPlot.h"
+#include "TabHelpers.h"
 
 #include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QTableWidget>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -59,10 +62,9 @@ void registerStrings()
               "A library computed at oblique incidence cannot be used. Set the incidence angle "
               "θ to 0 and recompute it.");
     I18n::reg("mdg_need_exit",
-              "出射側 (最後の層) の屈折率を決められません。最後の層は ε > 0 で分散なしに"
-              "してください。",
-              "The index of the exit medium (last layer) cannot be determined. Use ε > 0 "
-              "without dispersion in the last layer.");
+              "出射側 (最後の層) がこの波長で無損失の誘電体 (ε > 0) ではないため設計できません。",
+              "The exit medium (last layer) is not a lossless dielectric (ε > 0) at this "
+              "wavelength, so a design is not possible.");
     I18n::reg("mdg_err_spec",
               "値を確認してください (焦点距離 > 0、0 < |偏向角| < 90°、ℓ は 0 以外、開口は"
               "周期の 2 倍以上)",
@@ -124,6 +126,17 @@ void registerStrings()
               "Scalar diffraction summing each site as a point source; polarization and "
               "coupling between neighbours are not included. Gray dashes: ideal (unit "
               "transmission, no phase error).");
+    I18n::reg("mdg_spec_note",
+              "同じ配置を他の波長で使った場合 (計算済みの波長)。ピーク強度は、その波長で"
+              "理想的に設計したときを 100 % とします。",
+              "The same layout at the other computed wavelengths. Peak intensity is relative "
+              "to an ideal design for each wavelength.");
+    I18n::reg("mdg_spec_l", "波長 [nm]", "Wavelength [nm]");
+    I18n::reg("mdg_spec_f", "最も強い位置 z [µm]", "Brightest z [µm]");
+    I18n::reg("mdg_spec_a", "最も強い方向 [°]", "Brightest direction [deg]");
+    I18n::reg("mdg_spec_r", "輪の角度 [°]", "Ring angle [deg]");
+    I18n::reg("mdg_spec_p", "ピーク強度 [%]", "Peak intensity [%]");
+    I18n::reg("mdg_spec_no", "求められません", "not available");
     I18n::reg("mdg_intensity", "強度 (理想 = 1)", "Intensity (ideal = 1)");
     I18n::reg("mdg_angle_axis", "角度 [°]", "Angle [deg]");
     I18n::reg("mdg_z", "z [µm] (光軸上)", "z [µm] (on axis)");
@@ -210,6 +223,16 @@ MetaDesignPanel::MetaDesignPanel(Project *project, QWidget *parent)
     m_axialPlot->setMinimumHeight(140);
     v->addWidget(m_fieldPlot);
     v->addWidget(m_axialPlot);
+    m_specNote = new QLabel(I18n::tr("mdg_spec_note"), this);
+    m_specNote->setWordWrap(true);
+    v->addWidget(m_specNote);
+    m_specTable = new QTableWidget(0, 3, this);
+    m_specTable->setObjectName(QStringLiteral("metaSpectrumTable"));
+    m_specTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_specTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_specTable->verticalHeader()->setVisible(false);
+    m_specTable->setMinimumHeight(150);
+    v->addWidget(m_specTable);
 
     m_runner = new Runner(this);
     connect(m_runner, &Runner::logLine, this, &MetaDesignPanel::logLine);
@@ -291,6 +314,8 @@ void MetaDesignPanel::invalidate()
     m_fieldStatus->setVisible(false);
     m_fieldPlot->setVisible(false);
     m_axialPlot->setVisible(false);
+    m_specNote->setVisible(false);
+    m_specTable->setVisible(false);
     setStatus(m_verifyStatus, QString(), false);
     QString why;
     if (!m_ctx.valid || m_lib.validCount() == 0) why = I18n::tr("mdg_need_lib");
@@ -384,6 +409,8 @@ void MetaDesignPanel::showField(const MetaDesignSpec &s)
 {
     QApplication::setOverrideCursor(Qt::WaitCursor);   // 点が多いと数秒かかる
     const MetaField f = metaDesignField(s, m_design);
+    const QVector<MetaSpectralPoint> sp = m_ctx.spectrum.size() > 1
+        ? metaDesignSpectrum(s, m_design, m_ctx.spectrum) : QVector<MetaSpectralPoint>();
     QApplication::restoreOverrideCursor();
     if (!f.valid) return;
     auto num = [](double v, int p) { return QString::number(v, 'f', p); };
@@ -421,6 +448,21 @@ void MetaDesignPanel::showField(const MetaDesignSpec &s)
     m_fieldStatus->setVisible(true);
     m_fieldPlot->setVisible(true);
     m_axialPlot->setVisible(!f.axial.isEmpty());
+    m_specTable->setHorizontalHeaderLabels({
+        I18n::tr("mdg_spec_l"), I18n::tr(!f.angular ? "mdg_spec_f"
+                 : s.kind == MetaPhaseKind::Vortex ? "mdg_spec_r" : "mdg_spec_a"),
+        I18n::tr("mdg_spec_p") });
+    m_specTable->setRowCount(sp.size());
+    for (int i = 0; i < sp.size(); ++i) {
+        const MetaSpectralPoint &q = sp[i];
+        m_specTable->setItem(i, 0, tabhelp::roItem(num(q.lambda_nm, 1)));
+        m_specTable->setItem(i, 1, tabhelp::roItem(q.ok ? num(q.position, 2)
+                                                        : I18n::tr("mdg_spec_no")));
+        m_specTable->setItem(i, 2, tabhelp::roItem(q.ok ? num(100.0 * q.peak, 1)
+                                                        : QStringLiteral("—")));
+    }
+    m_specNote->setVisible(!sp.isEmpty());
+    m_specTable->setVisible(!sp.isEmpty());
 }
 
 void MetaDesignPanel::exportCsv()

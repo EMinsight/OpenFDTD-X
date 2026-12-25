@@ -227,7 +227,7 @@ int peakIndex(const QVector<QPointF> &c)
 
 } // namespace
 
-MetaField metaDesignField(const MetaDesignSpec &s, const MetaDesign &d)
+MetaField metaDesignField(const MetaDesignSpec &s, const MetaDesign &d, bool lateral)
 {
     MetaField f;
     if (d.error != MetaDesignError::None || d.sites.isEmpty()) return f;
@@ -289,9 +289,11 @@ MetaField metaDesignField(const MetaDesignSpec &s, const MetaDesign &d)
         const int m = n > 50000 ? 40 : 60;                        // 片側の点数
         const double norm = intensity(rings, 0.0, z0).second;
         // 配置は x → −x で対称なので片側だけ計算して折り返す
-        f.cut.resize(2 * m + 1);
-        f.ideal.resize(2 * m + 1);
-        for (int i = 0; i <= m; ++i) {
+        if (lateral) {
+            f.cut.resize(2 * m + 1);
+            f.ideal.resize(2 * m + 1);
+        }
+        for (int i = 0; lateral && i <= m; ++i) {
             const double x = 3.0 * spot * i / m;
             const auto v = intensity(all, x, z0);
             for (const int g : { -1, 1 }) {
@@ -305,7 +307,9 @@ MetaField metaDesignField(const MetaDesignSpec &s, const MetaDesign &d)
         const double lo = std::max(z0 - 1.5 * depth, 0.2 * z0), hi = z0 + 1.5 * depth;
         for (int i = 0; i <= 2 * m; ++i) {
             const double z = lo + (hi - lo) * i / (2 * m);
-            f.axial.push_back({ z * 1e-3, intensity(rings, 0.0, z).first / norm });
+            const auto v = intensity(rings, 0.0, z);
+            f.axial.push_back({ z * 1e-3, v.first / norm });
+            f.axialIdealPeak = std::max(f.axialIdealPeak, v.second / norm);
         }
         f.focus_um = f.axial[peakIndex(f.axial)].x();
     } else {
@@ -346,11 +350,102 @@ MetaField metaDesignField(const MetaDesignSpec &s, const MetaDesign &d)
         f.center = f.cut[m].y();
     }
     const int at = peakIndex(f.cut);
+    if (at < 0) return f;
     f.peak = f.cut[at].y();
     f.peakPos = f.cut[at].x();
     f.fwhm = fullWidthHalf(f.cut, at);
     f.idealFwhm = fullWidthHalf(f.ideal, peakIndex(f.ideal));
     return f;
+}
+
+double rcwaLosslessIndex(const OpticalOpts &o, int layer, double freqHz)
+{
+    if (layer < 1 || layer > o.rcwaLayerList.size()) return 0.0;
+    const RcwaLayer &l = o.rcwaLayerList[layer - 1];
+    std::complex<double> eps(l.eps1, l.eps1i);
+    const double w = 2.0 * kPi * freqHz;
+    bool first = true;
+    std::complex<double> poles = 0.0;
+    for (const RcwaPole &q : o.rcwaPoles) {
+        if (q.layer != layer || q.side != 1) continue;
+        eps = q.einf;                  // einf は最後の極の値 (カーネルと同じ)
+        first = false;
+        if (q.ae_rad_s != 0.0)
+            poles += q.ae_rad_s * q.ae_rad_s
+                     / std::complex<double>(q.ce_rad_s * q.ce_rad_s - w * w, -q.be_rad_s * w);
+    }
+    if (!first) eps += poles;
+    if (!(eps.real() > 0.0) || !std::isfinite(eps.real())
+        || !(std::fabs(eps.imag()) <= 1e-6 * eps.real())) return 0.0;
+    return std::sqrt(eps.real());
+}
+
+QVector<MetaSpectralPoint> metaDesignSpectrum(const MetaDesignSpec &s, const MetaDesign &d,
+                                              const QVector<MetaSpectralLibrary> &libs)
+{
+    QVector<MetaSpectralPoint> out;
+    if (d.sites.isEmpty()) return out;
+    for (const MetaSpectralLibrary &e : libs) {
+        MetaSpectralPoint r;
+        r.lambda_nm = e.freqHz > 0.0 ? 2.99792458e17 / e.freqHz : 0.0;
+        // 配置の位相は変わらず波数だけが変わったとみなした焦点・角度を中心に調べる
+        MetaDesignSpec q = s;
+        q.lambda_nm = r.lambda_nm;
+        q.exitIndex = e.exitIndex;
+        const double kr = (e.exitIndex / r.lambda_nm) / (s.exitIndex / s.lambda_nm);
+        q.focal_um = s.focal_um * kr;
+        const double sn = std::sin(s.angle_deg * kDeg) / kr;
+        q.angle_deg = std::fabs(sn) < 1.0 ? std::asin(sn) / kDeg : 90.0;
+        bool ok = r.lambda_nm > 0.0 && e.exitIndex > 0.0 && specOk(q);
+        // 遠方の計算で区別できる角度の外へ出たら求められない
+        if (s.kind == MetaPhaseKind::Steering)
+            ok = ok && std::fabs(sn) < 0.5 * q.lambda_nm / (q.exitIndex * q.period_nm);
+
+        // その波長での寸法 → 透過 (候補と同じ補間。信用できない区間は使わない)
+        MetaDesign m = d;
+        QHash<double, int> seen;
+        const QVector<MetaPhasePoint> &pts = e.lib.points;
+        QVector<Pick> picks;
+        for (int i = 0; ok && i < m.sites.size(); ++i) {
+            MetaSite &t = m.sites[i];
+            auto it = seen.constFind(t.size_nm);
+            if (it == seen.constEnd()) {
+                int k = 0;
+                while (k < pts.size() && pts[k].size_nm < t.size_nm - 1e-6) ++k;
+                Pick p;
+                if (k < pts.size() && pts[k].ok && std::fabs(pts[k].size_nm - t.size_nm) <= 1e-6) {
+                    p = { t.size_nm, pts[k].phase_deg, pts[k].t0 };
+                } else if (k > 0 && k < pts.size() && pts[k].ok && pts[k - 1].ok
+                           && std::fabs(pts[k].phase_deg - pts[k - 1].phase_deg) <= 120.0) {
+                    const MetaPhasePoint &a = pts[k - 1], &b = pts[k];
+                    const double w = (t.size_nm - a.size_nm) / (b.size_nm - a.size_nm);
+                    p = { t.size_nm, a.phase_deg + w * (b.phase_deg - a.phase_deg),
+                          a.t0 + w * (b.t0 - a.t0) };
+                } else {
+                    ok = false;
+                    break;
+                }
+                it = seen.insert(t.size_nm, picks.size());
+                picks.push_back(p);
+            }
+            t.phase_deg = picks[it.value()].phase;
+            t.t0 = picks[it.value()].t0;
+            t.target_deg = metaTargetPhase_deg(q, t.x_nm, t.y_nm);
+        }
+        if (ok) {
+            const MetaField f = metaDesignField(q, m, false);
+            r.ok = f.valid;
+            if (s.kind == MetaPhaseKind::Lens) {
+                r.position = f.focus_um;
+                r.peak = f.axial[peakIndex(f.axial)].y() / f.axialIdealPeak;
+            } else {
+                r.position = s.kind == MetaPhaseKind::Vortex ? std::fabs(f.peakPos) : f.peakPos;
+                r.peak = f.peak;
+            }
+        }
+        out.push_back(r);
+    }
+    return out;
 }
 
 MetaSteeringCell designSteeringCell(const MetaDesignSpec &s, const MetaPhaseLibrary &lib)
