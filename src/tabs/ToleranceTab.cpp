@@ -15,7 +15,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QStandardItemModel>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <cmath>
@@ -34,16 +33,15 @@ const bool s_i18n = [] {
               "歩留まりを評価する画面。\n"
               "【実計算】入力ばらつきそのものの確率分布 (下の表の分布・中心・σ "
               "から解析的に計算。表を編集すると即座に反映されます)\n"
-              "【未計算】性能 (FoM) の分布と歩留まり — 各サンプルについて"
-              "ソルバーを走らせる必要があり、モンテカルロは未実装です。",
+              "【実行で計算】性能 (FoM) の分布と歩留まり — 「モンテカルロ」の"
+              "実行で各サンプルについてソルバーを走らせて求めます。",
               "Samples manufacturing and environmental variation by Monte Carlo "
               "and evaluates the performance distribution and yield.\n"
               "[computed] the probability distribution of the input variation "
               "itself (analytic, from the distribution / center / σ in the "
               "table below — edits apply immediately)\n"
-              "[not computed] the performance (FoM) distribution and the yield: "
-              "these need a solver run per sample and Monte Carlo is not "
-              "implemented.");
+              "[computed by a run] the performance (FoM) distribution and the "
+              "yield: the Monte Carlo run solves each sample with the solver.");
 
     I18n::reg("tol_sources", "ばらつき要因", "Variation sources");
     I18n::reg("tol_c_item", "項目", "Item");
@@ -81,8 +79,14 @@ const bool s_i18n = [] {
               "(波源と frequency1 が要ります)",
               "Fewer than two samples yielded the FoM (feed reflection) "
               "— a feed and frequency1 are required");
-    I18n::reg("tol_sobol_na", "Sobol' 列は未実装",
-              "Sobol' sequences are not implemented");
+    I18n::reg("tol_sobol_na", "Sobol' 列で扱える変数は %1 個までです (適用中 %2 個)",
+              "Sobol' sequences handle up to %1 variables (%2 applied)");
+    I18n::reg("tol_sobol_tip",
+              "低食い違い列 (Joe-Kuo の方向数、seed 固定のデジタルシフト)。"
+              "サンプル数を 2 の累乗にすると各変数の分布を等分に覆います。",
+              "Low-discrepancy sequence (Joe-Kuo direction numbers with a "
+              "fixed-seed digital shift). A power-of-two sample count covers "
+              "each variable's distribution in equal strata.");
     I18n::reg("tol_yield_fmt", "歩留まり %1 % (%2 / %3 サンプル)",
               "Yield %1 % (%2 of %3 samples)");
     I18n::reg("tol_stats_fmt",
@@ -147,10 +151,10 @@ const bool s_i18n = [] {
     I18n::reg("tol_criteria", "合格条件", "Pass criteria");
     I18n::reg("tol_results", "入力ばらつきの分布 / 結果",
               "Input variation distribution / results");
-    // モンテカルロは未実装なので「完了」も歩留まりも偽装しない
+    // 実行するまで「完了」も歩留まりも偽装しない
     I18n::reg("tol_lastrun", "最終ラン: 未実行", "Last run: not run yet");
-    I18n::reg("tol_yield_na", "歩留まり: 未計算 (モンテカルロ未実装)",
-              "Yield: not computed (Monte Carlo not implemented)");
+    I18n::reg("tol_yield_na", "歩留まり: 未計算 (モンテカルロ未実行)",
+              "Yield: not computed (Monte Carlo not run)");
     I18n::reg("tol_var", "表示する変数", "Variable to plot");
     I18n::reg("tol_var_none", "(連続分布の有効な変数がありません)",
               "(no enabled variable with a continuous distribution)");
@@ -166,15 +170,15 @@ const bool s_i18n = [] {
               "上のグラフは選択した「入力変数」の確率密度 (解析形) です。"
               "被覆確率は正規分布の ±3σ (99.73%) に揃えてあり、一様分布・"
               "レイリー分布でも同じ確率を含む区間を示します。"
-              "性能 (FoM) の分布・歩留まり・感度は表示していません — "
-              "モンテカルロ (各サンプルでソルバーを実行) が未実装のためです。",
+              "モンテカルロを実行すると、図は性能 (FoM) の分布に替わり、"
+              "歩留まりと統計が出ます。感度分析は未実装です。",
               "The plot above is the analytic probability density of the "
               "selected INPUT variable. The coverage probability is matched to "
               "±3σ of a normal distribution (99.73%), so uniform and Rayleigh "
               "variables show the interval holding the same probability. The "
-              "performance (FoM) distribution, yield and sensitivity are NOT "
-              "shown because Monte Carlo (a solver run per sample) is not "
-              "implemented.");
+              "Monte Carlo run replaces the plot with the performance (FoM) "
+              "distribution and shows the yield and statistics. Sensitivity "
+              "analysis is not implemented.");
     I18n::reg("tol_report", "📤 統計レポート (PDF)", "📤 Statistics report (PDF)");
     I18n::reg("tol_sensitivity", "📊 Sensitivity 解析", "📊 Sensitivity analysis");
     I18n::reg("tol_robust", "🎯 ロバスト最適化", "🎯 Robust optimization");
@@ -347,12 +351,7 @@ ToleranceTab::ToleranceTab(Project *project, QWidget *parent)
     m_sampling->addItem(I18n::tr("tol_random"));
     m_sampling->addItem(I18n::tr("tol_lhs"));
     m_sampling->addItem(I18n::tr("tol_sobol"));
-    // Sobol' 列は未実装 — 選ばせない (選べるのに効かない状態を作らない)
-    if (auto *sm = qobject_cast<QStandardItemModel *>(m_sampling->model()))
-        if (auto *it = sm->item(2)) {
-            it->setFlags(it->flags() & ~Qt::ItemIsEnabled);
-            it->setToolTip(I18n::tr("tol_sobol_na"));
-        }
+    m_sampling->setItemData(2, I18n::tr("tol_sobol_tip"), Qt::ToolTipRole);
     m_sampling->setCurrentIndex(1);          // 既定 "lhs"
     sMc->form()->addRow(I18n::tr("tol_method"), m_sampling);
     // 実行 — 1 サンプル = ソルバー 1 回。何サンプル走るのか、どの要因が
@@ -404,7 +403,7 @@ ToleranceTab::ToleranceTab(Project *project, QWidget *parent)
             this, &ToleranceTab::updateDistribution);
 
     auto *yRow = new QHBoxLayout();
-    // 歩留まりは未計算 (モンテカルロ未実装) — 数値を出さない
+    // 歩留まりはモンテカルロを実行するまで未計算 — 数値を出さない
     m_yield = makeBadge(I18n::tr("tol_yield_na"), "", sRes);
     m_yield->setWordWrap(false);   // バッジは 1 行で内容幅に合わせる
     yRow->addWidget(m_yield);
@@ -556,9 +555,17 @@ void ToleranceTab::startMonteCarlo()
     if (!ok || n < 2) { m_mcStatus->setText(I18n::tr("tol_mc_need")); return; }
     n = qMin(n, kMcMaxSamples);
 
-    const montecarlo::Method method =
-        (m_sampling->currentIndex() == 0) ? montecarlo::Method::Random
-                                          : montecarlo::Method::Latin;
+    const int mi = m_sampling->currentIndex();
+    const montecarlo::Method method = mi == 0 ? montecarlo::Method::Random
+                                    : mi == 2 ? montecarlo::Method::Sobol
+                                              : montecarlo::Method::Latin;
+    if (method == montecarlo::Method::Sobol
+        && vars.size() > std::size_t(montecarlo::kSobolMaxDims)) {
+        m_mcStatus->setText(I18n::tr("tol_sobol_na")
+                                .arg(montecarlo::kSobolMaxDims)
+                                .arg(int(vars.size())));
+        return;
+    }
     // seed は固定 — 同じ設定で同じ結果が出ないと解析として使えない
     const std::vector<double> flat =
         montecarlo::sample(vars, n, method, 20260807ULL);

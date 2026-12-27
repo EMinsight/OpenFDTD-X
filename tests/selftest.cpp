@@ -2886,6 +2886,68 @@ static void testProjectTemplates()
                 inSupport = false;
         check(inSupport, "mc: column 0 stays inside the uniform support");
 
+        // ⑤' Sobol' 列。[0,1] の一様変数なら標本 = 列の値 p そのもの
+        {
+            Variable u01; u01.dist = Dist::Uniform; u01.center = 0.5; u01.spread = 0.5;
+            const int dims = kSobolMaxDims;
+            const int k = 8, n2 = 1 << k;
+            const std::vector<Variable> vs(size_t(dims), u01);
+            const std::vector<double> sb = sample(vs, n2, Method::Sobol, 2026);
+            check(int(sb.size()) == n2 * dims, "mc: sobol sample count");
+            // 標本 → 32 ビット整数 X (p = (X + 0.5)/2^32)
+            auto bits = [&](int i, int j) {
+                return std::uint32_t(std::llround(sb[size_t(i) * dims + j] * 4294967296.0 - 0.5));
+            };
+            bool open01 = true;
+            for (const double x : sb) if (!(x > 0.0 && x < 1.0)) open01 = false;
+            check(open01, "mc: sobol points avoid 0 and 1 exactly");
+            // デジタルシフトは X_i ⊕ X_0 で消える → 教科書の先頭の点と比べる
+            auto unshifted = [&](int i, int j) {
+                return double(bits(i, j) ^ bits(0, j)) / 4294967296.0;
+            };
+            const double d1[] = { 0.5, 0.75, 0.25, 0.375, 0.875, 0.625, 0.125 };
+            const double d2[] = { 0.5, 0.25, 0.75, 0.375, 0.875, 0.125, 0.625 };
+            // 次元 16: V1 = 1/2、V2 = 3/4、V3 = 1/8 (m = 1, 3, 1) → 0.5, 0.25, 0.75, 0.875
+            const double d16[] = { 0.5, 0.25, 0.75, 0.875 };
+            bool first = true;
+            for (int i = 0; i < 7; ++i)
+                first = first && unshifted(i + 1, 0) == d1[i] && unshifted(i + 1, 1) == d2[i];
+            for (int i = 0; i < 4; ++i) first = first && unshifted(i + 1, 15) == d16[i];
+            check(first, "mc: sobol first points of dims 1, 2 and 16 match the sequence");
+            // 2^k 点で、どの変数も [0,1) の 2^k 等分に 1 点ずつ
+            bool strat = true;
+            for (int j = 0; j < dims; ++j) {
+                std::vector<int> h(size_t(n2), 0);
+                for (int i = 0; i < n2; ++i) h[bits(i, j) >> (32 - k)]++;
+                for (const int c : h) if (c != 1) strat = false;
+            }
+            check(strat, "mc: 2^k sobol points fill every 1/2^k stratum of every variable once");
+            // 次元 1・2 は (0,2) 列: 2^a × 2^(k−a) のどの箱にも 1 点ずつ (方向数の漸化式の検査)
+            bool net = true;
+            for (int a = 0; a <= k; ++a) {
+                std::vector<int> h(size_t(n2), 0);
+                for (int i = 0; i < n2; ++i) {
+                    const std::uint32_t bx = a ? bits(i, 0) >> (32 - a) : 0u;
+                    const std::uint32_t by = (k - a) ? bits(i, 1) >> (32 - (k - a)) : 0u;
+                    h[(bx << (k - a)) | by]++;
+                }
+                for (const int c : h) if (c != 1) net = false;
+            }
+            check(net, "mc: sobol dims 1 and 2 put one point in every elementary box");
+            check(sample(vs, 64, Method::Sobol, 5) == sample(vs, 64, Method::Sobol, 5)
+                      && sample(vs, 64, Method::Sobol, 5) != sample(vs, 64, Method::Sobol, 6),
+                  "mc: sobol is deterministic per seed and the seed moves the shift");
+            const std::vector<Variable> tooMany(size_t(dims + 1), u01);
+            check(sample(tooMany, 8, Method::Sobol, 1).empty(),
+                  "mc: more variables than the direction table gives no sample");
+            // 正規分布でも有限 (0 ちょうどを分位関数へ渡さない)
+            const std::vector<double> sn = sample({ nv }, 1024, Method::Sobol, 1);
+            bool finite = true;
+            for (const double x : sn) if (!std::isfinite(x)) finite = false;
+            check(finite && std::fabs(summarize(sn).mean - nv.center) < 0.01 * std::max(1.0, std::fabs(nv.spread)),
+                  "mc: sobol normal samples are finite and centred");
+        }
+
         // ⑥ 結果統計 — 失敗サンプル (NaN) は母数から外れる
         const double nan = std::numeric_limits<double>::quiet_NaN();
         const std::vector<double> fom = { 1.0, 2.0, 3.0, 4.0, 5.0, nan };

@@ -13,6 +13,86 @@ namespace {
 
 const double kPi = 3.14159265358979323846;
 
+// ── Sobol' 列の方向数 ─────────────────────────────────────────────────────
+// 次元 2〜16 の (s, a, m_1..m_s) は S. Joe and F. Y. Kuo の new-joe-kuo-6.21201
+// (https://web.maths.unsw.edu.au/~fkuo/sobol/) の先頭 15 行そのもの。
+// 次元 1 は van der Corput 列 (m_k = 1) で表に行を持たない。
+// 表の数値は次の BSD 型ライセンスの下にある (表だけを写し、コードは写していない):
+//
+//   Copyright (c) 2008, Frances Y. Kuo and Stephen Joe
+//   All rights reserved.
+//
+//   Redistribution and use in source and binary forms, with or without
+//   modification, are permitted provided that the following conditions are met:
+//
+//     * Redistributions of source code must retain the above copyright
+//       notice, this list of conditions and the following disclaimer.
+//
+//     * Redistributions in binary form must reproduce the above copyright
+//       notice, this list of conditions and the following disclaimer in the
+//       documentation and/or other materials provided with the distribution.
+//
+//     * Neither the names of the copyright holders nor the names of the
+//       University of New South Wales and the University of Waikato
+//       and its contributors may be used to endorse or promote products derived
+//       from this software without specific prior written permission.
+//
+//   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS ``AS IS'' AND ANY EXPRESS
+//   OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+//   OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO
+//   EVENT SHALL THE COPYRIGHT HOLDERS BE LIABLE FOR ANY DIRECT, INDIRECT,
+//   INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+//   LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA,
+//   OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+//   LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+//   NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
+//   EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+struct SobolDim { int s; unsigned a; unsigned m[6]; };
+const SobolDim kSobolDims[kSobolMaxDims - 1] = {
+    { 1, 0,  { 1 } },                          // d = 2
+    { 2, 1,  { 1, 3 } },
+    { 3, 1,  { 1, 3, 1 } },
+    { 3, 2,  { 1, 1, 1 } },
+    { 4, 1,  { 1, 1, 3, 3 } },
+    { 4, 4,  { 1, 3, 5, 13 } },
+    { 5, 2,  { 1, 1, 5, 5, 17 } },
+    { 5, 4,  { 1, 1, 5, 5, 5 } },
+    { 5, 7,  { 1, 1, 7, 11, 19 } },
+    { 5, 11, { 1, 1, 5, 1, 1 } },
+    { 5, 13, { 1, 1, 1, 3, 11 } },
+    { 5, 14, { 1, 3, 5, 5, 31 } },
+    { 6, 1,  { 1, 3, 3, 9, 7, 49 } },
+    { 6, 13, { 1, 1, 1, 15, 21, 21 } },
+    { 6, 16, { 1, 3, 1, 13, 27, 49 } },        // d = 16
+};
+
+constexpr int kSobolBits = 32;
+
+// 次元 j (0 始まり) の方向数 V_1..V_32 (2^32 倍した整数)。
+// k ≤ s は V_k = m_k·2^(32−k)、k > s は原始多項式の漸化式
+// V_k = V_{k−s} ⊕ (V_{k−s} >> s) ⊕ ⊕_{l=1}^{s−1} a_l·V_{k−l}
+// (a_l は a の上位から l 番目のビット) — Bratley-Fox / Joe-Kuo の定義。
+std::vector<std::uint32_t> sobolDirections(int j)
+{
+    std::vector<std::uint32_t> v(kSobolBits + 1, 0u);   // v[1..32]
+    if (j == 0) {
+        for (int k = 1; k <= kSobolBits; ++k) v[k] = 1u << (kSobolBits - k);
+        return v;
+    }
+    const SobolDim &d = kSobolDims[j - 1];
+    for (int k = 1; k <= kSobolBits; ++k) {
+        if (k <= d.s) {
+            v[k] = std::uint32_t(d.m[k - 1]) << (kSobolBits - k);
+        } else {
+            std::uint32_t x = v[k - d.s] ^ (v[k - d.s] >> d.s);
+            for (int l = 1; l <= d.s - 1; ++l)
+                if ((d.a >> (d.s - 1 - l)) & 1u) x ^= v[k - l];
+            v[k] = x;
+        }
+    }
+    return v;
+}
+
 // 標準正規の分位関数。Acklam の有理近似 (|誤差| < 1.15e-9)。
 // std:: に逆誤差関数が無いため自前で持つ (外部ライブラリを増やさない)。
 double normalQuantile(double p)
@@ -115,6 +195,26 @@ std::vector<double> sample(const std::vector<tolstat::Variable> &vars,
             for (int i = 0; i < n; ++i) {
                 const double p = (double(order[std::size_t(i)]) + u01(rng))
                                  / double(n);
+                out[std::size_t(i) * m + j] = quantile(vars[j], p);
+            }
+        }
+    } else if (method == Method::Sobol) {
+        // 表の次元数を超える変数は扱えない (黙って別の列で埋めない)
+        if (m > std::size_t(kSobolMaxDims)) return {};
+        for (std::size_t j = 0; j < m; ++j) {
+            const std::vector<std::uint32_t> v = sobolDirections(int(j));
+            // デジタルシフト (seed から変数ごとに 32 ビット)。2^k 点の層の性質を保つ
+            const std::uint32_t shift = std::uint32_t(rng() >> 32);
+            std::uint32_t x = 0u;   // Gray 符号順: X_0 = 0、X_i = X_{i−1} ⊕ V_c
+            for (int i = 0; i < n; ++i) {
+                if (i > 0) {
+                    // c = (i−1) の最下位の 0 ビットの位置 (1 始まり)
+                    unsigned c = 1;
+                    for (unsigned t = unsigned(i - 1); t & 1u; t >>= 1) ++c;
+                    if (c > unsigned(kSobolBits)) c = kSobolBits;   // 2^32 点を超えない
+                    x ^= v[c];
+                }
+                const double p = (double(x ^ shift) + 0.5) / 4294967296.0;
                 out[std::size_t(i) * m + j] = quantile(vars[j], p);
             }
         }
