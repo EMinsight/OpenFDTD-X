@@ -1,5 +1,5 @@
 // test_discontinuity.cpp — マイクロストリップの不連続部 (直角ベンド・幅のステップ・
-//                           ギャップ・開放端・T 分岐)
+//                           ギャップ・開放端・T 分岐・クロス)
 //
 // 参照: 公刊式の手計算値 (式の転記誤りの検出)、T 形回路の入力インピーダンスを
 // 直接たどった S11 (ABCD → S の変換とは別の経路)、無損失回路のエネルギー保存、
@@ -21,6 +21,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 using namespace ofd;
 using namespace ofd::tline;
@@ -289,6 +290,131 @@ static void testTee()
           "tee: invalid input rejected");
 }
 
+// n×n 複素連立方程式 a·x = b (部分ピボット Gauss 消去)。テスト側の独立実装
+static bool solveC(int n, std::vector<std::complex<double>> a, std::vector<std::complex<double>> &b)
+{
+    for (int c = 0; c < n; ++c) {
+        int p = c;
+        for (int r = c + 1; r < n; ++r)
+            if (std::abs(a[r * n + c]) > std::abs(a[p * n + c])) p = r;
+        if (std::abs(a[p * n + c]) == 0.0) return false;
+        for (int k = 0; k < n; ++k) std::swap(a[c * n + k], a[p * n + k]);
+        std::swap(b[c], b[p]);
+        for (int r = c + 1; r < n; ++r) {
+            const std::complex<double> f = a[r * n + c] / a[c * n + c];
+            for (int k = c; k < n; ++k) a[r * n + k] -= f * a[c * n + k];
+            b[r] -= f * b[c];
+        }
+    }
+    for (int r = n - 1; r >= 0; --r) {
+        for (int k = r + 1; k < n; ++k) b[r] -= a[r * n + k] * b[k];
+        b[r] /= a[r * n + r];
+    }
+    return true;
+}
+
+// クロスの S を別経路で: 6 節点の Y にポート電流を入れて解き Z (4×4) を作り、
+// S = (z − I)(z + I)⁻¹ (z = Z/√(R_i R_j))。本体は中点を Kron 縮約して Y から出す
+static bool crossSFromZ(const CrossEquiv &e, double f, double z1, double z2,
+                        std::complex<double> out[4][4])
+{
+    using C = std::complex<double>;
+    const C j(0.0, 1.0);
+    const double w = 2.0 * kPi * f;
+    const C yc[4] = { j * w * e.c1_pF * 1e-12, j * w * e.c2_pF * 1e-12,
+                      j * w * e.c1_pF * 1e-12, j * w * e.c2_pF * 1e-12 };
+    const C yl[4] = { 1.0 / (j * w * e.l1_nH * 1e-9), 1.0 / (j * w * e.l2_nH * 1e-9),
+                      1.0 / (j * w * e.l1_nH * 1e-9), 1.0 / (j * w * e.l2_nH * 1e-9) };
+    const C ylc = 1.0 / (j * w * e.lc_nH * 1e-9);
+    std::vector<C> y(36, 0.0);
+    auto branch = [&](int a, int b, C g) {
+        y[a * 6 + a] += g; y[b * 6 + b] += g; y[a * 6 + b] -= g; y[b * 6 + a] -= g;
+    };
+    const int mid[4] = { 4, 5, 4, 5 };
+    for (int k = 0; k < 4; ++k) {
+        y[k * 6 + k] += yc[k];
+        branch(k, mid[k], yl[k]);
+    }
+    branch(4, 5, ylc);
+    C zm[4][4];
+    for (int k = 0; k < 4; ++k) {
+        std::vector<C> rhs(6, 0.0);
+        rhs[k] = 1.0;
+        if (!solveC(6, y, rhs)) return false;
+        for (int r = 0; r < 4; ++r) zm[r][k] = rhs[r];
+    }
+    const double sr[4] = { std::sqrt(z1), std::sqrt(z2), std::sqrt(z1), std::sqrt(z2) };
+    // S = (z − I)(z + I)⁻¹ — 列ごとに (z + I)ᵀ で解く代わりに、S·(z + I) = (z − I) を行ごとに解く
+    std::vector<C> zp(16);
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            zp[c * 4 + r] = zm[r][c] / (sr[r] * sr[c]) + (r == c ? 1.0 : 0.0);   // (z + I)ᵀ
+    for (int r = 0; r < 4; ++r) {
+        std::vector<C> rhs(4);
+        for (int c = 0; c < 4; ++c) rhs[c] = zm[r][c] / (sr[r] * sr[c]) - (r == c ? 1.0 : 0.0);
+        if (!solveC(4, zp, rhs)) return false;
+        for (int c = 0; c < 4; ++c) out[r][c] = rhs[c];
+    }
+    return true;
+}
+
+static void testCross()
+{
+    // 手計算 (PowerShell で式を打ち直した値): h 1 mm、W1 1 mm、W2 2 mm、補正 1
+    const CrossEquiv e = crossEquiv(1.0, 1.0, 2.0, 1.0, 1.0);
+    check(e.valid && e.inRange, "cross: solved, inside the fitted range");
+    near(e.c1_pF, 0.012125, 1e-15, "cross: C on the W1 line");
+    near(e.c2_pF, 0.012851666100382715, 1e-15, "cross: C on the W2 line");
+    near(e.l1_nH, 0.26712346314604057, 1e-14, "cross: L on the W1 line");
+    near(e.l2_nH, 0.12056170619230636, 1e-14, "cross: L on the W2 line");
+    near(e.lc_nH, -0.26754314575050764, 1e-14, "cross: centre L (negative, as the source notes)");
+    // 容量の補正はそのまま掛かる
+    const CrossEquiv k = crossEquiv(1.0, 1.0, 2.0, 0.8, 1.25);
+    near(k.c1_pF, 0.8 * e.c1_pF, 1e-16, "cross: correction scales C1");
+    near(k.c2_pF, 1.25 * e.c2_pF, 1e-16, "cross: correction scales C2");
+    check(k.l1_nH == e.l1_nH && k.lc_nH == e.lc_nH, "cross: correction leaves L alone");
+    // 超過容量は幅の組み合わせで負になる (W1/h = W2/h = 1 で −8.25 pF/m)
+    near(crossEquiv(1.0, 1.0, 1.0, 1.0, 1.0).c1_pF, -8.25e-3, 1e-15, "cross: excess C can be negative");
+
+    // S: 別経路 (6 節点を解いた Z から) と一致、相反・無損失・対称
+    const double fs[] = { 1e8, 2e9, 10e9 };
+    for (double f : fs) {
+        const CrossSParam s = crossSParameters(e, f, 50.0, 35.0);
+        std::complex<double> ref[4][4];
+        check(s.valid && crossSFromZ(e, f, 50.0, 35.0, ref), "cross: S solved both ways");
+        double dmax = 0.0;
+        bool recip = true, lossless = true;
+        for (int a = 0; a < 4; ++a) {
+            double pw = 0.0;
+            for (int b = 0; b < 4; ++b) {
+                dmax = std::max(dmax, std::abs(s.s[a][b] - ref[a][b]));
+                recip = recip && std::abs(s.s[a][b] - s.s[b][a]) < 1e-12;
+                pw += std::norm(s.s[b][a]);
+            }
+            lossless = lossless && std::fabs(pw - 1.0) < 1e-12;
+        }
+        check(dmax < 1e-12, QStringLiteral("cross: Kron route matches the full-node Z route (%1)")
+                                .arg(dmax, 0, 'g', 3));
+        check(recip, "cross: reciprocal");
+        check(lossless, "cross: lossless (each column carries unit power)");
+        check(std::abs(s.s[0][0] - s.s[2][2]) < 1e-12 && std::abs(s.s[1][1] - s.s[3][3]) < 1e-12
+                  && std::abs(s.s[1][0] - s.s[3][0]) < 1e-12,
+              "cross: symmetric under swapping the two ends of each line");
+    }
+    // 低周波極限: L は短絡、C は開放 → 4 本の並列接続 (同じ Z なら S11 = −1/2、S_jk = 1/2)
+    const CrossSParam sl = crossSParameters(e, 1e3, 50.0, 50.0);
+    check(sl.valid && std::abs(sl.s[0][0] + 0.5) < 1e-6 && std::abs(sl.s[2][0] - 0.5) < 1e-6
+              && std::abs(sl.s[1][0] - 0.5) < 1e-6,
+          "cross: low-frequency limit is four lines in parallel");
+    // 範囲と不正な入力
+    check(!crossEquiv(1.0, 0.2, 1.0, 1.0, 1.0).inRange && !crossEquiv(1.0, 1.0, 2.5, 1.0, 1.0).inRange,
+          "cross: outside W/h 0.5 to 2 is out of range");
+    check(!crossEquiv(1.0, 0.0, 1.0, 1.0, 1.0).valid && !crossEquiv(1.0, 1.0, 1.0, 0.0, 1.0).valid
+              && !crossSParameters(CrossEquiv{}, 1e9, 50, 50).valid
+              && !crossSParameters(e, 0.0, 50, 50).valid,
+          "cross: invalid input rejected");
+}
+
 static void testTab()
 {
     QTemporaryDir dir;
@@ -391,8 +517,37 @@ static void testTab()
               "persist: tee load");
         check(!old.tline().discTee && old.tline().discTeeW3_mm == 1.0, "persist: tee defaults");
     }
+    // クロス: 8 行増える (W2 の Z₀、C、L、L_c、S 4 つ)。既定 (W 3 / h 1.6、W2 1 mm) は範囲内
+    QCheckBox *cross = nullptr;
+    for (QCheckBox *c : tab.findChildren<QCheckBox *>())
+        if (c->text() == I18n::tr("tln_d_cross")) cross = c;
+    check(cross && cross->isEnabled(), "tab: cross offered for microstrip");
+    if (cross) {
+        check(!OfdxIO::serialize(p).contains("cross_w2_mm"), "tab: no cross key before the cross is on");
+        const int before = t->rowCount();
+        cross->setChecked(true);
+        check(p.tline().discCross && t->rowCount() == before + 8, "tab: cross rows");
+        check(t->item(before + 1, 2) && t->item(before + 1, 2)->text() == I18n::tr("tln_dc_xgup"),
+              "tab: cross basis names the source");
+        check(t->item(before + 4, 2)
+                  && t->item(before + 4, 2)->text().startsWith(
+                         I18n::tr("tln_dc_tideal").section('%', 0, 0)),
+              "tab: cross S shown next to the ideal junction");
+        check(OfdxIO::serialize(p).contains("cross_w2_mm"), "tab: cross stored");
+        bool noted = false;
+        for (QLabel *l : tab.findChildren<QLabel *>())
+            if (l->text().contains(I18n::tr("tln_dc_xnote"))) noted = true;
+        check(noted, "tab: cross note shown");
+        p.tline().discCrossW2_mm = 0.85;
+        const QString fx = dir.filePath("cross.ofdx");
+        check(OfdxIO::save(fx, p), "persist: cross save");
+        Project r;
+        check(OfdxIO::load(fx, r) && r.tline().discCross && r.tline().discCrossW2_mm == 0.85,
+              "persist: cross load");
+        check(!old.tline().discCross && old.tline().discCrossW2_mm == 1.0, "persist: cross defaults");
+    }
     if (qEnvironmentVariableIsSet("OFDX_SHOT")) {
-        tab.resize(820, 2600);
+        tab.resize(820, 3000);
         tab.show();
         tab.grab().save(qEnvironmentVariable("OFDX_SHOT"));
     }
@@ -405,6 +560,7 @@ int main(int argc, char **argv)
     testNetwork();
     testGap();
     testTee();
+    testCross();
     testTab();
     printf("discontinuity: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
