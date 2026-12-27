@@ -879,6 +879,13 @@ int rcwaMetaMaxCells(const OpticalOpts &o, int limit)
     return n;
 }
 
+int rcwaMetaMaxHarmonics(int n, int limit)
+{
+    int k = 0;
+    while (k < 1000 && 2.0 * (2.0 * (k + 1) * n + 1) * (2 * (k + 1) + 1) <= limit) ++k;
+    return k;
+}
+
 double metaCheckRemaining(const QVector<int> &sizes, int at, double rate, double elapsed)
 {
     double left = 0.0;

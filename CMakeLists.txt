@@ -554,6 +554,7 @@ set(GUI_SOURCES
     # タブ間で共有する GUI ヘルパー (品質バッジ / 波形包絡線 / テキスト保存)
     src/tabs/TabHelpers.cpp
     src/tabs/TabHelpers.h
+    src/tabs/TimeText.h
 
     src/tabs/GeneralTab.cpp
     src/tabs/GeneralTab.h

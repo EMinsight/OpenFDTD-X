@@ -9,6 +9,7 @@
 #include "../kernel/Runner.h"
 #include "MetaDesignPanel.h"
 
+#include <QElapsedTimer>
 #include <QWidget>
 #include <functional>
 
@@ -18,6 +19,7 @@ class QLineEdit;
 class QPushButton;
 class QSpinBox;
 class QTableWidget;
+class QTimer;
 
 namespace ofd {
 
@@ -36,6 +38,7 @@ public:
 
     void apply();        // widgets → model (掃引範囲)
     void refresh();      // model → widgets
+    void updateEstimate(); // 次数・波長・点数 → 計算時間の目安
     void clearResults(); // 別のプロジェクトを開いたとき
 
     // 実行できない理由 (空 = 実行できる)
@@ -50,6 +53,7 @@ signals:
 private:
     void startOrStop();
     void onFinished();
+    void showProgress(); // 実行中の点と残り時間
     void rebuild();      // 波長・偏波の選択 → 表と図
     void exportCsv();
     void setStatus(const QString &text, bool bad);
@@ -63,6 +67,7 @@ private:
     QSpinBox    *m_points;
     QPushButton *m_run, *m_csv;
     QComboBox   *m_freq, *m_pol;
+    QLabel      *m_estimate;
     QLabel      *m_status;
     QTableWidget *m_table;
     MiniPlot    *m_phasePlot, *m_tPlot;
@@ -73,6 +78,12 @@ private:
     MetaLibraryContext m_ctx;             // 計算したときの条件
     OpticalOpts m_opts;                   // 計算したときの層と分散 (出射側の屈折率)
     double  m_phi = 0.0;                  // 計算に使った入射角 φ (θ は m_ctx)
+    QTimer *m_tick = nullptr;
+    QElapsedTimer m_total, m_pointTime;
+    int     m_at = 0, m_count = 0;        // 計算中の点と点数
+    QString m_label;
+    double  m_guess = 0.0;                // 1 点の時間 [s] (点が終わるごとに実測の平均)
+    bool    m_measured = false;
     bool    m_stopped = false;            // 利用者が中止した
     QString m_note;                       // 計算開始時の注意 (ε の食い違い)
 };
