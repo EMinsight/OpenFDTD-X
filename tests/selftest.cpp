@@ -110,6 +110,7 @@
 #include "core/WaveformSpectrum.h"
 #include "core/LevelSum.h"
 #include "core/MeshRefine.h"
+#include "core/MeshTargets.h"
 #include "io/GdsGeometry.h"
 #include "core/FlankingTransmission.h"
 #include "core/ReceiverNoise.h"
@@ -23036,6 +23037,165 @@ static void testCrossSections()
           "cs: the setup is a snapshot of the incidence");
 }
 
+// ── 細分化の対象の検出と等比の遷移 (core/MeshTargets, core/MeshRefine) ─────────
+static void testMeshTargets()
+{
+    g_file = "mesh-targets";
+    const auto axis = [](double lo, double hi, int n) {
+        MeshAxis m;
+        m.nodes = { lo, hi };
+        m.divs = { n };
+        return m;
+    };
+    const auto unit = [](int shape, int mat, std::initializer_list<double> v) {
+        Geometry g;
+        g.shape = shape;
+        g.materialId = mat;
+        int i = 0;
+        for (double x : v) g.g[i++] = x;
+        return g;
+    };
+    const auto near = [](double a, double b) { return qAbs(a - b) < 1e-9; };
+    const auto isSpan = [&](const RefineSpan &s, double lo, double hi, double r) {
+        return near(s.lo, lo) && near(s.hi, hi) && near(s.ratio, r);
+    };
+    // 0 … 1 を 10 分割 (セル 0.1)
+    const MeshAxis mesh[3] = { axis(0, 1, 10), axis(0, 1, 10), axis(0, 1, 10) };
+
+    // 範囲
+    double lo = 0, hi = 0;
+    check(unitBounds(unit(51, 1, { 0.2, 0.8, 0.5, 0.4, 0.2, 0.3, 0.6, 0.1 }), 1, &lo, &hi)
+              && near(lo, 0.2) && near(hi, 0.8), "targets: cone bounds use the wider end (u)");
+    check(unitBounds(unit(52, 1, { 0.2, 0.8, 0.5, 0.4, 0.2, 0.3, 0.6, 0.1 }), 0, &lo, &hi)
+              && near(lo, 0.25) && near(hi, 0.55), "targets: cone bounds, second section axis");
+    check(unitBounds(unit(33, 1, { 0, 1, 0.3, 0.1, 0.2, 0.9, 0.5, 0.7 }), 0, &lo, &hi)
+              && near(lo, 0.1) && near(hi, 0.3), "targets: prism bounds span the vertices");
+    check(!unitBounds(unit(54, 1, { 0, 1, 0, 1, 0, 1 }), 0, &lo, &hi),
+          "targets: unknown shapes have no bounds");
+
+    MeshTargetOptions o;
+    o.ratio = 3;
+    // エッジ: 面の両側 1 セル。領域の端にある面は数えない
+    o.edges = true;
+    MeshTargets t = detectMeshTargets({ unit(1, 1, { 0.3, 0.6, 0.0, 0.5, 0.4, 0.4 }) },
+                                      {}, mesh, o);
+    check(t.edges == 1 && t.spans[0].size() == 2 && isSpan(t.spans[0][0], 0.2, 0.4, 3)
+              && isSpan(t.spans[0][1], 0.5, 0.7, 3), "targets: both faces of a box");
+    check(t.spans[1].size() == 1 && isSpan(t.spans[1][0], 0.4, 0.6, 3),
+          "targets: a face on the domain edge is not an edge");
+    check(t.spans[2].size() == 1 && isSpan(t.spans[2][0], 0.3, 0.5, 3),
+          "targets: a zero-thickness plate counts once");
+    t = detectMeshTargets({ unit(13, 1, { 0.3, 0.7, 0.3, 0.7, 0.2, 0.8 }),
+                            unit(2, 1, { 0.3, 0.7, 0.3, 0.7, 0.2, 0.8 }) }, {}, mesh, o);
+    check(t.edges == 1 && t.spans[0].isEmpty() && t.spans[1].isEmpty()
+              && t.spans[2].size() == 2, "targets: a cylinder only has edges at its ends");
+    // 湾曲面
+    o.edges = false;
+    o.curves = true;
+    t = detectMeshTargets({ unit(13, 1, { 0.3, 0.7, 0.35, 0.65, 0.2, 0.8 }),
+                            unit(1, 1, { 0.3, 0.7, 0.3, 0.7, 0.2, 0.8 }) }, {}, mesh, o);
+    check(t.curves == 1 && t.spans[0].size() == 1 && isSpan(t.spans[0][0], 0.3, 0.7, 3)
+              && t.spans[1].size() == 1 && isSpan(t.spans[1][0], 0.35, 0.65, 3)
+              && t.spans[2].isEmpty(), "targets: curved axes only");
+    // 薄膜: 2 セル未満の軸だけ。面が節点になって厚さが割られる
+    o.curves = false;
+    o.thin = true;
+    t = detectMeshTargets({ unit(1, 1, { 0.1, 0.9, 0.4, 0.6, 0.42, 0.45 }) }, {}, mesh, o);
+    check(t.thin == 1 && t.spans[0].isEmpty() && t.spans[1].isEmpty()
+              && t.spans[2].size() == 1, "targets: only the thin axis");
+    const MeshRefineResult film = refineAxis(mesh[2], t.spans[2]);
+    check(film.axis.nodes.contains(0.42) && film.axis.nodes.contains(0.45)
+              && near(film.minSpacingAfter, 0.01), "targets: a film gets the ratio in cells");
+    // 高 εr: λ/N を満たす比率。c = 1, f = 1, N = 10 → 背景はちょうど 0.1
+    o.thin = false;
+    o.highIndex = true;
+    o.speed = 1.0;
+    o.freqHz = 1.0;
+    o.lambdaDiv = 10;
+    Material m4, metal, slow;
+    m4.epsr = 4.0;
+    m4.amur = 1.5625;                     // n = 2.5
+    metal.type = 2;
+    metal.einf = 1.0;
+    metal.ae = -100.0;
+    metal.be = 1.0;
+    slow.soundSpeed = 171.5;
+    const QVector<Material> mats { m4, metal, slow };
+    t = detectMeshTargets({ unit(1, 2, { 0.2, 0.5, 0.2, 0.5, 0.2, 0.5 }),
+                            unit(1, 3, { 0.2, 0.5, 0.2, 0.5, 0.2, 0.5 }),
+                            unit(1, 1, { 0.2, 0.5, 0.2, 0.5, 0.2, 0.5 }) }, mats, mesh, o);
+    check(t.highIndex == 1 && t.spans[0].size() == 1 && isSpan(t.spans[0][0], 0.2, 0.5, 3),
+          "targets: the ratio is what lambda/N needs in the material");
+    check(near(relativeIndex(mats, 4, 1.0, true, 343.0), 2.0)
+              && near(relativeIndex(mats, 4, 1.0, false, 343.0), 1.0)
+              && near(relativeIndex(mats, 99, 1.0, false, 1.0), 1.0),
+          "targets: sound speed counts for acoustics only");
+    // 分散: ε = 1 + 3/(1 + j) = 2.5 − 1.5j → Re√ε
+    Material deb;
+    deb.type = 2;
+    deb.einf = 1.0;
+    deb.ae = 3.0;
+    deb.be = 1.0;
+    deb.ce = 1.0 / (2.0 * std::acos(-1.0));
+    check(near(relativeIndex({ deb }, 2, 1.0, false, 1.0),
+               std::sqrt((std::sqrt(8.5) + 2.5) / 2.0)),
+          "targets: dispersive materials are evaluated at the frequency");
+    // 違反の一覧: 背景は満たし、物体は λ/4
+    const QVector<Geometry> one { unit(1, 2, { 0.2, 0.5, 0.2, 0.5, 0.2, 0.5 }) };
+    QVector<MeshViolation> v = meshViolations(one, mats, mesh, o);
+    check(v.size() == 1 && v[0].unit == 0 && near(v[0].cellsPerLambda, 4.0),
+          "targets: lambda/N violations name the object");
+    o.lambdaDiv = 11;
+    v = meshViolations(one, mats, mesh, o);
+    check(v.size() == 2 && v[0].unit == -1 && near(v[0].cellsPerLambda, 10.0),
+          "targets: and the background");
+    // 細分化すれば違反が消える
+    o.lambdaDiv = 10;
+    const MeshRefineResult fx = refineAxis(mesh[0], t.spans[0], 5);
+    const MeshAxis fine[3] = { fx.axis, fx.axis, fx.axis };
+    check(meshViolations(one, mats, fine, o).isEmpty(),
+          "targets: refining to the detected ratio clears the violation");
+
+    // ── 等比の遷移 ─────────────────────────────────────────────────────────
+    MeshAxis longAxis = axis(0, 4, 40);
+    const QVector<RefineSpan> sp { { 1.0, 1.2, 3.0 } };
+    const MeshRefineResult g0 = refineAxis(longAxis, sp), g5 = refineAxis(longAxis, sp, 5);
+    check(near(g0.maxStepRatio, 3.0) && g5.maxStepRatio < 1.21,
+          "grade: the step falls from 3 to about 3^(1/6)");
+    double widest = 0;
+    for (int i = 0; i < g5.axis.divs.size(); ++i)
+        widest = std::max(widest, (g5.axis.nodes[i + 1] - g5.axis.nodes[i]) / g5.axis.divs[i]);
+    check(widest <= 0.1 * (1 + 1e-9), "grade: no cell is wider than the original");
+    check(g5.axis.isValid() && g5.axis.nodes.first() == 0.0 && g5.axis.nodes.last() == 4.0
+              && g5.axis.nodes.contains(1.0) && g5.axis.nodes.contains(1.2),
+          "grade: domain ends and span ends stay put");
+    // 遷移が収まらない狭い隙間でも壊れない
+    const MeshRefineResult tight =
+        refineAxis(axis(0, 1, 10), { { 0.2, 0.4, 5.0 }, { 0.6, 0.8, 5.0 } }, 10);
+    widest = 0;
+    for (int i = 0; i < tight.axis.divs.size(); ++i)
+        widest = std::max(widest, (tight.axis.nodes[i + 1] - tight.axis.nodes[i])
+                                      / tight.axis.divs[i]);
+    check(tight.axis.isValid() && widest <= 0.1 * (1 + 1e-9) && tight.maxStepRatio < 1.5
+              && tight.axis.nodes.contains(0.4) && tight.axis.nodes.contains(0.6),
+          "grade: a gap too narrow for the ramp still grades smoothly");
+    // 行の長さは OfdIO が書く行と同じ
+    Project p;
+    p.mesh(0) = g5.axis;
+    QTemporaryDir td;
+    const QString path = td.filePath("m.ofd");
+    p.save(path);
+    QFile f(path);
+    int len = -1;
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text))
+        while (!f.atEnd()) {
+            const QByteArray l = f.readLine().trimmed();
+            if (l.startsWith("xmesh")) len = int(l.size());
+        }
+    check(len > 0 && len == meshLineLength(g5.axis),
+          "grade: the line length matches the written file");
+}
+
 // ── tidy3d エクスポート設定 (io/Tidy3dExporter) ────────────────────────────
 // 判定は生成スクリプトの中身そのもの。**既定値では従来の出力と 1 バイトも
 // 変わらない**ことを最初に固定し (絶対規則 2)、設定を変えたときだけ差が出る
@@ -33736,6 +33896,7 @@ int main(int argc, char *argv[])
     testReceiverNoise();
     testPolarimetricRcs();
     testCrossSections();
+    testMeshTargets();
     testTidy3dExportOptions();
     testFar1dRcs();
     testLensSurfacePersistence();

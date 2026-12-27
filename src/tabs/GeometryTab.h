@@ -18,6 +18,7 @@
 // テセレーション/物性値割当など計算に届かない設定は unwiredNote で明示する。
 #pragma once
 #include <QScrollArea>
+#include "../core/MeshTargets.h"
 #include "../core/Geometry.h"
 #include "../io/Voxelizer.h"   // VoxelOptions (プレビューと共用)
 #include "../io/MeshAxes.h"
@@ -208,7 +209,9 @@ private:
     // 取込メッシュの部品 (OBJ の g / o / usemtl) → 材料番号の割当表。
     // 部品分けのあるファイルを読んだときだけ中身が入る
     void            rebuildPartTable();   // 取込後に部品表を作り直す
-    void            runRefine();          // 細分化領域 → 実際の格子
+    void            runRefine();          // 対象チェック + 細分化領域 → 実際の格子
+    MeshTargetOptions meshTargetOptions() const;
+    void            updateMeshViolations();   // λ/N 規則の判定
     QTableWidget   *m_mapTable = nullptr;
     QLabel         *m_mapNote = nullptr;
     // 取込プレビュー
@@ -252,6 +255,7 @@ private:
     QCheckBox      *m_refAutoCheck = nullptr;
     QCheckBox      *m_refShowViol = nullptr;
     QLabel         *m_refBadge = nullptr;
+    QLabel         *m_refViol = nullptr;
     QTableWidget   *m_refTable = nullptr;
 
     // 直近のボクセル化結果 (統計表示用)

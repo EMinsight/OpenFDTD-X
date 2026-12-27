@@ -49,8 +49,17 @@ struct MeshRefineResult {
 // axis へ spans を適用する。spans が空 / 全て ratio = 1 / 全て範囲外なら
 // 入力をそのまま返す (cellsAfter == cellsBefore)。
 // axis が不正 (isValid() == false) なら valid = false。
+//
+// transitionCells > 0 なら、細かい所から粗い所へセル幅を等比で変える。隣の
+// セルとの比は (粗い幅 / 細かい幅)^(1/(transitionCells+1)) になる。元の節点と
+// 領域の端は残り、粗い側のセルは元の幅より大きくならない。
 MeshRefineResult refineAxis(const MeshAxis &axis,
-                            const QVector<RefineSpan> &spans);
+                            const QVector<RefineSpan> &spans,
+                            int transitionCells = 0);
+
+// .ofd の xmesh 行の長さの見積り [文字]。Windows の C の既定では、カーネルが
+// 1 行に読めるのは 511 文字まで (BUFSIZ = 512)
+int meshLineLength(const MeshAxis &axis);
 
 } // namespace ofd
 

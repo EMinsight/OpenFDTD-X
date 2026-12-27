@@ -621,25 +621,29 @@ const Tr kTr[] = {
     { "geoc_ref_lambda", "λ/N 規則", "λ/N rule" },
     { "geoc_ref_lambda_unit", "cells/λ_最小", "cells/λ_min" },
     { "geoc_ref_autocheck", "自動チェック", "Auto check" },
-    { "geoc_ref_showviol", "違反箇所を赤表示", "Highlight violations in red" },
+    { "geoc_ref_showviol", "違反を赤で表示", "Show violations in red" },
     { "geoc_ref_run", "▶ 自動細分化", "▶ Auto-refine" },
     { "geoc_ref_run_tip",
-      "細分化領域の表にある有効な領域を、実際の格子 (xmesh/ymesh/zmesh) へ"
-      "適用します。領域の端が節点になり、内側の分割数が比率倍になります。"
-      "本家の xmesh は元から非均一を表せるので、これはそのまま .ofd に載ります。",
-      "Applies the enabled rows of the refined-region table to the actual mesh "
-      "(xmesh / ymesh / zmesh): the region edges become mesh nodes and the "
-      "divisions inside are multiplied by the ratio. The upstream xmesh key is "
-      "non-uniform already, so this goes straight into the .ofd." },
+      "チェックした対象を物体の形状と材料から探し、下の表の有効な領域と合わせて、"
+      "実際の格子 (xmesh/ymesh/zmesh) を細かくします。範囲の端が節点になり、"
+      "内側の分割数が比率倍になります。格子は直交なので、物体の近くだけでなく、"
+      "その範囲を通る面全体が細かくなります。",
+      "Finds the checked targets from the shapes and materials, adds the enabled "
+      "rows of the table below, and refines the actual mesh (xmesh / ymesh / "
+      "zmesh): the range edges become mesh nodes and the divisions inside are "
+      "multiplied by the ratio. The mesh is a tensor product, so the whole slab "
+      "through each range is refined, not only the part near the object." },
     { "geoc_ref_confirm_title", "自動細分化", "Auto-refine" },
     { "geoc_ref_confirm",
       "格子を細分化します。\n\n"
+      "  対象     %7\n"
       "  セル数   %1 → %2  (%3 倍)\n"
       "  最小セル %4 → %5 mm\n"
       "  隣接セル比 (最大) %6\n\n"
       "元の格子には戻せません (保存前ならファイルを開き直せます)。"
       "続けますか?",
       "The mesh will be refined.\n\n"
+      "  targets    %7\n"
       "  cells      %1 -> %2  (x%3)\n"
       "  smallest   %4 -> %5 mm\n"
       "  neighbour ratio (max) %6\n\n"
@@ -655,8 +659,30 @@ const Tr kTr[] = {
       "細分化しました: セル数 %1 → %2 (%3 倍)、最小セル %4 mm、隣接セル比 %5",
       "Refined: %1 -> %2 cells (x%3), smallest cell %4 mm, neighbour ratio %5" },
     { "geoc_ref_noregion",
-      "有効な細分化領域がありません (下の表で追加してください)。",
-      "There is no enabled refined region - add one in the table below." },
+      "細分化する所がありません。チェックした対象に当たる物体が無く、下の表にも"
+      "有効な領域がありません。",
+      "There is nothing to refine: no object matches the checked targets and the "
+      "table below has no enabled region." },
+    { "geoc_ref_n_edge", "エッジ %1 物体", "edges of %1 object(s)" },
+    { "geoc_ref_n_curve", "湾曲面 %1 物体", "curved surfaces of %1 object(s)" },
+    { "geoc_ref_n_thin", "薄膜 %1 物体", "thin films in %1 object(s)" },
+    { "geoc_ref_n_high", "λ/%2 に足りない材料 %1 物体",
+      "%1 object(s) coarser than λ/%2" },
+    { "geoc_ref_n_region", "領域 %1 行", "%1 region row(s)" },
+    { "geoc_ref_line_warn",
+      "\n\n※ 格子の行が最長 %1 文字になります。Windows 版のカーネルは 1 行 511 "
+      "文字までしか読めないので、遷移幅か比率を下げてください。",
+      "\n\n* The longest mesh line would have %1 characters. The Windows kernel "
+      "reads at most 511 per line - lower the transition width or the ratio." },
+    { "geoc_ref_viol_none", "λ/%1 規則: 足りない所はありません (%2)",
+      "λ/%1 rule: satisfied everywhere (%2)" },
+    { "geoc_ref_viol", "λ/%1 規則に足りない所 (%2): %3",
+      "Coarser than λ/%1 at %2: %3" },
+    { "geoc_ref_viol_bg", "背景 λ/%1", "background λ/%1" },
+    { "geoc_ref_viol_unit", "#%1 %2 λ/%3", "#%1 %2 λ/%3" },
+    { "geoc_ref_viol_more", "ほか %1 件", "%1 more" },
+    { "geoc_ref_viol_nofreq", "λ/N 規則: 周波数が未設定です",
+      "λ/N rule: no frequency is set" },
     { "geoc_ref_nochange",
       "格子は変わりませんでした (領域が範囲外か、比率が 1 です)。",
       "The mesh did not change (the regions are outside the domain, or the "
@@ -672,7 +698,7 @@ const Tr kTr[] = {
       "AMR changes the mesh while the solution evolves, which needs kernel "
       "support - unavailable here." },
     // セル増加は「細分化領域」表の定義と現在の基本格子から数えた実際の値。
-    // 格子そのものは変わらない (細分化エンジン未実装) ので机上値と明記する。
+    // 「自動細分化」を押すまで格子は変わらないので机上値と明記する。
     { "geoc_ref_growth_fmt",
       "セル増加見積り: %1 セル (基本 %2 セル比 %3%) — 領域定義からの机上値",
       "Estimated cell growth: %1 cells (%3% of the %2 base cells) — computed "
@@ -695,11 +721,11 @@ const Tr kTr[] = {
     { "geoc_rr_new_name", "領域%1", "region%1" },
     { "geoc_rr_nomesh", "— (格子未定義)", "— (no mesh)" },
     { "geoc_rr_note",
-      "▸ 領域の定義は .ofdx に保存されます。細分化の実行は未実装のため格子は"
-      "変わりません — 「セル増」は現在の基本格子から数えた見積り "
+      "▸ 領域の定義は .ofdx に保存されます。上の「自動細分化」を押すまで格子は"
+      "変わりません。「セル増」は現在の基本格子から数えた見積り "
       "(領域内セル数 × (r³−1)) で、r > 1 で細かく・r < 1 で粗くなります。",
-      "▸ The region definitions are saved to .ofdx. Refinement itself is not "
-      "implemented, so the grid is unchanged — \"ΔCells\" is an estimate "
+      "▸ The region definitions are saved to .ofdx. The mesh changes only when "
+      "you press “Auto-refine” above. \"ΔCells\" is an estimate "
       "counted on the current base grid (cells inside × (r³−1)); r > 1 "
       "refines, r < 1 coarsens." },
 
@@ -802,8 +828,6 @@ const Tr kTr[] = {
     { "geoc_vox_bygroup",
       "%1: 部品ごとにボクセル化しました — %2 (合計 %L3 セル / %L4 ブロック)",
       "%1: voxelized per part - %2 (%L3 cells / %L4 bricks in total)" },
-    { "geoc_uw_refine", "細分化の設定 (細分化エンジンが未実装のため)",
-      "the refinement settings (the refinement engine is not implemented)" },
 };
 
 const bool s_i18n = [] {
@@ -816,6 +840,7 @@ const char kAcc[]   = "#0078D4";
 const char kOk[]    = "#2E8B57";
 const char kWarn[]  = "#B45309";
 const char kMuted[] = "#888888";
+const char kErrColor[] = "#B91C1C";
 
 QLabel *makeHint(const QString &text, QWidget *parent)
 {
@@ -2145,6 +2170,7 @@ QWidget *GeometryTab::buildVoxelStatsSection()
 }
 
 // ── メッシュ細分化 / Mesh refinement ───────────────────────────────────────
+// 対象の検出は core/MeshTargets、格子の作り直しは core/MeshRefine。
 QWidget *GeometryTab::buildRefineSection()
 {
     auto *s = new SectionBox(I18n::tr("geoc_ref_section"));
@@ -2175,7 +2201,7 @@ QWidget *GeometryTab::buildRefineSection()
     s->form()->addRow(I18n::tr("geoc_ref_ratio"),
                       valueRow(s, m_refRatio, QString(),
                                I18n::tr("geoc_ref_ratio_hint")));
-    m_refTransition = makeIntSpin(s, 1, 50, 5);
+    m_refTransition = makeIntSpin(s, 0, 50, 5);
     s->form()->addRow(I18n::tr("geoc_ref_trans"),
                       valueRow(s, m_refTransition, "cells",
                                I18n::tr("geoc_ref_trans_hint")));
@@ -2192,8 +2218,17 @@ QWidget *GeometryTab::buildRefineSection()
     cr->addStretch(1);
     s->vbox()->addLayout(cr);
 
-    // 細分化はエンジン未実装 — 設定はどこにも反映されない
-    s->vbox()->addWidget(tabhelp::unwiredNote(s, I18n::tr("geoc_uw_refine")));
+    // λ/N 規則の判定 (格子・周波数・材料から)
+    m_refViol = new QLabel(s);
+    m_refViol->setObjectName(QStringLiteral("geo_ref_violations"));
+    m_refViol->setWordWrap(true);
+    s->vbox()->addWidget(m_refViol);
+    connect(m_refAutoCheck, &QCheckBox::toggled,
+            this, &GeometryTab::updateMeshViolations);
+    connect(m_refShowViol, &QCheckBox::toggled,
+            this, &GeometryTab::updateMeshViolations);
+    connect(m_refLambdaN, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &GeometryTab::updateMeshViolations);
 
     // サブグリッド / AMR はカーネル側の対応が要る — 理由を添えて無効化する
     if (m_refMethod) {
@@ -2208,6 +2243,7 @@ QWidget *GeometryTab::buildRefineSection()
 
     auto *rr = new QHBoxLayout();
     auto *refineBtn = new QPushButton(I18n::tr("geoc_ref_run"), s);
+    refineBtn->setObjectName(QStringLiteral("geo_ref_run"));
     refineBtn->setToolTip(I18n::tr("geoc_ref_run_tip"));
     connect(refineBtn, &QPushButton::clicked, this, &GeometryTab::runRefine);
     rr->addWidget(refineBtn);
@@ -2221,16 +2257,93 @@ QWidget *GeometryTab::buildRefineSection()
 // ── 細分化領域 / Refined regions ───────────────────────────────────────────
 // Project::refineRegions() (.ofdx へ永続化) を編集する表。領域の定義自体は
 // 利用者の入力データなので実データとして持ち、「セル増」は現在の基本格子
-// (xmesh/ymesh/zmesh) から数えた見積りを表示する。細分化の実行そのものは
-// 未実装で、格子・.ofd の出力は一切変わらない (注記で明示)。
-// ── 自動細分化: 細分化領域の表 → 実際の格子 ──────────────────────────────
+// (xmesh/ymesh/zmesh) から数えた見積りを表示する。格子は「自動細分化」を
+// 押したときだけ変わる。
+
+// 対象チェックと λ/N の設定を core/MeshTargets の形にする
+MeshTargetOptions GeometryTab::meshTargetOptions() const
+{
+    MeshTargetOptions o;
+    o.edges     = m_refEdge->isChecked();
+    o.curves    = m_refCurve->isChecked();
+    o.thin      = m_refThin->isChecked();
+    o.highIndex = m_refHighEps->isChecked();
+    o.ratio     = m_refRatio->value();
+    o.lambdaDiv = m_refLambdaN->value();
+    const GeneralOpts &g = m_p->general();
+    if (g.hasF1) o.freqHz = std::max(g.f1min, g.f1max);
+    if (g.hasF2) o.freqHz = std::max(o.freqHz, std::max(g.f2min, g.f2max));
+    // メッシュタブの λ/n と同じ速さ
+    if (m_p->activeDomain() == Domain::Acoustic) {
+        o.acoustic = true;
+        o.speed = 343.0;
+    } else if (m_p->activeDomain() == Domain::Underwater) {
+        o.acoustic = true;
+        o.speed = 1500.0;
+    }
+    return o;
+}
+
+void GeometryTab::updateMeshViolations()
+{
+    if (!m_refViol) return;
+    const bool on = m_refAutoCheck->isChecked();
+    m_refViol->setVisible(on);
+    m_refShowViol->setEnabled(on);
+    m_refViol->setStyleSheet(QString());
+    if (!on) return;
+    const MeshTargetOptions o = meshTargetOptions();
+    if (!(o.freqHz > 0.0)) {
+        m_refViol->setText(I18n::tr("geoc_ref_viol_nofreq"));
+        return;
+    }
+    const MeshAxis mesh[3] = { m_p->mesh(0), m_p->mesh(1), m_p->mesh(2) };
+    if (!mesh[0].isValid() || !mesh[1].isValid() || !mesh[2].isValid()) {
+        m_refViol->setText(I18n::tr("geoc_rr_nomesh"));
+        return;
+    }
+    const QString f = QStringLiteral("%1 MHz").arg(o.freqHz * 1e-6, 0, 'g', 6);
+    const QVector<MeshViolation> v =
+        meshViolations(m_p->geometries(), m_p->materials(), mesh, o);
+    if (v.isEmpty()) {
+        m_refViol->setText(I18n::tr("geoc_ref_viol_none").arg(o.lambdaDiv).arg(f));
+        return;
+    }
+    QStringList items;
+    for (const MeshViolation &x : v) {
+        if (items.size() == 6) {
+            items << I18n::tr("geoc_ref_viol_more").arg(v.size() - 6);
+            break;
+        }
+        const QString n = QString::number(x.cellsPerLambda, 'f', 1);
+        items << (x.unit < 0
+                      ? I18n::tr("geoc_ref_viol_bg").arg(n)
+                      : I18n::tr("geoc_ref_viol_unit")
+                            .arg(QString::number(x.unit + 1),
+                                 m_p->geometries()[x.unit].name, n).simplified());
+    }
+    m_refViol->setText(I18n::tr("geoc_ref_viol")
+                           .arg(QString::number(o.lambdaDiv), f,
+                                items.join(QStringLiteral(" / "))));
+    if (m_refShowViol->isChecked())
+        m_refViol->setStyleSheet(QStringLiteral("color:%1;")
+                                     .arg(QLatin1String(kErrColor)));
+}
+
+// ── 自動細分化: 対象チェック + 細分化領域の表 → 実際の格子 ────────────────
 void GeometryTab::runRefine()
 {
-    // 有効な領域を軸ごとの区間へばらす
-    QVector<RefineSpan> spans[3];
+    const MeshAxis mesh[3] = { m_p->mesh(0), m_p->mesh(1), m_p->mesh(2) };
+    const MeshTargetOptions opt = meshTargetOptions();
+    MeshTargets found = detectMeshTargets(m_p->geometries(), m_p->materials(),
+                                          mesh, opt);
+    // 有効な領域を軸ごとの区間へばらして足す
+    QVector<RefineSpan> (&spans)[3] = found.spans;
+    int regions = 0;
     for (const RefineRegion &g : m_p->refineRegions()) {
         if (!g.enabled) continue;
         if (!(g.ratio > 0.0)) continue;
+        ++regions;
         for (int a = 0; a < 3; ++a) {
             RefineSpan sp;
             sp.lo = std::min(g.min_m[a], g.max_m[a]);
@@ -2251,7 +2364,7 @@ void GeometryTab::runRefine()
     qint64 before = 1, after = 1;
     double step = 1.0, minBefore = 1e308, minAfter = 1e308;
     for (int a = 0; a < 3; ++a) {
-        res[a] = refineAxis(m_p->mesh(a), spans[a]);
+        res[a] = refineAxis(m_p->mesh(a), spans[a], m_refTransition->value());
         if (!res[a].valid) {
             QMessageBox::warning(this, I18n::tr("geoc_ref_confirm_title"),
                                  I18n::tr("geoc_ref_nochange"));
@@ -2269,6 +2382,14 @@ void GeometryTab::runRefine()
         return;
     }
 
+    QStringList what;
+    if (found.edges)  what << I18n::tr("geoc_ref_n_edge").arg(found.edges);
+    if (found.curves) what << I18n::tr("geoc_ref_n_curve").arg(found.curves);
+    if (found.thin)   what << I18n::tr("geoc_ref_n_thin").arg(found.thin);
+    if (found.highIndex)
+        what << I18n::tr("geoc_ref_n_high").arg(found.highIndex).arg(opt.lambdaDiv);
+    if (regions)      what << I18n::tr("geoc_ref_n_region").arg(regions);
+
     // 3 軸に掛かるとセル数は比率の 3 乗で効く。押す前に実数で見せる
     QString msg = I18n::tr("geoc_ref_confirm")
                       .arg(groupNum(before), groupNum(after),
@@ -2276,9 +2397,14 @@ void GeometryTab::runRefine()
                                            'f', 1),
                            QString::number(minBefore * 1e3, 'g', 4),
                            QString::number(minAfter * 1e3, 'g', 4),
-                           QString::number(step, 'f', 2));
+                           QString::number(step, 'f', 2),
+                           what.join(QStringLiteral(" / ")));
     if (step > 2.0)
         msg += I18n::tr("geoc_ref_step_warn").arg(QString::number(step, 'f', 2));
+    int line = 0;
+    for (const MeshRefineResult &r : res)
+        line = std::max(line, meshLineLength(r.axis));
+    if (line > 511) msg += I18n::tr("geoc_ref_line_warn").arg(line);
     if (QMessageBox::question(this, I18n::tr("geoc_ref_confirm_title"), msg,
                               QMessageBox::Ok | QMessageBox::Cancel,
                               QMessageBox::Cancel) != QMessageBox::Ok)
@@ -2460,6 +2586,7 @@ void GeometryTab::applyRegionTable()
 void GeometryTab::updateRefineBadge()
 {
     if (!m_refBadge) return;
+    updateMeshViolations();
     const auto &regs = m_p->refineRegions();
     bool any = false;
     double delta = 0.0;

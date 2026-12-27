@@ -153,6 +153,8 @@ set(CORE_SOURCES
     # 増やす)。GeometryTab「自動細分化」の実体で、selftest から検証する
     src/core/MeshRefine.cpp
     src/core/MeshRefine.h
+    src/core/MeshTargets.cpp
+    src/core/MeshTargets.h
 
     # 微分を使わない箱制約付き最適化 (PSO / 実数値 GA) — Qt 非依存。
     # OptimizeTab の PSO / GA 手法の実体で、selftest から解析的に最適解が
