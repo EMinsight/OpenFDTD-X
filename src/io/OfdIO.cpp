@@ -1288,6 +1288,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             if (t.discBend != de.discBend || t.discBendMiter != de.discBendMiter
                 || t.discStep != de.discStep || t.discStepW2_mm != de.discStepW2_mm
                 || t.discGap != de.discGap || t.discGapS_mm != de.discGapS_mm
+                || t.discGapW2_mm != de.discGapW2_mm
                 || t.discTee != de.discTee || t.discTeeW3_mm != de.discTeeW3_mm
                 || t.discCross != de.discCross || t.discCrossW2_mm != de.discCrossW2_mm) {
                 cur["discontinuity"] = QJsonObject{ {"bend", t.discBend},
@@ -1300,6 +1301,12 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     QJsonObject dj = cur["discontinuity"].toObject();
                     dj["gap"] = t.discGap;
                     dj["gap_s_mm"] = t.discGapS_mm;
+                    cur["discontinuity"] = dj;
+                }
+                // 幅の違うギャップの先の幅も追加キー (0 = 対称なら書かない)
+                if (t.discGapW2_mm != de.discGapW2_mm) {
+                    QJsonObject dj = cur["discontinuity"].toObject();
+                    dj["gap_w2_mm"] = t.discGapW2_mm;
                     cur["discontinuity"] = dj;
                 }
                 // T 分岐も同じく追加キー (既定なら書かない)
@@ -2269,6 +2276,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         t.discStepW2_mm = dj.value("step_w2_mm").toDouble(t.discStepW2_mm);
         t.discGap = dj.value("gap").toBool(t.discGap);
         t.discGapS_mm = dj.value("gap_s_mm").toDouble(t.discGapS_mm);
+        t.discGapW2_mm = dj.value("gap_w2_mm").toDouble(t.discGapW2_mm);
         t.discTee = dj.value("tee").toBool(t.discTee);
         t.discTeeW3_mm = dj.value("tee_w3_mm").toDouble(t.discTeeW3_mm);
         t.discCross = dj.value("cross").toBool(t.discCross);
