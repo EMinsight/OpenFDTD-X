@@ -97,6 +97,14 @@ private:
 
     // ── ユニット編集 (mock tabs.jsx:409-494) ────────────────────────────────
     QWidget *buildTransformSection();
+    // 室の形 (音響 — ADR-0017) : 扇形・切妻・片流れ・隅切りを埋め草で作る
+    QWidget *buildRoomShapeSection();
+    void updateRoomShapeUi();
+    QComboBox      *m_roomShape = nullptr, *m_roomAxis = nullptr;
+    QCheckBox      *m_roomFlip = nullptr;
+    QDoubleSpinBox *m_roomSize = nullptr;
+    QLabel         *m_roomAxisLabel = nullptr, *m_roomSizeLabel = nullptr,
+                   *m_roomInfo = nullptr;
     int  currentUnit() const;             // 選択中ユニット (-1 = 無し)
     void insertUnitAfterCurrent(const Geometry &g);   // 挿入/複製の共通処理
 

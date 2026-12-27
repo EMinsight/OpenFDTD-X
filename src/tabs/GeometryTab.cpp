@@ -1,6 +1,7 @@
 // GeometryTab.cpp
 #include "GeometryTab.h"
 #include "../kernel/ChildProcess.h"
+#include "../core/RoomFill.h"
 #include "../core/Project.h"
 #include "../io/MeshImporter.h"
 #include "../io/CadConverter.h"
@@ -703,6 +704,41 @@ const Tr kTr[] = {
       "refines, r < 1 coarsens." },
 
     // ── ユニット編集 / Unit transform (tabs.jsx:409-494) ────────────────────
+    { "geoc_rs_section", "室の形 (音響) / Room shape", "Room shape (acoustics)" },
+    { "geoc_rs_hint",
+      "直方体でない室を作る。ソルバ領域 (直方体) の余りを三角柱で埋め、「室の"
+      "一部」に指定する (ADR-0017)。作った geometry は普通の行なので後から直せる。"
+      "作り直すと、前にここで作った分だけを入れ替える。ソルバ領域の大きさを"
+      "変えたら作り直すこと。",
+      "Builds a room that is not a box: the excess of the solver region is "
+      "filled with triangular prisms marked as part of the room (ADR-0017). "
+      "They are ordinary geometry rows you can edit. Building again replaces "
+      "only the ones made here. Rebuild after changing the solver region." },
+    { "geoc_rs_shape", "形", "Shape" },
+    { "geoc_rs_fan", "扇形 (平面)", "Fan (plan)" },
+    { "geoc_rs_gable", "切妻 (天井)", "Gable (ceiling)" },
+    { "geoc_rs_shed", "片流れ (天井)", "Lean-to (ceiling)" },
+    { "geoc_rs_corner", "隅切り (四隅)", "Corner cut (all four)" },
+    { "geoc_rs_axis_fan", "奥行の向き", "Depth axis" },
+    { "geoc_rs_axis_gable", "棟の向き", "Ridge axis" },
+    { "geoc_rs_axis_shed", "傾く向き", "Slope axis" },
+    { "geoc_rs_flip_fan", "狭い側を座標の大きい端にする",
+      "Narrow end at the larger coordinate" },
+    { "geoc_rs_flip_shed", "低い側を座標の大きい端にする",
+      "Low end at the larger coordinate" },
+    { "geoc_rs_size_fan", "狭い側の幅", "Width at the narrow end" },
+    { "geoc_rs_size_gable", "軒の高さ", "Eaves height" },
+    { "geoc_rs_size_shed", "低い側の高さ", "Height at the low end" },
+    { "geoc_rs_size_corner", "切り取る長さ (X・Y)", "Cut length (X and Y)" },
+    { "geoc_rs_apply", "室の形を作る", "Build room shape" },
+    { "geoc_rs_clear", "直方体に戻す", "Back to a box" },
+    { "geoc_rs_limit", "%1 m より小さくしてください", "Must be less than %1 m" },
+    { "geoc_rs_done", "✓ 室の一部を %1 個作りました", "✓ Built %1 room part(s)" },
+    { "geoc_rs_bad",
+      "⚠ 寸法が範囲外です (0 より大きく %1 m より小さく)。何も変えていません",
+      "⚠ The size is out of range (above 0, below %1 m). Nothing was changed" },
+    { "geoc_rs_cleared", "✓ ここで作った室の一部を %1 個消しました",
+      "✓ Removed %1 room part(s) made here" },
     { "geoc_xf_section", "ユニット編集 / Unit transform", "Unit transform" },
     { "geoc_xf_hint",
       "スライダーはドラッグ中の増分を選択ユニットへ適用し、離すと 0 に戻る "
@@ -1135,6 +1171,9 @@ GeometryTab::GeometryTab(Project *project, QWidget *parent)
     // ── ユニット編集 / Unit transform (mock tabs.jsx:409-494) ───────────────
     v->addWidget(buildTransformSection());
 
+    // ── 室の形 (音響 — ADR-0017) ───────────────────────────────────────────
+    v->addWidget(buildRoomShapeSection());
+
     // ── マウス操作 / Mouse shortcuts ────────────────────────────────────────
     v->addWidget(buildMouseSection());
 
@@ -1425,6 +1464,128 @@ QWidget *GeometryTab::buildTransformSection()
         m_p->touch();
     });
     return s;
+}
+
+// ── 室の形 (音響 — ADR-0017) ────────────────────────────────────────────────
+static roomfill::Spec roomSpec(const QComboBox *shape, const QComboBox *axis,
+                               const QCheckBox *flip, const QDoubleSpinBox *size)
+{
+    roomfill::Spec s;
+    s.shape = static_cast<roomfill::Shape>(shape->currentIndex());
+    s.axis = axis->currentIndex();
+    s.flip = flip->isChecked();
+    s.size = size->value();
+    return s;
+}
+
+static void roomExtent(const Project &p, double lo[3], double hi[3])
+{
+    for (int a = 0; a < 3; ++a) {
+        lo[a] = p.mesh(a).min();
+        hi[a] = p.mesh(a).max();
+    }
+}
+
+QWidget *GeometryTab::buildRoomShapeSection()
+{
+    auto *s = new SectionBox(I18n::tr("geoc_rs_section"));
+    s->vbox()->addWidget(makeHint(I18n::tr("geoc_rs_hint"), s));
+    auto *row = new QHBoxLayout();
+    m_roomShape = new QComboBox(s);          // 並びは roomfill::Shape と同じ
+    for (const char *k : { "geoc_rs_fan", "geoc_rs_gable", "geoc_rs_shed",
+                           "geoc_rs_corner" })
+        m_roomShape->addItem(I18n::tr(k));
+    m_roomAxis = new QComboBox(s);
+    m_roomAxis->addItems({ QStringLiteral("X"), QStringLiteral("Y") });
+    m_roomAxisLabel = new QLabel(s);
+    m_roomFlip = new QCheckBox(s);
+    m_roomSizeLabel = new QLabel(s);
+    m_roomSize = new QDoubleSpinBox(s);
+    m_roomSize->setRange(0.0, 1000.0);
+    m_roomSize->setDecimals(3);
+    m_roomSize->setSingleStep(0.5);
+    m_roomSize->setSuffix(QStringLiteral(" m"));
+    row->addWidget(new QLabel(I18n::tr("geoc_rs_shape"), s));
+    row->addWidget(m_roomShape);
+    row->addWidget(m_roomAxisLabel);
+    row->addWidget(m_roomAxis);
+    row->addWidget(m_roomSizeLabel);
+    row->addWidget(m_roomSize);
+    row->addStretch(1);
+    s->vbox()->addLayout(row);
+    s->vbox()->addWidget(m_roomFlip);
+    auto *btns = new QHBoxLayout();
+    auto *make = new QPushButton(I18n::tr("geoc_rs_apply"), s);
+    auto *clear = new QPushButton(I18n::tr("geoc_rs_clear"), s);
+    m_roomInfo = new QLabel(s);
+    m_roomInfo->setWordWrap(true);
+    btns->addWidget(make);
+    btns->addWidget(clear);
+    btns->addWidget(m_roomInfo, 1);
+    s->vbox()->addLayout(btns);
+
+    const auto suggest = [this] {
+        // 寸法の意味が変わるので、上限の 6 割 (隅切りは 4 割) を入れ直す
+        double lo[3], hi[3];
+        roomExtent(*m_p, lo, hi);
+        const roomfill::Spec sp = roomSpec(m_roomShape, m_roomAxis, m_roomFlip,
+                                           m_roomSize);
+        m_roomSize->setValue(roomfill::sizeLimit(sp, lo, hi)
+            * (sp.shape == roomfill::Shape::CornerCut ? 0.4 : 0.6));
+        updateRoomShapeUi();
+    };
+    connect(m_roomShape, &QComboBox::currentIndexChanged, this,
+            [suggest](int) { suggest(); });
+    connect(m_roomAxis, &QComboBox::currentIndexChanged, this,
+            [this](int) { updateRoomShapeUi(); });
+    connect(make, &QPushButton::clicked, this, [this] {
+        double lo[3], hi[3];
+        roomExtent(*m_p, lo, hi);
+        const roomfill::Spec sp = roomSpec(m_roomShape, m_roomAxis, m_roomFlip,
+                                           m_roomSize);
+        const auto parts = roomfill::build(sp, lo, hi);
+        if (parts.isEmpty()) {
+            m_roomInfo->setText(I18n::tr("geoc_rs_bad")
+                                    .arg(roomfill::sizeLimit(sp, lo, hi)));
+            return;
+        }
+        const int n = roomfill::apply(*m_p, parts);
+        refresh();
+        m_p->touch();
+        m_roomInfo->setText(I18n::tr("geoc_rs_done").arg(n));
+    });
+    connect(clear, &QPushButton::clicked, this, [this] {
+        const int n = roomfill::removeGenerated(*m_p);
+        if (n > 0) {
+            refresh();
+            m_p->touch();
+        }
+        m_roomInfo->setText(I18n::tr("geoc_rs_cleared").arg(n));
+    });
+    suggest();
+    return s;
+}
+
+// 形ごとに、軸・向き・寸法の意味を言い換える
+void GeometryTab::updateRoomShapeUi()
+{
+    const auto sh = static_cast<roomfill::Shape>(m_roomShape->currentIndex());
+    const bool fan = sh == roomfill::Shape::Fan;
+    const bool shed = sh == roomfill::Shape::Shed;
+    const bool corner = sh == roomfill::Shape::CornerCut;
+    m_roomAxis->setVisible(!corner);
+    m_roomAxisLabel->setVisible(!corner);
+    m_roomAxisLabel->setText(I18n::tr(fan ? "geoc_rs_axis_fan"
+        : shed ? "geoc_rs_axis_shed" : "geoc_rs_axis_gable"));
+    m_roomFlip->setVisible(fan || shed);
+    m_roomFlip->setText(I18n::tr(fan ? "geoc_rs_flip_fan" : "geoc_rs_flip_shed"));
+    m_roomSizeLabel->setText(I18n::tr(fan ? "geoc_rs_size_fan"
+        : shed ? "geoc_rs_size_shed"
+        : corner ? "geoc_rs_size_corner" : "geoc_rs_size_gable"));
+    double lo[3], hi[3];
+    roomExtent(*m_p, lo, hi);
+    m_roomSize->setToolTip(I18n::tr("geoc_rs_limit").arg(roomfill::sizeLimit(
+        roomSpec(m_roomShape, m_roomAxis, m_roomFlip, m_roomSize), lo, hi)));
 }
 
 // 選択中ユニット (UnitNav 優先、無ければテーブル選択行)。-1 = 無し。

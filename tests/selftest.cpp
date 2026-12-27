@@ -23,6 +23,7 @@
 #include "core/NavCatalog.h"
 // 外部音響ソルバー起動前の入力点検 (室外の音源など)
 #include "core/AcousticPreflight.h"
+#include "core/RoomFill.h"
 #include "core/Project.h"
 #include "core/PostPrereq.h"
 #include "core/ProjectTemplates.h"
@@ -5649,6 +5650,189 @@ static void testRirSampleRateNotes()
         // 申告値が広くても fs が低ければ変換の注記だけは出る
         check(rirSampleRateNotes(44100.0, 48000.0, 20000.0).size() == 1,
               "solver band: conversion note still appears");
+    }
+}
+
+// ── 直方体でない室 (core/RoomFill、.ofdx acoustic.room.fill — ADR-0017) ────
+// 期待値は閉形式 (実装と独立)。残りの容積は格子の中点を数えて比べる。
+static void testRoomFill()
+{
+    g_file = "room-fill";
+    using namespace ofd::roomfill;
+    const double lo[3] = { -1, 2, 0 }, hi[3] = { 9, 10, 5 };   // 10 x 8 x 5 m
+
+    struct Case { const char *name; Spec s; int n; int role; double V; };
+    const Case cases[] = {
+        // 扇形 : 幅 4 -> 8 の台形 (4+8)/2*10*5 / Y 向き 幅 5 -> 10
+        { "fan X",      { Shape::Fan, 0, false, 4.0 }, 2, 2, 300.0 },
+        { "fan Y flip", { Shape::Fan, 1, true, 5.0 },  2, 3, 300.0 },
+        // 切妻 : 軒 3・棟 5 -> 平均 4
+        { "gable X",    { Shape::Gable, 0, false, 3.0 }, 2, 1, 320.0 },
+        { "gable Y",    { Shape::Gable, 1, false, 3.0 }, 2, 1, 320.0 },
+        // 片流れ : 3 -> 5 -> 平均 4
+        { "shed X",     { Shape::Shed, 0, false, 3.0 }, 1, 1, 320.0 },
+        { "shed Y flip",{ Shape::Shed, 1, true, 3.0 },  1, 1, 320.0 },
+        // 隅切り : 2 x 2 の直角二等辺三角形 4 つ
+        { "corner",     { Shape::CornerCut, 0, false, 2.0 }, 4, 2, 360.0 },
+    };
+    for (const Case &c : cases) {
+        const auto parts = build(c.s, lo, hi);
+        bool roles = parts.size() == c.n;
+        for (const Part &q : parts) roles = roles && q.role == c.role
+                                          && shapeAllowed(q.g.shape);
+        check(roles, qPrintable(QStringLiteral("room fill %1: parts and roles")
+                                    .arg(QLatin1String(c.name))));
+        const int nx = 100, ny = 80, nz = 50;
+        long long room = 0;
+        for (int i = 0; i < nx; ++i)
+            for (int j = 0; j < ny; ++j)
+                for (int k = 0; k < nz; ++k) {
+                    bool in = false;
+                    for (const Part &q : parts)
+                        in = in || contains(q.g, lo[0] + (i + 0.5) * 0.1,
+                                            lo[1] + (j + 0.5) * 0.1,
+                                            lo[2] + (k + 0.5) * 0.1);
+                    if (!in) ++room;
+                }
+        const double V = room * 1e-3;
+        check(std::abs(V - c.V) < 0.01 * c.V,
+              qPrintable(QStringLiteral("room fill %1: volume %2 (expected %3)")
+                             .arg(QLatin1String(c.name)).arg(V).arg(c.V)));
+    }
+    {   // 向き : 扇形は x の小さい端が狭い / flip で反対、片流れは低い端
+        const auto a = build({ Shape::Fan, 0, false, 4.0 }, lo, hi);
+        const auto b = build({ Shape::Fan, 0, true, 4.0 }, lo, hi);
+        check(contains(a[0].g, -0.9, 2.5, 1) && !contains(a[0].g, 8.9, 2.5, 1)
+              && contains(b[0].g, 8.9, 2.5, 1) && !contains(b[0].g, -0.9, 2.5, 1),
+              "room fill: flip moves the narrow end of the fan");
+        const auto c = build({ Shape::Shed, 0, false, 3.0 }, lo, hi);
+        check(contains(c[0].g, -0.9, 6, 3.5) && !contains(c[0].g, 8.9, 6, 3.5)
+              && !contains(c[0].g, -0.9, 6, 2.9),
+              "room fill: the lean-to is low at the small coordinate by default");
+    }
+    check(build({ Shape::Fan, 0, false, 8.0 }, lo, hi).isEmpty()
+          && build({ Shape::Gable, 0, false, 0.0 }, lo, hi).isEmpty()
+          && build({ Shape::CornerCut, 0, false, 4.0 }, lo, hi).isEmpty(),
+          "room fill: sizes outside the room are refused");
+
+    // 入れ替え : 前に作った分だけを消し、手で作った物と材質の番号は残す
+    ofd::Project p;
+    p.geometries().clear();
+    ofd::Geometry seat;
+    seat.name = QStringLiteral("seats");
+    p.geometries().push_back(seat);
+    apply(p, build({ Shape::CornerCut, 0, false, 2.0 }, lo, hi));
+    ofd::Geometry reflector;
+    reflector.name = QStringLiteral("room-divider");   // 名前だけ似た普通の障害物
+    p.geometries().push_back(reflector);
+    ofd::AcousticOpts::ObstacleMaterial m;
+    m.geometry = 6;
+    p.acoustic().obstacleMaterials = { m };
+    const int added = apply(p, build({ Shape::Shed, 0, false, 3.0 }, lo, hi));
+    check(added == 1 && p.geometries().size() == 3
+          && p.geometries()[0].name == QStringLiteral("seats")
+          && p.geometries()[1].name == QStringLiteral("room-divider"),
+          "room fill: rebuilding replaces only the parts it made");
+    check(p.acoustic().roomFills.size() == 1
+          && p.acoustic().roomFills[0].geometry == 3
+          && p.acoustic().obstacleMaterials[0].geometry == 2,
+          "room fill: the indices follow the replacement");
+    check(removeGenerated(p) == 1 && p.geometries().size() == 2
+          && p.acoustic().roomFills.isEmpty(),
+          "room fill: going back to a box removes the parts and their rows");
+
+    {   // 起動前の点検 : 埋め草の中の音源・受音点、使えない指定
+        using ofd::preflight::acousticRunProblems;
+        ofd::Project q;
+        for (int a = 0; a < 3; ++a) {
+            q.mesh(a).nodes = { lo[a], hi[a] };
+            q.mesh(a).divs = { 20 };
+        }
+        q.geometries().clear();
+        q.feeds().clear();
+        q.probes().clear();
+        ofd::Feed f;  f.x = 5; f.y = 6; f.z = 1;
+        ofd::Probe r; r.x = 6; r.y = 6; r.z = 1;
+        q.feeds().push_back(f);
+        q.probes().push_back(r);
+        apply(q, build({ Shape::Fan, 0, false, 4.0 }, lo, hi));
+        check(acousticRunProblems(q).isEmpty(),
+              "room fill: preflight accepts a source and a receiver in the fan");
+        q.feeds()[0].x = -0.8; q.feeds()[0].y = 2.3;
+        q.probes()[0].x = -0.8; q.probes()[0].y = 9.8;
+        const QStringList bad = acousticRunProblems(q);
+        check(bad.size() == 2 && bad[0].contains("#1") && bad[1].contains("#2"),
+              "room fill: preflight names the part a source or receiver is in");
+        q.feeds()[0] = f;
+        q.probes()[0] = r;
+        q.geometries()[0].shape = 2;
+        check(acousticRunProblems(q).size() == 1,
+              "room fill: preflight refuses an ellipsoid as part of the room");
+        q.geometries()[0].shape = 33;
+        q.acoustic().roomFills[0].role = 5;
+        q.acoustic().roomFills[1].geometry = 9;
+        check(acousticRunProblems(q).size() == 2,
+              "room fill: preflight refuses an unknown role and a missing geometry");
+    }
+
+    // .ofdx の往復
+    QTemporaryDir dir;
+    const QString ofd = dir.filePath("room.ofd"), sc = dir.filePath("room.ofdx");
+    const auto bytes = [&sc] {
+        QFile f(sc);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const auto room = [&bytes] {
+        return QJsonDocument::fromJson(bytes()).object()["acoustic"].toObject()
+            ["room"].toObject();
+    };
+    QString err;
+    ofd::Project w;
+    check(w.save(ofd, &err), "room fill: default saved");
+    const QByteArray base = bytes();
+    check(!base.contains("\"fill\""), "room fill: defaults write no key");
+    w.acoustic().setRoomFill(2, 1);
+    w.acoustic().setRoomFill(1, 3);
+    w.acoustic().setRoomFill(2, 2);          // 同じ番号は上書き
+    check(w.save(ofd, &err) && room()["fill"].toArray().size() == 2
+          && room()["fill"].toArray().at(0).toObject()["geometry"].toInt() == 2
+          && room()["fill"].toArray().at(0).toObject()["role"].toInt() == 2,
+          "room fill: written under acoustic.room.fill with geometry and role");
+    ofd::Project r;
+    check(r.load(ofd, &err) && r.acoustic().roomFills.size() == 2
+          && r.acoustic().roomFillRow(1) && r.acoustic().roomFillRow(1)->role == 3,
+          "room fill: round-trips");
+    r.geometryInserted(1);
+    check(r.acoustic().roomFillRow(3) && r.acoustic().roomFillRow(3)->role == 2
+          && r.acoustic().roomFillRow(1),
+          "room fill: indices follow an inserted geometry");
+    r.geometryRemoved(0);
+    check(r.acoustic().roomFills.size() == 1 && r.acoustic().roomFillRow(2),
+          "room fill: deleting a geometry drops its row and shifts the rest");
+    w.acoustic().setRoomFill(1, 0);
+    w.acoustic().setRoomFill(2, 0);
+    check(w.save(ofd, &err) && bytes() == base,
+          "room fill: clearing restores byte-identical output");
+    {   // 手書きの行 : enabled = false と未知のキーを失わない
+        QJsonObject root = QJsonDocument::fromJson(base).object();
+        QJsonObject ac = root["acoustic"].toObject();
+        ac["room"] = QJsonObject{ {"note", "hall"}, {"fill", QJsonArray{
+            QJsonObject{ {"geometry", 1}, {"role", 2}, {"enabled", false},
+                         {"name", "left"} } }} };
+        root["acoustic"] = ac;
+        QFile f(sc);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Truncate)
+              && f.write(QJsonDocument(root).toJson()) > 0,
+              "room fill: hand-written sidecar prepared");
+        f.close();
+        ofd::Project h;
+        check(h.load(ofd, &err) && !h.acoustic().roomFillRow(1),
+              "room fill: a disabled row has no effect");
+        check(h.save(ofd, &err) && room()["note"].toString() == "hall"
+              && room()["fill"].toArray().at(0).toObject()["name"].toString()
+                     == "left"
+              && !room()["fill"].toArray().at(0).toObject()["enabled"].toBool(true),
+              "room fill: unknown keys and disabled rows survive a round trip");
     }
 }
 
@@ -32482,6 +32666,7 @@ int main(int argc, char *argv[])
     testResampler();
     testRirSampleRateNotes();
     testAcousticPreflight();
+    testRoomFill();
     testSolverMetadata();
     testHybridRir();
     testOnnActivation();
