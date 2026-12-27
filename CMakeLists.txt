@@ -212,6 +212,10 @@ set(CORE_SOURCES
     src/optics/NeedleDesign.cpp
     src/optics/NeedleDesign.h
 
+    # 薄膜の FDTD 検証 (入力の組み立てと S パラメータの表の読み取り)
+    src/optics/FilmFdtd.cpp
+    src/optics/FilmFdtd.h
+
     # 多層膜の周期記法 (Macleod 記法 `(H L)^12 H`) のパーサ — Qt 非依存
     src/optics/FilmNotation.cpp
     src/optics/FilmNotation.h
