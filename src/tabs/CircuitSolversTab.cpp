@@ -1,5 +1,6 @@
 // CircuitSolversTab.cpp
 #include "CircuitSolversTab.h"
+#include "../kernel/ChildProcess.h"
 #include "../kernel/ScratchDir.h"
 #include "TabHelpers.h"
 #include "../core/LoadPlacement.h"
@@ -602,6 +603,9 @@ QLabel *makeBadge(const QString &text, bool accent, QWidget *parent)
 } // namespace
 
 // ── CircuitSolversTab ───────────────────────────────────────────────────────
+// 実行中の外部プロセスを、メンバーが消える前に止める
+CircuitSolversTab::~CircuitSolversTab() { stopChildProcesses(this); }
+
 CircuitSolversTab::CircuitSolversTab(Project *project, QWidget *parent)
     : QScrollArea(parent), m_p(project)
 {

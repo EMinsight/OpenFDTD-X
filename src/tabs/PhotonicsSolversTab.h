@@ -46,6 +46,7 @@ class PhotonicsSolversTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit PhotonicsSolversTab(Project *project, QWidget *parent = nullptr);
+    ~PhotonicsSolversTab() override;
 
 private slots:
     void refresh();

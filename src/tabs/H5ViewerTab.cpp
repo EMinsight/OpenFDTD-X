@@ -1,5 +1,6 @@
 // H5ViewerTab.cpp
 #include "H5ViewerTab.h"
+#include "../kernel/ChildProcess.h"
 #include "../core/Project.h"
 #include "../io/MovieExport.h"
 #include "../io/SliceOverlay.h"
@@ -938,6 +939,9 @@ void ColorBar::paintEvent(QPaintEvent *)
 }
 
 // ── H5ViewerTab ─────────────────────────────────────────────────────────────
+// 実行中の外部プロセスを、メンバーが消える前に止める
+H5ViewerTab::~H5ViewerTab() { stopChildProcesses(this); }
+
 H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
     : QScrollArea(parent), m_p(project)
 {

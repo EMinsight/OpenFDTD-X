@@ -3,6 +3,7 @@
 #include "TabHelpers.h"
 #include "../core/GlassCatalog.h"
 #include "../core/Project.h"
+#include "../kernel/ChildProcess.h"
 #include "../kernel/Runner.h"
 #include "../kernel/ScratchDir.h"
 #include "../optics/FilmFdtd.h"
@@ -2751,17 +2752,8 @@ void ThinFilmTab::runNeedle()
 }
 
 // ── FDTD 検証 ───────────────────────────────────────────────────────────────
-ThinFilmTab::~ThinFilmTab()
-{
-    // 子の QProcess はメンバーの後 (~QWidget) で消え、そのとき finished を出す。
-    // 先に切っておかないと、消えたメンバーに触る
-    if (!m_fdtdProc) return;
-    m_fdtdProc->disconnect(this);
-    if (m_fdtdProc->state() != QProcess::NotRunning) {
-        m_fdtdProc->kill();
-        m_fdtdProc->waitForFinished(2000);
-    }
-}
+// 実行中の外部プロセスを、メンバーが消える前に止める
+ThinFilmTab::~ThinFilmTab() { stopChildProcesses(this); }
 
 optics::FilmFdtdInput ThinFilmTab::fdtdInput(int cellsPerWave,
                                              optics::StackSample *ref) const

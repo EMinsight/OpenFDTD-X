@@ -1,5 +1,6 @@
 // PhotonicsSolversTab.cpp
 #include "PhotonicsSolversTab.h"
+#include "../kernel/ChildProcess.h"
 #include "../kernel/ScratchDir.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
@@ -488,6 +489,9 @@ void SolverCard::mousePressEvent(QMouseEvent *e)
 }
 
 // ── PhotonicsSolversTab ─────────────────────────────────────────────────────
+// 実行中の外部プロセスを、メンバーが消える前に止める
+PhotonicsSolversTab::~PhotonicsSolversTab() { stopChildProcesses(this); }
+
 PhotonicsSolversTab::PhotonicsSolversTab(Project *project, QWidget *parent)
     : QScrollArea(parent), m_p(project)
 {

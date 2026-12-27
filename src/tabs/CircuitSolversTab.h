@@ -49,6 +49,7 @@ class CircuitSolversTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit CircuitSolversTab(Project *project, QWidget *parent = nullptr);
+    ~CircuitSolversTab() override;
 
     // 基板を読んでネットの一覧を出す (.kicad_pcb 1 つ、または Gerber 一式)。
     // 読めたらプロジェクトにも記録し、端子の表は空のポート 1 行から始める

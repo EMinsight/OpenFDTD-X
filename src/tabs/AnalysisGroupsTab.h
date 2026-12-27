@@ -27,6 +27,7 @@ class AnalysisGroupsTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit AnalysisGroupsTab(Project *project, QWidget *parent = nullptr);
+    ~AnalysisGroupsTab() override;
 
 private slots:
     void refresh();          // ドメイン切替 / 読込での再構築

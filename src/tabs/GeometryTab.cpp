@@ -1,5 +1,6 @@
 // GeometryTab.cpp
 #include "GeometryTab.h"
+#include "../kernel/ChildProcess.h"
 #include "../core/Project.h"
 #include "../io/MeshImporter.h"
 #include "../io/CadConverter.h"
@@ -1089,6 +1090,9 @@ static int shapeIndex(int code)
         if (kShapeCodes[i] == code) return int(i);
     return 0;
 }
+
+// 実行中の外部プロセスを、メンバーが消える前に止める
+GeometryTab::~GeometryTab() { stopChildProcesses(this); }
 
 GeometryTab::GeometryTab(Project *project, QWidget *parent)
     : QScrollArea(parent), m_p(project)

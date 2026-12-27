@@ -394,6 +394,7 @@ set(CORE_SOURCES
 
     src/kernel/Runner.cpp
     src/kernel/Runner.h
+    src/kernel/ChildProcess.h
     src/kernel/ScratchDir.h
     src/kernel/WorkDirLock.h
 
@@ -1025,6 +1026,20 @@ if(BUILD_TESTS)
     add_test(NAME report.tab_report COMMAND ofdx_test_tab_report)
     if(UNIX)
         set_tests_properties(report.tab_report PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 外部プロセスの実行中にタブを消しても落ちないこと (kernel/ChildProcess.h)
+    qt_add_executable(ofdx_test_tab_teardown tests/test_tab_teardown.cpp)
+    target_include_directories(ofdx_test_tab_teardown PRIVATE src)
+    target_link_libraries(ofdx_test_tab_teardown PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_tab_teardown PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.tab_teardown COMMAND ofdx_test_tab_teardown)
+    if(UNIX)
+        set_tests_properties(gui.tab_teardown PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
