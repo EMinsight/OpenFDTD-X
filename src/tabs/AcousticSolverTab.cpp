@@ -390,8 +390,8 @@ const bool s_i18n = [] {
         ".ofdx にバンド別の配列が書かれている — ここでは編集しない (保存しても残る)",
         "The .ofdx holds a per-band array — not editable here (kept on save)");
     I18n::reg("acs_ga_air", "空気吸収 (ISO 9613-1)", "Air absorption (ISO 9613-1)");
-    I18n::reg("acs_ga_diffr", "障害物の稜線の回折 (1 次)",
-              "Edge diffraction at obstacles (first order)");
+    I18n::reg("acs_ga_diffr", "障害物の稜線の回折",
+              "Edge diffraction at obstacles");
     I18n::reg("acs_ga_diffr_note",
         "オンで .ofdx に acoustic.ga.diffraction を書き、幾何音響ソルバーが"
         "障害物の稜線 (直方体・三角柱・角錐台) からの 1 次回折を Biot–Tolstoy–"
