@@ -20,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -167,6 +168,8 @@ void registerStrings()
               "角度を大きくするか、回折次数を減らしてください。",
               "The bend is small, so one period holds %1 structures and the rigorous run would "
               "take too long. Use a larger bend or fewer harmonics.");
+    I18n::reg("mdg_verifying_many", "検証中 — %2 個中 %1 個が完了 (%3 個を同時に計算中)",
+              "Checking — %1 of %2 runs done (%3 running)");
     I18n::reg("mdg_verifying", "検証中 — %1 個 × 1 周期、角度 %2°",
               "Checking — one period of %1 structures, angle %2°");
     I18n::reg("mdg_progress", "経過 %1、残り 約 %2", "Elapsed %1, about %2 left");
@@ -340,9 +343,7 @@ MetaDesignPanel::MetaDesignPanel(Project *project, QWidget *parent)
     m_tick = new QTimer(this);
     m_tick->setInterval(1000);
     connect(m_tick, &QTimer::timeout, this, &MetaDesignPanel::showProgress);
-    m_runner = new Runner(this);
-    connect(m_runner, &Runner::logLine, this, &MetaDesignPanel::logLine);
-    connect(m_runner, &Runner::finished, this, &MetaDesignPanel::onVerified);
+    addSlot();
     connect(m_run, &QPushButton::clicked, this, &MetaDesignPanel::compute);
     connect(m_csv, &QPushButton::clicked, this, &MetaDesignPanel::exportCsv);
     connect(m_gds, &QPushButton::clicked, this, &MetaDesignPanel::exportGds);
@@ -411,7 +412,7 @@ void MetaDesignPanel::invalidate()
 {
     if (m_busy) {
         m_discard = true;          // 古い条件の結果を新しい設計の横に出さない
-        m_runner->stop();
+        abortCells();
     }
     m_design = MetaDesign();
     m_phasePlot->setVisible(false);
@@ -625,13 +626,13 @@ void MetaDesignPanel::verifyOrStop()
 {
     if (m_busy) {
         m_stopped = true;
-        m_runner->stop();
+        abortCells();
         return;
     }
     m_cells.clear();
     m_order.clear();
     m_sizes.clear();
-    m_at = 0;
+    m_next = m_done = 0;
     const MetaDesignSpec s = spec();
     Project base;
     QString err;
@@ -663,29 +664,60 @@ void MetaDesignPanel::verifyOrStop()
         m_cells = { c };
     }
     m_cellT = QVector<double>(m_cells.size(), 0.0);
-    for (int i = 0; i < m_cells.size(); ++i) m_order.push_back(i);
+    int largest = 0;
+    for (int i = 0; i < m_cells.size(); ++i) {
+        m_order.push_back(i);
+        largest = std::max(largest, rcwaMetaCellMatrix(o, m_cells[i].sizes_nm.size()));
+    }
+    m_parallel = std::min(int(m_cells.size()),
+                          metaParallelRuns(largest, m_runCfg.threads,
+                                           QThread::idealThreadCount()));
     std::stable_sort(m_order.begin(), m_order.end(), [this](int a, int b) {
-        return m_cells[a].sizes_nm.size() < m_cells[b].sizes_nm.size();
+        const int na = m_cells[a].sizes_nm.size(), nb = m_cells[b].sizes_nm.size();
+        return m_parallel > 1 ? na > nb : na < nb;
     });
     for (const int i : m_order) m_sizes.push_back(rcwaMetaCellMatrix(o, m_cells[i].sizes_nm.size()));
+    if (m_rateParallel != m_parallel) m_rate = 0.0;    // 並べると 1 つ当たりは遅くなる
+    m_rateParallel = m_parallel;
     m_stopped = m_discard = false;
+    m_failText.clear();
+    m_steer = rcwa::Orders();
+    if (!m_dirLock.acquire(m_ctx.workDir)) {
+        setStatus(m_verifyStatus, I18n::tr("run_dir_busy").arg(m_dirLock.busyDir()), true);
+        return;
+    }
+    while (m_slots.size() < m_parallel) addSlot();
+    m_busy = true;
     m_total.start();
-    startCell();
+    m_tick->start();
+    fillSlots();
+    finishIfIdle();                // 1 つも始められなかったとき
+    showProgress();
+    updateButtons();
 }
 
 void MetaDesignPanel::showProgress()
 {
-    if (!m_busy || m_stopped || m_discard || m_at >= m_order.size()) {
+    if (!m_busy || aborting()) {
         m_tick->stop();
         return;
     }
-    const MetaSteeringCell &cell = m_cells[m_order[m_at]];
-    QString text = I18n::tr("mdg_verifying").arg(cell.sizes_nm.size())
-                       .arg(cell.angle_deg, 0, 'f', 2);
-    if (m_cells.size() > 1)
-        text += QStringLiteral(" (%1/%2)").arg(m_at + 1).arg(m_cells.size());
-    const double left = metaCheckRemaining(m_sizes, m_at, m_rate > 0.0 ? m_rate : kMetaCheckRate,
-                                           m_cellTime.elapsed() * 1e-3);
+    QVector<int> running;
+    QVector<double> ages;
+    for (const Slot &q : m_slots) {
+        if (q.at < 0) continue;
+        running.push_back(m_sizes[q.at]);
+        ages.push_back(q.time.elapsed() * 1e-3);
+    }
+    QString text;
+    if (m_cells.size() == 1)
+        text = I18n::tr("mdg_verifying").arg(m_cells[0].sizes_nm.size())
+                   .arg(m_cells[0].angle_deg, 0, 'f', 2);
+    else
+        text = I18n::tr("mdg_verifying_many").arg(m_done).arg(m_cells.size()).arg(running.size());
+    const double rate = m_rate > 0.0 ? m_rate
+                                     : kMetaCheckRate * (m_parallel > 1 ? kMetaParallelLoss : 1.0);
+    const double left = metaCheckRemaining(running, ages, m_sizes.mid(m_next), rate);
     const QString so = timeSpanText(m_total.elapsed() * 1e-3, false);
     text += QLatin1Char('\n')
             + (left <= 0.0 ? I18n::tr("mdg_progress_over").arg(so)
@@ -694,29 +726,44 @@ void MetaDesignPanel::showProgress()
     setStatus(m_verifyStatus, text, false);
 }
 
-void MetaDesignPanel::startCell()
+void MetaDesignPanel::addSlot()
 {
-    const MetaSteeringCell &cell = m_cells[m_order[m_at]];
-    m_busy = false;
+    const int i = m_slots.size();
+    Slot q;
+    q.runner = new Runner(this);
+    m_slots.push_back(q);
+    connect(q.runner, &Runner::logLine, this, &MetaDesignPanel::logLine);
+    connect(q.runner, &Runner::finished, this, [this, i](bool ok) { onCellFinished(i, ok); });
+}
+
+void MetaDesignPanel::fillSlots()
+{
+    for (int i = 0; i < m_parallel; ++i)
+        if (m_busy && !aborting() && m_slots[i].at < 0 && m_next < m_order.size()) startCell(i);
+}
+
+void MetaDesignPanel::startCell(int slot)
+{
+    const int at = m_next++;
+    const MetaSteeringCell &cell = m_cells[m_order[at]];
     // ライブラリを計算したときの入力を読み直す (今の画面の値は使わない)
-    delete m_work;
-    m_work = new Project(this);
+    Project work;
     QString err;
-    if (!m_work->load(m_ctx.basePath, &err)
-        || applyRcwaMetaSupercell(m_work->optical(), m_ctx.layer, cell.sizes_nm) != 0
-        || !isValidRcwaOptions(m_work->optical())) {
+    if (!work.load(m_ctx.basePath, &err)
+        || applyRcwaMetaSupercell(work.optical(), m_ctx.layer, cell.sizes_nm) != 0
+        || !isValidRcwaOptions(work.optical())) {
         if (!err.isEmpty()) emit logLine(err);
-        setStatus(m_verifyStatus, I18n::tr("mdg_verify_fail"), true);
-        updateButtons();
+        m_failText = I18n::tr("mdg_verify_fail");
+        abortCells();
         return;
     }
-    m_work->optical().rcwaPhi_deg -= cell.azimuth_deg;
-    if (rcwaMatrixSize(m_work->optical()) > kMetaMaxCellMatrix) {
-        setStatus(m_verifyStatus, I18n::tr("mdg_err_heavy").arg(cell.sizes_nm.size()), true);
-        updateButtons();
+    work.optical().rcwaPhi_deg -= cell.azimuth_deg;
+    if (rcwaMatrixSize(work.optical()) > kMetaMaxCellMatrix) {
+        m_failText = I18n::tr("mdg_err_heavy").arg(cell.sizes_nm.size());
+        abortCells();
         return;
     }
-    GeneralOpts &g = m_work->general();
+    GeneralOpts &g = work.general();
     g.hasF1 = true;
     g.f1min = g.f1max = m_ctx.freqHz;  // 設計波長だけを解く
     g.f1div = 0;
@@ -724,44 +771,54 @@ void MetaDesignPanel::startCell()
     rc.kernel = Kernel::RCWA;
     rc.engine = Engine::CPU;
     rc.mode = RunMode::Solver;
-    rc.workingDir = m_ctx.workDir;
-    if (!m_runner->reserve(m_work, rc)) {
-        setStatus(m_verifyStatus, I18n::tr("run_dir_busy").arg(m_runner->busyDir()), true);
-        updateButtons();
+    if (m_parallel > 1) rc.threads = 1;
+    rc.workingDir = QDir(m_ctx.workDir).filePath(
+        QStringLiteral("cell_%1").arg(m_order[at], 2, 10, QLatin1Char('0')));
+    if (!m_slots[slot].runner->reserve(&work, rc)) {
+        m_failText = I18n::tr("run_dir_busy").arg(m_slots[slot].runner->busyDir());
+        abortCells();
         return;
     }
     QFile::remove(QDir(rc.workingDir).filePath(QStringLiteral("rcwa_orders.csv")));
-    m_busy = true;
-    m_cellTime.start();
-    showProgress();
-    m_tick->start();
-    m_runner->start(m_work, rc);
-    updateButtons();
+    m_slots[slot].at = at;
+    m_slots[slot].dir = rc.workingDir;
+    m_slots[slot].time.start();
+    m_slots[slot].runner->start(&work, rc);     // 入力はここで書き出される
 }
 
-void MetaDesignPanel::onVerified(bool ok)
+void MetaDesignPanel::abortCells()
 {
-    m_busy = false;
-    updateButtons();
-    if (m_discard) {
-        m_discard = false;
-        return;
-    }
-    if (m_stopped) {
-        setStatus(m_verifyStatus, I18n::tr("mdg_verify_stop"), false);
+    // まず全部へ終了を頼み、それから待つ (1 つずつ待つと数だけ長くなる)
+    for (Slot &q : m_slots) q.runner->requestStop();
+    QElapsedTimer t;
+    t.start();
+    for (Slot &q : m_slots) q.runner->stop(std::max(0, 2000 - int(t.elapsed())));
+    finishIfIdle();
+}
+
+void MetaDesignPanel::onCellFinished(int slot, bool ok)
+{
+    const int at = m_slots[slot].at;
+    if (at < 0) return;
+    m_slots[slot].at = -1;
+    if (aborting()) {
+        finishIfIdle();
         return;
     }
     const rcwa::Orders ord = ok
-        ? rcwa::readOrders(QDir(m_ctx.workDir).filePath(QStringLiteral("rcwa_orders.csv")))
+        ? rcwa::readOrders(QDir(m_slots[slot].dir).filePath(QStringLiteral("rcwa_orders.csv")))
         : rcwa::Orders();
     if (!ord.valid()) {
-        setStatus(m_verifyStatus, I18n::tr("mdg_verify_fail"), true);
+        m_failText = I18n::tr("mdg_verify_fail");
+        abortCells();
         return;
     }
-    if (m_sizes[m_at] >= kMetaRateMinMatrix)
-        m_rate = m_cellTime.elapsed() * 1e-3 / std::pow(double(m_sizes[m_at]), 3.0);
-    const MetaSteeringCell &cell = m_cells[m_order[m_at]];
-    if (m_kind != 1) {
+    if (m_sizes[at] >= kMetaRateMinMatrix)
+        m_rate = m_slots[slot].time.elapsed() * 1e-3 / std::pow(double(m_sizes[at]), 3.0);
+    const MetaSteeringCell &cell = m_cells[m_order[at]];
+    if (m_kind == 1) {
+        m_steer = ord;
+    } else {
         double t = 0.0;
         for (const rcwa::OrderPoint &o : ord.points)
             if (o.m == cell.order && o.n == 0) {
@@ -769,22 +826,36 @@ void MetaDesignPanel::onVerified(bool ok)
                 if (!spec().oblique()) t += 0.5 * o.t;
                 else if (o.te == m_ctx.te) t += o.t;
             }
-        m_cellT[m_order[m_at]] = t;
-        if (++m_at >= m_cells.size()) {
-            showAveraged();
-            return;
-        }
-        // 終了の通知の中から次を始めない (Runner がプロセスを片付け終えてから)
-        m_busy = true;
-        updateButtons();
-        QTimer::singleShot(0, this, [this] {
-            if (m_stopped || m_discard) onVerified(false);
-            else startCell();
-        });
-        return;
+        m_cellT[m_order[at]] = t;
     }
+    ++m_done;
+    fillSlots();
+    showProgress();
+    finishIfIdle();
+}
+
+void MetaDesignPanel::finishIfIdle()
+{
+    if (!m_busy) return;
+    for (const Slot &q : m_slots)
+        if (q.at >= 0) return;
+    if (!aborting() && m_done < m_cells.size()) return;
+    m_busy = false;
+    m_tick->stop();
+    m_dirLock.release();
+    updateButtons();
+    if (m_discard) m_discard = false;
+    else if (m_stopped) setStatus(m_verifyStatus, I18n::tr("mdg_verify_stop"), false);
+    else if (!m_failText.isEmpty()) setStatus(m_verifyStatus, m_failText, true);
+    else if (m_kind == 1) showSteering();
+    else showAveraged();
+}
+
+void MetaDesignPanel::showSteering()
+{
+    const MetaSteeringCell &cell = m_cells[0];
     double want = 0.0, zero = 0.0, opp = 0.0, all = 0.0;
-    for (const rcwa::OrderPoint &o : ord.points) {
+    for (const rcwa::OrderPoint &o : m_steer.points) {
         if (o.te != m_ctx.te) continue;
         all += o.t;
         if (o.n != 0) continue;
