@@ -7775,6 +7775,23 @@ static void testMetaDesign()
         heavy.rcwaNy = 3;
         check(rcwaMatrixSize(heavy) == 2 * 319 * 7 && rcwaMatrixSize(heavy) > kMetaMaxCellMatrix,
               "meta-design: a very long supercell counts as too heavy to verify");
+        // 検証の大きさと残り時間の見積り
+        OpticalOpts unit;
+        unit.solver = OpticalSolver::RCWA;
+        unit.rcwaNx = 3;
+        unit.rcwaNy = 2;
+        check(rcwaMetaCellMatrix(unit, 4) == 2 * 25 * 5 && rcwaMetaMaxCells(unit, 250) == 4
+                  && rcwaMetaMaxCells(unit, 249) == 3 && rcwaMetaMaxCells(unit, 10) == 0,
+              "meta-design: the size of a supercell and the largest one allowed");
+        unit.solver = OpticalSolver::FMM;
+        unit.fmmHarmonics = 5;
+        check(rcwaMetaCellMatrix(unit, 3) == 2 * 31 * 11,
+              "meta-design: FMM uses its own number of harmonics");
+        const QVector<int> sz = { 100, 200, 300 };
+        check(std::fabs(metaCheckRemaining(sz, 0, 1e-6, 0.4) - 35.6) < 1e-9
+                  && std::fabs(metaCheckRemaining(sz, 1, 1e-6, 50.0) - 27.0) < 1e-9
+                  && metaCheckRemaining(sz, 3, 1e-6, 0.0) == 0.0,
+              "meta-design: the remaining time counts the run in progress and the rest");
 
         // 出射側の屈折率: 静的な値、無損失の Lorentz 極、損失・負の誘電率
         OpticalOpts x;

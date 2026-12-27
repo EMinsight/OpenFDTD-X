@@ -22,6 +22,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace ofd;
@@ -167,6 +168,16 @@ void registerStrings()
               "take too long. Use a larger bend or fewer harmonics.");
     I18n::reg("mdg_verifying", "検証中 — %1 個 × 1 周期、角度 %2°",
               "Checking — one period of %1 structures, angle %2°");
+    I18n::reg("mdg_progress", "経過 %1、残り 約 %2", "Elapsed %1, about %2 left");
+    I18n::reg("mdg_progress_guess",
+              "経過 %1、残り 約 %2 (おおよその目安。途中でこの PC の速さに合わせて見直します)",
+              "Elapsed %1, about %2 left (rough guess, refined with this PC's speed along "
+              "the way)");
+    I18n::reg("mdg_progress_over", "経過 %1、まもなく終わる見込みです",
+              "Elapsed %1, expected to finish soon");
+    I18n::reg("mdg_sec", "%1 秒", "%1 s");
+    I18n::reg("mdg_min", "%1 分", "%1 min");
+    I18n::reg("mdg_hour", "%1 時間", "%1 h");
     I18n::reg("mdg_verified",
               "orcwa の結果: 角度 %1° (%2 次) への透過 %3 %、0 次 %4 %、反対側 %5 %、"
               "透過の合計 %6 % (見積り %7 %)",
@@ -328,6 +339,9 @@ MetaDesignPanel::MetaDesignPanel(Project *project, QWidget *parent)
     m_specTable->setMinimumHeight(150);
     v->addWidget(m_specTable);
 
+    m_tick = new QTimer(this);
+    m_tick->setInterval(1000);
+    connect(m_tick, &QTimer::timeout, this, &MetaDesignPanel::showProgress);
     m_runner = new Runner(this);
     connect(m_runner, &Runner::logLine, this, &MetaDesignPanel::logLine);
     connect(m_runner, &Runner::finished, this, &MetaDesignPanel::onVerified);
@@ -617,22 +631,20 @@ void MetaDesignPanel::verifyOrStop()
         return;
     }
     m_cells.clear();
-    m_cellT.clear();
+    m_order.clear();
+    m_sizes.clear();
     m_at = 0;
     const MetaDesignSpec s = spec();
+    Project base;
+    QString err;
+    if (!base.load(m_ctx.basePath, &err)) {
+        if (!err.isEmpty()) emit logLine(err);
+        setStatus(m_verifyStatus, I18n::tr("mdg_verify_fail"), true);
+        return;
+    }
+    const OpticalOpts &o = base.optical();
     if (s.kind != MetaPhaseKind::Steering) {
-        // 1 周期が N 個のときの固有値問題の大きさは 2(2 Nx N + 1)(2 Ny + 1)
-        Project base;
-        QString err;
-        if (!base.load(m_ctx.basePath, &err)) {
-            if (!err.isEmpty()) emit logLine(err);
-            setStatus(m_verifyStatus, I18n::tr("mdg_verify_fail"), true);
-            return;
-        }
-        const OpticalOpts &o = base.optical();
-        auto cells = [&](int size) {
-            return int((size / (2.0 * (2 * o.rcwaNy + 1)) - 1.0) / (2.0 * std::max(o.rcwaNx, 1)));
-        };
+        auto cells = [&](int size) { return rcwaMetaMaxCells(o, size); };
         const bool lens = s.kind == MetaPhaseKind::Lens;
         if (s.oblique())                   // 向きごとに数個解くので、1 個を軽くする
             m_cells = metaObliqueCells(s, m_lib, cells(1100), cells(800));
@@ -652,13 +664,50 @@ void MetaDesignPanel::verifyOrStop()
         }
         m_cells = { c };
     }
+    m_cellT = QVector<double>(m_cells.size(), 0.0);
+    for (int i = 0; i < m_cells.size(); ++i) m_order.push_back(i);
+    std::stable_sort(m_order.begin(), m_order.end(), [this](int a, int b) {
+        return m_cells[a].sizes_nm.size() < m_cells[b].sizes_nm.size();
+    });
+    for (const int i : m_order) m_sizes.push_back(rcwaMetaCellMatrix(o, m_cells[i].sizes_nm.size()));
     m_stopped = m_discard = false;
+    m_total.start();
     startCell();
+}
+
+void MetaDesignPanel::showProgress()
+{
+    if (!m_busy || m_stopped || m_discard || m_at >= m_order.size()) {
+        m_tick->stop();
+        return;
+    }
+    // 短い時間は 10 秒単位、長い時間は桁を落とす (目安なので細かく見せない)
+    auto span = [](double s, bool rough) {
+        if (s < 60.0)
+            return I18n::tr("mdg_sec").arg(rough ? std::max(10, 10 * int(std::ceil(s / 10.0)))
+                                                 : int(s));
+        if (s < 5400.0)
+            return I18n::tr("mdg_min").arg(rough ? int(std::ceil(s / 60.0)) : int(s / 60.0));
+        return I18n::tr("mdg_hour").arg(s / 3600.0, 0, 'f', 1);
+    };
+    const MetaSteeringCell &cell = m_cells[m_order[m_at]];
+    QString text = I18n::tr("mdg_verifying").arg(cell.sizes_nm.size())
+                       .arg(cell.angle_deg, 0, 'f', 2);
+    if (m_cells.size() > 1)
+        text += QStringLiteral(" (%1/%2)").arg(m_at + 1).arg(m_cells.size());
+    const double left = metaCheckRemaining(m_sizes, m_at, m_rate > 0.0 ? m_rate : kMetaCheckRate,
+                                           m_cellTime.elapsed() * 1e-3);
+    const QString so = span(m_total.elapsed() * 1e-3, false);
+    text += QLatin1Char('\n')
+            + (left <= 0.0 ? I18n::tr("mdg_progress_over").arg(so)
+                           : I18n::tr(m_rate > 0.0 ? "mdg_progress" : "mdg_progress_guess")
+                                 .arg(so, span(left, true)));
+    setStatus(m_verifyStatus, text, false);
 }
 
 void MetaDesignPanel::startCell()
 {
-    const MetaSteeringCell &cell = m_cells[m_at];
+    const MetaSteeringCell &cell = m_cells[m_order[m_at]];
     m_busy = false;
     // ライブラリを計算したときの入力を読み直す (今の画面の値は使わない)
     delete m_work;
@@ -693,12 +742,10 @@ void MetaDesignPanel::startCell()
         return;
     }
     QFile::remove(QDir(rc.workingDir).filePath(QStringLiteral("rcwa_orders.csv")));
-    QString text = I18n::tr("mdg_verifying").arg(cell.sizes_nm.size())
-                       .arg(cell.angle_deg, 0, 'f', 2);
-    if (m_cells.size() > 1)
-        text += QStringLiteral(" (%1/%2)").arg(m_at + 1).arg(m_cells.size());
-    setStatus(m_verifyStatus, text, false);
     m_busy = true;
+    m_cellTime.start();
+    showProgress();
+    m_tick->start();
     m_runner->start(m_work, rc);
     updateButtons();
 }
@@ -722,7 +769,9 @@ void MetaDesignPanel::onVerified(bool ok)
         setStatus(m_verifyStatus, I18n::tr("mdg_verify_fail"), true);
         return;
     }
-    const MetaSteeringCell &cell = m_cells[m_at];
+    if (m_sizes[m_at] >= kMetaRateMinMatrix)
+        m_rate = m_cellTime.elapsed() * 1e-3 / std::pow(double(m_sizes[m_at]), 3.0);
+    const MetaSteeringCell &cell = m_cells[m_order[m_at]];
     if (m_kind != 1) {
         double t = 0.0;
         for (const rcwa::OrderPoint &o : ord.points)
@@ -731,7 +780,7 @@ void MetaDesignPanel::onVerified(bool ok)
                 if (!spec().oblique()) t += 0.5 * o.t;
                 else if (o.te == m_ctx.te) t += o.t;
             }
-        m_cellT.push_back(t);
+        m_cellT[m_order[m_at]] = t;
         if (++m_at >= m_cells.size()) {
             showAveraged();
             return;

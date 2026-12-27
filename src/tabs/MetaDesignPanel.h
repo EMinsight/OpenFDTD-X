@@ -4,6 +4,7 @@
 // 寸法を割り当て (core/MetaDesign)、CSV / GDS へ書き出す。偏向だけは 1 周期分を
 // スーパーセルとして orcwa で解き、狙った回折次数へ行く光の割合を確かめられる。
 #pragma once
+#include <QElapsedTimer>
 #include "../core/MetaDesign.h"
 #include "../kernel/Runner.h"
 
@@ -14,6 +15,8 @@ class QLineEdit;
 class QPushButton;
 class QSpinBox;
 class QTableWidget;
+
+class QTimer;
 
 namespace ofd {
 
@@ -99,7 +102,13 @@ private:
     // 解く 1 周期 (偏向は 1 個、レンズと渦光は角度の違う数個) と、終わった分の結果
     QVector<MetaSteeringCell> m_cells;
     QVector<double> m_cellT;       // レンズ・渦光: 設計した次数への透過 (TE と TM の平均)
-    int      m_at = 0;
+    QVector<int> m_order;          // 解く順 (軽い順。残り時間を早く見積もるため)
+    QVector<int> m_sizes;          // その順の固有値問題の大きさ
+    int      m_at = 0;             // m_order の何番目か
+    QTimer  *m_tick = nullptr;     // 経過と残り時間の表示を更新する
+    QElapsedTimer m_total, m_cellTime;
+    double   m_rate = 0.0;         // この機械での実測 (0 = まだ無い)
+    void     showProgress();
     bool     m_busy = false;       // 検証中 (次の計算を始めるまでの間も含む)
     bool     m_stopped = false;
     bool     m_discard = false;    // 条件が変わったので検証の結果を捨てる

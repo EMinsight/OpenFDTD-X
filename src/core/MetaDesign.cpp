@@ -865,6 +865,30 @@ int rcwaMatrixSize(const OpticalOpts &o)
     return 2 * (2 * o.rcwaNx + 1) * (2 * o.rcwaNy + 1);
 }
 
+int rcwaMetaCellMatrix(const OpticalOpts &o, int n)
+{
+    const bool fmm = o.solver == OpticalSolver::FMM;     // FMM は両方向とも fmmHarmonics
+    return 2 * (2 * (fmm ? o.fmmHarmonics : o.rcwaNx) * n + 1)
+             * (2 * (fmm ? o.fmmHarmonics : o.rcwaNy) + 1);
+}
+
+int rcwaMetaMaxCells(const OpticalOpts &o, int limit)
+{
+    int n = 0;
+    while (n < 1000 && rcwaMetaCellMatrix(o, n + 1) <= limit) ++n;
+    return n;
+}
+
+double metaCheckRemaining(const QVector<int> &sizes, int at, double rate, double elapsed)
+{
+    double left = 0.0;
+    for (int i = std::max(at, 0); i < sizes.size(); ++i) {
+        const double t = rate * sizes[i] * double(sizes[i]) * sizes[i];
+        left += i == at ? std::max(0.0, t - elapsed) : t;
+    }
+    return left;
+}
+
 int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &sizes)
 {
     if (sizes.isEmpty()) return 1;
