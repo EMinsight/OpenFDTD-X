@@ -67,6 +67,7 @@
 #include "kernel/ScratchDir.h"
 #include "../src/kernel/WorkDirLock.h"
 #include "kernel/PolarimetricRcs.h"
+#include "kernel/ScatterCrossSections.h"
 #include "kernel/SweepRunner.h"
 #include "kernel/OptimizeFom.h"
 #include "io/EvReader.h"
@@ -22918,6 +22919,10 @@ static void testPolarimetricRcs()
     rs[1].ok = false;
     check(polarimetricMatrix(rs, 60, 33).isEmpty(),
           "polar: one failed run leaves no half matrix");
+    p.general().pbcX = true;
+    check(polarimetricBlock(p) == PolRunBlock::Periodic,
+          "polar: refuses periodic boundaries");
+    p.general().pbcX = false;
     // 断る理由
     p.general().hasF2 = false;
     check(polarimetricBlock(p) == PolRunBlock::NoFreq2, "polar: needs frequency2");
@@ -22925,6 +22930,110 @@ static void testPolarimetricRcs()
     check(polarimetricBlock(p) == PolRunBlock::HasFeed, "polar: refuses feed points");
     p.planewave().enabled = false;
     check(polarimetricBlock(p) == PolRunBlock::NoPlaneWave, "polar: needs a plane wave");
+}
+
+// ── 消散・散乱・吸収断面積 (kernel/ScatterCrossSections) ─────────────────────
+static void testCrossSections()
+{
+    g_file = "crosssections";
+    const double pi = std::acos(-1.0), f = 1e9, k = 2.0 * pi * f / 2.99792458e8;
+    // 前方の振幅 F = 0.3 e^{j30°} (入射電界の向き)。σ_ext = √(4π)/k · 0.3·cos30°
+    const double amp = 0.3, ph = 30.0;
+    const double want = std::sqrt(4.0 * pi) / k * amp * std::cos(ph * pi / 180.0);
+    const auto cutAt = [&](const char *plane, double deg, double eT, double eP,
+                           double extraDeg) {
+        FarPattern c;
+        c.plane = QString::fromLatin1(plane);
+        c.freqHz = f;
+        for (double d : { 0.0, deg }) {
+            c.deg.push_back(d);
+            c.eAbsDb.push_back(0.0);
+            // 符号は位相に入れる (dB は大きさだけ)
+            c.eThetaDb.push_back(eT == 0 ? -300 : 20 * std::log10(std::fabs(eT)));
+            c.ePhiDb.push_back(eP == 0 ? -300 : 20 * std::log10(std::fabs(eP)));
+            c.eThetaDeg.push_back(ph + extraDeg + (eT < 0 ? 180 : 0));
+            c.ePhiDeg.push_back(ph + extraDeg + (eP < 0 ? 180 : 0));
+        }
+        return c;
+    };
+    // 散乱: σ = A ((1 + cosθ)² + cos⁶θ)(1 + 0.5 cosφ)。平均は A (4/3 + 1/7)。
+    // 6 次は θ を 6 分割した格子で厳密に出る最高の次数
+    FieldMap m;
+    m.freqHz = f;
+    m.rows = 7;
+    m.cols = 9;
+    for (int i = 0; i < m.rows; ++i)
+        for (int j = 0; j < m.cols; ++j) {
+            const double c = std::cos(pi * i / 6);
+            const double v = 0.01 * ((1 + c) * (1 + c) + std::pow(c, 6)) * (1 + 0.5 * std::cos(2 * pi * j / 8));
+            m.values.push_back(v > 0 ? 10 * std::log10(v) : -300.0);
+        }
+    const double sca = 0.01 * (4.0 / 3.0 + 1.0 / 7.0);
+    CrossSectionSetup in;
+    in.theta = 50;
+    in.phi = 20;
+    const char *v20 = "V-plane (phi = 20.00[deg])";
+    // V 入射: 前方 (θ = 180 + 50 の側) の θ̂ は入射電界と同じ向き
+    QVector<CrossSections> r = crossSections({ cutAt(v20, 230, amp, 0, 0) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext - want) < 1e-12,
+          "cs: extinction from the forward amplitude, V incidence");
+    check(r.size() == 1 && qAbs(r[0].sca - sca) < 1e-14,
+          "cs: the sphere mean is exact on a coarse grid");
+    check(r.size() == 1 && qAbs(r[0].abs - (want - sca)) < 1e-12
+              && r[0].absResolved(), "cs: absorption is the difference");
+    in.pol = 2;
+    r = crossSections({ cutAt(v20, 230, 0, amp, 0) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext - want) < 1e-12,
+          "cs: extinction for H incidence");
+    r = crossSections({ cutAt(v20, 230, amp, 0, 0) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext) < 1e-12 && !r[0].absResolved(),
+          "cs: the cross-polar forward amplitude does not count");
+    // Z 面 (θ 90, φ 0 入射) では θ̂ が入射電界と逆向き
+    in = CrossSectionSetup();
+    in.theta = 90;
+    r = crossSections({ cutAt("Z-plane", 180, -amp, 0, 0) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext - want) < 1e-12,
+          "cs: the sign follows the basis of the cut");
+    // 領域の中心が x = 0.1: 前方 −x の遠方界は原点基準で −k·0.1 だけ遅れる
+    in.center[0] = 0.1;
+    r = crossSections({ cutAt("Z-plane", 180, -amp, 0, -k * 0.1 * 180 / pi) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext - want) < 1e-9,
+          "cs: an off-centre domain gives the same extinction");
+    // 揃わない入力では数字を作らない
+    FarPattern bare = cutAt("Z-plane", 180, -amp, 0, 0);
+    bare.eThetaDeg.clear();
+    FieldMap other = m;
+    other.freqHz = 2e9;
+    check(crossSections({ bare }, { m }, in).isEmpty()
+              && crossSections({ cutAt("Z-plane", 180, -amp, 0, 0) }, { other }, in).isEmpty()
+              && crossSections({ cutAt("X-plane", 180, -amp, 0, 0) }, { m }, in).isEmpty(),
+          "cs: missing phase, frequency or forward point yields nothing");
+    // far1d.log の位相の列
+    const QVector<FarPattern> ps = KernelResultReader::parseFar1d(QStringLiteral(
+        "#1 : Z-plane, frequency[Hz] = 1.00000e+09\n"
+        "No. deg E-abs[dB] E-theta[dB] E-theta[deg] E-phi[dB] E-phi[deg]\n"
+        "   0    0.0  -1.0  -2.0  -147.5  -3.0  44.5\n"));
+    check(ps.size() == 1 && ps[0].eThetaDeg.value(0) == -147.5
+              && ps[0].ePhiDeg.value(0) == 44.5, "cs: phases are read from far1d.log");
+
+    Project p;
+    p.planewave().enabled = true;
+    p.planewave().theta = 50;
+    p.planewave().phi = 20;
+    p.planewave().pol = 2;
+    p.general().f2min = 1e9;
+    p.general().f2max = 3e9;
+    for (int a = 0; a < 3; ++a) { p.mesh(a).nodes = { -0.4, 0.6 }; p.mesh(a).divs = { 10 }; }
+    const SweepConfig cfg = crossSectionSweep(p);
+    cfg.prepare(p);
+    // 半対角 √0.75 m、3 GHz で ka = 54.5 → 2·⌈2ka + 8⌉ = 234
+    check(cfg.samples.size() == 1 && cfg.samples[0][0] == 2.0 && p.post().far2d
+              && p.post().far2dDivTheta == 234 && p.post().far2dDivPhi == 468
+              && p.post().far1d.size() == 1,
+          "cs: the far-field grid follows the electrical size");
+    const CrossSectionSetup st = crossSectionSetup(p);
+    check(st.theta == 50 && st.phi == 20 && st.pol == 2 && qAbs(st.center[1] - 0.1) < 1e-12,
+          "cs: the setup is a snapshot of the incidence");
 }
 
 // ── tidy3d エクスポート設定 (io/Tidy3dExporter) ────────────────────────────
@@ -33626,6 +33735,7 @@ int main(int argc, char *argv[])
     testTransmissionLine();
     testReceiverNoise();
     testPolarimetricRcs();
+    testCrossSections();
     testTidy3dExportOptions();
     testFar1dRcs();
     testLensSurfacePersistence();

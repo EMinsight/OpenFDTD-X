@@ -165,6 +165,10 @@ struct Far1dCollector {
                     cur.eThetaDb.push_back(v[3]);
                     cur.ePhiDb.push_back(v[5]);
                 }
+                if (v.size() >= 7) {
+                    cur.eThetaDeg.push_back(v[4]);
+                    cur.ePhiDeg.push_back(v[6]);
+                }
             }
         } else if (line.startsWith(QStringLiteral("No."))) {
             // 列ヘッダ — 読み飛ばす

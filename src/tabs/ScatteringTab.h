@@ -12,6 +12,7 @@
 #include <QVector>
 
 #include "../kernel/PolarimetricRcs.h"
+#include "../kernel/ScatterCrossSections.h"
 #include "../kernel/SweepRunner.h"
 
 class QCheckBox;
@@ -53,6 +54,9 @@ private:
     // 偏波散乱行列: V / H の 2 回実行 (kernel/PolarimetricRcs)
     void startPolMatrix();
     void refreshPolMatrix();
+    // 消散・散乱・吸収断面積 (kernel/ScatterCrossSections)
+    void startCrossSections();
+    void refreshCrossSections(const char *why);
     QString rcsText(double sigma, double freqHz) const;
 
     SectionBox *checkSection(QWidget *parent, const char *titleKey,
@@ -92,7 +96,15 @@ private:
     SweepRunner  *m_mxRunner = nullptr;
     QVector<PolMatrix> m_mxResult;
     double m_mxTheta = 0, m_mxPhi = 0;     // 計算したときの入射方向
-    bool   m_mxFailed = false, m_mxStale = false;
+    bool   m_mxFailed = false, m_mxStale = false, m_mxStopped = false;
+    QWidget      *m_csBox = nullptr;
+    QPushButton  *m_csRun = nullptr;
+    QLabel       *m_csStatus = nullptr;
+    QTableWidget *m_csTable = nullptr;     // 消散 / 散乱 / 吸収
+    SweepRunner  *m_csRunner = nullptr;
+    QVector<CrossSections> m_csResult;
+    CrossSectionSetup m_csSetup;
+    bool   m_csFailed = false, m_csStale = false, m_csStopped = false;
     QComboBox *m_rcsUnit;                   // m² / dBsm / σ/λ²
 
     // NTFF

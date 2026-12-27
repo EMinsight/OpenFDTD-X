@@ -40,6 +40,9 @@ struct FarPattern {
     // 列が無い古い出力では空のまま。
     QVector<double> eThetaDb;
     QVector<double> ePhiDb;
+    // 成分の位相 [deg] (列 5 と 7)。位相の列が無ければ空
+    QVector<double> eThetaDeg;
+    QVector<double> ePhiDeg;
 };
 
 // 熱解析レイヤの診断 1 点 (sol/solve.c が周波数ごとに 1 行書く)。

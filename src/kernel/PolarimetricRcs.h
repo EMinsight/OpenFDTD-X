@@ -16,7 +16,7 @@ namespace ofd {
 class Project;
 
 // 実行できない理由 (Ok = 実行できる)
-enum class PolRunBlock { Ok, NotFdtd, NoPlaneWave, HasFeed, NoFreq2 };
+enum class PolRunBlock { Ok, NotFdtd, NoPlaneWave, HasFeed, NoFreq2, Periodic };
 PolRunBlock polarimetricBlock(const Project &p);
 
 // 複製したプロジェクトを、後方散乱の 1 点だけを出す設定に変える:

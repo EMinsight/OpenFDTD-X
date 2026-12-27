@@ -13,6 +13,9 @@ PolRunBlock polarimetricBlock(const Project &p)
     if (!p.planewave().enabled) return PolRunBlock::NoPlaneWave;
     if (!p.feeds().isEmpty())   return PolRunBlock::HasFeed;
     if (!p.general().hasF2) return PolRunBlock::NoFreq2;
+    // 周期境界では散乱体が無限に並ぶので、1 個ぶんの断面積にならない
+    const GeneralOpts &g = p.general();
+    if (g.pbcX || g.pbcY || g.pbcZ) return PolRunBlock::Periodic;
     return PolRunBlock::Ok;
 }
 
