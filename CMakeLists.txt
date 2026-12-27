@@ -368,6 +368,10 @@ set(CORE_SOURCES
     src/io/KernelResultReader.h
     # 3D メッシュ取込 (STL バイナリ/ASCII, OBJ, PLY ascii/binary) — 自前パーサ。
     # 旧名 StlImporter (型別名として残してある)
+    src/io/ZipReader.cpp
+    src/io/ZipReader.h
+    src/io/Mesh3mf.cpp
+    src/io/Mesh3mf.h
     src/io/MeshImporter.cpp
     src/io/MeshImporter.h
     # STEP / IGES の変換ツール (外部プロセス) の引数・報告・探索

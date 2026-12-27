@@ -72,20 +72,20 @@ const Tr kTr[] = {
     { "geoc_cad_hint_ok",
       "▸ STEP / IGES / BREP は変換ツール ofdx_step2mesh で三角形にしてから"
       "取り込みます。部品名とアセンブリの経路を残し、長さはファイルの単位から"
-      "m へ換算します。Parasolid / SAT / 3MF は未対応です。",
+      "m へ換算します。Parasolid / SAT は未対応です。",
       "▸ STEP / IGES / BREP files are turned into triangles by the "
       "ofdx_step2mesh converter first. Part names and the assembly path are "
       "kept, and lengths are converted from the file's unit to metres. "
-      "Parasolid, SAT and 3MF are not supported." },
+      "Parasolid and SAT are not supported." },
     { "geoc_cad_hint_none",
       "▸ STEP / IGES / BREP の取込には変換ツール ofdx_step2mesh が要りますが、"
       "見つかりません。cmake に -DBUILD_STEP2MESH=ON を付けてビルドするか "
       "(OpenCASCADE が必要)、環境変数 OFDX_STEP2MESH に実行ファイルのパスを"
-      "設定してください。STL / OBJ / PLY はそのまま取り込めます。",
+      "設定してください。STL / OBJ / PLY / 3MF はそのまま取り込めます。",
       "▸ Importing STEP / IGES / BREP needs the ofdx_step2mesh converter, "
       "which was not found. Build with -DBUILD_STEP2MESH=ON (OpenCASCADE "
       "required) or point the OFDX_STEP2MESH environment variable at the "
-      "executable. STL / OBJ / PLY can be imported as they are." },
+      "executable. STL / OBJ / PLY / 3MF can be imported as they are." },
     { "geoc_cad_running", "%1 を変換中…", "Converting %1…" },
     { "geoc_cad_cancel", "中止", "Cancel" },
     { "geoc_cad_cancelled", "変換を中止しました (取込済みのモデルは変えていません)。",
@@ -120,8 +120,8 @@ const Tr kTr[] = {
       "wavelength at the highest frequency. With curvature-adaptive "
       "refinement off, the angular deflection is ignored and only the linear "
       "deflection is used." },
-    { "geoc_file_ph", "例: antenna.step (STEP / IGES / STL / OBJ / PLY)",
-      "e.g. antenna.step (STEP / IGES / STL / OBJ / PLY)" },
+    { "geoc_file_ph", "例: antenna.step (STEP / IGES / STL / OBJ / PLY / 3MF)",
+      "e.g. antenna.step (STEP / IGES / STL / OBJ / PLY / 3MF)" },
 
     // ── マウス操作 / Mouse shortcuts ────────────────────────────────────────
     // 実装済みの操作のみ掲載する (Viewport3D::mouse*Event / wheelEvent 準拠)。
@@ -780,9 +780,9 @@ const Tr kTr[] = {
       "voxelized with the material number in this table (0 leaves it out); with “single "
       "material” the number in the voxelize row is used for everything." },
     { "geoc_map_bycolor_why",
-      "色の付いた部品が 2 つ以上ある STEP / IGES を取り込むと選べます "
+      "色の付いた部品が 2 つ以上ある STEP / IGES / 3MF を取り込むと選べます "
       "(STL / OBJ / PLY の色は読みません)。",
-      "Available after importing a STEP / IGES model with two or more coloured "
+      "Available after importing a STEP / IGES / 3MF model with two or more coloured "
       "parts (colours in STL / OBJ / PLY are not read)." },
     { "geoc_map_bycolor_tip",
       "材料番号を 1 つ変えると、同じ色の部品がまとめて変わります。"
@@ -1687,11 +1687,9 @@ void GeometryTab::addCadImportRows(SectionBox *s)
     auto *meshRow = new QHBoxLayout();
     meshRow->setSpacing(6);
     meshRow->addWidget(makeHint(I18n::tr("geoc_fmt_mesh"), s));
-    // 対応済み (アクセント色) は自前パーサのある STL / OBJ / PLY。
-    // 3MF は ZIP (deflate) の展開が要るので未対応のまま (依存を増やさない)
-    for (const char *f : { "STL", "OBJ", "PLY" })
+    // 対応済み (アクセント色) は自前パーサのある形式
+    for (const char *f : { "STL", "OBJ", "PLY", "3MF" })
         meshRow->addWidget(makeBadge(QString::fromLatin1(f), kAcc, s));
-    meshRow->addWidget(makeBadge("3MF", kMuted, s));
     meshRow->addSpacing(8);
     meshRow->addWidget(makeHint(I18n::tr("geoc_fmt_eda"), s));
     for (const char *f : { "GDSII", "DXF", "OASIS" })
@@ -2541,10 +2539,7 @@ void GeometryTab::startCadImport(const QString &path)
         else if (!error.isEmpty())  m_importInfo->setText(error);
         else if (!rep.valid)        m_importInfo->setText(I18n::tr("geoc_cad_badreport"));
         else {
-            // ツールの出力は必ず m。前のモデルの単位や倍率を持ち越さない
-            if (m_placeUnit && m_placeUnit->button(1)) m_placeUnit->button(1)->setChecked(true);
-            if (m_placeScale) m_placeScale->setValue(1.0);
-            ok = loadMeshFile(obj, path, rep.colors);
+            ok = loadMeshFile(obj, path, rep.colors, true);
             if (ok) m_importInfo->setText(m_importInfo->text() + QLatin1Char('\n')
                                           + cadSummary(rep));
         }
@@ -2586,7 +2581,7 @@ QString GeometryTab::cadSummary(const CadReport &rep) const
 
 // file を読む。source は画面に出す元のファイル (CAD では file が一時 OBJ になる)
 bool GeometryTab::loadMeshFile(const QString &file, const QString &source,
-                               const QHash<QString, QRgb> &colors)
+                               const QHash<QString, QRgb> &colors, bool inMetres)
 {
     ImportedMesh mesh;
     QString err;
@@ -2601,6 +2596,12 @@ bool GeometryTab::loadMeshFile(const QString &file, const QString &source,
     if (mesh.hasGroups() && !colors.isEmpty())
         for (const QString &n : mesh.groupNames)
             mesh.groupColors << colors.value(n, 0);
+
+    // 長さが m と分かっているとき、前のモデルの単位や倍率を持ち越さない
+    if (inMetres || mesh.inMetres) {
+        if (m_placeUnit && m_placeUnit->button(1)) m_placeUnit->button(1)->setChecked(true);
+        if (m_placeScale) m_placeScale->setValue(1.0);
+    }
 
     // 変換前の生メッシュを保持し、配置・変換 (placement) を適用したものを
     // プレビュー・計測・ボクセル化に使う (恒等変換なら取込そのまま)。
@@ -2624,6 +2625,9 @@ bool GeometryTab::loadMeshFile(const QString &file, const QString &source,
              QString::number(shown.bbox[1], 'g', 4), QString::number(shown.bbox[4], 'g', 4),
              QString::number(shown.bbox[2], 'g', 4), QString::number(shown.bbox[5], 'g', 4))
         .arg(I18n::tr("ge_voxelize_hint")));
+    if (!mesh.notes.isEmpty())
+        m_importInfo->setText(m_importInfo->text() + QLatin1Char('\n')
+                              + mesh.notes.join(QLatin1Char('\n')));
 
     refreshImportBadges();
     refreshAssemblyTree();

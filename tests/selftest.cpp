@@ -73,6 +73,7 @@
 #include "core/AimDirection.h"
 #include "io/MeshDiagnostics.h"
 #include "io/MeshImporter.h"
+#include "io/ZipReader.h"
 #include "io/Touchstone.h"
 #include "io/Voxelizer.h"
 #include "io/H5Writer.h"
@@ -18009,6 +18010,152 @@ static void testBendWaveguide()
     }
 }
 
+// ── ZIP / deflate と 3MF ────────────────────────────────────────────────────
+// 圧縮側はどれも別の実装: deflate は zlib (qCompress)、plates_inch.3mf は 3MF
+// Consortium の lib3mf が書いたもの (tests/data/cad/make_plates_inch.py)。
+static QByteArray storedZip(const QVector<QPair<QString, QByteArray>> &files)
+{
+    QByteArray body, dir;
+    const auto put = [](QByteArray &d, quint32 v, int n) {
+        for (int i = 0; i < n; ++i) d.append(char((v >> (8 * i)) & 0xff));
+    };
+    for (const auto &f : files) {
+        const QByteArray name = f.first.toUtf8();
+        const quint32 at = quint32(body.size()), size = quint32(f.second.size());
+        const quint32 crc = ofd::crc32Of(f.second);
+        put(body, 0x04034b50u, 4); put(body, 20, 2); put(body, 0, 8);
+        put(body, crc, 4); put(body, size, 4); put(body, size, 4);
+        put(body, quint32(name.size()), 2); put(body, 0, 2);
+        body += name + f.second;
+        put(dir, 0x02014b50u, 4); put(dir, 20, 2); put(dir, 20, 2); put(dir, 0, 8);
+        put(dir, crc, 4); put(dir, size, 4); put(dir, size, 4);
+        put(dir, quint32(name.size()), 2); put(dir, 0, 12); put(dir, at, 4);
+        dir += name;
+    }
+    QByteArray end;
+    put(end, 0x06054b50u, 4); put(end, 0, 4);
+    put(end, quint32(files.size()), 2); put(end, quint32(files.size()), 2);
+    put(end, quint32(dir.size()), 4); put(end, quint32(body.size()), 4); put(end, 0, 2);
+    return body + dir + end;
+}
+
+static void testMesh3mf(const QString &dataDir)
+{
+    using namespace ofd;
+    g_file = "mesh-3mf";
+
+    // ── deflate: zlib が書いたものを戻す ──
+    {
+        QByteArray noise, text, runs;
+        quint32 s = 12345;
+        for (int i = 0; i < 70000; ++i) { s = s * 1664525u + 1013904223u; noise.append(char(s >> 24)); }
+        for (int i = 0; i < 9000; ++i) text += "<vertex x=\"" + QByteArray::number(i * 0.37) + "\"/>";
+        runs = QByteArray(100000, 'a');          // 距離 1 の重なった写し
+        bool ok = true;
+        for (const QByteArray &d : { QByteArray(), QByteArray("x"), noise, text, runs })
+            for (const int level : { 0, 1, 6, 9 }) {
+                const QByteArray z = qCompress(d, level);
+                if (d.isEmpty()) continue;       // qCompress は空を特別扱いする
+                QByteArray out;
+                const QByteArray raw = z.mid(6, z.size() - 10);
+                ok = ok && inflateRaw(raw, d.size(), &out) && out == d;
+                ok = ok && !inflateRaw(raw, d.size() - 1, &out) && !inflateRaw(raw, d.size() + 1, &out)
+                        && !inflateRaw(raw.left(raw.size() / 2), d.size(), &out);
+            }
+        check(ok, "zip: inflates what zlib wrote, and rejects a wrong size or truncated data");
+        check(crc32Of("123456789") == 0xcbf43926u, "zip: the CRC-32 check value");
+    }
+
+    // ── 本物の 3MF (deflate + ZIP64 の追加欄、inch) ──
+    {
+        const QString path = dataDir + "/cad/plates_inch.3mf";
+        const double in = 0.0254, in3 = in * in * in;
+        ImportedMesh m;
+        QString err;
+        check(MeshImporter::load(path, m, &err), qPrintable("3mf: loads the lib3mf file " + err));
+        check(m.inMetres && m.numTriangles == 48, "3mf: 4 boxes, in metres");
+        check(std::fabs(meshSignedVolume(m) / (19.0 * in3) - 1.0) < 1e-6,
+              "3mf: volume 19 in^3 (the mirrored copy still faces outwards)");
+        const double box[6] = { -2, 0, 0, 1, 10, 11 };
+        bool same = true;
+        for (int i = 0; i < 6; ++i) same = same && std::fabs(m.bbox[i] - box[i] * in) < 1e-7;
+        check(same, "3mf: item and component transforms are applied in the right order");
+        check(m.groupNames == QStringList({ "base", "assy/base", "assy/base #2",
+                                            "mixed [green]", "mixed [copper]" })
+              && m.hasGroups(), "3mf: one part per placed object and colour");
+        const QRgb cu = 0xffb87333u, gr = 0xff008000u;
+        check(m.groupColors == QVector<QRgb>({ cu, cu, cu, gr, cu }), "3mf: part colours");
+        const ImportedMesh mir = subMeshOfGroup(m, 2);
+        check(std::fabs(meshSignedVolume(mir) / (6.0 * in3) - 1.0) < 1e-6
+              && std::fabs(mir.bbox[1] - 9 * in) < 1e-7 && std::fabs(mir.bbox[4] - 10 * in) < 1e-7,
+              "3mf: the mirrored part sits where it should");
+        check(subMeshOfGroup(m, 3).numTriangles == 4, "3mf: triangle colours override the object's");
+        check(m.notes.size() == 1 && m.notes[0].contains("1 support"), "3mf: says what it skipped");
+    }
+
+    // ── 手で組んだもの: 別ファイル参照と、断るべきもの ──
+    QTemporaryDir dir;
+    const QByteArray rels = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/"
+        "relationships\"><Relationship Target=\"/3D/a.model\" Id=\"r\" Type=\"http://schemas."
+        "microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>";
+    const QByteArray core = "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" "
+        "xmlns:q=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\" ";
+    const QByteArray tet = "<object id=\"7\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/>"
+        "<vertex x=\"3\" y=\"0\" z=\"0\"/><vertex x=\"0\" y=\"3\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"2\"/>"
+        "</vertices><triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/>"
+        "<triangle v1=\"1\" v2=\"2\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/></triangles></mesh></object>";
+    const auto model = [&](const QByteArray &attr, const QByteArray &res, const QByteArray &build) {
+        return "<model " + core + attr + "><resources>" + res + "</resources><build>" + build + "</build></model>";
+    };
+    const auto load = [&](const QVector<QPair<QString, QByteArray>> &files, ImportedMesh *m, QString *err) {
+        const QString p = dir.filePath("t.3mf");
+        QFile f(p);
+        if (!f.open(QIODevice::WriteOnly)) return false;
+        f.write(storedZip(files));
+        f.close();
+        return MeshImporter::load(p, *m, err);
+    };
+    ImportedMesh m;
+    QString err;
+    check(load({ { "_rels/.rels", rels }, { "3D/a.model", model("", tet, "<item objectid=\"7\"/>") } }, &m, &err)
+          && std::fabs(meshSignedVolume(m) / 3e-9 - 1.0) < 1e-6 && !m.hasGroups() && m.groupNames.isEmpty(),
+          "3mf: without a unit the lengths are millimetres; one part means no part list");
+    check(load({ { "_rels/.rels", rels },
+                 { "3D/a.model", model("requiredextensions=\"q\"",
+                       "<object id=\"7\"><components><component q:path=\"/3D/Sub/b.model\" objectid=\"7\"/>"
+                       "</components></object>", "<item objectid=\"7\"/>") },
+                 { "3D/Sub/B.model", model("unit=\"centimeter\"", tet, "") } }, &m, &err)
+          && std::fabs(meshSignedVolume(m) / 3e-6 - 1.0) < 1e-6,
+          "3mf: an object in another model part, with that part's own unit");
+    const auto rejects = [&](const QByteArray &x, const char *word) {
+        const bool ok = load({ { "_rels/.rels", rels }, { "3D/a.model", x } }, &m, &err);
+        return !ok && err.contains(QLatin1String(word)) && m.numTriangles == 0;
+    };
+    check(rejects(model("xmlns:b=\"http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02\" "
+                        "requiredextensions=\"b\"", tet, "<item objectid=\"7\"/>"), "beamlattice"),
+          "3mf: a required extension that carries geometry is refused by name");
+    check(rejects(model("unit=\"parsec\"", tet, "<item objectid=\"7\"/>"), "unit"), "3mf: unknown unit");
+    check(rejects(model("", tet, "<item objectid=\"8\"/>"), "object 8"), "3mf: missing object");
+    check(rejects(model("", tet, "<item objectid=\"7\" transform=\"1 0 0 0 1 0 0 0 1 0 0\"/>"), "reference"),
+          "3mf: a transform needs 12 numbers");
+    check(rejects(model("", QByteArray(tet).replace("v3=\"1\"", "v3=\"4\""), "<item objectid=\"7\"/>"),
+                  "missing vertex"), "3mf: vertex index out of range");
+    check(rejects(model("", "<object id=\"1\"><components><component objectid=\"1\"/></components></object>",
+                        "<item objectid=\"1\"/>"), "nested"), "3mf: an object that contains itself");
+    check(rejects("<!DOCTYPE model>" + model("", tet, "<item objectid=\"7\"/>"), "DTD"), "3mf: no DTD");
+    check(rejects(model("", tet, ""), "build"), "3mf: nothing placed");
+    check(rejects(model("", tet, "<item objectid=\"7\"/>").chopped(9), "line"), "3mf: truncated XML");
+    {
+        QByteArray z = storedZip({ { "a.txt", "hello" } });
+        ZipReader r;
+        QByteArray out;
+        check(r.open(z) && r.read("A.TXT", &out) && out == "hello", "zip: names ignore case");
+        check(!r.open(z.chopped(5), &err), "zip: truncated file");
+        z[z.indexOf("hello")] = 'j';
+        check(r.open(z) && !r.read("a.txt", &out, &err) && err.contains("checksum"), "zip: checksum mismatch");
+    }
+}
+
 // ── 取込メッシュの位相・幾何検査 (io/MeshDiagnostics) ───────────────────────
 // ── メッシュ取込: STL / OBJ / PLY (io/MeshImporter) ─────────────────────────
 // 同じ形状 (z=0 平面の 1×1 正方形 = 三角形 2 枚・面積 1) を 3 形式で書き、
@@ -18045,8 +18192,8 @@ static void testMeshImporterFormats()
         const QStringList ext = MeshImporter::supportedExtensions();
         check(ext.contains("stl") && ext.contains("obj") && ext.contains("ply"),
               "meshimp: stl / obj / ply are advertised as supported");
-        check(!ext.contains("3mf") && !ext.contains("step"),
-              "meshimp: unsupported formats are not advertised");
+        check(ext.contains("3mf") && !ext.contains("step"),
+              "meshimp: 3mf is advertised, CAD formats are not");
         const QString filt = MeshImporter::fileDialogFilter();
         check(filt.contains("*.obj") && filt.contains("*.ply"),
               "meshimp: the dialog filter lists the new formats");
@@ -32768,6 +32915,7 @@ int main(int argc, char *argv[])
     testDispersionFit();
     testBendWaveguide();
     testMeshImporterFormats();
+    testMesh3mf(dir);
     testMeshDiagnostics();
     testMeshAxes();
     testRefineRegions();

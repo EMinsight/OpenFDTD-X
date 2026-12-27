@@ -80,7 +80,8 @@ protected:
 
 private:
     bool     loadMeshFile(const QString &file, const QString &source,
-                          const QHash<QString, QRgb> &colors = {});
+                          const QHash<QString, QRgb> &colors = {},
+                          bool inMetres = false);
     void     startCadImport(const QString &path);
     QString  cadSummary(const CadReport &rep) const;
     int      partMaterial(int part) const;      // 0 = ボクセル化しない

@@ -121,9 +121,9 @@ const bool s_i18n = [] {
               "used as a size (the model is flat).");
     I18n::reg("cab_cad_step",
               "STEP / IGES は読めません (CAD カーネルが要ります)。"
-              "STL / OBJ / PLY へ変換してから取り込んでください。",
+              "STL / OBJ / PLY / 3MF へ変換してから取り込んでください。",
               "STEP / IGES cannot be read (that needs a CAD kernel). Convert "
-              "to STL / OBJ / PLY first.");
+              "to STL / OBJ / PLY / 3MF first.");
     I18n::reg("cab_cad_done",
               "%1 から寸法を取りました (三角形 %2 枚、L×W×H = %3 × %4 × %5 m)。"
               "外接直方体なので、実際の車室より大きめに出ます。",
@@ -296,9 +296,9 @@ const bool s_i18n = [] {
               "the absorbing-trim check boxes (they need absorption "
               "coefficient data)");
     I18n::reg("cab_uw_cad_ok",
-              "3D モデル (STL / OBJ / PLY の外接直方体を寸法に使います) と、"
+              "3D モデル (STL / OBJ / PLY / 3MF の外接直方体を寸法に使います) と、"
               "下の音響モード計算",
-              "the 3D model (the bounding box of an STL / OBJ / PLY becomes "
+              "the 3D model (the bounding box of an STL / OBJ / PLY / 3MF becomes "
               "the size) and the modal calculation below");
     return true;
 }();

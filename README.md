@@ -174,7 +174,7 @@ ODB++ と OASIS は読めない。ODB++ は Gerber、OASIS は KLayout などで
 
 #### CAD (STEP / IGES) を取り込む場合 (BUILD_STEP2MESH)
 
-STL / OBJ / PLY はそのまま取り込める。STEP / IGES / BREP には変換ツールが要る:
+STL / OBJ / PLY / 3MF はそのまま取り込める。STEP / IGES / BREP には変換ツールが要る:
 
 ```bash
 # Linux: apt-get install libocct-data-exchange-dev libocct-ocaf-dev libtbb-dev
