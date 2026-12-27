@@ -652,6 +652,45 @@ struct AcousticOpts {
     };
     QVector<ObstacleMaterial> obstacleMaterials;
 
+    // ── 直方体でない室 (.ofdx "acoustic.room.fill" — 追加キー。ADR-0017) ──
+    // メッシュ範囲 (直方体) の余りを埋める geometry を「室の一部」にする。
+    // 両ソルバーが、その面に吸音表の role の行の吸音率を使い (上の
+    // obstacles に行があればそちらが優先)、容積・表面積から除く。空なら
+    // キー自体を書かない (旧ファイルとバイト一致 — 絶対規則 2)。
+    struct RoomFill {
+        int geometry = 0;      // .ofd の geometry 行の 1 起点の番号
+        int role = 0;          // 1 天井 / 2 側壁 / 3 後壁 / 4 床 (AbsorptionRow::Role)
+        QJsonObject extra;     // 他のキー (enabled …) は保持して書き戻す
+    };
+    QVector<RoomFill> roomFills;
+
+    // その geometry に効いている行 (無効な行は数えない。無ければ nullptr)
+    const RoomFill *roomFillRow(int geometry) const {
+        for (const RoomFill &f : roomFills)
+            if (f.geometry == geometry && f.extra.value("enabled").toBool(true))
+                return &f;
+        return nullptr;
+    }
+    // role 1..4 で室の一部にする。0 なら外す (有効な行だけを消す)
+    void setRoomFill(int geometry, int role) {
+        if (role == 0) {
+            for (int i = roomFills.size() - 1; i >= 0; --i)
+                if (roomFills[i].geometry == geometry
+                    && roomFills[i].extra.value("enabled").toBool(true))
+                    roomFills.removeAt(i);
+            return;
+        }
+        for (RoomFill &f : roomFills)
+            if (f.geometry == geometry && f.extra.value("enabled").toBool(true)) {
+                f.role = role;
+                return;
+            }
+        RoomFill f;
+        f.geometry = geometry;
+        f.role = role;
+        roomFills.push_back(f);
+    }
+
     // ── 幾何音響ソルバーの設定 (.ofdx "acoustic.ga" — ADR-0013) ──
     // ofdx_acoustic_ga だけが読むキー (FDTD は acoustic.ga を丸ごと読み
     // 飛ばす)。各キーは「ファイルか利用者が明示した」ときだけ書く (has*)。
@@ -687,6 +726,8 @@ struct AcousticOpts {
     void geometryInserted(int at) {
         for (ObstacleMaterial &m : obstacleMaterials)
             if (m.geometry >= at + 1) ++m.geometry;
+        for (RoomFill &f : roomFills)
+            if (f.geometry >= at + 1) ++f.geometry;
     }
     void geometryRemoved(int at) {
         QVector<ObstacleMaterial> kept;
@@ -696,6 +737,13 @@ struct AcousticOpts {
             kept.push_back(m);
         }
         obstacleMaterials = kept;
+        QVector<RoomFill> fills;
+        for (RoomFill f : roomFills) {
+            if (f.geometry == at + 1) continue;
+            if (f.geometry > at + 1) --f.geometry;
+            fills.push_back(f);
+        }
+        roomFills = fills;
     }
     // 材質表の 1 行 (geometry = 1 起点の番号) をモデルへ反映する。
     // alpha は表示の刻み (小数 decimals 桁) の半分より動いたバンドだけを
@@ -1415,7 +1463,7 @@ public:
     const QJsonObject &ofdxExtra() const { return m_ofdxExtra; }
 
     // geometries() の 0 起点 at に行を挿入した / at の行を削除した。
-    // geometry を 1 起点の番号で指す材質 — acoustic.obstacles と、GUI が
+    // geometry を 1 起点の番号で指す行 — acoustic.obstacles / room.fill と、GUI が
     // 編集せず未知キーとして保持している acoustic.ga.obstacles — の番号を
     // 追随させる (ADR-0012 Decision 4)。
     void geometryInserted(int at);

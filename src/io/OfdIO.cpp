@@ -1021,6 +1021,18 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             }
             ac["obstacles"] = obs;
         }
+        // 直方体でない室 (ADR-0017) — 行が無ければキー自体を書かない
+        // (旧ファイルとバイト一致。絶対規則 2)
+        if (!a.roomFills.isEmpty()) {
+            QJsonArray fill;
+            for (const AcousticOpts::RoomFill &f : a.roomFills) {
+                QJsonObject o = f.extra;
+                o["geometry"] = f.geometry;
+                o["role"] = f.role;
+                fill.append(o);
+            }
+            ac["room"] = QJsonObject{ {"fill", fill} };
+        }
         {   // feed ごとのゲイン・遅延 (ADR-0010 Decision 7) — 全行が既定
             // (gain = 1, delay = 0) ならキー自体を書かない (旧ファイルと
             // バイト一致。絶対規則 2)。キー名が "sources" でないのは、
@@ -1943,6 +1955,22 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 o.remove("alpha");
                 m.extra = o;
                 a.obstacleMaterials.push_back(m);
+            }
+        }
+        // 直方体でない室 (ADR-0017) — 追加キー。欠落時は空 (直方体の室)。
+        // room の他の子キーは未知キー保持 (ADR-0003 案B) が書き戻す
+        if (ac.value("room").toObject().value("fill").isArray()) {
+            a.roomFills.clear();
+            for (const QJsonValue &v :
+                 ac.value("room").toObject().value("fill").toArray()) {
+                QJsonObject o = v.toObject();
+                AcousticOpts::RoomFill f;
+                f.geometry = o.value("geometry").toInt(0);
+                f.role = o.value("role").toInt(0);
+                o.remove("geometry");
+                o.remove("role");
+                f.extra = o;
+                a.roomFills.push_back(f);
             }
         }
         if (ac.contains("absorption")) {
