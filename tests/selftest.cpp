@@ -80,6 +80,7 @@
 #include "optics/MaterialDispersion.h"
 #include "optics/FilmNotation.h"
 #include "optics/ThinFilmStack.h"
+#include "optics/FilmFdtd.h"
 #include "optics/NeedleDesign.h"
 #include "io/CadConverter.h"
 #include "core/RirAutoAssign.h"
@@ -118,7 +119,9 @@
 #include "core/MetaPhase.h"
 #include "core/MetaDesign.h"
 #include <QEventLoop>
+#include <array>
 #include <complex>
+#include <sstream>
 #include "io/SeriesCsv.h"
 #include "io/BandSpectrumCsv.h"
 #include "optics/DispersionModels.h"
@@ -8858,6 +8861,253 @@ static void testCadConverter()
     qputenv("OFDX_STEP2MESH", "/no/such/tool");
     check(ofd::CadConverter::toolPath().isEmpty(), "cad: a wrong OFDX_STEP2MESH does not fall back");
     if (old.isEmpty()) qunsetenv("OFDX_STEP2MESH"); else qputenv("OFDX_STEP2MESH", old);
+}
+
+// 薄膜の FDTD 検証 (optics/FilmFdtd)。カーネルの無い環境でも入力の中身を確かめるため、
+// 生成した .ofd を読んで解く 1 次元の Yee 法をここに別に書き、S パラメータの表を作って
+// 本体の読み取りに渡す。給電・観測点の扱いはカーネルと同じ (パルスのあいだ電界を固定、
+// 観測点 #1 の前後から進行波と後退波を分ける)。端は 1 次の Mur。
+static std::string filmYee1d(const std::string &text)
+{
+    const double C = 299792458.0, E0 = 8.8541878128e-12, PI = 3.14159265358979323846;
+    std::vector<double> z;
+    std::vector<std::array<double, 2>> mat = { { { 1, 0 } }, { { 1, 0 } } };
+    struct Box { int m; double a, b; };
+    std::vector<Box> box;
+    std::vector<double> pt;
+    double zf = 0, f0 = 0, f1 = 0, lat = 0;
+    int nf = 0;
+    long steps = 0;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream l(line);
+        std::string key, eq, dir;
+        l >> key >> eq;
+        if (key == "xmesh") { double a; int n; l >> a >> n >> lat; }
+        else if (key == "zmesh") {
+            double a, b; int n;
+            l >> a; z.push_back(a);
+            while (l >> n >> b) {
+                for (int i = 1; i <= n; ++i) z.push_back(a + (b - a) * i / n);
+                a = b;
+            }
+        } else if (key == "material") {
+            int ty; double e, s; l >> ty >> e >> s; mat.push_back({ { e, s } });
+        } else if (key == "geometry") {
+            Box b; int sh; double x0, x1, y0, y1;
+            l >> b.m >> sh >> x0 >> x1 >> y0 >> y1 >> b.a >> b.b;
+            box.push_back(b);
+        } else if (key == "feed")  { double x, y; l >> dir >> x >> y >> zf; }
+        else if (key == "point")   { double x, y, w; l >> dir >> x >> y >> w; pt.push_back(w); }
+        else if (key == "frequency1") l >> f0 >> f1 >> nf;
+        else if (key == "solver")  l >> steps;
+    }
+    const int N = int(z.size()) - 1;
+    if (N < 10 || pt.size() != 2 || steps < 1 || nf < 1) return std::string();
+    const auto node = [&](double w) {
+        int k = 0;
+        for (int i = 1; i <= N; ++i) if (std::fabs(z[i] - w) < std::fabs(z[k] - w)) k = i;
+        return k;
+    };
+    double dz = 1;
+    for (int i = 0; i < N; ++i) dz = std::min(dz, z[i + 1] - z[i]);
+    const double dt = 1 / std::sqrt(2 / (lat * lat) + 1 / (dz * dz)) / C;
+    // E [V/m] と η0·H。節点の材料はあとの箱が優先
+    std::vector<double> E(N + 1, 0.0), H(N, 0.0), ca(N + 1), cb(N + 1), er(N + 1);
+    for (int i = 0; i <= N; ++i) {
+        int m = 0;
+        for (const Box &b : box)
+            if (z[i] >= b.a - 1e-15 && z[i] <= b.b + 1e-15) m = b.m;
+        er[i] = mat[m][0];
+        const double g = mat[m][1] * dt / (2 * E0 * er[i]);
+        const double d = 0.5 * ((i < N ? z[i + 1] : z[N]) - (i > 0 ? z[i - 1] : z[0]));
+        ca[i] = (1 - g) / (1 + g);
+        cb[i] = C * dt / (er[i] * d) / (1 + g);
+    }
+    const int kf = node(zf), k1 = node(pt[0]), k2 = node(pt[1]);
+    const double Tw = 1.27 / (0.5 * (f0 + f1));
+    std::vector<std::array<std::complex<double>, 4>> V(nf + 1);
+    std::vector<std::complex<double>> w(nf + 1), dw(nf + 1);
+    for (int q = 0; q <= nf; ++q) {
+        w[q] = 1.0;
+        dw[q] = std::polar(1.0, -2 * PI * (f0 + (f1 - f0) * q / nf) * dt);
+    }
+    const double vL = C * dt / std::sqrt(er[0]), vR = C * dt / std::sqrt(er[N]);
+    const double mL = (vL - (z[1] - z[0])) / (vL + (z[1] - z[0]));
+    const double mR = (vR - (z[N] - z[N - 1])) / (vR + (z[N] - z[N - 1]));
+    for (long n = 0; n < steps; ++n) {
+        for (int i = 0; i < N; ++i) H[i] -= C * dt / (z[i + 1] - z[i]) * (E[i + 1] - E[i]);
+        const double a0 = E[0], a1 = E[1], b0 = E[N], b1 = E[N - 1];
+        for (int i = 1; i < N; ++i) E[i] = ca[i] * E[i] - cb[i] * (H[i] - H[i - 1]);
+        E[0] = a1 + mL * (E[1] - a0);
+        E[N] = b1 + mR * (E[N - 1] - b0);
+        const double u = ((n + 1) * dt - Tw) / (Tw / 4);
+        const double v = std::sqrt(2.0) * std::exp(0.5) * u * std::exp(-u * u);
+        if (std::fabs(v) > 1e-6) E[kf] = v;
+        for (int q = 0; q <= nf; ++q) {
+            V[q][0] += w[q] * E[k1]; V[q][1] += w[q] * E[k1 + 1];
+            V[q][2] += w[q] * E[k1 - 1]; V[q][3] += w[q] * E[k2];
+            w[q] *= dw[q];
+        }
+    }
+    std::ostringstream o;
+    o << "=== S-parameters ===\n  frequency[Hz]  S11[dB] S11[deg]  S21[dB] S21[deg]\n";
+    for (int q = 0; q <= nf; ++q) {
+        const std::complex<double> c = (V[q][1] + V[q][2]) / V[q][0];
+        std::complex<double> g = 0.5 * (c + std::sqrt(c * c - 4.0));
+        if (g.imag() < 0) g = 1.0 / g;                 // exp(+iβΔ)
+        const std::complex<double> h = 1.0 / g, den = h * h - g * g;
+        const std::complex<double> fw = (V[q][1] * h - V[q][2] * g) / den;
+        const std::complex<double> bk = (V[q][2] * h - V[q][1] * g) / den;
+        char buf[128];
+        std::snprintf(buf, sizeof buf, "  %13.5e%9.3f%9.3f%9.3f%9.3f\n",
+                      f0 + (f1 - f0) * q / nf,
+                      20 * std::log10(std::abs(bk / fw)), 0.0,
+                      20 * std::log10(std::abs(V[q][3] / fw)), 0.0);
+        o << buf;
+    }
+    o << "=== normal end ===\n";
+    return o.str();
+}
+
+static void testFilmFdtd()
+{
+    using namespace ofd::optics;
+    g_file = "thinfilm-fdtd";
+    const auto ok = [](bool c, const QString &m) { check(c, qPrintable(m)); };
+    StackSample ar;
+    ar.n0 = 1.0; ar.nsub = 1.52;
+    ar.layers = { { 1.46, 0, 94.2 }, { 2.05, 0, 134.1 }, { 1.76, 0, 78.1 } };
+    StackSample mirror = ar;
+    mirror.layers.clear();
+    for (int i = 0; i < 9; ++i) {
+        const double n = i % 2 ? 1.46 : 2.3;
+        mirror.layers.push_back({ n, 0, 550.0 / 4 / n });
+    }
+    StackSample lossy = ar;
+    lossy.layers = { { 2.0, 0.2, 100 }, { 1.46, 0, 90 } };
+    StackSample glass = ar;
+    glass.n0 = 1.52; glass.nsub = 1.46;
+
+    // (1) 生成した入力を別の解き手で解くと特性行列法に合い、刻みの 2 乗で近づく
+    struct Case { const char *name; const StackSample *s; double tol; };
+    const Case cases[] = { { "ar", &ar, 0.008 }, { "mirror", &mirror, 0.09 },
+                           { "lossy", &lossy, 0.007 }, { "glass-in", &glass, 0.008 } };
+    for (const Case &c : cases) {
+        FilmFdtdDiff d[2];
+        for (int i = 0; i < 2; ++i) {
+            const FilmFdtdInput in = buildFilmFdtd(*c.s, 450, 650, i ? 40 : 20, 31);
+            ok(in.error == FilmFdtdError::None && in.cells > 0 && in.steps > 0,
+                  QString("%1: input is built").arg(c.name));
+            const std::vector<FilmFdtdPoint> p =
+                parseFilmFdtd(filmYee1d(in.text), c.s->n0, c.s->nsub);
+            ok(p.size() == 31 && std::fabs(p.front().lambda_nm - 450) < 0.1
+                      && std::fabs(p.back().lambda_nm - 650) < 0.1,
+                  QString("%1: spectrum in ascending wavelength").arg(c.name));
+            d[i] = compareFilmFdtd(p, *c.s, in.lamRef_nm);
+            ok(d[i].valid, QString("%1: comparison is valid").arg(c.name));
+        }
+        const double e0 = std::max(d[0].maxDR, d[0].maxDT);
+        const double e1 = std::max(d[1].maxDR, d[1].maxDT);
+        ok(e0 < c.tol, QString("%1: 20 cells/wavelength error %2 < %3")
+                              .arg(c.name).arg(e0).arg(c.tol));
+        ok(e1 < 0.4 * e0, QString("%1: second-order convergence (%2 -> %3)")
+                                 .arg(c.name).arg(e0).arg(e1));
+        ok(d[1].energy < 0.004, QString("%1: energy closes (%2)")
+                                       .arg(c.name).arg(d[1].energy));
+        if (c.s == &mirror)
+            check(d[0].shift_nm > 0.5 && d[0].maxDRshifted < 0.4 * d[0].maxDR,
+                  "mirror: grid error is mostly a red shift");
+    }
+
+    // 本物のカーネルでも同じ (OFDX_OFD_BIN を指定したときだけ)
+    const QString ofd = QString::fromLocal8Bit(qgetenv("OFDX_OFD_BIN"));
+    if (!ofd.isEmpty()) {
+        QTemporaryDir dir;
+        const FilmFdtdInput in = buildFilmFdtd(mirror, 450, 650, 40, 31);
+        QFile f(dir.filePath("film.ofd"));
+        check(f.open(QIODevice::WriteOnly), "kernel: input file");
+        f.write(in.text.c_str());
+        f.close();
+        QProcess pr;
+        pr.setWorkingDirectory(dir.path());
+        pr.setStandardOutputFile(QProcess::nullDevice());
+        pr.start(ofd, { "-n", "1", "film.ofd" });
+        check(pr.waitForFinished(60000) && pr.exitCode() == 0, "kernel: ofd runs");
+        QFile log(dir.filePath("ofd.log"));
+        check(log.open(QIODevice::ReadOnly), "kernel: ofd.log");
+        const FilmFdtdDiff d = compareFilmFdtd(
+            parseFilmFdtd(log.readAll().toStdString(), 1.0, 1.52), mirror, in.lamRef_nm);
+        ok(d.valid && d.maxDR < 0.02 && d.maxDT < 0.02 && d.energy < 0.004,
+           QString("kernel: mirror R %1 T %2 energy %3")
+               .arg(d.maxDR).arg(d.maxDT).arg(d.energy));
+    }
+
+    // (2) 比較に使うモデル: 中心では元の n, k、離れると ε'' が波長に比例
+    const double lr = filmFdtdRefWavelength(450, 650);
+    check(std::fabs(1 / lr - 0.5 * (1 / 450. + 1 / 650.)) < 1e-15,
+          "reference is the mid-frequency wavelength");
+    const FilmResponse a = filmModelResponse(lossy, lr, lr);
+    const FilmResponse b = filmResponse(1.0, lossy.layers, 1.52, 0, lr, 0, Pol::S);
+    check(std::fabs(a.R - b.R) < 1e-14 && std::fabs(a.T - b.T) < 1e-14,
+          "model equals the matrix method at the reference");
+    // 薄い極限の吸収は ε''/λ に比例するので、ε'' ∝ λ なら波長によらない
+    StackSample thin = ar;
+    thin.layers = { { 2.0, 0.3, 0.01 } };
+    const double A1 = filmModelResponse(thin, 500, 500).A;
+    const double A2 = filmModelResponse(thin, 500, 1000).A;
+    check(A1 > 1e-5 && std::fabs(A2 / A1 - 1) < 1e-3,
+          "a thin conductive film absorbs the same at every wavelength");
+
+    // (3) 扱えないものは理由を返し、入力を作らない
+    const auto err = [&](const StackSample &s, double lo, double hi, int n) {
+        const FilmFdtdInput i = buildFilmFdtd(s, lo, hi, n);
+        check((i.error == FilmFdtdError::None) == !i.text.empty(),
+              "input text only when it is usable");
+        return i.error;
+    };
+    StackSample bad = ar;
+    bad.layers.push_back({ 0.1, 3.5, 20 });
+    check(err(bad, 450, 650, 40) == FilmFdtdError::LowEpsilon
+              && buildFilmFdtd(bad, 450, 650, 40).layer == 3, "metal layer is refused");
+    bad = ar; bad.ksub = 0.01;
+    check(err(bad, 450, 650, 40) == FilmFdtdError::LossyMedium, "lossy substrate is refused");
+    bad = ar; bad.layers.clear();
+    check(err(bad, 450, 650, 40) == FilmFdtdError::BadInput, "no layers");
+    bad.layers = { { 2.0, 0, 0.0 } };
+    check(err(bad, 450, 650, 40) == FilmFdtdError::BadInput, "only a zero-thickness layer");
+    check(err(ar, 550, 550, 40) == FilmFdtdError::BadInput, "empty band");
+    check(err(ar, 650, 450, 40) == FilmFdtdError::None, "reversed band is accepted");
+    bad.layers = { { 2.0, 0, 1e-6 } };
+    check(err(bad, 450, 650, 40) == FilmFdtdError::TooLong, "extremely thin layer");
+    bad.layers.clear();
+    for (int i = 0; i < 130; ++i) bad.layers.push_back({ 1.5 + 0.001 * i, 0, 50 });
+    check(err(bad, 450, 650, 20) == FilmFdtdError::TooManyMedia, "too many media");
+    bad.layers.clear();
+    for (int i = 0; i < 200; ++i) bad.layers.push_back({ i % 2 ? 1.46 : 1.5, 0, 50 });
+    check(err(bad, 450, 650, 20) == FilmFdtdError::None, "repeated materials share a number");
+
+    // (4) 時間は鋭い共振ほど長くとる
+    StackSample cav = mirror;
+    cav.layers[4].d_nm *= 2;
+    check(buildFilmFdtd(cav, 540, 560, 20).steps > 2 * buildFilmFdtd(ar, 540, 560, 20).steps,
+          "a cavity runs longer than an AR coating");
+
+    // (5) 表の読み取り
+    const std::string head = "x\n=== S-parameters ===\n  frequency[Hz]  S11[dB]\n";
+    const std::vector<FilmFdtdPoint> p =
+        parseFilmFdtd(head + "  5.00000e+14  -10.000   0.000   -3.010   0.000\n"
+                             "  6.00000e+14  -20.000   0.000   -0.044   0.000\n=== next ===\n",
+                      1.0, 1.5);
+    check(p.size() == 2 && std::fabs(p[0].lambda_nm - 499.654) < 1e-3
+              && std::fabs(p[0].R - 0.01) < 1e-12 && std::fabs(p[1].R - 0.1) < 1e-12
+              && std::fabs(p[1].T - 0.75) < 1e-4, "S-parameter table is read");
+    check(parseFilmFdtd("no table", 1, 1.5).empty(), "missing table");
+    check(parseFilmFdtd(head + "  5e14 nan 0 0 0\n", 1, 1.5).empty(), "nan is not a result");
+    check(parseFilmFdtd(head + "  5e14 -1 0 -1 0 -1 0\n", 1, 1.5).empty(),
+          "a table with another number of ports is refused");
+    check(!compareFilmFdtd({}, ar, 500).valid, "nothing to compare");
 }
 
 static void testNeedleDesign()
@@ -32482,6 +32732,7 @@ int main(int argc, char *argv[])
     testThinFilmStack();
     testThinFilmField();
     testNeedleDesign();
+    testFilmFdtd();
     testCadConverter();
     testFilmNotation();
     testOpticalModeSettings();

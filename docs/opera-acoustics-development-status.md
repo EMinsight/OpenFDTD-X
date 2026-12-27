@@ -134,11 +134,11 @@ G = 10log10(∫p²dt/∫p₁₀²dt) を実装。分母は「同じ音源を自�
   0 failures / `ctest` = 23 テスト, 0 failures** (`USE_HDF5=ON` +
   実カーネル接続 `OFDX_OFD_BIN` / `OFDX_BELLHOP_BIN` で測定。カーネル無し・
   `USE_HDF5=OFF` の既定ビルドでは 11,258)。
-  **現在値 (2026-12-26 実測、`USE_HDF5=ON` / カーネル無し):
-  `ofdx_selftest` = 24 files loaded, 12,864 checks, 0 failures
+  **現在値 (2026-12-27 実測、`USE_HDF5=ON` / カーネル無し):
+  `ofdx_selftest` = 24 files loaded, 13,021 checks, 0 failures
   (`USE_HDF5=OFF` では下記の部品分け +3 と部品の色 +1 の前で、main の #130〜#133 も入る前で 12,151。2026-12-14〜12-22 にここへ書いた 11,794 / 12,146 は
   OFF の値を ON と誤記したもの) /
-  `ctest` = 31 テスト 0 failures (checks 合計 2,698)**。
+  `ctest` = 32 テスト 0 failures (checks 合計 2,719)**。
   内訳の変化は負債 #5 (C API api_version 2) の `test_c_api` +242 (281 checks)、
   負債 #6 (WAV ストリーミング読み) の `test_wav` +14 (66 checks)、
   `ofdx-schema` への追加 +5 (13 checks — 版の更新で未知キーを失わないこと /

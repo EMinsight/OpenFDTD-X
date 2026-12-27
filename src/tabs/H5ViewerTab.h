@@ -117,6 +117,7 @@ class H5ViewerTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit H5ViewerTab(Project *project, QWidget *parent = nullptr);
+    ~H5ViewerTab() override;
 
     // 実行完了時に MainWindow から実行出力の .h5 を渡して読み込む
     void openFile(const QString &path);

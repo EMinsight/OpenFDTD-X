@@ -27,6 +27,7 @@ class ScriptsTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit ScriptsTab(Project *project, QWidget *parent = nullptr);
+    ~ScriptsTab() override;
 
 private slots:
     void rebuild();          // ドメイン / 言語 → タイトル・コード・コンソール・API表

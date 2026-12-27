@@ -51,6 +51,7 @@ class GeometryTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit GeometryTab(Project *project, QWidget *parent = nullptr);
+    ~GeometryTab() override;
 
     // 3D モデルを取り込む (ダイアログを開かないのでヘッドレス検証からも呼べる)。
     // CAD は外部ツールで変換するので非同期 — 終わると cadImportFinished を出す

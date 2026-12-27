@@ -1,5 +1,6 @@
 // ScriptsTab.cpp
 #include "ScriptsTab.h"
+#include "../kernel/ChildProcess.h"
 #include "../kernel/ScratchDir.h"
 #include "../core/Project.h"
 #include "../widgets/SectionBox.h"
@@ -299,6 +300,9 @@ const ApiRow kApiTail[2] = {
 } // namespace
 
 // ── ScriptsTab ──────────────────────────────────────────────────────────────
+// 実行中の外部プロセスを、メンバーが消える前に止める
+ScriptsTab::~ScriptsTab() { stopChildProcesses(this); }
+
 ScriptsTab::ScriptsTab(Project *project, QWidget *parent)
     : QScrollArea(parent), m_p(project)
 {

@@ -1,5 +1,6 @@
 // AnalysisGroupsTab.cpp
 #include "AnalysisGroupsTab.h"
+#include "../kernel/ChildProcess.h"
 #include "../core/Project.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
@@ -26,6 +27,7 @@
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <memory>
 
 using namespace ofd;
 
@@ -126,6 +128,9 @@ const bool s_i18n = [] {
 }();
 
 } // namespace
+
+// 実行中の外部プロセスを、メンバーが消える前に止める
+AnalysisGroupsTab::~AnalysisGroupsTab() { stopChildProcesses(this); }
 
 AnalysisGroupsTab::AnalysisGroupsTab(Project *project, QWidget *parent)
     : QScrollArea(parent), m_p(project)
@@ -344,7 +349,7 @@ void AnalysisGroupsTab::runScript()
         m_runLog->appendPlainText(
             QString::fromLocal8Bit(m_proc->readAllStandardOutput()).trimmed());
     });
-    auto *timer = new QElapsedTimer;
+    auto timer = std::make_shared<QElapsedTimer>();
     timer->start();
     connect(m_proc, &QProcess::finished, this,
             [this, timer](int code, QProcess::ExitStatus st) {
@@ -355,7 +360,6 @@ void AnalysisGroupsTab::runScript()
                               .arg(QString::number(code),
                                    QString::number(timer->elapsed() / 1000.0,
                                                    'f', 1)));
-                delete timer;
                 m_runBtn->setEnabled(true);
             });
 

@@ -3,6 +3,10 @@
 #include "TabHelpers.h"
 #include "../core/GlassCatalog.h"
 #include "../core/Project.h"
+#include "../kernel/ChildProcess.h"
+#include "../kernel/Runner.h"
+#include "../kernel/ScratchDir.h"
+#include "../optics/FilmFdtd.h"
 #include "../optics/FilmNotation.h"
 #include "../optics/MaterialDispersion.h"
 #include "../optics/NeedleDesign.h"
@@ -20,6 +24,9 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QFont>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -27,6 +34,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
 #include <QStringList>
 #include <QTabWidget>
@@ -54,14 +62,15 @@ const bool s_i18n = [] {
     I18n::reg("tfc_hint",
               "特性行列法 (Abeles 行列) で R/T/A・反射位相・群遅延を厳密計算する。"
               "層構成・波長・入射角の編集は即座に反映される。"
-              "膜厚の最適化は単純降下法 (局所) と遺伝的アルゴリズム (大域) の "
-              "2 つから選べる (層数・材料を変えるニードル法ほかは未実装)。",
+              "膜厚の最適化は単純降下法 (局所)・遺伝的アルゴリズム (大域)・トンネル法、"
+              "層数を変える設計はニードル法、材料の選び直しは変数「材料選択」で行う。",
               "Reflectance, transmittance, absorptance, reflection phase and "
               "group delay are computed exactly with the characteristic-matrix "
               "(Abeles) method. Edits to the stack, wavelength and angle apply "
-              "immediately. Thicknesses can be optimised either by simplex "
-              "method; the needle method and other algorithms that change the "
-              "layer count or materials are not implemented.");
+              "immediately. Thicknesses can be optimised with the simplex method "
+              "(local), a genetic algorithm (global) or the tunneling method; the "
+              "needle method changes the layer count, and the material variable "
+              "re-selects materials.");
     I18n::reg("tfc_preset", "プリセット", "Preset");
     I18n::reg("tfc_layers_n", "%1 層", "%1 layers");
     I18n::reg("tfc_target_fmt", "目標: %1", "Target: %1");
@@ -229,6 +238,85 @@ const bool s_i18n = [] {
     I18n::reg("tfc_btn_field", "📐 電界分布 (層内)",
               "📐 Field distribution (inside the stack)");
     I18n::reg("tfc_btn_fdtd",  "🔍 FDTDで検証", "🔍 Verify with FDTD");
+    I18n::reg("tfc_fd_stop",   "■ 中止 (FDTD)", "■ Stop (FDTD)");
+    I18n::reg("tfc_fd_cells",  "%1 セル/波長", "%1 cells/wavelength");
+    I18n::reg("tfc_fd_tip",
+        "OpenFDTD (ofd) を別プロセスで動かし、同じ膜を時間領域で解いて上の計算法 "
+        "(特性行列法) と重ねます。セル数を 2 倍にすると格子の誤差は約 1/4、"
+        "計算時間は約 4 倍になります。",
+        "Runs OpenFDTD (ofd) as a separate process, solves the same film in the "
+        "time domain and overlays it on the characteristic-matrix result. "
+        "Doubling the cells cuts the grid error to about 1/4 and takes about "
+        "4 times as long.");
+    I18n::reg("tfc_fd_nokernel",
+        "▸ OpenFDTD の実行ファイル (ofd) が見つからないので、検証は実行していません。"
+        "カーネルパス設定か環境変数 %1 で場所を指定してください。",
+        "▸ The OpenFDTD executable (ofd) was not found, so nothing was run. Set "
+        "its location in the kernel path settings or in %1.");
+    I18n::reg("tfc_fd_e_input",
+        "▸ FDTD の入力を作れません。有効な層が 1 つ以上あるか、波長範囲に幅があるか、"
+        "材料データが帯域の中央 (%1 nm) を含むかを確認してください。",
+        "▸ Cannot build the FDTD input. Check that at least one layer is enabled, "
+        "that the wavelength range has a width, and that the material data cover "
+        "the band centre (%1 nm).");
+    I18n::reg("tfc_fd_e_eps",
+        "▸ %1 は n² − k² が 1 より小さい (金属など) ため、この検証では扱えません。"
+        "計算は実行していません。",
+        "▸ %1 has n² − k² below 1 (a metal, for example), which this check cannot "
+        "handle. Nothing was run.");
+    I18n::reg("tfc_fd_e_many",
+        "▸ 屈折率の種類が多すぎて、カーネルの材料番号の上限を越えます。計算は実行していません。",
+        "▸ There are too many distinct indices for the kernel's material table. "
+        "Nothing was run.");
+    I18n::reg("tfc_fd_e_long",
+        "▸ この設計とセル数では計算が長くなりすぎるので、実行していません "
+        "(とても薄い層や鋭い共振があると長くなります)。セル数を減らしてください。",
+        "▸ This design would take too long at this resolution, so it was not run "
+        "(very thin layers and sharp resonances make it longer). Use fewer cells.");
+    I18n::reg("tfc_fd_running",
+        "▸ OpenFDTD で計算中… (%1 セル × %2 ステップ、1 セル幅の周期境界、垂直入射)",
+        "▸ Running OpenFDTD… (%1 cells × %2 steps, one-cell periodic cross-section, "
+        "normal incidence)");
+    I18n::reg("tfc_fd_stopped", "▸ FDTD 検証を中止しました。",
+                                "▸ The FDTD check was stopped.");
+    I18n::reg("tfc_fd_nowrite", "▸ 計算フォルダーに書けません: %1",
+                                "▸ Cannot write to the run folder: %1");
+    I18n::reg("tfc_fd_nostart", "▸ OpenFDTD を起動できません: %1",
+                                "▸ Cannot start OpenFDTD: %1");
+    I18n::reg("tfc_fd_failed",
+        "▸ OpenFDTD が結果を出さずに終わりました (終了コード %1)。ログ: %2",
+        "▸ OpenFDTD ended without a result (exit code %1). Log: %2");
+    I18n::reg("tfc_fd_stale",
+        "▸ 計算のあとで設計・波長範囲が変わったので、FDTD の結果は表示していません。"
+        "もう一度実行してください。",
+        "▸ The design or wavelength range changed after the run, so the FDTD "
+        "result is not shown. Run it again.");
+    I18n::reg("tfc_fd_l_rm", "R 特性行列", "R matrix");
+    I18n::reg("tfc_fd_l_tm", "T 特性行列", "T matrix");
+    I18n::reg("tfc_fd_l_rf", "R FDTD", "R FDTD");
+    I18n::reg("tfc_fd_l_tf", "T FDTD", "T FDTD");
+    I18n::reg("tfc_fd_note",
+        "▸ OpenFDTD (%1 セル/波長) と特性行列法の差は、最大で R %2 ポイント (%3 nm)、"
+        "T %4 ポイント (%5 nm)。|R+T+A−1| は最大 %6 ポイント (A は特性行列法の値)。",
+        "▸ OpenFDTD (%1 cells/wavelength) and the matrix method differ by at most "
+        "%2 points in R (at %3 nm) and %4 points in T (at %5 nm). |R+T+A−1| is at "
+        "most %6 points (A from the matrix method).");
+    I18n::reg("tfc_fd_shift",
+        "差の多くは波長のずれです: FDTD を %1 nm 動かすと R の差は最大 %2 ポイントに"
+        "なります。格子の誤差なら、セル数を 2 倍にするとずれは約 1/4 になります。",
+        "Most of this is a wavelength shift: moving the FDTD curve by %1 nm leaves "
+        "at most %2 points in R. If it is grid error, doubling the cells cuts the "
+        "shift to about 1/4.");
+    I18n::reg("tfc_fd_cond",
+        "どちらも垂直入射で、材料は %1 nm での値に固定しています (吸収は導電率で表す)。"
+        "そのため、分散を考慮した上の曲線とは一致しないことがあります。"
+        "基板の裏面の反射は含みません。",
+        "Both are at normal incidence with the materials fixed at their %1 nm "
+        "values (absorption as a conductivity), so they can differ from the "
+        "dispersive curve above. Reflection from the back of the substrate is not "
+        "included.");
+    I18n::reg("tfc_fd_aoi", "上の入射角 %1° は、この検証には使っていません。",
+        "The %1° angle of incidence set above is not used in this check.");
     I18n::reg("tfc_field_on",  "📐 電界分布 (閉じる)", "📐 Field distribution (close)");
     I18n::reg("tfc_field_x",   "表面からの深さ z [nm] (負 = 入射媒質)",
                                "depth from the surface z [nm] (negative = incident medium)");
@@ -1424,8 +1512,7 @@ QWidget *ThinFilmTab::buildSpecPage()
     s->vbox()->addWidget(m_specNote);
 
     auto *btnRow = new QHBoxLayout();
-    // R/T は上の図と表が実計算値。以下 4 つの追加ビューのうち、
-    // FDTD での検証だけが未配線 (無効化 + 「未実装」ツールチップ)
+    // R/T は上の図と表が実計算値。以下は 4 つの追加ビュー
     auto *rtaBtn   = new QPushButton(I18n::tr("tfc_btn_rta"), s);
     auto *mapBtn   = new QPushButton(I18n::tr("tfc_btn_map"), s);
     auto *fieldBtn = new QPushButton(I18n::tr("tfc_btn_field"), s);
@@ -1454,11 +1541,26 @@ QWidget *ThinFilmTab::buildSpecPage()
         recompute();
     });
     btnRow->addWidget(fieldBtn);
-    // FDTD での検証はカーネルへ渡す経路が要るので無効のまま
-    tabhelp::markNotImplemented(fdtdBtn, I18n::tr(tabhelp::notimpl::kEngine));
-    btnRow->addWidget(fdtdBtn);
+    // FDTD での検証は OpenFDTD を起動する。実行中は同じボタンが中止になる
+    m_fdtdBtn = fdtdBtn;
+    m_fdtdBtn->setToolTip(I18n::tr("tfc_fd_tip"));
+    connect(m_fdtdBtn, &QPushButton::clicked, this, &ThinFilmTab::runFdtd);
+    btnRow->addWidget(m_fdtdBtn);
+    m_fdtdCells = new QComboBox(s);
+    for (int n : { 20, 40, 80, 160 })
+        m_fdtdCells->addItem(I18n::tr("tfc_fd_cells").arg(n), n);
+    m_fdtdCells->setCurrentIndex(1);
+    m_fdtdCells->setToolTip(I18n::tr("tfc_fd_tip"));
+    btnRow->addWidget(m_fdtdCells);
     btnRow->addStretch(1);
     s->vbox()->addLayout(btnRow);
+    m_fdtdPlot = new MiniPlot(s);
+    m_fdtdPlot->setMinimumSize(360, 170);
+    m_fdtdPlot->setVisible(false);
+    s->vbox()->addWidget(m_fdtdPlot);
+    m_fdtdNote = noteLabel(QString(), s);
+    m_fdtdNote->setVisible(false);
+    s->vbox()->addWidget(m_fdtdNote);
     v->addWidget(s);
 
     connect(m_aoi,    &QLineEdit::editingFinished, this, &ThinFilmTab::recompute);
@@ -2101,6 +2203,13 @@ void ThinFilmTab::recompute()
                  QString::number(pct(aPeak[1]), 'f', 2)));
     }
 
+    // 設計が変わったら、前の設計の FDTD の結果は残さない
+    if (m_fdtdPlot && m_fdtdPlot->isVisibleTo(this)
+        && fdtdInput(m_fdtdN, nullptr).text != m_fdtdIn.text) {
+        m_fdtdPlot->setVisible(false);
+        m_fdtdNote->setText(I18n::tr("tfc_fd_stale"));
+    }
+
     // ── 指標表 ──
     const bool wasUpdating = m_updating;
     m_updating = true;
@@ -2444,7 +2553,7 @@ void ThinFilmTab::runNeedle()
     std::vector<optics::NeedleLayer> start;
     for (const StackLayer &L : m_stack) {
         if (!L.enabled) {
-            QMessageBox::information(this, title, 
+            QMessageBox::information(this, title,
                                      I18n::tr(needle ? "tfc_ndl_disabled"
                                                      : "tfc_tun_disabled"));
             return;
@@ -2640,6 +2749,190 @@ void ThinFilmTab::runNeedle()
         emit needleFinished();
     });
     th->start();
+}
+
+// ── FDTD 検証 ───────────────────────────────────────────────────────────────
+// 実行中の外部プロセスを、メンバーが消える前に止める
+ThinFilmTab::~ThinFilmTab() { stopChildProcesses(this); }
+
+optics::FilmFdtdInput ThinFilmTab::fdtdInput(int cellsPerWave,
+                                             optics::StackSample *ref) const
+{
+    // 波長範囲の読み方は recompute() と同じ
+    double lo = m_lamMin->text().trimmed().toDouble();
+    double hi = m_lamMax->text().trimmed().toDouble();
+    if (!(lo > 0)) lo = 400.0;
+    if (!(hi > 0)) hi = 800.0;
+    if (hi < lo) std::swap(lo, hi);
+    optics::StackSample s;
+    optics::FilmFdtdInput none;
+    none.lamRef_nm = optics::filmFdtdRefWavelength(lo, hi);
+    if (!makeStackFn()(none.lamRef_nm, s)) return none;
+    if (ref) *ref = s;
+    return optics::buildFilmFdtd(s, lo, hi, cellsPerWave);
+}
+
+void ThinFilmTab::endFdtd(const QString &note, bool showPlot)
+{
+    m_fdtdLock.release();
+    m_fdtdBtn->setText(I18n::tr("tfc_btn_fdtd"));
+    m_fdtdPlot->setVisible(showPlot);
+    m_fdtdNote->setVisible(true);
+    m_fdtdNote->setText(note);
+    emit fdtdFinished();
+}
+
+void ThinFilmTab::runFdtd()
+{
+    if (m_fdtdProc && m_fdtdProc->state() != QProcess::NotRunning) {
+        m_fdtdStopped = true;                    // 実行中のボタンは中止
+        m_fdtdProc->kill();
+        return;
+    }
+    m_fdtdN = m_fdtdCells->currentData().toInt();
+    m_fdtdIn = fdtdInput(m_fdtdN, &m_fdtdRef);
+    switch (m_fdtdIn.error) {
+    case optics::FilmFdtdError::None: break;
+    case optics::FilmFdtdError::LowEpsilon: {
+        // 層の番号は「有効な層」だけの並びなので、名前は表の行から引く
+        QString name = I18n::tr("tfc_field_sub");
+        int k = -1;
+        for (const StackLayer &L : m_stack)
+            if (L.enabled && ++k == m_fdtdIn.layer) name = matLabel(L.mat);
+        endFdtd(I18n::tr("tfc_fd_e_eps").arg(name), false);
+        return;
+    }
+    case optics::FilmFdtdError::TooManyMedia:
+        endFdtd(I18n::tr("tfc_fd_e_many"), false);
+        return;
+    case optics::FilmFdtdError::TooLong:
+        endFdtd(I18n::tr("tfc_fd_e_long"), false);
+        return;
+    default:
+        endFdtd(I18n::tr("tfc_fd_e_input")
+                    .arg(QString::number(m_fdtdIn.lamRef_nm, 'f', 1)), false);
+        return;
+    }
+    RunConfig cfg;
+    cfg.kernel = Kernel::FDTD;
+    const QString bin = Runner::resolvedSolverPath(cfg);
+    if (bin.isEmpty()) {
+        endFdtd(I18n::tr("tfc_fd_nokernel")
+                    .arg(QLatin1String(Runner::homeVarFor(Kernel::FDTD))), false);
+        return;
+    }
+    // 本体の計算 (ofd.out / ofd.log) と混ざらないよう、専用のフォルダーで解く
+    m_fdtdDir = m_p->filePath().isEmpty()
+        ? scratchDir() + QStringLiteral("/thinfilm")
+        : QFileInfo(m_p->filePath()).path() + QStringLiteral("/thinfilm_run");
+    if (!m_fdtdLock.acquire(m_fdtdDir)) {
+        endFdtd(I18n::tr("run_dir_busy").arg(QDir::toNativeSeparators(m_fdtdDir)), false);
+        return;
+    }
+    // 前回の結果を今回の結果として読まない
+    QFile::remove(m_fdtdDir + QStringLiteral("/ofd.log"));
+    QFile f(m_fdtdDir + QStringLiteral("/thinfilm.ofd"));
+    const QByteArray text = QByteArray::fromStdString(m_fdtdIn.text);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text) || f.write(text) != text.size()
+        || !f.flush()) {
+        endFdtd(I18n::tr("tfc_fd_nowrite").arg(f.errorString()), false);
+        return;
+    }
+    f.close();
+
+    if (!m_fdtdProc) {
+        m_fdtdProc = new QProcess(this);
+        // 進捗は読まない。出力を溜めて止まらないよう捨てる
+        m_fdtdProc->setStandardOutputFile(QProcess::nullDevice());
+        m_fdtdProc->setStandardErrorFile(QProcess::nullDevice());
+        connect(m_fdtdProc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+                this, [this](int code, QProcess::ExitStatus st) {
+                    finishFdtd(code, st == QProcess::CrashExit);
+                });
+        connect(m_fdtdProc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+            // 起動に失敗すると finished は来ない
+            if (e == QProcess::FailedToStart)
+                endFdtd(I18n::tr("tfc_fd_nostart").arg(m_fdtdProc->errorString()), false);
+        });
+    }
+    m_fdtdStopped = false;
+    m_fdtdBtn->setText(I18n::tr("tfc_fd_stop"));
+    m_fdtdPlot->setVisible(false);
+    m_fdtdNote->setVisible(true);
+    m_fdtdNote->setText(I18n::tr("tfc_fd_running").arg(m_fdtdIn.cells).arg(m_fdtdIn.steps));
+    m_fdtdProc->setWorkingDirectory(m_fdtdDir);
+    // 1 列の格子ではスレッドを増やしても速くならない (待ち合わせの分だけ遅い)
+    cfg.threads = 1;
+    m_fdtdProc->start(bin, Runner::solverArguments(cfg, QStringLiteral("thinfilm.ofd")));
+}
+
+void ThinFilmTab::finishFdtd(int exitCode, bool crashed)
+{
+    if (m_fdtdStopped) { endFdtd(I18n::tr("tfc_fd_stopped"), false); return; }
+    const QString logPath = m_fdtdDir + QStringLiteral("/ofd.log");
+    std::vector<optics::FilmFdtdPoint> pts;
+    QFile f(logPath);
+    if (!crashed && exitCode == 0 && f.open(QIODevice::ReadOnly | QIODevice::Text))
+        pts = optics::parseFilmFdtd(f.readAll().toStdString(), m_fdtdRef.n0,
+                                    m_fdtdRef.nsub);
+    const optics::FilmFdtdDiff d =
+        optics::compareFilmFdtd(pts, m_fdtdRef, m_fdtdIn.lamRef_nm);
+    if (!d.valid) {
+        endFdtd(I18n::tr("tfc_fd_failed").arg(exitCode)
+                    .arg(QDir::toNativeSeparators(logPath)), false);
+        return;
+    }
+    if (fdtdInput(m_fdtdN, nullptr).text != m_fdtdIn.text) {
+        endFdtd(I18n::tr("tfc_fd_stale"), false);
+        return;
+    }
+
+    // 線 = 特性行列法 (同じ材料)、点 = FDTD。R が小さい設計では R だけを描く
+    MiniSeries rm, tm, rf, tf;
+    rm.color = QColor("#0078D4"); tm.color = QColor("#107C10");
+    rf.color = QColor("#D83B01"); tf.color = QColor("#8764B8");
+    rf.markers = tf.markers = true;
+    rf.dashed = tf.dashed = true;
+    rm.label = I18n::tr("tfc_fd_l_rm"); tm.label = I18n::tr("tfc_fd_l_tm");
+    rf.label = I18n::tr("tfc_fd_l_rf"); tf.label = I18n::tr("tfc_fd_l_tf");
+    double peak = 0.0;
+    for (const optics::FilmFdtdPoint &p : pts) {
+        rf.pts.push_back({ p.lambda_nm, pct(p.R) });
+        tf.pts.push_back({ p.lambda_nm, pct(p.T) });
+        peak = std::max(peak, p.R);
+    }
+    const double a = pts.front().lambda_nm, b = pts.back().lambda_nm;
+    for (int i = 0; i <= 400; ++i) {
+        const double lam = a + (b - a) * i / 400;
+        const optics::FilmResponse m =
+            optics::filmModelResponse(m_fdtdRef, m_fdtdIn.lamRef_nm, lam);
+        rm.pts.push_back({ lam, pct(m.R) });
+        tm.pts.push_back({ lam, pct(m.T) });
+        peak = std::max(peak, m.R);
+    }
+    const bool rOnly = peak < 0.10;
+    QVector<MiniSeries> series;
+    series << rm;
+    if (!rOnly) series << tm;
+    series << rf;
+    if (!rOnly) series << tf;
+    m_fdtdPlot->setLabels(I18n::tr("tfc_x_lam"), I18n::tr(rOnly ? "tfc_y_r" : "tfc_y_rt"));
+    m_fdtdPlot->setSeries(series);
+
+    QString note = I18n::tr("tfc_fd_note")
+        .arg(QString::number(m_fdtdN),
+             QString::number(pct(d.maxDR), 'f', 2), QString::number(d.lamDR_nm, 'f', 1),
+             QString::number(pct(d.maxDT), 'f', 2), QString::number(d.lamDT_nm, 'f', 1),
+             QString::number(pct(d.energy), 'f', 2));
+    if (d.maxDR > 0.01 && d.maxDRshifted < 0.5 * d.maxDR)
+        note += QStringLiteral("\n") + I18n::tr("tfc_fd_shift")
+            .arg(QString::number(-d.shift_nm, 'f', 2),
+                 QString::number(pct(d.maxDRshifted), 'f', 2));
+    note += QStringLiteral("\n") + I18n::tr("tfc_fd_cond")
+        .arg(QString::number(m_fdtdIn.lamRef_nm, 'f', 1));
+    if (aoiDeg() != 0.0)
+        note += I18n::tr("tfc_fd_aoi").arg(QString::number(aoiDeg(), 'f', 1));
+    endFdtd(note, true);
 }
 
 // ── 成膜レシピの書き出し ────────────────────────────────────────────────────

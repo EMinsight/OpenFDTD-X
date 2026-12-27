@@ -4,6 +4,7 @@
 //     を選ぶと λ₀ における四分の一波長 (QWOT) 起点の層構成が組み上がる
 //   - 層構成   : 入射媒質 + 層スタック表 (材料/n/k/物理膜厚/nd·λ₀⁻¹/役割) + 基板
 //   - 分光特性 : 入射角・波長範囲 + R/T スペクトル MiniPlot + 指標表
+//     (OpenFDTD を別プロセスで解いて重ねる検証つき — optics/FilmFdtd)
 //   - 最適化設計: ターゲット表とメリット関数 + 膜厚の最適化
 //     (単純降下法 = Nelder-Mead・トンネル法・遺伝的アルゴリズム。層数を変える
 //      ニードル法、材料の選び直しも可)
@@ -21,6 +22,8 @@
 #include <atomic>
 #include <memory>
 
+#include "../kernel/WorkDirLock.h"
+#include "../optics/FilmFdtd.h"
 #include "../optics/ThinFilmStack.h"
 
 class QButtonGroup;
@@ -31,6 +34,7 @@ class QLineEdit;
 class QPushButton;
 class QTableWidget;
 class QTabWidget;
+class QProcess;
 
 namespace ofd {
 
@@ -41,6 +45,7 @@ class ThinFilmTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit ThinFilmTab(Project *project, QWidget *parent = nullptr);
+    ~ThinFilmTab() override;
 
 private slots:
     void presetChanged(int index);      // プリセット → 層構成・波長・ターゲット
@@ -54,10 +59,17 @@ private slots:
     void showSensitivity();             // 層ごとの膜厚感度を一覧表示
 
 signals:
+    // FDTD 検証が終わった (失敗・中止も含む)
+    void fdtdFinished();
     // ニードル法の非同期の計算が終わり、結果の反映 (または破棄) も済んだ
     void needleFinished();
 
 private:
+    // FDTD 検証 (OpenFDTD を別プロセスで起動し、同じ材料の特性行列法と重ねる)
+    void runFdtd();
+    void finishFdtd(int exitCode, bool crashed);
+    optics::FilmFdtdInput fdtdInput(int cellsPerWave, optics::StackSample *ref) const;
+    void endFdtd(const QString &note, bool showPlot);   // ボタンと占有を戻す
     void runNeedle();                   // ニードル法 (層の挿入) を別スレッドで回す
     // ニードル法が読む入力をすべて並べた文字列。実行中に変わったかの判定に使う
     QString needleInputKey() const;
@@ -140,6 +152,19 @@ private:
     MiniPlot     *m_fieldPlot = nullptr;
     QLabel       *m_fieldNote = nullptr;
     bool          m_showField = false;
+    // FDTD 検証
+    QPushButton  *m_fdtdBtn = nullptr;
+    QComboBox    *m_fdtdCells = nullptr;     // 媒質内 1 波長あたりのセル数
+    MiniPlot     *m_fdtdPlot = nullptr;
+    QLabel       *m_fdtdNote = nullptr;
+    QProcess     *m_fdtdProc = nullptr;
+    WorkDirLock   m_fdtdLock;
+    QString       m_fdtdDir;
+    bool          m_fdtdStopped = false;
+    // 計算に渡したもの。設計が変わったかは、入力を作り直して text を比べて判定する
+    optics::FilmFdtdInput m_fdtdIn;
+    optics::StackSample   m_fdtdRef;
+    int           m_fdtdN = 0;
     QTableWidget *m_specTable;
     QLabel       *m_specNote;           // 評価波長域・除外点数
 
