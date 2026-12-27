@@ -1299,7 +1299,9 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                                               {"gap_mm", t.xtalkGap_mm} };
             if (t.discBend != de.discBend || t.discBendMiter != de.discBendMiter
                 || t.discStep != de.discStep || t.discStepW2_mm != de.discStepW2_mm
-                || t.discGap != de.discGap || t.discGapS_mm != de.discGapS_mm) {
+                || t.discGap != de.discGap || t.discGapS_mm != de.discGapS_mm
+                || t.discTee != de.discTee || t.discTeeW3_mm != de.discTeeW3_mm
+                || t.discCross != de.discCross || t.discCrossW2_mm != de.discCrossW2_mm) {
                 cur["discontinuity"] = QJsonObject{ {"bend", t.discBend},
                                                     {"bend_mitered", t.discBendMiter},
                                                     {"step", t.discStep},
@@ -1310,6 +1312,20 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     QJsonObject dj = cur["discontinuity"].toObject();
                     dj["gap"] = t.discGap;
                     dj["gap_s_mm"] = t.discGapS_mm;
+                    cur["discontinuity"] = dj;
+                }
+                // T 分岐も同じく追加キー (既定なら書かない)
+                if (t.discTee != de.discTee || t.discTeeW3_mm != de.discTeeW3_mm) {
+                    QJsonObject dj = cur["discontinuity"].toObject();
+                    dj["tee"] = t.discTee;
+                    dj["tee_w3_mm"] = t.discTeeW3_mm;
+                    cur["discontinuity"] = dj;
+                }
+                // クロスも同じく追加キー (既定なら書かない)
+                if (t.discCross != de.discCross || t.discCrossW2_mm != de.discCrossW2_mm) {
+                    QJsonObject dj = cur["discontinuity"].toObject();
+                    dj["cross"] = t.discCross;
+                    dj["cross_w2_mm"] = t.discCrossW2_mm;
                     cur["discontinuity"] = dj;
                 }
             }
@@ -2281,6 +2297,10 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         t.discStepW2_mm = dj.value("step_w2_mm").toDouble(t.discStepW2_mm);
         t.discGap = dj.value("gap").toBool(t.discGap);
         t.discGapS_mm = dj.value("gap_s_mm").toDouble(t.discGapS_mm);
+        t.discTee = dj.value("tee").toBool(t.discTee);
+        t.discTeeW3_mm = dj.value("tee_w3_mm").toDouble(t.discTeeW3_mm);
+        t.discCross = dj.value("cross").toBool(t.discCross);
+        t.discCrossW2_mm = dj.value("cross_w2_mm").toDouble(t.discCrossW2_mm);
         t.kind = qBound(0, tj.value("kind").toInt(t.kind), 4);
         t.w_mm = tj.value("w_mm").toDouble(t.w_mm);
         t.h_mm = tj.value("h_mm").toDouble(t.h_mm);
