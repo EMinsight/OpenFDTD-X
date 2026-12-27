@@ -24,6 +24,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <cmath>
 #include <cstdio>
 
 using namespace ofd;
@@ -171,6 +172,35 @@ int main(int argc, char **argv)
               && !after.contains(I18n::tr("sp_build_section")),
           "only the scenario on screen is written");
     checkMatchesScreen(sound, "soundproofing/reverb", false);
+
+    // ── 屋外騒音: 空気吸収・地面効果・気象補正のチェックが予測に効く ──
+    {
+        auto *res   = noise.findChild<QLabel *>("onz_pred_result");
+        auto *air   = noise.findChild<QCheckBox *>("onz_a_atm");
+        auto *gr    = noise.findChild<QCheckBox *>("onz_a_gr");
+        auto *met   = noise.findChild<QCheckBox *>("onz_c_met");
+        auto *bands = noise.findChild<QTableWidget *>("onz_prop_bands");
+        check(res && air && gr && met && bands, "outdoor controls are found");
+        if (res && air && gr && met && bands) {
+            const QString first = res->text();
+            check(!air->isChecked() && !gr->isChecked() && !met->isChecked()
+                      && !first.contains("A_atm") && !first.contains("A_gr"),
+                  "the added terms are off by default");
+            check(bands->rowCount() == 8
+                      && bands->item(3, 0)->text() == "500"
+                      // ISO 9613-2 表 2 の 20 ℃ 70 % 500 Hz = 2.8 dB/km
+                      && std::fabs(bands->item(3, 1)->text().toDouble() - 2.8) < 0.05
+                      && bands->item(0, 3)->text() == "-3.0",
+                  "band table lists the ISO values");
+            for (QCheckBox *c : { air, gr, met }) c->setChecked(true);
+            const QString all = res->text();
+            check(all != first && all.contains("A_atm = 0.1 dB")
+                      && all.contains("A_gr") && all.contains("C_met = 0.6 dB"),
+                  "ticking the terms changes the prediction");
+            for (QCheckBox *c : { air, gr, met }) c->setChecked(false);
+            check(res->text() == first, "unticking restores the original result");
+        }
+    }
 
     // ── ボタン → 保存ダイアログ → ファイル ──
     QTemporaryDir dir;

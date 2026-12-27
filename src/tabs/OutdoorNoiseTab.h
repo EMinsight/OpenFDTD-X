@@ -115,6 +115,8 @@ private:
     // 伝搬経路 / propagation effects
     QCheckBox *m_aDiv, *m_aAtm, *m_aGr, *m_aBar, *m_aMisc, *m_cMet;
     QLineEdit *m_recvHeight, *m_recvDist;
+    QLineEdit *m_airTemp, *m_airRh, *m_groundG, *m_metC0;
+    QTableWidget *m_propBands;    // 帯域別の空気吸収・地面効果
 
     // 防音壁 / barrier
     QLineEdit    *m_srcHeight, *m_barHeight, *m_barPos, *m_barFreq;

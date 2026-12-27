@@ -16051,6 +16051,103 @@ static void testEnvironmentalNoise()
         check(nightLower, "outdoor: the night limit never exceeds the day one");
     }
 
+    // ── 空気吸収 (ISO 9613-1) ───────────────────────────────────────────
+    // 期待値は ISO 9613-2 表 2 の丸めた係数 [dB/km] (63 Hz〜8 kHz)。
+    // 表の丸めの分だけ許す (15 ℃ 80 % 1 kHz だけは 4.151 が 4.1 と丸められて
+    // いるので、0.05 ちょうどではなく 0.06)
+    {
+        struct Row { double t, rh; double v[8]; };
+        const Row rows[] = {
+            { 10, 70, { 0.1, 0.4, 1.0, 1.9, 3.7, 9.7, 32.8, 117 } },
+            { 20, 70, { 0.1, 0.3, 1.1, 2.8, 5.0, 9.0, 22.9, 76.6 } },
+            { 30, 70, { 0.1, 0.3, 1.0, 3.1, 7.4, 12.7, 23.1, 59.3 } },
+            { 15, 20, { 0.3, 0.6, 1.2, 2.7, 8.2, 28.2, 88.8, 202 } },
+            { 15, 50, { 0.1, 0.5, 1.2, 2.2, 4.2, 10.8, 36.2, 129 } },
+            { 15, 80, { 0.1, 0.3, 1.1, 2.4, 4.1, 8.3, 23.7, 82.8 } },
+        };
+        bool ok = true;
+        for (const Row &r : rows)
+            for (int i = 0; i < 8; ++i) {
+                // 規格の表は正確な中心周波数 1000·10^(3k/10) の値
+                const double f = 1000.0 * std::pow(10.0, 0.3 * (i - 4));
+                const double a = 1000.0 * en::airAbsorptionDbPerM(f, r.t, r.rh);
+                const double tol = r.v[i] >= 100 ? 0.51 : 0.06;
+                if (!(std::fabs(a - r.v[i]) <= tol)) {
+                    ok = false;
+                    printf("  (A_atm %g C %g %% %g Hz: %g vs %g dB/km)\n",
+                           r.t, r.rh, f, a, r.v[i]);
+                }
+            }
+        check(ok, "outdoor: air absorption matches ISO 9613-2 Table 2");
+        check(en::airAbsorptionDbPerM(1000, 20, -1) == 0.0
+                  && en::airAbsorptionDbPerM(1000, -300, 50) == 0.0
+                  && en::airAbsorptionDbPerM(0, 20, 50) == 0.0,
+              "outdoor: impossible air states yield no absorption");
+        // 古典吸収は 1/p に比例する。緩和が効かない乾いた空気の高い周波数で比べる
+        const double a1 = en::airAbsorptionDbPerM(1e6, 20, 0, 101.325);
+        const double a2 = en::airAbsorptionDbPerM(1e6, 20, 0, 50.6625);
+        check(std::fabs(a2 / a1 - 2.0) < 1e-3,
+              "outdoor: classical absorption scales with 1/pressure");
+    }
+
+    // ── 地面効果 (ISO 9613-2 §7.3.1) ────────────────────────────────────
+    {
+        // 硬い地面 (G = 0): どの帯域も −3 dB − 3q
+        bool hard = true;
+        for (int i = 0; i < 8; ++i) {
+            const en::GroundResult g = en::groundEffect(i, 1.0, 1.5, 300.0, 0.0);
+            const double q = 1.0 - 30.0 * 2.5 / 300.0;
+            if (!g.valid || std::fabs(g.totalDb - (-3.0 - 3.0 * q)) > 1e-12)
+                hard = false;
+        }
+        check(hard, "outdoor: hard ground is −3 − 3q in every band");
+        // 柔らかい地面 (G = 1)、高さ 0・遠方の極限は各帯域の係数そのもの
+        // (両端の和): 125 Hz 2(3e^−3 + 5.7)、250 Hz 17.2、500 Hz 28、1 kHz 10
+        const double soft[8] = { -6.0, 2.0 * (3.0 * std::exp(-3.0) + 5.7),
+                                 17.2, 28.0, 10.0, 0.0, 0.0, 0.0 };
+        bool lim = true;
+        for (int i = 0; i < 8; ++i)
+            if (std::fabs(en::groundEffect(i, 0, 0, 1e5, 1.0).totalDb - soft[i])
+                > 1e-9)
+                lim = false;
+        check(lim, "outdoor: porous ground limits match the table");
+        // 高さと距離の依存を、別に打ち直した式の値で (hs 0.5, hr 4, d 100, G 0.6)
+        const double expect[8] = { -3.0, 0.4321243784456432, 4.219496760823777,
+                                   5.278776802801759, 0.8713478462410009,
+                                   -1.2, -1.2, -1.2 };
+        bool mid = true;
+        for (int i = 0; i < 8; ++i) {
+            const en::GroundResult g = en::groundEffect(i, 0.5, 4.0, 100.0, 0.6);
+            if (std::fabs(g.totalDb - expect[i]) > 1e-6) mid = false;
+        }
+        check(mid, "outdoor: height and distance dependence of A_gr");
+        // 音源と受音点を入れ替えると端の項だけが入れ替わる
+        const en::GroundResult ab = en::groundEffect(2, 0.5, 4.0, 500.0, 0.6);
+        const en::GroundResult ba = en::groundEffect(2, 4.0, 0.5, 500.0, 0.6);
+        check(ab.aSourceDb == ba.aReceiverDb && ab.aReceiverDb == ba.aSourceDb
+                  && ab.aSourceDb != ab.aReceiverDb
+                  && ab.aMiddleDb == ba.aMiddleDb,
+              "outdoor: A_gr is reciprocal");
+        check(en::nearestGroundBand(500) == 3 && en::nearestGroundBand(700) == 3
+                  && en::nearestGroundBand(720) == 4
+                  && en::nearestGroundBand(20) == 0
+                  && en::nearestGroundBand(0) == -1,
+              "outdoor: the nearest octave band is chosen on a log scale");
+        check(!en::groundEffect(8, 1, 1, 10, 0.5).valid
+                  && !en::groundEffect(3, 1, 1, 10, 1.1).valid
+                  && !en::groundEffect(3, -1, 1, 10, 0.5).valid,
+              "outdoor: invalid ground input is refused");
+    }
+
+    // ── 気象補正 (ISO 9613-2 §8) ────────────────────────────────────────
+    check(en::meteorologicalCorrection(1.0, 1.0, 20.0, 5.0) == 0.0
+              && std::fabs(en::meteorologicalCorrection(1.0, 1.0, 40.0, 5.0)
+                           - 2.5) < 1e-12
+              && std::fabs(en::meteorologicalCorrection(1.0, 1.0, 2e9, 5.0)
+                           - 5.0) < 1e-6
+              && en::meteorologicalCorrection(1.0, 1.0, 40.0, -5.0) == 0.0,
+          "outdoor: C_met is zero nearby and tends to C0 far away");
+
     // ── 断面予測 ────────────────────────────────────────────────────────
     {
         en::SiteModel m;
@@ -16112,6 +16209,60 @@ static void testEnvironmentalNoise()
               "outdoor: an unreachable target yields no distance");
         check(!en::predictLevel(m, -1.0, 1.2).valid,
               "outdoor: a non-positive receiver distance is not computable");
+
+        // ── 空気吸収・地面効果・気象補正の組み合わせ ────────────────────
+        const double base = en::predictLevel(m, 200.0, 1.2).levelDb;
+        en::SiteModel ma = m;
+        ma.airEnabled = true;
+        // 基準距離から先だけに掛かる (10 m → 200 m の 190 m 分)
+        const double alpha = en::airAbsorptionDbPerM(500.0, 20.0, 70.0);
+        check(std::fabs(base - en::predictLevel(ma, 200.0, 1.2).levelDb
+                        - alpha * 190.0) < 1e-9
+                  && std::fabs(en::predictLevel(ma, 10.0, 1.2).levelDb - 80.0)
+                         < 1e-12,
+              "outdoor: air absorption acts beyond the reference distance only");
+        ma.airHumidityPct = 120.0;
+        check(!en::predictLevel(ma, 200.0, 1.2).valid,
+              "outdoor: an impossible humidity gives no prediction");
+        en::SiteModel mg = m;
+        mg.groundEnabled = true;
+        mg.groundFactor = 0.0;
+        // 硬い地面: −1.5 −1.5 −3q, q = 1 − 30·1.7/200 → 5.235 dB 大きくなる
+        check(std::fabs(en::predictLevel(mg, 200.0, 1.2).levelDb - base - 5.235)
+                  < 1e-9,
+              "outdoor: hard ground raises the level");
+        mg.groundFactor = 1.5;
+        check(!en::predictLevel(mg, 200.0, 1.2).valid,
+              "outdoor: G outside 0..1 gives no prediction");
+        en::SiteModel mm = m;
+        mm.metEnabled = true;
+        mm.metC0Db = 4.0;
+        check(std::fabs(base - en::predictLevel(mm, 200.0, 1.2).levelDb - 3.66)
+                  < 1e-9,
+              "outdoor: C_met lowers the long-term level");
+
+        // 壁と地面: 柔らかい地面では A_gr + A_bar = max(D_z, A_gr)
+        en::SiteModel mbg = mb;
+        mbg.groundEnabled = true;
+        mbg.groundFactor = 1.0;
+        const en::PredictionResult soft = en::predictLevel(mbg, 25.0, 1.2);
+        check(soft.aGrDb > 0.0
+                  && std::fabs(soft.aGrDb + soft.aBarDb
+                               - std::max(pb.aBarDb, soft.aGrDb)) < 1e-9,
+              "outdoor: the wall replaces the ground attenuation, not adds to it");
+        // 低い壁では地面の減衰の方が大きく、A_bar は 0 で止まる
+        mbg.barHeightM = 0.7;
+        const en::PredictionResult low = en::predictLevel(mbg, 25.0, 1.2);
+        check(low.barrier.shadow && low.barrier.attenDb < low.aGrDb
+                  && low.aBarDb == 0.0,
+              "outdoor: A_bar never goes negative");
+        // 硬い地面では反射の増加が残る
+        mbg.barHeightM = 3.0;
+        mbg.groundFactor = 0.0;
+        const en::PredictionResult hard = en::predictLevel(mbg, 25.0, 1.2);
+        check(hard.aBarDb == pb.aBarDb
+                  && std::fabs(hard.levelDb - pb.levelDb - 3.0) < 1e-9,
+              "outdoor: hard-ground reflection is kept behind the wall");
     }
 }
 

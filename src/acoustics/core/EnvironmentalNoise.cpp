@@ -109,6 +109,112 @@ BarrierResult barrierDiffraction(const BarrierGeometry &g, double freqHz,
     return r;
 }
 
+// ── 空気吸収 (ISO 9613-1:1993 式 3〜5, B.2, B.3) ────────────────────────────
+double airAbsorptionDbPerM(double freqHz, double tempC, double humidityPct,
+                           double pressureKPa)
+{
+    if (!isPositive(freqHz) || !isPositive(pressureKPa)) return 0.0;
+    if (!(humidityPct >= 0.0) || !(humidityPct <= 100.0)) return 0.0;
+    const double T = tempC + 273.15;
+    if (!isPositive(T)) return 0.0;
+
+    const double T0  = 293.15;     // 基準温度 [K]
+    const double T01 = 273.16;     // 水の三重点 [K]
+    const double p   = pressureKPa / 101.325;   // 基準気圧との比
+    const double tr  = T / T0;
+
+    // 水蒸気のモル濃度 h [%]
+    const double psat = std::pow(10.0,
+        -6.8346 * std::pow(T01 / T, 1.261) + 4.6151);
+    const double h = humidityPct * psat / p;
+
+    // 酸素・窒素の緩和周波数 [Hz]
+    const double frO = p * (24.0 + 4.04e4 * h * (0.02 + h) / (0.391 + h));
+    const double frN = p * std::pow(tr, -0.5)
+        * (9.0 + 280.0 * h
+                 * std::exp(-4.170 * (std::pow(tr, -1.0 / 3.0) - 1.0)));
+
+    const double f2 = freqHz * freqHz;
+    const double relax = std::pow(tr, -2.5)
+        * (0.01275 * std::exp(-2239.1 / T) / (frO + f2 / frO)
+           + 0.1068 * std::exp(-3352.0 / T) / (frN + f2 / frN));
+    return 8.686 * f2 * (1.84e-11 / p * std::sqrt(tr) + relax);
+}
+
+// ── 地面効果 (ISO 9613-2:1996 表 3) ─────────────────────────────────────────
+double groundBandHz(int band)
+{
+    static const double hz[kGroundBandCount] =
+        { 63, 125, 250, 500, 1000, 2000, 4000, 8000 };
+    return (band >= 0 && band < kGroundBandCount) ? hz[band] : 0.0;
+}
+
+int nearestGroundBand(double freqHz)
+{
+    if (!isPositive(freqHz)) return -1;
+    int best = 0;
+    double bestD = 1e300;
+    for (int i = 0; i < kGroundBandCount; ++i) {
+        const double d = std::fabs(std::log(freqHz / groundBandHz(i)));
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+}
+
+namespace {
+
+// 音源側・受音側の項 (同じ式に、それぞれの高さを入れる)
+double groundEndDb(int band, double h, double d, double G)
+{
+    const double e = 1.0 - std::exp(-d / 50.0);
+    switch (band) {
+    case 0: return -1.5;
+    case 1: return -1.5 + G * (1.5
+                + 3.0 * std::exp(-0.12 * (h - 5.0) * (h - 5.0)) * e
+                + 5.7 * std::exp(-0.09 * h * h)
+                      * (1.0 - std::exp(-2.8e-6 * d * d)));
+    case 2: return -1.5 + G * (1.5 + 8.6 * std::exp(-0.09 * h * h) * e);
+    case 3: return -1.5 + G * (1.5 + 14.0 * std::exp(-0.46 * h * h) * e);
+    case 4: return -1.5 + G * (1.5 + 5.0 * std::exp(-0.9 * h * h) * e);
+    default: return -1.5 * (1.0 - G);
+    }
+}
+
+bool isHeight(double v) { return v >= 0.0 && v < 1e300; }
+
+} // namespace
+
+GroundResult groundEffect(int band, double srcHeightM, double recvHeightM,
+                          double distM, double groundFactor)
+{
+    GroundResult r;
+    if (band < 0 || band >= kGroundBandCount || !isPositive(distM)
+        || !isHeight(srcHeightM) || !isHeight(recvHeightM)
+        || !(groundFactor >= 0.0) || !(groundFactor <= 1.0))
+        return r;
+
+    r.valid = true;
+    r.aSourceDb   = groundEndDb(band, srcHeightM, distM, groundFactor);
+    r.aReceiverDb = groundEndDb(band, recvHeightM, distM, groundFactor);
+    // 音源側 30·hs と受音側 30·hr の領域が重なるうちは中間の領域が無い
+    const double ends = 30.0 * (srcHeightM + recvHeightM);
+    const double q = distM > ends ? 1.0 - ends / distM : 0.0;
+    r.aMiddleDb = band == 0 ? -3.0 * q : -3.0 * q * (1.0 - groundFactor);
+    r.totalDb = r.aSourceDb + r.aReceiverDb + r.aMiddleDb;
+    return r;
+}
+
+// ── 気象補正 (ISO 9613-2:1996 §8) ───────────────────────────────────────────
+double meteorologicalCorrection(double srcHeightM, double recvHeightM,
+                                double distM, double c0Db)
+{
+    if (!isPositive(distM) || !isPositive(c0Db)
+        || !isHeight(srcHeightM) || !isHeight(recvHeightM))
+        return 0.0;
+    const double near10 = 10.0 * (srcHeightM + recvHeightM);
+    return distM > near10 ? c0Db * (1.0 - near10 / distM) : 0.0;
+}
+
 // ── 環境基準 (平成 10 年環境庁告示第 64 号) ─────────────────────────────────
 EnvStandard environmentalStandardJp(int areaType)
 {
@@ -149,7 +255,29 @@ PredictionResult predictLevel(const SiteModel &m, double recvDistM,
         r.aBarDb  = r.barrier.attenDb;
     }
 
+    if (m.airEnabled) {
+        const double alpha = airAbsorptionDbPerM(m.evalFreqHz, m.airTempC,
+                                                 m.airHumidityPct);
+        if (!(alpha > 0.0)) return PredictionResult();
+        r.aAtmDb = alpha * (recvDistM - m.refDistM);
+    }
+    if (m.groundEnabled) {
+        const GroundResult g = groundEffect(nearestGroundBand(m.evalFreqHz),
+                                            m.srcHeightM, recvHeightM,
+                                            recvDistM, m.groundFactor);
+        if (!g.valid) return PredictionResult();
+        r.aGrDb = g.totalDb;
+        if (r.aBarDb > 0.0 && r.aGrDb > 0.0) {
+            r.aBarDb -= r.aGrDb;
+            if (r.aBarDb < 0.0) r.aBarDb = 0.0;
+        }
+    }
+    if (m.metEnabled)
+        r.cMetDb = meteorologicalCorrection(m.srcHeightM, recvHeightM,
+                                            recvDistM, m.metC0Db);
+
     r.levelDb = m.refLevelDb - r.aDivDb - r.aBarDb;
+    r.levelDb -= r.aAtmDb + r.aGrDb + r.cMetDb;
     return r;
 }
 
@@ -162,7 +290,7 @@ double distanceForLevel(const SiteModel &m, double targetDb,
     const PredictionResult lo = predictLevel(m, dMinM, recvHeightM);
     const PredictionResult hi = predictLevel(m, dMaxM, recvHeightM);
     if (!lo.valid || !hi.valid) return 0.0;
-    // L は距離に対し単調非増加。target が区間外なら挟めない
+    // 両端で target を挟めなければ解を作らない
     if (lo.levelDb < targetDb || hi.levelDb > targetDb) return 0.0;
 
     double a = dMinM, b = dMaxM;
