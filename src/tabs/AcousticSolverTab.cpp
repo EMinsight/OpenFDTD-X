@@ -1843,6 +1843,7 @@ void AcousticSolverTab::buildHybrid()
     cfg.gaValidLoHz = gaMeta.validBandLoHz;
     cfg.sourceSigmaS = meta.sourceSigmaS;
     cfg.sourceT0S = meta.sourceT0S;
+    cfg.firstSampleTimeS = meta.firstSampleTimeS;
     bool okCross = false;
     const double cross = m_hyCross->text().trimmed().toDouble(&okCross);
     if (okCross && cross > 0.0) cfg.crossoverHz = cross;
