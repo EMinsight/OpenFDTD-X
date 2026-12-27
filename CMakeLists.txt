@@ -1076,6 +1076,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 最適化タブの「ベイズ」手法 (core/Optimizer の Method::Bayesian)
+    qt_add_executable(ofdx_test_optimize_bayes tests/test_optimize_bayes.cpp)
+    target_include_directories(ofdx_test_optimize_bayes PRIVATE src)
+    target_link_libraries(ofdx_test_optimize_bayes PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_optimize_bayes PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.optimize_bayes COMMAND ofdx_test_optimize_bayes)
+    if(UNIX)
+        set_tests_properties(gui.optimize_bayes PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 結合線路のクロストーク (core/CoupledLines)
     qt_add_executable(ofdx_test_coupled_lines tests/test_coupled_lines.cpp)
     target_include_directories(ofdx_test_coupled_lines PRIVATE src)

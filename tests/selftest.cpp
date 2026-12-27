@@ -23569,6 +23569,73 @@ static void testOptimizer()
               "optimizer: a mismatched number of results does not advance the "
               "run");
     }
+
+    // ── ベイズ最適化 (GP + EI) ────────────────────────────────────────────
+    {
+        // 1 世代目はラテン超方格: 各変数の 8 区画に 1 点ずつ、1 点目は初期値
+        std::vector<op::Variable> vars(2);
+        for (op::Variable &v : vars) { v.lo = -1.0; v.hi = 3.0; }
+        vars[1].init = 0.5; vars[1].hasInit = true;
+        op::Options o;
+        o.method = op::Method::Bayesian; o.population = 8; o.generations = 3;
+        op::Optimizer opt(vars, o);
+        check(opt.valid() && opt.ask().size() == 8, "optimizer: Bayesian starts with a batch of P");
+        bool strat = true;
+        for (int j = 0; j < 2; ++j) {
+            std::vector<int> seen(8, 0);
+            for (int i = (j == 1 ? 1 : 0); i < 8; ++i) {
+                const int cell = int((opt.ask()[size_t(i)][size_t(j)] + 1.0) / 0.5);
+                if (cell < 0 || cell > 7) strat = false; else ++seen[size_t(cell)];
+            }
+            for (int s : seen) if (s > 1) strat = false;
+        }
+        check(strat, "optimizer: Bayesian initial design is a Latin hypercube");
+        check(opt.ask()[0][1] == 0.5, "optimizer: Bayesian uses the initial value as the first point");
+        // 全点 NaN の世代のあとも、箱の中の点を出し続ける
+        opt.tell(std::vector<double>(8, std::numeric_limits<double>::quiet_NaN()));
+        bool inBox = opt.ask().size() == 8;
+        for (const auto &p : opt.ask())
+            for (double x : p) inBox = inBox && x >= -1.0 && x <= 3.0;
+        check(inBox && !opt.hasBest(), "optimizer: Bayesian survives an all-NaN batch");
+    }
+    {
+        // sphere 3 変数を 4 点 × 10 世代 (40 回) で。同じ 40 回のラテン超方格
+        // (1 世代 × 40 点 = 代理モデルを使わない) より桁で良くなる
+        RunOut bo, lhs;
+        sweep(op::Method::Bayesian, 3, -5.0, 5.0, 4, 10, false, 7, sphere, &bo);
+        sweep(op::Method::Bayesian, 3, -5.0, 5.0, 40, 1, false, 7, sphere, &lhs);
+        check(bo.hasBest && bo.inBounds && bo.monotone && bo.evaluations == 40,
+              "optimizer: Bayesian stays in the box and never worsens the best");
+        check(bo.best < 0.05 && bo.best < 0.1 * lhs.best,
+              "optimizer: Bayesian beats the same budget of space filling on sphere");
+        // 同じ seed なら同じ列 (再現性)
+        RunOut again;
+        sweep(op::Method::Bayesian, 3, -5.0, 5.0, 4, 10, false, 7, sphere, &again);
+        check(again.x == bo.x && again.best == bo.best,
+              "optimizer: Bayesian is deterministic for a given seed");
+        // 最大化: −sphere の最大は 0
+        RunOut mx;
+        sweep(op::Method::Bayesian, 2, -5.0, 5.0, 4, 8, true, 11,
+              [&](const std::vector<double> &x) { return -sphere(x); }, &mx);
+        check(mx.hasBest && mx.best > -0.05 && mx.monotone,
+              "optimizer: Bayesian maximizes when asked");
+        // 多峰 (Branin 型ではなく 1 変数の多峰): f = sin(3x) + 0.3 x²、[-3, 3] の
+        // 大域最小は x ≈ −0.491 (f ≈ −0.923、0.0001 刻みの総当たり)。局所解 x ≈ 1.53 (f ≈ −0.29) に捕まらない
+        RunOut mm;
+        sweep(op::Method::Bayesian, 1, -3.0, 3.0, 3, 8, false, 3,
+              [](const std::vector<double> &x) { return std::sin(3.0 * x[0]) + 0.3 * x[0] * x[0]; },
+              &mm);
+        check(mm.hasBest && mm.best < -0.9 && std::fabs(mm.x[0] + 0.491) < 0.05,
+              "optimizer: Bayesian finds the global minimum of a 1-D multimodal function");
+        // 一部が NaN でも進む
+        RunOut nn;
+        sweep(op::Method::Bayesian, 2, -5.0, 5.0, 4, 6, false, 5,
+              [&](const std::vector<double> &x) {
+                  return x[0] > 3.0 ? std::numeric_limits<double>::quiet_NaN() : sphere(x);
+              }, &nn);
+        check(nn.hasBest && nn.inBounds && nn.best < 0.5,
+              "optimizer: Bayesian keeps going when some points fail (NaN)");
+    }
 }
 
 // ── 配光ファイル IES LM-63 (io/PhotometricIO) ──────────────────────────────
