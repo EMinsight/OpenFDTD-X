@@ -242,5 +242,138 @@ TeeSParam teeSParameters(const TeeEquiv &e, const double zRef_ohm[3])
     return s;
 }
 
+// クロス — 式は Gupta ほか / Garg-Bahl (Qucs 技術文書の式 11.226–11.231 と照合)。
+// 長さは m で計算し、C は pF/m × m、L は nH/m × m の形で単位を落とす。
+namespace {
+// 幅 wa の腕の超過容量 [pF] (相手の線路の幅 wb)。εr = 9.9 の値
+double crossCap_pF(double wa_m, double h_m, double wb_m)
+{
+    const double u = wa_m / h_m, v = wb_m / h_m;
+    const double x = std::log10(u) * (86.6 * v - 30.9 * std::sqrt(v) + 367.0)
+                   + v * v * v + 74.0 * v + 130.0;
+    return wa_m * (0.25 * x * std::pow(u, -1.0 / 3.0) - 60.0 + 1.0 / (2.0 * v)
+                   - 0.375 * u * (1.0 - v));
+}
+// 幅 wa の腕の直列 L [nH]
+double crossInd_nH(double wa_m, double h_m, double wb_m)
+{
+    const double u = wa_m / h_m, v = wb_m / h_m;
+    const double y = 165.6 * v + 31.2 * std::sqrt(v) - 11.8 * v * v;
+    return h_m * (y * u - 32.0 * v + 3.0) * std::pow(u, -1.5);
+}
+} // namespace
+
+CrossEquiv crossEquiv(double h_mm, double w1_mm, double w2_mm, double corr1, double corr2)
+{
+    CrossEquiv e;
+    if (!(h_mm > 0.0) || !(w1_mm > 0.0) || !(w2_mm > 0.0) || !(corr1 > 0.0) || !(corr2 > 0.0))
+        return e;
+    const double h = h_mm * 1.0e-3, w1 = w1_mm * 1.0e-3, w2 = w2_mm * 1.0e-3;
+    e.c1_pF = crossCap_pF(w1, h, w2) * corr1;
+    e.c2_pF = crossCap_pF(w2, h, w1) * corr2;
+    e.l1_nH = crossInd_nH(w1, h, w2);
+    e.l2_nH = crossInd_nH(w2, h, w1);
+    const double u = w1 / h, v = w2 / h;
+    // 中点の間の L。出典の補正 0.8 倍を含む
+    e.lc_nH = 0.8 * h * (5.0 * v * std::cos(kPi / 2.0 * (1.5 - u)) - (1.0 + 7.0 / u) / v - 337.5);
+    if (!std::isfinite(e.c1_pF) || !std::isfinite(e.c2_pF) || !std::isfinite(e.l1_nH)
+        || !std::isfinite(e.l2_nH) || !std::isfinite(e.lc_nH))
+        return CrossEquiv{};
+    auto in = [](double x, double lo, double hi) { return x >= lo && x <= hi; };
+    e.inRange = in(u, 0.3, 3.0) && in(v, 0.3, 3.0)      // C (どちらの腕も、相手 0.1〜3 を含む)
+             && in(u, 0.5, 2.0) && in(v, 0.5, 2.0);     // L
+    e.valid = true;
+    return e;
+}
+
+namespace {
+using cplx = std::complex<double>;
+// n×n の複素行列 a の逆行列を inv へ (部分ピボットの Gauss-Jordan)。特異なら false
+bool invertSmall(int n, const cplx *a, cplx *inv)
+{
+    cplx m[4][8];
+    for (int r = 0; r < n; ++r)
+        for (int c = 0; c < 2 * n; ++c)
+            m[r][c] = c < n ? a[r * n + c] : cplx(c - n == r ? 1.0 : 0.0, 0.0);
+    for (int c = 0; c < n; ++c) {
+        int p = c;
+        for (int r = c + 1; r < n; ++r)
+            if (std::abs(m[r][c]) > std::abs(m[p][c])) p = r;
+        if (!(std::abs(m[p][c]) > 1e-300)) return false;
+        for (int k = 0; k < 2 * n; ++k) std::swap(m[c][k], m[p][k]);
+        const cplx d = m[c][c];
+        for (int k = 0; k < 2 * n; ++k) m[c][k] /= d;
+        for (int r = 0; r < n; ++r) {
+            if (r == c) continue;
+            const cplx f = m[r][c];
+            for (int k = 0; k < 2 * n; ++k) m[r][k] -= f * m[c][k];
+        }
+    }
+    for (int r = 0; r < n; ++r)
+        for (int c = 0; c < n; ++c) inv[r * n + c] = m[r][c + n];
+    return true;
+}
+} // namespace
+
+// 節点 1〜4 (ポート) と 5 (1・3 側の中点)・6 (2・4 側の中点) の節点アドミタンスを組み、
+// 中点を消去 (Kron 縮約) した 4×4 の Y から S = (I − y)(I + y)⁻¹ (y = √R·Y·√R)
+CrossSParam crossSParameters(const CrossEquiv &e, double freq_Hz,
+                             double zRef1_ohm, double zRef2_ohm)
+{
+    CrossSParam s;
+    if (!e.valid || !(freq_Hz > 0.0) || !(zRef1_ohm > 0.0) || !(zRef2_ohm > 0.0)
+        || e.l1_nH == 0.0 || e.l2_nH == 0.0 || e.lc_nH == 0.0)
+        return s;
+    const double w = 2.0 * kPi * freq_Hz;
+    const cplx j(0.0, 1.0);
+    const cplx yc1 = j * w * e.c1_pF * 1.0e-12, yc2 = j * w * e.c2_pF * 1.0e-12;
+    const cplx yl1 = 1.0 / (j * w * e.l1_nH * 1.0e-9);
+    const cplx yl2 = 1.0 / (j * w * e.l2_nH * 1.0e-9);
+    const cplx ylc = 1.0 / (j * w * e.lc_nH * 1.0e-9);
+    // ポート k がつながる中点 (0 = 節点 5、1 = 節点 6) と、その腕の素子
+    const int mid[4] = { 0, 1, 0, 1 };
+    const cplx ypc[4] = { yc1, yc2, yc1, yc2 }, ypl[4] = { yl1, yl2, yl1, yl2 };
+    cplx ypp[16] = {}, ypi[8] = {}, yii[4];
+    for (int k = 0; k < 4; ++k) {
+        ypp[k * 4 + k] = ypc[k] + ypl[k];
+        ypi[k * 2 + mid[k]] = -ypl[k];
+    }
+    yii[0] = 2.0 * yl1 + ylc;
+    yii[3] = 2.0 * yl2 + ylc;
+    yii[1] = yii[2] = -ylc;
+    cplx yiiInv[4];
+    if (!invertSmall(2, yii, yiiInv)) return s;
+    // Y = Ypp − Ypi·Yii⁻¹·Yip (Yip = Ypiᵀ)
+    cplx yr[16];
+    for (int a = 0; a < 4; ++a)
+        for (int b = 0; b < 4; ++b) {
+            cplx acc = 0.0;
+            for (int p = 0; p < 2; ++p)
+                for (int q = 0; q < 2; ++q)
+                    acc += ypi[a * 2 + p] * yiiInv[p * 2 + q] * ypi[b * 2 + q];
+            yr[a * 4 + b] = ypp[a * 4 + b] - acc;
+        }
+    const double sr[4] = { std::sqrt(zRef1_ohm), std::sqrt(zRef2_ohm),
+                           std::sqrt(zRef1_ohm), std::sqrt(zRef2_ohm) };
+    cplx ip[16], im[16];
+    for (int a = 0; a < 4; ++a)
+        for (int b = 0; b < 4; ++b) {
+            const cplx yn = sr[a] * yr[a * 4 + b] * sr[b];
+            const double id = a == b ? 1.0 : 0.0;
+            ip[a * 4 + b] = id + yn;
+            im[a * 4 + b] = id - yn;
+        }
+    cplx ipInv[16];
+    if (!invertSmall(4, ip, ipInv)) return s;
+    for (int a = 0; a < 4; ++a)
+        for (int b = 0; b < 4; ++b) {
+            cplx acc = 0.0;
+            for (int k = 0; k < 4; ++k) acc += im[a * 4 + k] * ipInv[k * 4 + b];
+            s.s[a][b] = acc;
+        }
+    s.valid = true;
+    return s;
+}
+
 } // namespace tline
 } // namespace ofd

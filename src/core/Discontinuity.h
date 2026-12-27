@@ -1,5 +1,5 @@
 // Discontinuity.h — マイクロストリップの不連続部 (直角ベンド・幅のステップ・
-//                   ギャップ・開放端)。
+//                   ギャップ・開放端・T 分岐・クロス)。
 // Qt 非依存 / C++17。TransmissionLineTab「不連続部」の計算実体。
 //
 // ベンドとステップは「直列 L1 — 並列 C — 直列 L2」の T 形等価回路、ギャップは
@@ -153,6 +153,35 @@ struct TeeSParam {
     std::complex<double> s[3][3];
 };
 TeeSParam teeSParameters(const TeeEquiv &e, const double zRef_ohm[3]);
+
+// ── クロス (4 ポート) ───────────────────────────────────────────────────
+// Gupta, Garg, Bahl, Bhartia, "Microstrip Lines and Slotlines", 2nd ed. (1996) /
+// Garg, Bahl, "Microstrip discontinuities", Int. J. Electronics 45(1) pp. 81–87 (1978)。
+// 係数は Qucs 技術文書 (Microstrip cross, 式 11.226–11.231) と `mscross.cpp` で確かめた
+// (式のみ。コードは独自)。ポート 1・3 が一方の線路 (幅 w1)、2・4 が交差する線路 (幅 w2)。
+// 等価回路: 各ポートに並列 C_k、各ポートから中点 (1・3 側 / 2・4 側の 2 つ) へ直列 L_k、
+// 2 つの中点の間に L_c。式は εr = 9.9 の値なので、ほかの基板では各ポートの C に
+// corr = Z_L(9.9)/Z_L(εr) · √(εe(εr)/εe(9.9)) を掛ける (呼び出し側で線路の式から出す)。
+// 超過容量 C は幅の組み合わせで負にもなり、L_c は通常負 (出典の注記どおり — 外に線路を
+// つないだ形でだけ意味を持つ)。適用範囲: C は 0.3 ≤ W/h ≤ 3 かつ相手 0.1 ≤ W/h ≤ 3、
+// L は 0.5 ≤ W/h ≤ 2 (各 5%)。
+struct CrossEquiv {
+    bool   valid = false;
+    bool   inRange = false;
+    double c1_pF = 0.0, c2_pF = 0.0;   // 幅 w1 の線路のポートの並列 C / 幅 w2 側
+    double l1_nH = 0.0, l2_nH = 0.0;   // 同じく直列 L
+    double lc_nH = 0.0;                 // 中点の間の L (通常は負)
+};
+CrossEquiv crossEquiv(double h_mm, double w1_mm, double w2_mm,
+                      double corr1, double corr2);
+
+// 4 ポートの S。ポート 1・3 は zRef1、2・4 は zRef2 を基準にする。
+struct CrossSParam {
+    bool valid = false;
+    std::complex<double> s[4][4];
+};
+CrossSParam crossSParameters(const CrossEquiv &e, double freq_Hz,
+                             double zRef1_ohm, double zRef2_ohm);
 
 } // namespace tline
 } // namespace ofd
