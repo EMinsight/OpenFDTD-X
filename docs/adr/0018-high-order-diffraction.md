@@ -3,7 +3,7 @@
 ## Status
 
 **Proposed (2026-12-27)** — 案の採否は未定。ソルバー側は案 A を先行実装して
-draft PR (OpenAcoustics #14) に置いた。GUI 側は採用が決まってから着手する。
+draft PR (OpenAcoustics #14) に置いた。GUI 側も draft PR に置いた。採用が決まるまでどちらもマージしない。
 
 ## Context
 
