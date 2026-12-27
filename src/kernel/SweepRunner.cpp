@@ -108,6 +108,10 @@ bool SweepRunner::applySample(Project &p, const QVector<SweepColumn> &columns,
         case SweepParam::PlaneWavePhi:
             applyPoint(p, SweepKind::PlaneWavePhi, v);
             break;
+        case SweepParam::PlaneWavePol:
+            p.planewave().enabled = true;
+            p.planewave().pol = v == 2.0 ? 2 : 1;
+            break;
         case SweepParam::MeshRefine:
             applyPoint(p, SweepKind::MeshRefine, v);
             break;
@@ -296,10 +300,15 @@ bool SweepRunner::start(const Project &base, const SweepConfig &cfg)
     ++m_serial;
     delete m_work;
     m_work = new Project(this);
-    emit logLine(QStringLiteral("sweep: %1 points, %2 → %3, under %4")
-                     .arg(m_values.size())
-                     .arg(pointLabel(m_cfg.kind, m_values.first()),
-                          pointLabel(m_cfg.kind, m_values.last()), root));
+    // samples のときの m_values は行の番号なので、角度として書かない
+    if (!cfg.samples.isEmpty())
+        emit logLine(QStringLiteral("sweep: %1 points, under %2")
+                         .arg(m_values.size()).arg(root));
+    else
+        emit logLine(QStringLiteral("sweep: %1 points, %2 → %3, under %4")
+                         .arg(m_values.size())
+                         .arg(pointLabel(m_cfg.kind, m_values.first()),
+                              pointLabel(m_cfg.kind, m_values.last()), root));
     fillSlots();
     return true;
 }
@@ -342,6 +351,7 @@ void SweepRunner::launch(int slot)
         finish(false);
         return;
     }
+    if (m_cfg.prepare) m_cfg.prepare(*m_work);
     if (!m_cfg.samples.isEmpty()) {
         if (!applySample(*m_work, m_cfg.columns,
                          m_cfg.samples[qBound(0, int(value),

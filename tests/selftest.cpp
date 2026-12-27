@@ -66,6 +66,7 @@
 #include "kernel/Runner.h"
 #include "kernel/ScratchDir.h"
 #include "../src/kernel/WorkDirLock.h"
+#include "kernel/PolarimetricRcs.h"
 #include "kernel/SweepRunner.h"
 #include "kernel/OptimizeFom.h"
 #include "io/EvReader.h"
@@ -22825,6 +22826,107 @@ static void testFar1dRcs()
     }
 }
 
+// ── 切断面の点と方向 / 偏波散乱行列 (io/KernelResultReader, kernel/PolarimetricRcs) ──
+static void testPolarimetricRcs()
+{
+    g_file = "polarimetric";
+    // 0°, 10°, … 360° の面。値は点の番号にして、どの点を読んだか分かるようにする
+    const auto cut = [](const char *plane, double step) {
+        FarPattern p;
+        p.plane = QString::fromLatin1(plane);
+        p.freqHz = 3e9;
+        for (int i = 0; i * step <= 360.0 + 1e-9; ++i) {
+            p.deg.push_back(i * step);
+            p.eAbsDb.push_back(i);
+            p.eThetaDb.push_back(-i);
+            p.ePhiDb.push_back(-100 - i);
+        }
+        return p;
+    };
+    const auto at = [](const FarPattern &p, double t, double f, bool *b = nullptr) {
+        return KernelResultReader::farCutIndexAt(p, t, f, b);
+    };
+    bool ok = false;
+    // Z 面の角度は φ (同梱の sphere.ofd がこの形: 入射 θ 90, φ 0)
+    check(at(cut("Z-plane", 10), 90, 0, &ok) == 0 && ok,
+          "polar: on the Z plane the angle is phi, not theta");
+    check(at(cut("Z-plane", 10), 90, 250) == 25 && at(cut("Z-plane", 10), 60, 0) == -1,
+          "polar: the Z plane only reaches theta 90");
+    // X / Y 面は 180° を越えると反対側の φ
+    check(at(cut("X-plane", 10), 30, 90) == 3 && at(cut("X-plane", 10), 30, 270) == 33
+              && at(cut("X-plane", 10), 30, 0) == -1,
+          "polar: the X plane covers phi 90 and 270");
+    check(at(cut("Y-plane", 10), 30, 0) == 3 && at(cut("Y-plane", 10), 30, 180) == 33,
+          "polar: the Y plane covers phi 0 and 180");
+    check(at(cut("V-plane (phi = 33.00[deg])", 10), 60, 33) == 6
+              && at(cut("V-plane (phi = 33.00[deg])", 10), 60, 213) == 30,
+          "polar: the V plane uses its own phi");
+    check(at(cut("H-plane (theta = 60.00[deg])", 10), 60, 40) == 4
+              && at(cut("H-plane (theta = 60.00[deg])", 10), 70, 40) == -1,
+          "polar: the H plane uses its own theta");
+    check(at(cut("Y-plane", 10), 34, 0) == -1 && at(cut("Y-plane", 10), 30.6, 0) == 3,
+          "polar: only points within 1 degree count");
+    check(at(cut("?-plane", 10), 0, 0) == -1 && at(cut("V-plane", 10), 0, 0) == -1,
+          "polar: an unreadable plane name yields nothing");
+    // 極 (θ = 0) は方向が同じでも、面の φ で θ / φ 成分の向きが変わる
+    check(at(cut("X-plane", 10), 0, 0, &ok) == 0 && !ok,
+          "polar: at the pole another plane has a rotated basis");
+    check(at(cut("Y-plane", 10), 0, 0, &ok) == 0 && ok,
+          "polar: at the pole the matching plane is fine");
+
+    // 実行用の複製: 入射方向を通る V 面 1 本、標本に θ が乗る、正規化なし
+    Project p;
+    p.planewave().enabled = true;
+    p.planewave().theta = 62.5;
+    p.planewave().phi = 33.0;
+    p.post().far1dNorm = true;
+    p.post().far2d = true;
+    p.general().hasF2 = true;
+    p.feeds().clear();
+    check(polarimetricBlock(p) == PolRunBlock::Ok, "polar: a plane-wave problem can run");
+    const SweepConfig cfg = polarimetricSweep();
+    check(cfg.samples.size() == 2 && bool(cfg.prepare), "polar: two runs, V then H");
+    cfg.prepare(p);
+    check(p.post().far1d.size() == 1 && p.post().far1d[0].dir == QLatin1Char('V')
+              && p.post().far1d[0].angle == 33.0 && p.post().far1d[0].div == 144
+              && !p.post().far1dNorm && !p.post().far2d,
+          "polar: one V cut that samples the incidence angle exactly");
+    SweepRunner::applySample(p, cfg.columns, cfg.samples[0]);
+    const int pv = p.planewave().pol;
+    SweepRunner::applySample(p, cfg.columns, cfg.samples[1]);
+    check(pv == 1 && p.planewave().pol == 2 && p.planewave().theta == 62.5,
+          "polar: only the polarisation changes between the runs");
+    p.planewave().theta = 0.0123;
+    preparePolarimetricRun(p);
+    check(p.post().far1d[0].div == 3600, "polar: an odd angle uses the finest cut");
+
+    // 受信・送信の割り当て: V 送信の φ 成分が HV、H 送信の θ 成分が VH
+    QVector<SweepResult> rs(2);
+    for (int k = 0; k < 2; ++k) {
+        rs[k].ok = true;
+        FarPattern f = cut("V-plane (phi = 33.00[deg])", 10);
+        f.eThetaDb[6] = k ? -30 : -10;
+        f.ePhiDb[6]   = k ? 0 : -20;
+        rs[k].patterns.push_back(f);
+    }
+    const QVector<PolMatrix> m = polarimetricMatrix(rs, 60, 33);
+    check(m.size() == 1 && qAbs(m[0].vv - 0.1) < 1e-12 && qAbs(m[0].hv - 0.01) < 1e-12
+              && qAbs(m[0].vh - 0.001) < 1e-12 && qAbs(m[0].hh - 1.0) < 1e-12,
+          "polar: receive/transmit elements land in the right cells");
+    check(polarimetricMatrix(rs, 60, 120).isEmpty(),
+          "polar: no matrix when the cut misses the direction");
+    rs[1].ok = false;
+    check(polarimetricMatrix(rs, 60, 33).isEmpty(),
+          "polar: one failed run leaves no half matrix");
+    // 断る理由
+    p.general().hasF2 = false;
+    check(polarimetricBlock(p) == PolRunBlock::NoFreq2, "polar: needs frequency2");
+    p.feeds().push_back(Feed());
+    check(polarimetricBlock(p) == PolRunBlock::HasFeed, "polar: refuses feed points");
+    p.planewave().enabled = false;
+    check(polarimetricBlock(p) == PolRunBlock::NoPlaneWave, "polar: needs a plane wave");
+}
+
 // ── tidy3d エクスポート設定 (io/Tidy3dExporter) ────────────────────────────
 // 判定は生成スクリプトの中身そのもの。**既定値では従来の出力と 1 バイトも
 // 変わらない**ことを最初に固定し (絶対規則 2)、設定を変えたときだけ差が出る
@@ -33523,6 +33625,7 @@ int main(int argc, char *argv[])
     testFlankingTransmission();
     testTransmissionLine();
     testReceiverNoise();
+    testPolarimetricRcs();
     testTidy3dExportOptions();
     testFar1dRcs();
     testLensSurfacePersistence();

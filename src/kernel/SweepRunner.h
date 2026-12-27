@@ -17,6 +17,7 @@
 // 1 点あたりが遅くなるだけで総時間は縮まない)。
 #pragma once
 #include <QObject>
+#include <functional>
 #include <QString>
 #include <QVector>
 
@@ -41,6 +42,7 @@ enum class SweepKind {
 enum class SweepParam {
     PlaneWaveTheta,      // θ [deg] (絶対値)
     PlaneWavePhi,        // φ [deg] (絶対値)
+    PlaneWavePol,        // 偏波 (1 = V, 2 = H)
     MeshRefine,          // メッシュ分割数の倍率
     MaterialEpsrDelta,   // 材料 index の比誘電率へ加算する差分
     UnitSize,            // ユニット index (0 始まり) の axis 方向の寸法 [m] (絶対値)
@@ -74,6 +76,10 @@ struct SweepConfig {
     // 空でなければ kind / values / from-to-points より優先する。
     QVector<SweepColumn>          columns;
     QVector<QVector<double>>      samples;
+
+    // 各点で元の .ofd を読み直した直後、値を当てる前に呼ぶ (ポスト処理の設定など、
+    // 利用者のプロジェクトを変えずに実行用の複製だけを変えたいとき)。空 = 何もしない
+    std::function<void(Project &)> prepare;
 };
 
 // 1 点の結果

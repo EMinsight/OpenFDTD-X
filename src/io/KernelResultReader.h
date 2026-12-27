@@ -166,6 +166,16 @@ QVector<CrossSectionPoint> parseCrossSection(const QString &text);
 QVector<FarPattern> readFar1d(const QString &path);
 QVector<FarPattern> parseFar1d(const QString &text);
 
+// 切断面の i 番目の点の方向 (θ, φ) [deg]。角度の列は面によって θ のことも φ の
+// こともある (X: φ=90 / Y: φ=0 / V: φ=一定 では θ、Z: θ=90 / H: θ=一定 では φ)。
+// 面の名前が読めなければ false。θ は 0〜360 の周回のまま返す。
+bool farCutDirection(const FarPattern &p, int i, double *thetaDeg, double *phiDeg);
+// 方向 (θ, φ) に当たる点の番号。1° 以内に点が無ければ −1 (別の方向の値を
+// その方向の値として見せない)。basisOk は、その点の E-theta / E-phi の向きが
+// (θ, φ) での θ / φ の向きと揃うか (極 θ = 0 では面の φ によって向きが変わる)。
+int farCutIndexAt(const FarPattern &p, double thetaDeg, double phiDeg,
+                  bool *basisOk = nullptr);
+
 // ofd_post の番号付き表 (feed.log / point.log / far0d.log / near1d.log) を
 // 読む。sourceFile には見出し用の表示名 (既定はファイル名) が入る。
 QVector<PostTable> readPostTables(const QString &path);

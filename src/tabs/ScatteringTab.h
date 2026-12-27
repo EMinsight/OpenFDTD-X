@@ -4,12 +4,14 @@
 // 入射波 (θ/φ/偏波) は Project::planewave() へ配線済み (SourceTab と同一モデル)。
 // 入射角スイープは kernel/SweepRunner が同じ入力の θ (φ) 違いを N 回まわす
 // (カーネルは 1 実行 1 planewave なので、スイープは GUI 側の役目)。
-// 円偏波と RCS/NTFF/その他散乱量はカーネル未対応のためローカル状態のまま
+// 偏波散乱行列は V / H の 2 回実行を束ねる (kernel/PolarimetricRcs)。
+// 円偏波と NTFF/その他散乱量 (Mie 以外) はカーネル未対応のためローカル状態のまま
 // (未実装表示あり)。
 #pragma once
 #include <QScrollArea>
 #include <QVector>
 
+#include "../kernel/PolarimetricRcs.h"
 #include "../kernel/SweepRunner.h"
 
 class QCheckBox;
@@ -48,6 +50,10 @@ private:
     void startSweep();
     void exportCsv();
     void updateSweepUi();
+    // 偏波散乱行列: V / H の 2 回実行 (kernel/PolarimetricRcs)
+    void startPolMatrix();
+    void refreshPolMatrix();
+    QString rcsText(double sigma, double freqHz) const;
 
     SectionBox *checkSection(QWidget *parent, const char *titleKey,
                              const char *const *keys, const bool *checked, int n,
@@ -79,6 +85,14 @@ private:
     QTableWidget *m_biTable = nullptr;     // バイスタティック RCS
     QLabel       *m_biNote = nullptr;
     QLabel       *m_mxNote = nullptr;      // 偏波散乱行列
+    QWidget      *m_mxBox = nullptr;
+    QPushButton  *m_mxRun = nullptr;
+    QLabel       *m_mxStatus = nullptr;
+    QTableWidget *m_mxTable = nullptr;     // σ_HH / σ_HV / σ_VH / σ_VV
+    SweepRunner  *m_mxRunner = nullptr;
+    QVector<PolMatrix> m_mxResult;
+    double m_mxTheta = 0, m_mxPhi = 0;     // 計算したときの入射方向
+    bool   m_mxFailed = false, m_mxStale = false;
     QComboBox *m_rcsUnit;                   // m² / dBsm / σ/λ²
 
     // NTFF

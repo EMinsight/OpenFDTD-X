@@ -412,6 +412,8 @@ set(CORE_SOURCES
     # スイープは GUI 側の役目 — selftest が plan/collect を直接検証する
     src/kernel/SweepRunner.cpp
     src/kernel/SweepRunner.h
+    src/kernel/PolarimetricRcs.cpp
+    src/kernel/PolarimetricRcs.h
 
     # 掃引結果 → 目的関数 (FoM) の評価と最良点の選択。最適化タブの「掃引」の
     # 判断部分で、最大化/最小化の向きもここに集約する (呼び出し側に書かない)
