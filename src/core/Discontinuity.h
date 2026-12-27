@@ -1,5 +1,5 @@
 // Discontinuity.h — マイクロストリップの不連続部 (直角ベンド・幅のステップ・
-//                   ギャップ・開放端)。
+//                   ギャップ・開放端・T 分岐・クロス)。
 // Qt 非依存 / C++17。TransmissionLineTab「不連続部」の計算実体。
 //
 // ベンドとステップは「直列 L1 — 並列 C — 直列 L2」の T 形等価回路、ギャップは
@@ -118,6 +118,70 @@ GapEquiv gapEquiv(double epsr, double w_mm, double h_mm, double s_mm,
 
 // π 形回路を周波数 f で、両ポートとも基準 zRef で見た S
 DiscSParam gapSParameters(const GapEquiv &g, double freq_Hz, double zRef_ohm);
+
+// ── T 分岐 (3 ポート) ───────────────────────────────────────────────────
+// Hammerstad, "Computer-Aided Design of Microstrip Couplers with Accurate
+// Discontinuity Models", IEEE MTT-S Int. Microwave Symp. Digest, pp. 54–56, 1981。
+// 係数は Qucs 技術文書 (Microstrip tee junction) で確かめた (式のみ。コードは独自)。
+// 主線路 a (幅 wa)・b (幅 wb) と分岐 2 (幅 w2)。等価回路は、各腕の参照面から
+// 接合点までの線路 (長さ la / lb / l2 — 負にもなる) と、主線路側の理想変成器
+// (巻数比の 2 乗 ta2 / tb2) と、接合点の並列サセプタンス B_T。
+// 周波数が上がると変成比が負へ向かう (Qucs と同じく下限で止める)。出典に
+// 適用範囲の明記は無いので、最初の高次モードの遮断 f_p = 0.4·Z_L/h [GHz, mm] を
+// 下回ることを目安に inRange とする。
+struct TeeEquiv {
+    bool   valid = false;
+    bool   inRange = false;
+    double ta2 = 1.0, tb2 = 1.0;     // 主線路 a / b の変成比 (巻数比の 2 乗)
+    double bt_S = 0.0;                // 接合点の並列サセプタンス [S]
+    double da_mm = 0.0, db_mm = 0.0;  // 主線路の参照面の移動
+    double d2_mm = 0.0;               // 分岐の参照面の移動
+    double la_mm = 0.0, lb_mm = 0.0, l2_mm = 0.0;   // 参照面から接合点までの線路長
+    double fpa_GHz = 0.0, fpb_GHz = 0.0;            // 主線路の高次モード遮断
+};
+
+// zla/era などは各腕の線路の Z_L と実効誘電率 (周波数 freq_Hz での値)
+TeeEquiv teeEquiv(double epsr, double h_mm, double wa_mm, double wb_mm, double w2_mm,
+                  double zla_ohm, double era, double zlb_ohm, double erb,
+                  double zl2_ohm, double er2, double freq_Hz);
+
+// 接合部 (変成器 + B_T) の 3×3 S。ポート 1 = a、2 = b、3 = 分岐で、
+// 各ポートを基準インピーダンス zRef[k] で見る (参照面の線路は含まない)。
+// 理想分岐 (変成比 1・B_T = 0) ならポートの並列接続そのものになる。
+struct TeeSParam {
+    bool valid = false;
+    std::complex<double> s[3][3];
+};
+TeeSParam teeSParameters(const TeeEquiv &e, const double zRef_ohm[3]);
+
+// ── クロス (4 ポート) ───────────────────────────────────────────────────
+// Gupta, Garg, Bahl, Bhartia, "Microstrip Lines and Slotlines", 2nd ed. (1996) /
+// Garg, Bahl, "Microstrip discontinuities", Int. J. Electronics 45(1) pp. 81–87 (1978)。
+// 係数は Qucs 技術文書 (Microstrip cross, 式 11.226–11.231) と `mscross.cpp` で確かめた
+// (式のみ。コードは独自)。ポート 1・3 が一方の線路 (幅 w1)、2・4 が交差する線路 (幅 w2)。
+// 等価回路: 各ポートに並列 C_k、各ポートから中点 (1・3 側 / 2・4 側の 2 つ) へ直列 L_k、
+// 2 つの中点の間に L_c。式は εr = 9.9 の値なので、ほかの基板では各ポートの C に
+// corr = Z_L(9.9)/Z_L(εr) · √(εe(εr)/εe(9.9)) を掛ける (呼び出し側で線路の式から出す)。
+// 超過容量 C は幅の組み合わせで負にもなり、L_c は通常負 (出典の注記どおり — 外に線路を
+// つないだ形でだけ意味を持つ)。適用範囲: C は 0.3 ≤ W/h ≤ 3 かつ相手 0.1 ≤ W/h ≤ 3、
+// L は 0.5 ≤ W/h ≤ 2 (各 5%)。
+struct CrossEquiv {
+    bool   valid = false;
+    bool   inRange = false;
+    double c1_pF = 0.0, c2_pF = 0.0;   // 幅 w1 の線路のポートの並列 C / 幅 w2 側
+    double l1_nH = 0.0, l2_nH = 0.0;   // 同じく直列 L
+    double lc_nH = 0.0;                 // 中点の間の L (通常は負)
+};
+CrossEquiv crossEquiv(double h_mm, double w1_mm, double w2_mm,
+                      double corr1, double corr2);
+
+// 4 ポートの S。ポート 1・3 は zRef1、2・4 は zRef2 を基準にする。
+struct CrossSParam {
+    bool valid = false;
+    std::complex<double> s[4][4];
+};
+CrossSParam crossSParameters(const CrossEquiv &e, double freq_Hz,
+                             double zRef1_ohm, double zRef2_ohm);
 
 } // namespace tline
 } // namespace ofd

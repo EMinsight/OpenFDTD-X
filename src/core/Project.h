@@ -1078,6 +1078,12 @@ struct TransmissionLineOpts {
     // 対称ギャップ (間隔 discGapS_mm) — 追加キー gap / gap_s_mm (既定なら書かない)
     bool    discGap = false;
     double  discGapS_mm = 0.2;
+    // T 分岐 (主線路は幅 w_mm のまま、分岐の幅 discTeeW3_mm) — 追加キー tee / tee_w3_mm
+    bool    discTee = false;
+    double  discTeeW3_mm = 1.0;
+    // クロス (この線路と幅 discCrossW2_mm の線路が交差) — 追加キー cross / cross_w2_mm
+    bool    discCross = false;
+    double  discCrossW2_mm = 1.0;
     // 表示の取捨 (既定はモックのチェック状態そのまま)
     bool    showBeta = true, showVp = false, showVg = false;
     bool    showAlpha = true, showEpsEff = true;

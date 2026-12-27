@@ -23297,6 +23297,16 @@ static void testTransmissionLine()
                   && !OfdxIO::serialize(p).contains("gap_s_mm"),
               "tline: bend and step alone write no gap key");
         t.discGap = true; t.discGapS_mm = 0.15;
+        // T 分岐のキーもベンド / ステップ / ギャップだけのときは書かない
+        check(!OfdxIO::serialize(p).contains("\"tee\"")
+                  && !OfdxIO::serialize(p).contains("tee_w3_mm"),
+              "tline: bend, step and gap alone write no tee key");
+        t.discTee = true; t.discTeeW3_mm = 0.45;
+        // クロスのキーもそれまでの不連続部だけのときは書かない
+        check(!OfdxIO::serialize(p).contains("\"cross\"")
+                  && !OfdxIO::serialize(p).contains("cross_w2_mm"),
+              "tline: the other discontinuities alone write no cross key");
+        t.discCross = true; t.discCrossW2_mm = 0.55;
         check(OfdxIO::save(j, p), "tline: sidecar save");
 
         Project q;
@@ -23316,6 +23326,8 @@ static void testTransmissionLine()
                   && r2.discStepW2_mm == 0.35,
               "tline: the discontinuity settings round-trip");
         check(r2.discGap && r2.discGapS_mm == 0.15, "tline: the gap settings round-trip");
+        check(r2.discTee && r2.discTeeW3_mm == 0.45, "tline: the tee settings round-trip");
+        check(r2.discCross && r2.discCrossW2_mm == 0.55, "tline: the cross settings round-trip");
         // 同じ設定なら同じ結果になる (モデル → 計算まで一貫していること)
         tl::Line la, lb;
         la.kind = lb.kind = tl::Kind::Coax;
@@ -23346,6 +23358,10 @@ static void testTransmissionLine()
                   "tline: no discontinuity key leaves the discontinuity defaults");
             check(z.tline().discGap == d.discGap && z.tline().discGapS_mm == d.discGapS_mm,
                   "tline: no gap key leaves the gap defaults");
+            check(z.tline().discTee == d.discTee && z.tline().discTeeW3_mm == d.discTeeW3_mm,
+                  "tline: no tee key leaves the tee defaults");
+            check(z.tline().discCross == d.discCross && z.tline().discCrossW2_mm == d.discCrossW2_mm,
+                  "tline: no cross key leaves the cross defaults");
         }
         // clear() で既定値へ戻る
         p.clear();

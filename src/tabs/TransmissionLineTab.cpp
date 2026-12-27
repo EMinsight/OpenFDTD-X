@@ -188,17 +188,84 @@ const bool s_i18n = [] {
               "both sides). Its curve in the plot is the transmission |S21|, not |S11|, and it "
               "rises with frequency. Widening the gap sends C_S to 0 and C_P to C_end: two "
               "separate open ends.");
+    // T 分岐 (3 ポート — Hammerstad 1981)
+    I18n::reg("tln_d_tee", "T 分岐 (3 ポート)", "T-junction (3-port)");
+    I18n::reg("tln_dc_tw3", "T 分岐の分岐側の幅 W3 [mm]", "T-junction branch width W3 [mm]");
+    I18n::reg("tln_dc_tz3", "T 分岐: 分岐側 (W3) の Z₀", "T-junction: Z₀ of the branch (W3)");
+    I18n::reg("tln_dc_tref", "T 分岐: 参照面の移動 主線路 / 分岐",
+              "T-junction: reference-plane shift, main line / branch");
+    I18n::reg("tln_dc_tta", "T 分岐: 主線路の変成比 n²", "T-junction: main-line transformer ratio n²");
+    I18n::reg("tln_dc_tbt", "T 分岐: 接合点の並列サセプタンス B_T",
+              "T-junction: shunt susceptance B_T at the junction");
+    I18n::reg("tln_dc_ts11", "T 分岐: 主線路の反射 |S11|", "T-junction: main-line reflection |S11|");
+    I18n::reg("tln_dc_ts21", "T 分岐: 主線路の通過 |S21|", "T-junction: main-line through |S21|");
+    I18n::reg("tln_dc_ts31", "T 分岐: 分岐への結合 |S31|", "T-junction: coupling into the branch |S31|");
+    I18n::reg("tln_dc_ts33", "T 分岐: 分岐側の反射 |S33|", "T-junction: branch reflection |S33|");
+    I18n::reg("tln_dc_tham", "Hammerstad (1981) の等価回路", "Hammerstad (1981) equivalent circuit");
+    I18n::reg("tln_dc_tideal", "理想の並列接続なら %1", "an ideal parallel connection gives %1");
+    I18n::reg("tln_dc_rt", "最初の高次モードの遮断 f_p = %1 GHz より下",
+              "below the first higher-order mode cutoff f_p = %1 GHz");
+    I18n::reg("tln_dc_lt", "T 分岐 |S11|", "T-junction |S11|");
+    I18n::reg("tln_dc_tnote",
+              "▸ T 分岐は主線路 (この線路、両側とも同じ幅) に幅 W3 の分岐が付いた 3 ポートで、"
+              "ポート 1・2 が主線路、3 が分岐です。各ポートの S はその腕の線路の Z₀ を基準にし、"
+              "参照面 (主線路は分岐の中心から W3/2、分岐は主線路の中心から W/2 を表の移動だけ"
+              "ずらした面) から見た接合部の値です。参照面までの線路は含みません。基準の列には、"
+              "変成比 1・B_T = 0 の理想の並列接続で同じ値がいくつになるかを並べます。"
+              "出典に適用範囲の明記は無いので、高次モードの遮断より下を目安にしています。",
+              "▸ The T-junction is a 3-port: this line runs straight through (the same width on "
+              "both sides; ports 1 and 2) and a branch of width W3 leaves it (port 3). Each "
+              "port's S uses that arm's own Z₀ and is the junction seen from its reference plane "
+              "(W3/2 from the branch centre on the main line and W/2 from the main-line centre "
+              "on the branch, each moved by the shift in the table). The lines up to the "
+              "reference planes are not included. The basis column shows what an ideal parallel "
+              "connection (ratio 1, B_T = 0) would give. The source states no fitted range, so "
+              "staying below the higher-order mode cutoff is used as the guide.");
+    // クロス (4 ポート — Gupta ほか / Garg, Bahl)
+    I18n::reg("tln_d_cross", "クロス (4 ポート)", "Cross junction (4-port)");
+    I18n::reg("tln_dc_xw2", "クロスの交差する線路の幅 W2 [mm]", "Cross: width of the crossing line W2 [mm]");
+    I18n::reg("tln_dc_xz2", "クロス: 交差する線路 (W2) の Z₀", "Cross: Z₀ of the crossing line (W2)");
+    I18n::reg("tln_dc_xc", "クロス: 各ポートの並列 C (この線路 / W2 側)",
+              "Cross: shunt C at each port (this line / W2 side)");
+    I18n::reg("tln_dc_xl", "クロス: 各ポートの直列 L (この線路 / W2 側)",
+              "Cross: series L at each port (this line / W2 side)");
+    I18n::reg("tln_dc_xlc", "クロス: 中点の間の L_c", "Cross: centre inductance L_c");
+    I18n::reg("tln_dc_xs11", "クロス: この線路の反射 |S11|", "Cross: reflection on this line |S11|");
+    I18n::reg("tln_dc_xs31", "クロス: この線路の通過 |S31|", "Cross: through on this line |S31|");
+    I18n::reg("tln_dc_xs21", "クロス: 交差する線路への結合 |S21|",
+              "Cross: coupling into the crossing line |S21|");
+    I18n::reg("tln_dc_xs22", "クロス: 交差する線路の反射 |S22|",
+              "Cross: reflection on the crossing line |S22|");
+    I18n::reg("tln_dc_xgup", "Gupta ほか (1996) / Garg, Bahl (1978) の近似式",
+              "Gupta et al. (1996) / Garg & Bahl (1978) approximation");
+    I18n::reg("tln_dc_rx", "C は W/h 0.3〜3、L は W/h 0.5〜2", "C: W/h 0.3 to 3; L: W/h 0.5 to 2");
+    I18n::reg("tln_dc_lx", "クロス |S11|", "Cross |S11|");
+    I18n::reg("tln_dc_xnote",
+              "▸ クロスはこの線路 (ポート 1・3) と幅 W2 の線路 (ポート 2・4) が交差する 4 ポートで、"
+              "各ポートに並列 C と、中点への直列 L、2 つの中点の間に L_c を置いた回路です。"
+              "式は εr = 9.9 の基板で作られたもので、ほかの基板では C を線路の Z₀・εe の比で"
+              "補正しています。C は線路として数えた分からの超過分なので幅の組み合わせで負にもなり、"
+              "L_c はふつう負です (出典の注記どおり。外に線路をつないだ形でだけ意味を持ちます)。"
+              "S は各線路の Z₀ を基準にし、基準の列には寄生分の無い 4 本の並列接続の値を並べます。",
+              "▸ The cross is a 4-port where this line (ports 1 and 3) crosses a line of width W2 "
+              "(ports 2 and 4). The circuit has a shunt C at each port, a series L from each port "
+              "to a centre node, and L_c between the two centre nodes. The formulas were fitted "
+              "on εr = 9.9, so on other substrates C is scaled by the ratio of the lines' Z₀ and "
+              "εe. C is the excess over what the lines already count, so some width combinations "
+              "make it negative, and L_c is normally negative (as the source notes; it only has "
+              "meaning with lines attached). S uses each line's own Z₀, and the basis column "
+              "shows the value for four lines joined in parallel with no parasitics.");
     I18n::reg("tln_d_xtalk", "近端/遠端クロストーク NEXT/FEXT",
               "Near/far-end crosstalk NEXT/FEXT");
     I18n::reg("tln_d_eye", "アイダイアグラム", "Eye diagram");
     I18n::reg("tln_uw_disc",
-              "T 分岐・クロス (3 / 4 ポートの回路網が要ります) と、幅の違う非対称ギャップ",
-              "T-junctions and crosses (they need a 3- or 4-port network) and asymmetric gaps "
-              "between different widths");
+              "主線路の両側で幅の違う T 分岐・クロス、幅の違う非対称ギャップ",
+              "T-junctions and crosses whose lines change width at the junction, and "
+              "asymmetric gaps between different widths");
     I18n::reg("tln_uw_disc_ok",
-              "直角ベンド・幅のステップ・対称ギャップと開放端 (マイクロストリップ)",
-              "the right-angle bend, the width step, the symmetric gap and the open end "
-              "(microstrip)");
+              "直角ベンド・幅のステップ・対称ギャップと開放端・T 分岐・クロス (マイクロストリップ)",
+              "the right-angle bend, the width step, the symmetric gap, the open end, the "
+              "T-junction and the cross (microstrip)");
     // クロストーク (実装済み)
     I18n::reg("tln_xt_show", "同じ線路をもう 1 本並べたときのクロストークを計算する",
               "Compute the crosstalk to a second identical line");
@@ -330,7 +397,8 @@ const char *const kSKeys[] = { "tln_s_mag", "tln_s_il", "tln_s_rl",
 const char kAccEm[] = "#0078D4";     // Theme.cpp の既定 accent (--acc-em)
 
 // 不連続部のチェック (アイダイアグラムとクロストークは別の節)
-const char *const kDiscKeys[] = { "tln_d_bend", "tln_d_step", "tln_d_gap" };
+const char *const kDiscKeys[] = { "tln_d_bend", "tln_d_step", "tln_d_gap", "tln_d_tee",
+                                  "tln_d_cross" };
 
 // 書き出しと図の周波数: 指定周波数の 1 桁下から 1 桁上まで (対数等間隔)
 double sweepFreq(double f0, int i, int n)
@@ -493,6 +561,10 @@ TransmissionLineTab::TransmissionLineTab(Project *project, QWidget *parent)
     dForm->addRow(I18n::tr("tln_dc_w2"), m_discW2);
     m_discGapS = spin(sD, 0.001, 100.0, 0.2, 3);
     dForm->addRow(I18n::tr("tln_dc_gs"), m_discGapS);
+    m_discTeeW3 = spin(sD, 0.001, 1000.0, 1.0, 3);
+    dForm->addRow(I18n::tr("tln_dc_tw3"), m_discTeeW3);
+    m_discCrossW2 = spin(sD, 0.001, 1000.0, 1.0, 3);
+    dForm->addRow(I18n::tr("tln_dc_xw2"), m_discCrossW2);
     sD->vbox()->addLayout(dForm);
     m_discTable = new QTableWidget(0, 3, sD);
     m_discTable->setHorizontalHeaderLabels({ I18n::tr("tln_c_item"), I18n::tr("tln_c_value"),
@@ -520,6 +592,8 @@ TransmissionLineTab::TransmissionLineTab(Project *project, QWidget *parent)
     connect(m_discMiter, &QComboBox::currentIndexChanged, this, [this](int) { onEdited(); });
     connect(m_discW2, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
     connect(m_discGapS, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
+    connect(m_discTeeW3, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
+    connect(m_discCrossW2, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
 
     // ── クロストーク ───────────────────────────────────────────────────────
     auto *sX = new SectionBox(I18n::tr("tln_d_xtalk"), body);
@@ -702,6 +776,10 @@ void TransmissionLineTab::apply()
     t.discBendMiter = m_discMiter->currentIndex() == 1;
     t.discStepW2_mm = m_discW2->value();
     t.discGap = m_disc[2]->isChecked();
+    t.discTee = m_disc[3]->isChecked();
+    t.discTeeW3_mm = m_discTeeW3->value();
+    t.discCross = m_disc[4]->isChecked();
+    t.discCrossW2_mm = m_discCrossW2->value();
     t.discGapS_mm = m_discGapS->value();
     m_p->touch();
 }
@@ -739,6 +817,10 @@ void TransmissionLineTab::refresh()
     m_discMiter->setCurrentIndex(t.discBendMiter ? 1 : 0);
     m_discW2->setValue(t.discStepW2_mm);
     m_disc[2]->setChecked(t.discGap);
+    m_disc[3]->setChecked(t.discTee);
+    m_discTeeW3->setValue(t.discTeeW3_mm);
+    m_disc[4]->setChecked(t.discCross);
+    m_discCrossW2->setValue(t.discCrossW2_mm);
     m_discGapS->setValue(t.discGapS_mm);
     m_gamma[0]->setChecked(t.showBeta);
     m_gamma[1]->setChecked(t.showVp);
@@ -960,10 +1042,12 @@ void TransmissionLineTab::updateDiscontinuity()
     m_discMiter->setEnabled(kindOk && t.discBend);
     m_discW2->setEnabled(kindOk && t.discStep);
     m_discGapS->setEnabled(kindOk && t.discGap);
+    m_discTeeW3->setEnabled(kindOk && t.discTee);
+    m_discCrossW2->setEnabled(kindOk && t.discCross);
     m_discTable->setRowCount(0);
     m_discPlot->setSeries({});
 
-    const bool any = t.discBend || t.discStep || t.discGap;
+    const bool any = t.discBend || t.discStep || t.discGap || t.discTee || t.discCross;
     const tline::Line L = lineOf(t);
     const double f0 = t.freq_GHz * 1.0e9;
     const tline::Result r1 = tline::analyze(L, f0);
@@ -980,8 +1064,54 @@ void TransmissionLineTab::updateDiscontinuity()
     if (kindOk && r1.valid && t.discGap)
         gap = tline::gapEquiv(t.epsr, t.w_mm, t.h_mm, t.discGapS_mm,
                               r1.z0_ohm, r1.epsEff, f0);
+    // T 分岐: 主線路は両側ともこの線路、分岐は幅 W3。各腕の Z_L・εe は周波数ごとに
+    // 同じ tline::analyze で出す (表の Z₀ と食い違わない)
+    struct TeeAt {
+        tline::TeeEquiv e;
+        double zRef[3] = { 0.0, 0.0, 0.0 };
+    };
+    tline::Line L3 = L;
+    L3.w_mm = t.discTeeW3_mm;
+    auto teeAt = [&](double fx) {
+        TeeAt out;
+        const tline::Result ra = tline::analyze(L, fx);
+        const tline::Result r3 = tline::analyze(L3, fx);
+        if (!ra.valid || !r3.valid) return out;
+        out.e = tline::teeEquiv(t.epsr, t.h_mm, t.w_mm, t.w_mm, t.discTeeW3_mm,
+                                ra.z0_ohm, ra.epsEff, ra.z0_ohm, ra.epsEff,
+                                r3.z0_ohm, r3.epsEff, fx);
+        out.zRef[0] = out.zRef[1] = ra.z0_ohm;
+        out.zRef[2] = r3.z0_ohm;
+        return out;
+    };
+    TeeAt tee;
+    if (kindOk && r1.valid && t.discTee) tee = teeAt(f0);
+    // クロス: 式は εr = 9.9 の値なので、各幅の線路を εr = 9.9 と実際の εr で解いた
+    // Z_L・εe から容量の補正を出す (出典どおり周波数ごと)
+    struct CrossAt {
+        tline::CrossEquiv e;
+        double z1 = 0.0, z2 = 0.0;
+    };
+    tline::Line Lx = L;
+    Lx.w_mm = t.discCrossW2_mm;
+    auto crossAt = [&](double fx) {
+        CrossAt out;
+        tline::Line L9 = L, Lx9 = Lx;
+        L9.epsr = Lx9.epsr = 9.9;
+        const tline::Result a = tline::analyze(L, fx), b = tline::analyze(Lx, fx);
+        const tline::Result a9 = tline::analyze(L9, fx), b9 = tline::analyze(Lx9, fx);
+        if (!a.valid || !b.valid || !a9.valid || !b9.valid) return out;
+        const double c1 = a9.z0_ohm / a.z0_ohm * std::sqrt(a.epsEff / a9.epsEff);
+        const double c2 = b9.z0_ohm / b.z0_ohm * std::sqrt(b.epsEff / b9.epsEff);
+        out.e = tline::crossEquiv(t.h_mm, t.w_mm, t.discCrossW2_mm, c1, c2);
+        out.z1 = a.z0_ohm;
+        out.z2 = b.z0_ohm;
+        return out;
+    };
+    CrossAt cross;
+    if (kindOk && r1.valid && t.discCross) cross = crossAt(f0);
     const bool stepBad = kindOk && t.discStep && r1.valid && r2.valid && !step.valid;
-    const bool shown = bend.valid || step.valid || gap.valid;
+    const bool shown = bend.valid || step.valid || gap.valid || tee.e.valid || cross.e.valid;
     m_discTable->setVisible(shown);
     m_discPlot->setVisible(shown);
     m_discNote->setVisible(!kindOk ? any : (shown || stepBad));
@@ -989,6 +1119,8 @@ void TransmissionLineTab::updateDiscontinuity()
                  : stepBad ? I18n::tr("tln_dc_bad")
                            : I18n::tr("tln_dc_note");
     if (kindOk && gap.valid) note += QLatin1Char('\n') + I18n::tr("tln_dc_gnote");
+    if (kindOk && tee.e.valid) note += QLatin1Char('\n') + I18n::tr("tln_dc_tnote");
+    if (kindOk && cross.e.valid) note += QLatin1Char('\n') + I18n::tr("tln_dc_xnote");
     m_discNote->setText(note);
     if (!shown) return;
 
@@ -1049,8 +1181,60 @@ void TransmissionLineTab::updateDiscontinuity()
         add(I18n::tr("tln_dc_gs21"), db(std::abs(s.s21)), I18n::tr("tln_dc_gpi"));
         add(I18n::tr("tln_dc_gs11"), db(std::abs(s.s11)), I18n::tr("tln_dc_gpi"));
     }
+    if (tee.e.valid) {
+        const tline::TeeEquiv &e = tee.e;
+        const QString b = e.inRange
+            ? I18n::tr("tln_dc_tham")
+            : I18n::tr("tln_dc_out").arg(I18n::tr("tln_dc_rt")
+                                             .arg(num(std::min(e.fpa_GHz, e.fpb_GHz), 1)));
+        const tline::TeeSParam s = tline::teeSParameters(e, tee.zRef);
+        // 理想の並列接続 (変成比 1・B_T = 0) — 同じ基準インピーダンスで見た値
+        tline::TeeEquiv id = e;
+        id.ta2 = id.tb2 = 1.0;
+        id.bt_S = 0.0;
+        const tline::TeeSParam si = tline::teeSParameters(id, tee.zRef);
+        auto ideal = [&](int j, int k) {
+            return I18n::tr("tln_dc_tideal").arg(db(std::abs(si.s[j][k])));
+        };
+        add(I18n::tr("tln_dc_tz3"), num(tee.zRef[2], 2) + QStringLiteral(" Ω"),
+            I18n::tr("tln_b_hj"));
+        add(I18n::tr("tln_dc_tref"), num(e.da_mm * 1.0e3, 1) + QStringLiteral(" / ")
+                                         + num(e.d2_mm * 1.0e3, 1) + QStringLiteral(" µm"), b);
+        add(I18n::tr("tln_dc_tta"), num(e.ta2, 4), b);
+        add(I18n::tr("tln_dc_tbt"), num(e.bt_S * 1.0e3, 3) + QStringLiteral(" mS"), b);
+        if (s.valid) {
+            add(I18n::tr("tln_dc_ts11"), db(std::abs(s.s[0][0])), ideal(0, 0));
+            add(I18n::tr("tln_dc_ts21"), db(std::abs(s.s[1][0])), ideal(1, 0));
+            add(I18n::tr("tln_dc_ts31"), db(std::abs(s.s[2][0])), ideal(2, 0));
+            add(I18n::tr("tln_dc_ts33"), db(std::abs(s.s[2][2])), ideal(2, 2));
+        }
+    }
 
-    // 行が増えても表の中でスクロールさせない (ベンド + ステップ + ギャップで 14 行)
+    if (cross.e.valid) {
+        const tline::CrossEquiv &e = cross.e;
+        const QString b = basis2(e.inRange, "tln_dc_xgup", "tln_dc_rx");
+        const tline::CrossSParam s = tline::crossSParameters(e, f0, cross.z1, cross.z2);
+        // 理想の 4 本の並列接続 (寄生分なし) — 同じ基準インピーダンスで見た値
+        const double g1 = 1.0 / cross.z1, g2 = 1.0 / cross.z2, sg = 2.0 * (g1 + g2);
+        auto ideal = [&](double v) {
+            return I18n::tr("tln_dc_tideal").arg(db(std::fabs(v)));
+        };
+        add(I18n::tr("tln_dc_xz2"), num(cross.z2, 2) + QStringLiteral(" Ω"), I18n::tr("tln_b_hj"));
+        add(I18n::tr("tln_dc_xc"), num(e.c1_pF * 1.0e3, 2) + QStringLiteral(" / ")
+                                       + num(e.c2_pF * 1.0e3, 2) + QStringLiteral(" fF"), b);
+        add(I18n::tr("tln_dc_xl"), num(e.l1_nH * 1.0e3, 2) + QStringLiteral(" / ")
+                                       + num(e.l2_nH * 1.0e3, 2) + QStringLiteral(" pH"), b);
+        add(I18n::tr("tln_dc_xlc"), num(e.lc_nH * 1.0e3, 2) + QStringLiteral(" pH"), b);
+        if (s.valid) {
+            add(I18n::tr("tln_dc_xs11"), db(std::abs(s.s[0][0])), ideal(-1.0 + 2.0 * g1 / sg));
+            add(I18n::tr("tln_dc_xs31"), db(std::abs(s.s[2][0])), ideal(2.0 * g1 / sg));
+            add(I18n::tr("tln_dc_xs21"), db(std::abs(s.s[1][0])),
+                ideal(2.0 * std::sqrt(g1 * g2) / sg));
+            add(I18n::tr("tln_dc_xs22"), db(std::abs(s.s[1][1])), ideal(-1.0 + 2.0 * g2 / sg));
+        }
+    }
+
+    // 行が増えても表の中でスクロールさせない (全部選ぶと 30 行)
     m_discTable->setMinimumHeight(qMax(260, m_discTable->rowCount() * 24 + 32));
 
     MiniSeries sb, ss, sg;
@@ -1060,6 +1244,12 @@ void TransmissionLineTab::updateDiscontinuity()
     sb.label = I18n::tr("tln_dc_lb");
     ss.color = QColor("#D83B01");
     ss.label = I18n::tr("tln_dc_ls");
+    MiniSeries st;
+    st.color = QColor("#8764B8");
+    st.label = I18n::tr("tln_dc_lt");
+    MiniSeries sx;
+    sx.color = QColor("#B4009E");
+    sx.label = I18n::tr("tln_dc_lx");
     double top = -200.0;
     for (int i = 0; i < 401; ++i) {
         const double fx = sweepFreq(f0, i, 401);
@@ -1082,10 +1272,28 @@ void TransmissionLineTab::updateDiscontinuity()
             sg.pts << QPointF(x, y);
             top = std::max(top, y);
         }
+        if (tee.e.valid) {
+            const TeeAt tx = teeAt(fx);
+            const tline::TeeSParam s = tline::teeSParameters(tx.e, tx.zRef);
+            if (s.valid) {
+                const double y = 20.0 * std::log10(std::max(std::abs(s.s[0][0]), 1e-10));
+                st.pts << QPointF(x, y);
+                top = std::max(top, y);
+            }
+        }
+        if (cross.e.valid) {
+            const CrossAt cx = crossAt(fx);
+            const tline::CrossSParam s = tline::crossSParameters(cx.e, fx, cx.z1, cx.z2);
+            if (s.valid) {
+                const double y = 20.0 * std::log10(std::max(std::abs(s.s[0][0]), 1e-10));
+                sx.pts << QPointF(x, y);
+                top = std::max(top, y);
+            }
+        }
     }
     const double hi = 10.0 * std::ceil(top / 10.0) + 10.0, lo = hi - 80.0;
     QVector<MiniSeries> out;
-    for (MiniSeries *q : { &sb, &ss, &sg }) {
+    for (MiniSeries *q : { &sb, &ss, &sg, &st, &sx }) {
         if (q->pts.isEmpty()) continue;
         for (QPointF &pt : q->pts) pt.setY(std::max(pt.y(), lo));
         out << *q;
