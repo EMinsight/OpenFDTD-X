@@ -1076,6 +1076,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 屋外騒音タブの伝搬項 A_atm / A_gr / C_met (acoustics/core/EnvironmentalNoise — ISO 9613-2)
+    qt_add_executable(ofdx_test_outdoor_noise tests/test_outdoor_noise.cpp)
+    target_include_directories(ofdx_test_outdoor_noise PRIVATE src)
+    target_link_libraries(ofdx_test_outdoor_noise PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_outdoor_noise PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.outdoor_noise COMMAND ofdx_test_outdoor_noise)
+    if(UNIX)
+        set_tests_properties(acoustics.outdoor_noise PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 結合線路のクロストーク (core/CoupledLines)
     qt_add_executable(ofdx_test_coupled_lines tests/test_coupled_lines.cpp)
     target_include_directories(ofdx_test_coupled_lines PRIVATE src)

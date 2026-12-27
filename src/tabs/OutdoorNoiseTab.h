@@ -114,6 +114,7 @@ private:
 
     // 伝搬経路 / propagation effects
     QCheckBox *m_aDiv, *m_aAtm, *m_aGr, *m_aBar, *m_aMisc, *m_cMet;
+    QLineEdit *m_c0;               // C_met の係数 C_0 [dB]
     QLineEdit *m_recvHeight, *m_recvDist;
 
     // 防音壁 / barrier

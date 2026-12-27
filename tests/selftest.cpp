@@ -16111,6 +16111,97 @@ static void testEnvironmentalNoise()
         check(!en::predictLevel(m, -1.0, 1.2).valid,
               "outdoor: a non-positive receiver distance is not computable");
     }
+
+    // ── 空気吸収 α (ISO 9613-1) を ISO 9613-2 表 2 と突き合わせる ──────────
+    // 表は正確な中心周波数 1000·10^(k/10) での値を小数 1 桁 (大きい値は整数) に
+    // 丸めたもの → 丸め幅 (0.06 dB/km または 0.5%) で一致を見る
+    {
+        struct Row { double tC, rh; double a[8]; };
+        static const Row kTable2[6] = {
+            { 10, 70, { 0.1, 0.4, 1.0, 1.9, 3.7,  9.7, 32.8, 117 } },
+            { 20, 70, { 0.1, 0.3, 1.1, 2.8, 5.0,  9.0, 22.9, 76.6 } },
+            { 30, 70, { 0.1, 0.3, 1.0, 3.1, 7.4, 12.7, 23.1, 59.3 } },
+            { 15, 20, { 0.3, 0.6, 1.2, 2.7, 8.2, 28.2, 88.8, 202 } },
+            { 15, 50, { 0.1, 0.5, 1.2, 2.2, 4.2, 10.8, 36.2, 129 } },
+            { 15, 80, { 0.1, 0.3, 1.1, 2.4, 4.1,  8.3, 23.7, 82.8 } },
+        };
+        bool allOk = true;
+        for (const Row &row : kTable2)
+            for (int k = 0; k < 8; ++k) {
+                const double f = 1000.0 * std::pow(10.0, (3.0 * k - 12.0) / 10.0);
+                const double a = 1000.0 * en::airAbsorptionDbPerM(f, row.tC, row.rh);
+                // 15 ℃・80%・1 kHz は 4.151 で丸めの境目 (表は 4.1) → 0.06 まで許す
+                const double tol = std::max(0.06, 0.005 * row.a[k]);
+                if (!(std::fabs(a - row.a[k]) <= tol)) {
+                    allOk = false;
+                    std::printf("  alpha %g C %g%% %g Hz: %g vs %g dB/km\n",
+                                row.tC, row.rh, f, a, row.a[k]);
+                }
+            }
+        check(allOk, "outdoor: ISO 9613-1 alpha reproduces ISO 9613-2 table 2 "
+                     "(6 conditions x 8 octaves)");
+        // 手計算 (PowerShell で同じ式): 500 Hz・20 ℃・70% で 2.7910897620 dB/km
+        check(std::fabs(en::airAbsorptionDbPerM(500, 20, 70) - 2.7910897620496478e-3) < 1e-12,
+              "outdoor: alpha(500 Hz, 20 C, 70%) by hand");
+        check(en::airAbsorptionDbPerM(0, 20, 70) == 0.0
+                  && en::airAbsorptionDbPerM(500, 20, 0) == 0.0
+                  && en::airAbsorptionDbPerM(500, 20, 70, 0) == 0.0,
+              "outdoor: alpha is 0 for non-positive frequency, humidity or pressure");
+    }
+
+    // ── 地面効果 (簡易法) と気象補正 ────────────────────────────────────────
+    {
+        // h_m = (0.5 + 1.2)/2 = 0.85 m、d = 100 m: 4.8 − (1.7/100)(17 + 3) = 4.46
+        check(std::fabs(en::groundAttenuationSimple(100, 0.5, 1.2) - 4.46) < 1e-12,
+              "outdoor: A_gr = 4.8 - (2hm/d)(17 + 300/d) at 100 m");
+        check(en::groundAttenuationSimple(5, 0.5, 1.2) == 0.0
+                  && en::groundAttenuationSimple(0, 0.5, 1.2) == 0.0,
+              "outdoor: A_gr is clipped at 0 near the source");
+        check(std::fabs(en::groundAttenuationSimple(1e7, 0.5, 1.2) - 4.8) < 1e-4,
+              "outdoor: A_gr tends to 4.8 dB far away");
+        // d_p = 100 > 10(h_s + h_r) = 17: C_0·(1 − 17/100) = 2·0.83
+        check(std::fabs(en::meteorologicalCorrection(100, 0.5, 1.2, 2.0) - 1.66) < 1e-12,
+              "outdoor: C_met = C0 (1 - 10(hs + hr)/dp)");
+        check(en::meteorologicalCorrection(17, 0.5, 1.2, 2.0) == 0.0
+                  && en::meteorologicalCorrection(10, 0.5, 1.2, 2.0) == 0.0,
+              "outdoor: C_met is 0 within dp <= 10(hs + hr)");
+    }
+
+    // ── 予測へ組み込む (基準距離との差として計上) ─────────────────────────
+    {
+        en::SiteModel m;
+        m.refLevelDb = 80.0;
+        m.refDistM   = 10.0;
+        m.srcHeightM = 0.5;
+        const double base = en::predictLevel(m, 100.0, 1.2).levelDb;
+        check(std::fabs(base - 60.0) < 1e-9,
+              "outdoor: new terms are off by default (L = 80 - 20)");
+        m.atmEnabled = m.groundEnabled = m.metEnabled = true;
+        m.c0Db = 2.0;
+        const en::PredictionResult r = en::predictLevel(m, 100.0, 1.2);
+        // A_atm = α·(100 − 10)、A_gr(10 m) = 0 なので 4.46、C_met(10 m) = 0 なので 1.66
+        const double aAtm = 90.0 * 2.7910897620496478e-3;
+        check(std::fabs(r.aAtmDb - aAtm) < 1e-9 && std::fabs(r.aGrDb - 4.46) < 1e-9
+                  && std::fabs(r.cMetDb - 1.66) < 1e-9
+                  && std::fabs(r.levelDb - (60.0 - aAtm - 4.46 - 1.66)) < 1e-9,
+              "outdoor: L = Lref - A_div - A_atm - A_gr - C_met relative to the reference");
+        // 基準距離では新しい項はすべて 0 (L_ref に含まれている)
+        const en::PredictionResult r0 = en::predictLevel(m, 10.0, 1.2);
+        check(std::fabs(r0.levelDb - 80.0) < 1e-9,
+              "outdoor: at the reference distance the level is the reference level");
+        // 距離に対して単調 → 等レベル距離の二分探索が使える
+        const double d55 = en::distanceForLevel(m, 55.0, 1.2, 0.5, 5000.0);
+        check(d55 > 0.0 && std::fabs(en::predictLevel(m, d55, 1.2).levelDb - 55.0) < 1e-6,
+              "outdoor: the 55 dB distance is found with all terms on");
+        // 障壁の陰では A_bar = D_z − A_gr (二重計上しない)
+        m.barrierEnabled = true;
+        m.barDistM = 5.0;
+        m.barHeightM = 3.0;
+        const en::PredictionResult rb = en::predictLevel(m, 100.0, 1.2);
+        check(rb.barrier.shadow
+                  && std::fabs(rb.aBarDb - std::max(0.0, rb.barrier.attenDb - 4.46)) < 1e-9,
+              "outdoor: behind a barrier A_bar = D_z - A_gr (ISO 9613-2 7.4)");
+    }
 }
 
 // ── 集束超音波の軸上音場 (src/acoustics/core/FocusedField) ──────────────────
