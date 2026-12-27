@@ -6,6 +6,7 @@
 #include "../io/RcwaEfficiency.h"
 #include "../widgets/MiniPlot.h"
 #include "TabHelpers.h"
+#include "TimeText.h"
 
 #include <QApplication>
 #include <QDir>
@@ -175,9 +176,6 @@ void registerStrings()
               "the way)");
     I18n::reg("mdg_progress_over", "経過 %1、まもなく終わる見込みです",
               "Elapsed %1, expected to finish soon");
-    I18n::reg("mdg_sec", "%1 秒", "%1 s");
-    I18n::reg("mdg_min", "%1 分", "%1 min");
-    I18n::reg("mdg_hour", "%1 時間", "%1 h");
     I18n::reg("mdg_verified",
               "orcwa の結果: 角度 %1° (%2 次) への透過 %3 %、0 次 %4 %、反対側 %5 %、"
               "透過の合計 %6 % (見積り %7 %)",
@@ -681,15 +679,6 @@ void MetaDesignPanel::showProgress()
         m_tick->stop();
         return;
     }
-    // 短い時間は 10 秒単位、長い時間は桁を落とす (目安なので細かく見せない)
-    auto span = [](double s, bool rough) {
-        if (s < 60.0)
-            return I18n::tr("mdg_sec").arg(rough ? std::max(10, 10 * int(std::ceil(s / 10.0)))
-                                                 : int(s));
-        if (s < 5400.0)
-            return I18n::tr("mdg_min").arg(rough ? int(std::ceil(s / 60.0)) : int(s / 60.0));
-        return I18n::tr("mdg_hour").arg(s / 3600.0, 0, 'f', 1);
-    };
     const MetaSteeringCell &cell = m_cells[m_order[m_at]];
     QString text = I18n::tr("mdg_verifying").arg(cell.sizes_nm.size())
                        .arg(cell.angle_deg, 0, 'f', 2);
@@ -697,11 +686,11 @@ void MetaDesignPanel::showProgress()
         text += QStringLiteral(" (%1/%2)").arg(m_at + 1).arg(m_cells.size());
     const double left = metaCheckRemaining(m_sizes, m_at, m_rate > 0.0 ? m_rate : kMetaCheckRate,
                                            m_cellTime.elapsed() * 1e-3);
-    const QString so = span(m_total.elapsed() * 1e-3, false);
+    const QString so = timeSpanText(m_total.elapsed() * 1e-3, false);
     text += QLatin1Char('\n')
             + (left <= 0.0 ? I18n::tr("mdg_progress_over").arg(so)
                            : I18n::tr(m_rate > 0.0 ? "mdg_progress" : "mdg_progress_guess")
-                                 .arg(so, span(left, true)));
+                                 .arg(so, timeSpanText(left, true)));
     setStatus(m_verifyStatus, text, false);
 }
 

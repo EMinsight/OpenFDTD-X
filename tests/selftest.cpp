@@ -7787,6 +7787,11 @@ static void testMetaDesign()
         unit.fmmHarmonics = 5;
         check(rcwaMetaCellMatrix(unit, 3) == 2 * 31 * 11,
               "meta-design: FMM uses its own number of harmonics");
+        check(rcwaMetaMaxHarmonics(3, 2 * 49 * 17) == 8
+                  && rcwaMetaMaxHarmonics(3, 2 * 49 * 17 - 1) == 7
+                  && rcwaMetaMaxHarmonics(3, kMetaMaxCellMatrix) == 8
+                  && rcwaMetaMaxHarmonics(3, 10) == 0,
+              "meta-design: the largest number of harmonics that can still be checked");
         const QVector<int> sz = { 100, 200, 300 };
         check(std::fabs(metaCheckRemaining(sz, 0, 1e-6, 0.4) - 35.6) < 1e-9
                   && std::fabs(metaCheckRemaining(sz, 1, 1e-6, 50.0) - 27.0) < 1e-9

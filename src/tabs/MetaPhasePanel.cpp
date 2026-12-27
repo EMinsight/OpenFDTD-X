@@ -5,6 +5,7 @@
 #include "../kernel/SweepRunner.h"
 #include "../widgets/MiniPlot.h"
 #include "TabHelpers.h"
+#include "TimeText.h"
 
 #include <QComboBox>
 #include <QDir>
@@ -19,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -60,6 +62,22 @@ void registerStrings()
     I18n::reg("mpl_phase", "位相 [°]", "Phase [deg]");
     I18n::reg("mpl_failed", "失敗", "failed");
     I18n::reg("mpl_running", "実行中 %1 / %2 — %3", "Running %1 / %2 — %3");
+    I18n::reg("mpl_left", "経過 %1、残り 約 %2", "Elapsed %1, about %2 left");
+    I18n::reg("mpl_left_guess", "経過 %1、残り 約 %2 (おおよその目安)",
+              "Elapsed %1, about %2 left (rough guess)");
+    I18n::reg("mpl_left_over", "経過 %1、まもなく終わる見込みです",
+              "Elapsed %1, expected to finish soon");
+    I18n::reg("mpl_estimate",
+              "計算時間の目安: 約 %1 (寸法 %2 点 × 波長 %3 点)。PC の速さで変わります。",
+              "Estimated time: about %1 (%2 sizes × %3 wavelengths). Depends on the PC.");
+    I18n::reg("mpl_estimate_cut",
+              "次数を下げると大きく短くなります (時間は次数のほぼ 6 乗)。",
+              "Fewer harmonics shorten it greatly (time grows with about the 6th power).");
+    I18n::reg("mpl_no_check",
+              "この次数では、下の位相設計を orcwa で検証できません。検証もする場合は、縦横の"
+              "次数を %1 以下にしてください。",
+              "With this many harmonics the phase design below cannot be checked with orcwa. "
+              "To check it as well, use %1 harmonics or fewer in both directions.");
     I18n::reg("mpl_summary",
               "%1 点中 %2 点が有効。位相の変化幅 %3°、0 次透過率の最小 %4",
               "%2 of %1 points valid. Phase span %3°, lowest zero-order T %4");
@@ -152,6 +170,10 @@ MetaPhasePanel::MetaPhasePanel(Project *project, QWidget *parent)
     row->addStretch(1);
     v->addLayout(row);
 
+    m_estimate = new QLabel(this);
+    m_estimate->setObjectName(QStringLiteral("metaPhaseEstimate"));
+    m_estimate->setWordWrap(true);
+    v->addWidget(m_estimate);
     m_status = new QLabel(this);
     m_status->setObjectName(QStringLiteral("metaPhaseStatus"));
     m_status->setWordWrap(true);
@@ -193,8 +215,21 @@ MetaPhasePanel::MetaPhasePanel(Project *project, QWidget *parent)
     connect(m_sweeper, &SweepRunner::logLine, this, &MetaPhasePanel::sweepLog);
     connect(m_sweeper, &SweepRunner::pointStarted, this,
             [this](int i, int n, const QString &label) {
-        setStatus(I18n::tr("mpl_running").arg(i + 1).arg(n).arg(label), false);
+        if (i > 0) {                     // 終わった点の平均で見積もり直す
+            m_guess = m_total.elapsed() * 1e-3 / i;
+            m_measured = true;
+        }
+        m_at = i;
+        m_count = n;
+        m_label = label;
+        m_pointTime.start();
+        showProgress();
+        m_tick->start();
     });
+    m_tick = new QTimer(this);
+    m_tick->setInterval(1000);
+    connect(m_tick, &QTimer::timeout, this, &MetaPhasePanel::showProgress);
+    connect(m_p, &Project::changed, this, &MetaPhasePanel::updateEstimate);
     connect(m_sweeper, &SweepRunner::finished, this, [this](bool) { onFinished(); });
     connect(m_run, &QPushButton::clicked, this, &MetaPhasePanel::startOrStop);
     connect(m_csv, &QPushButton::clicked, this, &MetaPhasePanel::exportCsv);
@@ -227,6 +262,56 @@ void MetaPhasePanel::refresh()
     m_from->setText(QString::number(o.metaSweepFrom_nm, 'g', 8));
     m_to->setText(QString::number(o.metaSweepTo_nm, 'g', 8));
     m_points->setValue(o.metaSweepPoints);
+    updateEstimate();
+}
+
+namespace {
+
+// 1 点 (寸法 1 つ) の計算時間の目安 [s]
+double pointSeconds(const Project &p)
+{
+    const GeneralOpts &g = p.general();
+    return kMetaCheckRate * std::pow(double(rcwaMetaCellMatrix(p.optical(), 1)), 3.0)
+         * (std::max(g.f1div, 0) + 1);
+}
+
+} // namespace
+
+void MetaPhasePanel::updateEstimate()
+{
+    const OpticalOpts &o = m_p->optical();
+    const int n = SweepRunner::plan(sweepConfig(o, 2)).size();
+    const bool show = Runner::kernelForProject(*m_p) == Kernel::RCWA && n > 0;
+    m_estimate->setVisible(show);
+    if (!show) return;
+    const double total = n * pointSeconds(*m_p);
+    QStringList s;
+    s << I18n::tr("mpl_estimate").arg(timeSpanText(total, true)).arg(n)
+             .arg(std::max(m_p->general().f1div, 0) + 1);
+    if (total > 1800.0) s << I18n::tr("mpl_estimate_cut");
+    // 検証の 1 周期は少なくとも構造 3 個
+    const bool noCheck = rcwaMetaMaxCells(o, kMetaMaxCellMatrix) < 3;
+    if (noCheck)
+        s << I18n::tr("mpl_no_check").arg(rcwaMetaMaxHarmonics(3, kMetaMaxCellMatrix));
+    m_estimate->setStyleSheet(total > 1800.0 || noCheck ? QStringLiteral("color: #C42B1C;")
+                                                        : QString());
+    m_estimate->setText(s.join(QLatin1Char('\n')));
+}
+
+void MetaPhasePanel::showProgress()
+{
+    if (!m_sweeper->isRunning() || m_stopped) {
+        m_tick->stop();
+        return;
+    }
+    const double left = std::max(0.0, m_guess - m_pointTime.elapsed() * 1e-3)
+                      + (m_count - m_at - 1) * m_guess;
+    const QString so = timeSpanText(m_total.elapsed() * 1e-3, false);
+    setStatus(I18n::tr("mpl_running").arg(m_at + 1).arg(m_count).arg(m_label)
+                  + QLatin1Char('\n')
+                  + (left <= 0.0 ? I18n::tr("mpl_left_over").arg(so)
+                                 : I18n::tr(m_measured ? "mpl_left" : "mpl_left_guess")
+                                       .arg(so, timeSpanText(left, true))), false);
 }
 
 void MetaPhasePanel::clearResults()
@@ -292,6 +377,9 @@ void MetaPhasePanel::startOrStop()
     m_note = rcwaMetaContrastOk(o, layer) ? QString() : I18n::tr("mpl_contrast");
     m_runs.clear();
     m_stopped = false;
+    m_guess = pointSeconds(*m_p);
+    m_measured = false;
+    m_total.start();
     m_result->setVisible(false);
     emit libraryChanged(MetaPhaseLibrary(), MetaLibraryContext());
     if (!m_sweeper->start(*m_p, cfg)) {
@@ -305,6 +393,7 @@ void MetaPhasePanel::startOrStop()
 
 void MetaPhasePanel::onFinished()
 {
+    m_tick->stop();
     m_run->setText(I18n::tr("mpl_run"));
     m_runs.clear();
     bool anyOk = false;

@@ -159,6 +159,8 @@ int rcwaMetaMaxCells(const OpticalOpts &o, int limit);
 // 小さい計算は 3 乗に乗らない準備の時間が大半で、そこから見積もると 4 倍外れた。
 constexpr double kMetaCheckRate = 1.7e-7;      // [s]
 constexpr int    kMetaRateMinMatrix = 300;
+// 縦横に同じ次数を使うとき、構造 n 個の 1 周期が limit 以下に収まる最大の次数
+int rcwaMetaMaxHarmonics(int n, int limit);
 // 残り時間 [s]。sizes = 解く順の大きさ、at = 計算中の番号、elapsed = その経過 [s]
 double metaCheckRemaining(const QVector<int> &sizes, int at, double rate, double elapsed);
 int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &sizes_nm);
