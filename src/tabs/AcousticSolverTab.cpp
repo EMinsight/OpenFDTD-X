@@ -3,6 +3,7 @@
 #include "../kernel/ScratchDir.h"
 #include "../core/Project.h"
 #include "../core/AcousticPreflight.h"
+#include "../core/RoomFill.h"
 #include "../acoustics/core/HybridRir.h"
 #include "../acoustics/io/WavWriter.h"
 #include "../acoustics/qt/QtAcousticAdapter.h"
@@ -449,6 +450,26 @@ const bool s_i18n = [] {
     I18n::reg("acs_obs_col_no", "#", "#");
     I18n::reg("acs_obs_col_shape", "形状", "Shape");
     I18n::reg("acs_obs_col_on", "材質あり", "Material");
+    I18n::reg("acs_obs_col_room", "室の一部", "Part of room");
+    I18n::reg("acs_room_note",
+        "直方体でない室を作るとき、メッシュ範囲の余りを埋める geometry を室の"
+        "壁や天井として扱う (.ofdx の acoustic.room.fill、ADR-0017)。選んだ面の"
+        "吸音率を使い (側壁 = Y の両端、後壁 = X の両端の壁。「材質あり」をオンにした行はその値が優先)、容積・表面積・"
+        "残響時間の推定・有効帯域から除く。使えるのは直方体と三角柱だけ。扇形・"
+        "切妻・片流れ・隅切りは、ジオメトリタブの「室の形」でまとめて作れる。",
+        "Treats a geometry that fills the excess of the mesh box as part of the "
+        "room boundary, for rooms that are not boxes (acoustic.room.fill in the "
+        ".ofdx, ADR-0017). It takes the absorption of the chosen surface (side = walls at the Y "
+        "ends, rear = walls at the X ends; a row "
+        "with \"Material\" on uses its own values) and is removed from the "
+        "volume, surface, reverberation estimate and valid band. Boxes and "
+        "triangular prisms only. The Geometry tab's \"Room shape\" builds fan, "
+        "gable, lean-to and corner-cut rooms.");
+    I18n::reg("acs_room_no", "—", "—");
+    I18n::reg("acs_room_ceiling", "天井", "Ceiling");
+    I18n::reg("acs_room_side", "側壁 (Y)", "Side (Y)");
+    I18n::reg("acs_room_rear", "後壁 (X)", "Rear (X)");
+    I18n::reg("acs_room_floor", "床", "Floor");
     I18n::reg("acs_obs_none",
               "(.ofd に geometry 行がありません)",
               "(no geometry lines in the .ofd)");
@@ -755,13 +776,15 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
         auto *ol = new QLabel(I18n::tr("acs_obs"), m_extGroup);
         ol->setToolTip(I18n::tr("acs_obs_note"));
         ev->addWidget(ol);
-        m_obsTable = new QTableWidget(0, 9, m_extGroup);
+        m_obsTable = new QTableWidget(0, 10, m_extGroup);
         m_obsTable->setHorizontalHeaderLabels(
             { I18n::tr("acs_obs_col_no"), I18n::tr("acs_obs_col_shape"),
-              I18n::tr("acs_obs_col_on"), QStringLiteral("125"),
+              I18n::tr("acs_obs_col_on"), I18n::tr("acs_obs_col_room"),
+              QStringLiteral("125"),
               QStringLiteral("250"), QStringLiteral("500"),
               QStringLiteral("1k"), QStringLiteral("2k"),
               QStringLiteral("4k") });
+        m_obsTable->horizontalHeaderItem(3)->setToolTip(I18n::tr("acs_room_note"));
         m_obsTable->horizontalHeader()->setSectionResizeMode(
             QHeaderView::Stretch);
         m_obsTable->verticalHeader()->setVisible(false);
@@ -1177,13 +1200,20 @@ void AcousticSolverTab::apply()
             bool ok = on != nullptr;
             for (int b = 0; b < 6; ++b) {
                 auto *sp = qobject_cast<QDoubleSpinBox *>(
-                    m_obsTable->cellWidget(r, 3 + b));
+                    m_obsTable->cellWidget(r, 4 + b));
                 if (!sp) { ok = false; break; }
                 alpha[b] = sp->value();
                 dec = sp->decimals();
             }
             if (ok) m_p->acoustic().setObstacleRow(r + 1, on->isChecked(),
                                                    alpha, dec);
+            // 室の一部 (ADR-0017)。表に無い role の手書きの行は、選び直した
+            // ときだけ書き換える
+            if (auto *cb = qobject_cast<QComboBox *>(
+                    m_obsTable->cellWidget(r, 3))) {
+                if (cb->currentIndex() != roomRoleShown(r + 1))
+                    m_p->acoustic().setRoomFill(r + 1, cb->currentIndex());
+            }
         }
     }
     // 幾何音響ソルバーの設定 (ADR-0013)。利用者が動かした項目だけを反映する
@@ -1249,6 +1279,13 @@ void AcousticSolverTab::apply()
     m_p->touch();
 }
 
+// 表の「室の一部」に出す選択肢の番号 (0 = 指定なし、1..4 = role)
+int AcousticSolverTab::roomRoleShown(int geometry) const
+{
+    const AcousticOpts::RoomFill *f = m_p->acoustic().roomFillRow(geometry);
+    return (f && f->role >= 1 && f->role <= 4) ? f->role : 0;
+}
+
 // 障害物の材質表を geometries() に合わせて作り直す (model → widgets)。
 // モデルは書き換えない — 格納は apply() が行う (キー省略時のバイト一致を
 // 壊さないため)。
@@ -1282,19 +1319,42 @@ void AcousticSolverTab::refreshObsTable()
         }
         const bool enabled = mat && mat->extra.value("enabled").toBool(true);
         on->setChecked(enabled);
+
+        auto *room = qobject_cast<QComboBox *>(m_obsTable->cellWidget(r, 3));
+        if (!room) {
+            room = new QComboBox(m_obsTable);
+            for (const char *k : { "acs_room_no", "acs_room_ceiling",
+                                   "acs_room_side", "acs_room_rear",
+                                   "acs_room_floor" })
+                room->addItem(I18n::tr(k));
+            room->setToolTip(I18n::tr("acs_room_note"));
+            m_obsTable->setCellWidget(r, 3, room);
+            connect(room, &QComboBox::currentIndexChanged, this,
+                    [this](int) { apply(); });
+        }
+        room->setCurrentIndex(roomRoleShown(r + 1));
+        // 使えない形状では選ばせない (指定済みなら外せるように残す)
+        room->setEnabled(roomfill::shapeAllowed(gs[r].shape)
+                         || m_p->acoustic().roomFillRow(r + 1));
+        // 材質の行が無い「室の一部」は、実際に使われる壁の吸音率を見せる
+        const AbsorptionRow *wall = nullptr;
+        for (const AbsorptionRow &w : m_p->acoustic().absorption)
+            if (!mat && !wall && w.enabled && roomRoleShown(r + 1) == w.role
+                && w.role >= 1 && w.role <= 4)
+                wall = &w;
         for (int b = 0; b < 6; ++b) {
             auto *sp = qobject_cast<QDoubleSpinBox *>(
-                m_obsTable->cellWidget(r, 3 + b));
+                m_obsTable->cellWidget(r, 4 + b));
             if (!sp) {
                 sp = new QDoubleSpinBox(m_obsTable);
                 sp->setRange(0.0, 1.0);          // 吸音率の定義域 (ソルバーもクランプ)
                 sp->setDecimals(2);
                 sp->setSingleStep(0.05);
-                m_obsTable->setCellWidget(r, 3 + b, sp);
+                m_obsTable->setCellWidget(r, 4 + b, sp);
                 connect(sp, &QDoubleSpinBox::valueChanged, this,
                         [this](double) { apply(); });
             }
-            sp->setValue(mat ? mat->alpha[b] : 0.0);
+            sp->setValue(mat ? mat->alpha[b] : wall ? wall->alpha[b] : 0.0);
             sp->setEnabled(enabled);             // 剛体の行は α を編集させない
         }
     }

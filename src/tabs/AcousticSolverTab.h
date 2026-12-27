@@ -40,6 +40,7 @@ private:
     void refreshFeedTable();
     // 障害物の材質表を geometries() に合わせて作り直す (refresh から呼ぶ)
     void refreshObsTable();
+    int  roomRoleShown(int geometry) const;
 
 public:
 
@@ -96,7 +97,8 @@ private:
     // 合わせる)。ゲイン/遅延のセルは QDoubleSpinBox で契約の値域を保証する。
     QTableWidget *m_feedTable = nullptr;
     // 障害物の材質 (.ofdx acoustic.obstacles — ADR-0012)。行は .ofd の
-    // geometry 行と 1 対 1。列 = 番号 / 形状 / 材質あり / α 125..4k Hz (6)。
+    // geometry 行と 1 対 1。列 = 番号 / 形状 / 材質あり / 室の一部
+    // (ADR-0017) / α 125..4k Hz (6)。
     QTableWidget *m_obsTable = nullptr;
     // 幾何音響ソルバーの設定 (.ofdx acoustic.ga — ADR-0013)。値域は
     // ソルバーの契約と同じ (範囲外はソルバーが非零終了するので UI で防ぐ)。
