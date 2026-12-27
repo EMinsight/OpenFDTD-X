@@ -24,9 +24,15 @@
 //   - 気象補正 C_met (ISO 9613-2 §8 式 (21)(22))
 //       d_p ≤ 10(h_s + h_r) なら 0、それ以外 C_0·[1 − 10(h_s + h_r)/d_p]
 //     (C_0 は地域の気象統計で決まる 0〜5 dB の係数 — 利用者の入力)
+//   - 植栽 A_fol (ISO 9613-2 附属書 A 表 A.1): 植栽を通る経路長 d_f が
+//     10〜20 m なら帯域ごとの固定値、20〜200 m なら帯域ごとの dB/m × d_f
+//     (200 m を超える分は 200 m の値)
+//   - 住宅群 A_hous (附属書 A.3 式 (A.3)): 0.1·B·d_b、10 dB で頭打ち
+//     (B は住宅群の建物密度 = 建物の平面積 / 全面積、d_b は住宅群を通る経路長)
 //
 // 含まないもの (未実装 — UI 側で明示すること):
-//   植栽・住宅群 A_misc、簡易法の指向補正 D_Ω、地面効果の一般法 (帯域ごと)、
+//   工場敷地 A_site、住宅の列による付加項 A_hous,2、簡易法の指向補正 D_Ω、
+//   地面効果の一般法 (帯域ごと)、
 //   および交通量・車速から音響パワーレベルを求める発生源モデル
 //   (ASJ RTN-Model / CNOSSOS-EU など)。
 #pragma once
@@ -60,6 +66,13 @@ double groundAttenuationSimple(double distM, double srcHeightM,
 // d_p ≤ 10(h_s + h_r) なら 0、それ以外 C_0·[1 − 10(h_s + h_r)/d_p]。
 double meteorologicalCorrection(double distM, double srcHeightM,
                                 double recvHeightM, double c0Db);
+
+// ── 植栽・住宅群 (ISO 9613-2 附属書 A) ──────────────────────────────────────
+// 植栽を通る経路長 foliageM [m] による減衰 [dB]。freqHz は最も近いオクターブ帯
+// (63 Hz〜8 kHz) へ丸める。10 m 未満は 0。
+double foliageAttenuation(double foliageM, double freqHz);
+// 住宅群: 0.1·B·d_b [dB] (10 dB で頭打ち)。density は 0〜1、pathM [m]。
+double housingAttenuation(double density, double pathM);
 
 // ── 前川チャートによる回折減衰 ──────────────────────────────────────────────
 // ΔL の実用上限 [dB]。前川のチャートは N が大きい領域で頭打ちになり、
@@ -153,13 +166,19 @@ struct SiteModel {
     bool   groundEnabled;     // 地面効果 A_gr (簡易法) を計上する
     bool   metEnabled;        // 気象補正 C_met を計上する
     double c0Db;              // C_met の係数 C_0 [dB]
+    bool   miscEnabled;       // 植栽・住宅群 A_misc を計上する
+    double foliageM;          // 植栽を通る経路長 d_f [m]
+    double housingDensity;    // 住宅群の建物密度 B (0〜1)
+    double housingM;          // 住宅群を通る経路長 d_b [m]
 
     SiteModel()
         : refLevelDb(0), refDistM(1.0), lineSource(false), srcHeightM(0),
           divergenceEnabled(true), barrierEnabled(false), barDistM(0),
           barHeightM(0), evalFreqHz(500.0), soundSpeedMs(343.2),
           atmEnabled(false), tempC(20.0), humidityPct(70.0),
-          groundEnabled(false), metEnabled(false), c0Db(0.0) {}
+          groundEnabled(false), metEnabled(false), c0Db(0.0),
+          miscEnabled(false), foliageM(0.0), housingDensity(0.0),
+          housingM(0.0) {}
 };
 
 struct PredictionResult {
@@ -170,17 +189,18 @@ struct PredictionResult {
     double        aAtmDb;    // 空気吸収 [dB] (基準距離からの増分)
     double        aGrDb;     // 地面効果 [dB] (基準距離からの増分)
     double        cMetDb;    // 気象補正 [dB] (基準距離からの増分)
+    double        aMiscDb;   // 植栽・住宅群 [dB] (経路上の値そのもの)
     BarrierResult barrier;
 
     PredictionResult()
         : valid(false), levelDb(0), aDivDb(0), aBarDb(0), aAtmDb(0), aGrDb(0),
-          cMetDb(0) {}
+          cMetDb(0), aMiscDb(0) {}
 };
 
 // 受音点距離 recvDistM・高さ recvHeightM における予測レベル。
-//   L = L_ref − A_div − A_atm − A_gr − A_bar − C_met
+//   L = L_ref − A_div − A_atm − A_gr − A_bar − A_misc − C_met
 // L_ref は基準距離で既知のレベルなので、A_atm / A_gr / C_met も基準距離との
-// 差として計上する (A_div と同じ扱い。基準距離での受音高さも recvHeightM と
+// 差として計上する (A_div と同じ扱い。A_misc は入力した経路上の値をそのまま。基準距離での受音高さも recvHeightM と
 // みなす)。障壁の陰では ISO 9613-2 §7.4 に従い A_bar = D_z − A_gr(d)
 // (負なら 0) とし、地面効果と二重に数えない。
 PredictionResult predictLevel(const SiteModel &m, double recvDistM,

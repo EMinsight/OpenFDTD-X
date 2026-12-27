@@ -642,7 +642,7 @@ T = 2.2 s で約 6%)。1 つの実現を ±5% で判定すると seed 次第で�
 
 訂正の内容は ADR-0008 の追記 (2026-12-26) を参照。
 
-## 19. 屋外伝搬の空気吸収・地面効果・気象補正 (selftest `environmental-noise`)
+## 19. 屋外伝搬の空気吸収・地面効果・植栽と住宅群・気象補正 (selftest `environmental-noise`)
 
 `acoustics/core/EnvironmentalNoise` の ISO 9613-1 / 9613-2 の項。
 
@@ -652,6 +652,8 @@ T = 2.2 s で約 6%)。1 つの実現を ±5% で判定すると seed 次第で�
 | α (500 Hz, 20 ℃, 70%) | 同じ式の手計算 2.7910897620 dB/km | 1e-12 dB/m |
 | A_gr の簡易法 | 4.8 − (2h_m/d)(17 + 300/d): h_m 0.85 m・d 100 m で 4.46 dB、負は 0、遠方で 4.8 dB | 1e-12 |
 | C_met | C_0 [1 − 10(h_s + h_r)/d_p]: C_0 2 dB・d 100 m で 1.66 dB、d_p ≤ 10(h_s + h_r) で 0 | 1e-12 |
+| 植栽 A_fol (附属書 A 表 A.1) | 10〜20 m の固定値、20〜200 m の dB/m × d_f、200 m で頭打ち、最も近いオクターブ帯 | 1e-12 |
+| 住宅群 A_hous (式 (A.3)) | 0.1·B·d_b: B 0.3・d_b 50 m で 1.5 dB、10 dB で頭打ち | 1e-12 |
 | 予測 | 内訳の和、基準距離で L_ref、障壁の陰で A_bar = D_z − A_gr | 1e-9 |
 
-タブの配線は ctest `acoustics.outdoor_noise` (9 checks)。
+タブの配線は ctest `acoustics.outdoor_noise` (12 checks)。

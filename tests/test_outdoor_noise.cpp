@@ -29,14 +29,15 @@ static void check(bool ok, const char *what)
     }
 }
 
-struct Pred { bool ok = false; double L = 0, div = 0, bar = 0, atm = 0, gr = 0, met = 0; };
+struct Pred { bool ok = false; double L = 0, div = 0, bar = 0, atm = 0, gr = 0, met = 0, misc = 0; };
 
-// 「受音点 … 予測 X dB (A_div = …, A_bar = …, A_atm = …, A_gr = …, C_met = …)」を読む
+// 「受音点 … 予測 X dB (A_div = …, A_bar = …, A_atm = …, A_gr = …, C_met = …, A_misc = …)」を読む
 static Pred readPred(OutdoorNoiseTab &tab)
 {
     static const QRegularExpression re(
         QStringLiteral("([-0-9.]+) dB +\\(A_div = ([-0-9.]+) dB, A_bar = ([-0-9.]+) dB, "
-                       "A_atm = ([-0-9.]+) dB, A_gr = ([-0-9.]+) dB, C_met = ([-0-9.]+) dB\\)"));
+                       "A_atm = ([-0-9.]+) dB, A_gr = ([-0-9.]+) dB, C_met = ([-0-9.]+) dB, "
+                       "A_misc = ([-0-9.]+) dB\\)"));
     for (QLabel *l : tab.findChildren<QLabel *>()) {
         const QRegularExpressionMatch m = re.match(l->text());
         if (!m.hasMatch()) continue;
@@ -48,6 +49,7 @@ static Pred readPred(OutdoorNoiseTab &tab)
         p.atm = m.captured(4).toDouble();
         p.gr = m.captured(5).toDouble();
         p.met = m.captured(6).toDouble();
+        p.misc = m.captured(7).toDouble();
         return p;
     }
     return Pred();
@@ -98,6 +100,25 @@ int main(int argc, char **argv)
     const Pred e = readPred(tab);
     check(e.ok && e.met == 0.0 && std::fabs(e.L - c.L) <= 0.051,
           "outdoor tab: C_0 = 0 gives no meteorological correction");
+
+    // A_misc: 植栽 100 m (評価周波数 500 Hz → 0.05 dB/m で 5 dB) + 住宅群 B 30%・50 m (1.5 dB)
+    QCheckBox *misc = box(tab, "onz_a_misc");
+    QLineEdit *fol = tab.findChild<QLineEdit *>(QStringLiteral("onz_fol"));
+    QLineEdit *hb = tab.findChild<QLineEdit *>(QStringLiteral("onz_hous_b"));
+    QLineEdit *hd = tab.findChild<QLineEdit *>(QStringLiteral("onz_hous_d"));
+    check(misc && fol && hb && hd && !misc->isChecked() && !fol->isEnabled(),
+          "outdoor tab: A_misc is off by default and its inputs are disabled");
+    if (misc && fol && hb && hd) {
+        fol->setText(QStringLiteral("100"));
+        hb->setText(QStringLiteral("30"));
+        hd->setText(QStringLiteral("50"));
+        check(readPred(tab).misc == 0.0, "outdoor tab: A_misc inputs do nothing while off");
+        misc->setChecked(true);
+        const Pred f = readPred(tab);
+        check(fol->isEnabled() && f.ok && std::fabs(f.misc - 6.5) <= 0.051
+                  && std::fabs((e.L - f.L) - 6.5) <= 0.11,
+              "outdoor tab: A_misc = foliage 5 dB + housing 1.5 dB lowers the level");
+    }
 
     std::printf("outdoor_noise: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

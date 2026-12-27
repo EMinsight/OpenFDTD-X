@@ -16167,6 +16167,39 @@ static void testEnvironmentalNoise()
               "outdoor: C_met is 0 within dp <= 10(hs + hr)");
     }
 
+    // ── 植栽・住宅群 (ISO 9613-2 附属書 A) ──────────────────────────────────
+    {
+        // 表 A.1: 10〜20 m は固定値 (500 Hz で 1 dB)、20〜200 m は dB/m (500 Hz で 0.05)
+        check(en::foliageAttenuation(9.9, 500) == 0.0
+                  && en::foliageAttenuation(15, 500) == 1.0
+                  && en::foliageAttenuation(15, 63) == 0.0
+                  && en::foliageAttenuation(15, 8000) == 3.0,
+              "outdoor: foliage 10-20 m uses the fixed table values");
+        check(std::fabs(en::foliageAttenuation(100, 500) - 5.0) < 1e-12
+                  && std::fabs(en::foliageAttenuation(300, 500) - 10.0) < 1e-12
+                  && std::fabs(en::foliageAttenuation(300, 8000) - 24.0) < 1e-12,
+              "outdoor: foliage 20-200 m is dB/m x d_f, capped at 200 m");
+        // 評価周波数は最も近いオクターブ帯へ: 1000 Hz → 1 kHz (0.06)、2000 Hz → 2 kHz (0.08)
+        check(std::fabs(en::foliageAttenuation(100, 1000) - 6.0) < 1e-12
+                  && std::fabs(en::foliageAttenuation(100, 2000) - 8.0) < 1e-12
+                  && std::fabs(en::foliageAttenuation(100, 20) - 2.0) < 1e-12,
+              "outdoor: foliage picks the nearest octave band");
+        check(std::fabs(en::housingAttenuation(0.3, 50) - 1.5) < 1e-12
+                  && en::housingAttenuation(0.5, 500) == 10.0
+                  && en::housingAttenuation(0, 50) == 0.0,
+              "outdoor: A_hous = 0.1 B d_b, capped at 10 dB");
+        en::SiteModel m;
+        m.refLevelDb = 80.0;
+        m.refDistM = 10.0;
+        m.miscEnabled = true;
+        m.foliageM = 100;
+        m.housingDensity = 0.3;
+        m.housingM = 50;
+        const en::PredictionResult r = en::predictLevel(m, 100.0, 1.2);
+        check(std::fabs(r.aMiscDb - 6.5) < 1e-12 && std::fabs(r.levelDb - (60.0 - 6.5)) < 1e-9,
+              "outdoor: A_misc (foliage + housing) enters the prediction as entered");
+    }
+
     // ── 予測へ組み込む (基準距離との差として計上) ─────────────────────────
     {
         en::SiteModel m;

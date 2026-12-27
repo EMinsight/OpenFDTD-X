@@ -168,7 +168,12 @@ PredictionResult predictLevel(const SiteModel &m, double recvDistM,
                  - meteorologicalCorrection(m.refDistM, m.srcHeightM, recvHeightM, m.c0Db);
     }
 
-    r.levelDb = m.refLevelDb - r.aDivDb - r.aAtmDb - r.aGrDb - r.aBarDb - r.cMetDb;
+    if (m.miscEnabled)
+        r.aMiscDb = foliageAttenuation(m.foliageM, m.evalFreqHz)
+                  + housingAttenuation(m.housingDensity, m.housingM);
+
+    r.levelDb = m.refLevelDb - r.aDivDb - r.aAtmDb - r.aGrDb - r.aBarDb
+              - r.aMiscDb - r.cMetDb;
     return r;
 }
 
@@ -206,6 +211,29 @@ double groundAttenuationSimple(double distM, double srcHeightM, double recvHeigh
     const double hm = 0.5 * (std::max(0.0, srcHeightM) + std::max(0.0, recvHeightM));
     const double a = 4.8 - (2.0 * hm / distM) * (17.0 + 300.0 / distM);
     return a > 0.0 ? a : 0.0;
+}
+
+// ── 植栽・住宅群 (ISO 9613-2 附属書 A) ──────────────────────────────────────
+double foliageAttenuation(double foliageM, double freqHz)
+{
+    if (!isPositive(foliageM) || !isPositive(freqHz)) return 0.0;
+    // 表 A.1 (63 Hz〜8 kHz のオクターブ帯)
+    static const double kShort_dB[8]  = { 0, 0, 1, 1, 1, 1, 2, 3 };       // 10 ≤ d_f ≤ 20 m
+    static const double kPerM_dB[8]   = { 0.02, 0.03, 0.04, 0.05,
+                                          0.06, 0.08, 0.09, 0.12 };       // 20 ≤ d_f ≤ 200 m
+    // 最も近いオクターブ帯 (対数で丸める)
+    int band = int(std::floor(std::log2(freqHz / 63.0) + 0.5));
+    band = std::max(0, std::min(7, band));
+    if (foliageM < 10.0) return 0.0;
+    if (foliageM <= 20.0) return kShort_dB[band];
+    return kPerM_dB[band] * std::min(foliageM, 200.0);
+}
+
+double housingAttenuation(double density, double pathM)
+{
+    if (!isPositive(density) || !isPositive(pathM)) return 0.0;
+    const double a = 0.1 * std::min(density, 1.0) * pathM;
+    return std::min(a, 10.0);
 }
 
 // ── 気象補正 (ISO 9613-2 §8 式 (21)(22)) ───────────────────────────────────
