@@ -18,7 +18,7 @@
 //   - 使う材料は**呼び出し側が渡した一覧だけ** (新しい材料を持ち込まない)。
 //   - 採用するのは Merit が minGain 以上改善した挿入だけなので、結果が
 //     出発点より悪くなることは無い。
-//   - 乱数を使わない (同じ入力なら同じ結果)。
+//   - 同じ入力なら同じ結果 (乱数を使うのはトンネル法だけで、種は固定)。
 //   - 大域最適の保証は無い (出発点に依存する局所的な手法)。
 #ifndef OFD_OPTICS_NEEDLEDESIGN_H
 #define OFD_OPTICS_NEEDLEDESIGN_H
@@ -93,7 +93,8 @@ enum class NeedleStop {
     Optimal,         // P < 0 の場所が無い (薄い層の挿入では改善しない)
     NoGain,          // P < 0 の場所はあるが minGain 以上の改善にならない
     LayerLimit,      // 層数の上限
-    InsertionLimit   // 挿入回数の上限
+    InsertionLimit,  // 挿入回数の上限
+    Cancelled        // 利用者が止めた (トンネル法だけ。そこまでの最良を返す)
 };
 
 struct NeedleResult {
@@ -124,6 +125,32 @@ NeedleResult needleOptimize(const NeedleProblem &p,
 NeedleResult materialOptimize(const NeedleProblem &p,
                               const std::vector<NeedleLayer> &start,
                               const NeedleOptions &opt = NeedleOptions());
+
+// ── トンネル法 (膜厚の大域探索) ────────────────────────────────────────────
+// 膜厚の追い込みは最寄りの谷で止まる。トンネル法は、見つけた谷 x* (Merit F*) を
+//     T(x) = (F²(x) − F*²) / |x − x*|²
+// で「極」に変え、T を下げながら谷から離れて T ≤ 0、つまり F* 以下の別の場所を
+// 探す。見つかればそこから追い込んで新しい谷とし、同じことを繰り返す [3]。
+//   - 層数と材料は変えない (各層は minThick_nm 以上に保つ)
+//   - 1 つの谷から attempts 回、違う向きと距離から始める。向きは seed から決まる
+//     擬似乱数なので、同じ入力なら同じ結果になる
+//   - T の谷で止まった点からも追い込みを試す (別の低い谷の斜面にいることがある)
+//   - 結果の insertions は低い谷へ移った回数。stop は NoGain (attempts 回試しても
+//     minGain 以上低い谷が見つからない)、InsertionLimit (移動回数の上限)、
+//     Optimal (目標に一致し、これより下が無い)
+//   - 結果が膜厚の追い込みだけより悪くなることは無いが、大域最適の保証は無い
+//   [3] A. V. Levy, A. Montalvo, "The tunneling algorithm for the global
+//       minimization of functions", SIAM J. Sci. Stat. Comput. 6, 15 (1985).
+struct TunnelOptions {
+    int      maxTunnels = 20;
+    int      attempts   = 0;            // 0 = 層数から決める (480 / 層数、下限 24)
+    unsigned seed       = 20241227u;
+    std::function<bool()> cancelled;    // 1 回の試行ごとに呼ぶ。true なら打ち切る
+};
+NeedleResult tunnelOptimize(const NeedleProblem &p,
+                            const std::vector<NeedleLayer> &start,
+                            const NeedleOptions &opt = NeedleOptions(),
+                            const TunnelOptions &tun = TunnelOptions());
 
 } // namespace optics
 } // namespace ofd

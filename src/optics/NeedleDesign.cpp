@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 
 #include "optics/DampedLeastSquares.h"
 
@@ -126,6 +127,100 @@ Stack polished(const NeedleProblem &p, const Stack &s, const NeedleOptions &o)
 {
     return refined(p, cleaned(refined(p, s, 0.0, o.maxThick_nm), o.minThick_nm),
                    o.minThick_nm, o.maxThick_nm);
+}
+
+// トンネル関数 T を箱の中で下げる (BFGS + 射影つき後退直線探索)。F² が goal2 を
+// 切ったらその場で止めて true。x は最後の点
+bool tunnelDescend(const NeedleProblem &p, const Stack &shape,
+                   const std::vector<double> &pole, double f2Star, double goal2,
+                   double lo, double hi, double unit, std::vector<double> &x)
+{
+    const size_t n = x.size();
+    Stack work = shape;
+    bool reached = false;
+    auto tunnel = [&](const std::vector<double> &y, double *t) {
+        double r2 = 0.0;
+        for (size_t j = 0; j < n; ++j) {
+            work[j].d_nm = y[j];
+            const double u = (y[j] - pole[j]) / unit;
+            r2 += u * u;
+        }
+        const double f2 = merit2(p, work);
+        if (f2 < 0.0 || !(r2 > 0.0)) return false;
+        *t = (f2 - f2Star) / r2;
+        if (f2 <= goal2) reached = true;
+        return true;
+    };
+    double t = 0.0;
+    if (!tunnel(x, &t)) return false;
+    if (reached) return true;
+    std::vector<double> H(n * n, 0.0), g(n), gOld, s(n), y(n), dir(n);
+    auto gradient = [&](std::vector<double> &out) {
+        const double h = 1e-3;
+        std::vector<double> q = x;
+        for (size_t j = 0; j < n; ++j) {
+            const double d = (x[j] + h <= hi) ? h : -h;
+            q[j] = x[j] + d;
+            double v = t;
+            if (!tunnel(q, &v)) return false;
+            out[j] = (v - t) / d;
+            q[j] = x[j];
+        }
+        reached = false;                // 差分の途中の点では止めない
+        return true;
+    };
+    if (!gradient(g)) return false;
+    bool fresh = true;
+    for (int it = 0; it < 25; ++it) {
+        if (fresh) {                    // 最急降下: 1 歩目は最大 0.1 unit 動かす
+            double gm = 0.0;
+            for (double v : g) gm = std::max(gm, std::fabs(v));
+            if (!(gm > 0.0)) return false;
+            std::fill(H.begin(), H.end(), 0.0);
+            for (size_t j = 0; j < n; ++j) H[j * n + j] = 0.1 * unit / gm;
+        }
+        double slope = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            dir[i] = 0.0;
+            for (size_t j = 0; j < n; ++j) dir[i] -= H[i * n + j] * g[j];
+            // 箱の壁を押す向きには動かさない
+            if ((x[i] <= lo && dir[i] < 0.0) || (x[i] >= hi && dir[i] > 0.0)) dir[i] = 0.0;
+            slope += dir[i] * g[i];
+        }
+        if (!(slope < 0.0)) { if (fresh) return false; fresh = true; continue; }
+        double a = 1.0, tNew = t;
+        std::vector<double> xn = x;
+        bool ok = false;
+        for (int k = 0; k < 20 && !ok; ++k, a *= 0.5) {
+            for (size_t j = 0; j < n; ++j)
+                xn[j] = std::min(std::max(x[j] + a * dir[j], lo), hi);
+            ok = tunnel(xn, &tNew) && tNew <= t + 1e-4 * a * slope;
+            if (reached) { x = xn; return true; }
+        }
+        if (!ok) { if (fresh) return false; fresh = true; continue; }
+        gOld = g;
+        for (size_t j = 0; j < n; ++j) s[j] = xn[j] - x[j];
+        const double drop = t - tNew;
+        x = xn;
+        t = tNew;
+        if (!(drop > 1e-6 * std::fabs(t))) return false;
+        if (!gradient(g)) return false;
+        double sy = 0.0;
+        for (size_t j = 0; j < n; ++j) { y[j] = g[j] - gOld[j]; sy += s[j] * y[j]; }
+        fresh = false;
+        if (!(sy > 0.0)) continue;      // 曲率が負の所では近似を更新しない
+        std::vector<double> Hy(n, 0.0);
+        double yHy = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            for (size_t j = 0; j < n; ++j) Hy[i] += H[i * n + j] * y[j];
+            yHy += y[i] * Hy[i];
+        }
+        for (size_t i = 0; i < n; ++i)
+            for (size_t j = 0; j < n; ++j)
+                H[i * n + j] += (1.0 + yHy / sy) * s[i] * s[j] / sy
+                              - (Hy[i] * s[j] + s[i] * Hy[j]) / sy;
+    }
+    return false;
 }
 
 } // namespace
@@ -336,6 +431,86 @@ NeedleResult materialOptimize(const NeedleProblem &p, const Stack &start,
         }
         cur = best;
         f = fBest;
+        ++out.insertions;
+        out.history.push_back(f);
+    }
+    out.stack = cur;
+    out.meritEnd = f;
+    out.valid = true;
+    return out;
+}
+
+NeedleResult tunnelOptimize(const NeedleProblem &p, const Stack &start,
+                            const NeedleOptions &opt, const TunnelOptions &tun)
+{
+    NeedleResult out;
+    if (!stackOk(p, start) || start.empty() || !(opt.minThick_nm > 0.0)
+        || !(opt.maxThick_nm > opt.minThick_nm)
+        || tun.maxTunnels < 0 || tun.attempts < 0) return out;
+    const double f0 = needleMerit(p, start);
+    if (f0 < 0.0) return out;
+    const double lo = opt.minThick_nm, hi = opt.maxThick_nm;
+    Stack cur = start;
+    double f = f0;
+    {
+        const Stack s = refined(p, start, lo, hi);
+        const double fs = needleMerit(p, s);
+        if (fs >= 0.0 && fs < f) { cur = s; f = fs; }
+    }
+    out.meritStart = f0;
+    out.meritRefined = f;
+    out.history.push_back(f);
+
+    // 距離の単位: その層の四分の一波長の平均
+    const NeedleProblem::Point &mid = p.points[p.points.size() / 2];
+    double unit = 0.0;
+    for (const NeedleLayer &l : start)
+        unit += mid.lambda_nm / (4.0 * mid.pal.mats[size_t(l.mat)].n) / double(start.size());
+
+    std::mt19937 rng(tun.seed);
+    const size_t n = start.size();
+    // 層が少ないほど 1 回が軽いので、そのぶん多く試す
+    const int attempts = tun.attempts > 0 ? tun.attempts : std::max(24, 480 / int(n));
+    out.stop = NeedleStop::InsertionLimit;
+    while (out.insertions < tun.maxTunnels) {
+        if (f <= 1e-6) { out.stop = NeedleStop::Optimal; break; }
+        std::vector<double> pole(n);
+        for (size_t j = 0; j < n; ++j) pole[j] = cur[j].d_nm;
+        const double goal = f * (1.0 - opt.minGain);
+        bool moved = false;
+        bool stopped = false;
+        for (int k = 0; k < attempts && !moved; ++k) {
+            if (tun.cancelled && tun.cancelled()) { stopped = true; break; }
+            // 谷のすぐ隣から四分の三波長先まで、距離を変えながら始める。層が
+            // 少ないうちは谷の位置に依らない出発点 (0 の番: 各層 1 波長以内の
+            // 任意の厚さ) も混ぜる。多層ではそこから良い谷に届くことが稀なので
+            // 使わない
+            static const double kFew[]  = { 0.1, 1.0, 0.0, 0.3, 2.0, 0.0 };
+            static const double kMany[] = { 0.1, 1.0, 0.6, 0.3, 2.0, 3.0 };
+            const double dist = (n <= 10 ? kFew : kMany)[k % 6] * unit;
+            std::vector<double> x(n);
+            for (size_t j = 0; j < n; ++j) {
+                const double u = (rng() + 0.5) / 2147483648.0 - 1.0;   // (−1, 1)
+                x[j] = (dist > 0.0) ? pole[j] + dist * u : lo + 2.0 * unit * (1.0 + u);
+                if (x[j] < lo) x[j] = std::min(hi, 2.0 * lo - x[j]);   // 壁で折り返す
+                x[j] = std::min(x[j], hi);
+            }
+            tunnelDescend(p, cur, pole, f * f, goal * goal, lo, hi, unit, x);
+            Stack s = cur;
+            for (size_t j = 0; j < n; ++j) s[j].d_nm = x[j];
+            // 短く追い込んで、見込みがあるときだけ最後まで追い込む
+            s = refined(p, s, lo, hi, 10);
+            double v = needleMerit(p, s);
+            if (v >= 0.0 && v <= 3.0 * f) {
+                s = refined(p, s, lo, hi);
+                v = needleMerit(p, s);
+            }
+            if (v >= 0.0 && v <= goal) { cur = s; f = v; moved = true; }
+        }
+        if (!moved) {
+            out.stop = stopped ? NeedleStop::Cancelled : NeedleStop::NoGain;
+            break;
+        }
         ++out.insertions;
         out.history.push_back(f);
     }
