@@ -20674,6 +20674,80 @@ static void testAnalysisGroups()
     }
 }
 
+// ── 公差タブの要因表の編集 (.ofdx "tolerance.sources") ──────────────────────
+static void testToleranceSources()
+{
+    g_file = "tolerance-sources";
+
+    // 1) 既定は空 — .ofd も .ofdx もキーを書かない (従来の出力のまま)
+    {
+        Project p;
+        check(p.toleranceSources().isEmpty(), "tolsrc: default list is empty");
+        const QString base = OfdIO::serialize(p);
+        ToleranceSource t;
+        t.domain = "em"; t.key = "tol_i_epsr"; t.center = 0.1; t.spread = 0.2;
+        p.toleranceSources().push_back(t);
+        check(OfdIO::serialize(p) == base, "tolsrc: edits keep .ofd output byte-identical");
+
+        QTemporaryFile empty;
+        empty.setFileTemplate(QDir::tempPath() + "/ofdx_tol_empty_XXXXXX.ofdx");
+        if (empty.open()) {
+            Project q;
+            check(OfdxIO::save(empty.fileName(), q), "tolsrc empty ofdx save");
+            QFile jf(empty.fileName());
+            check(jf.open(QIODevice::ReadOnly), "tolsrc empty ofdx reopen");
+            const QJsonObject root = QJsonDocument::fromJson(jf.readAll()).object();
+            check(!root.contains("tolerance"), "tolsrc: no tolerance key when nothing is edited");
+        }
+    }
+    // 2) ラウンドトリップ
+    {
+        Project p1;
+        ToleranceSource a;
+        a.domain = "em"; a.key = "tol_i_epsr"; a.enabled = true; a.center = 0.02; a.spread = 0.07;
+        ToleranceSource b;
+        b.domain = "acoustic"; b.key = "tol_i_room"; b.enabled = false; b.center = -1.5; b.spread = 3.0;
+        p1.toleranceSources() = { a, b };
+        QTemporaryFile f;
+        f.setFileTemplate(QDir::tempPath() + "/ofdx_tol_XXXXXX.ofdx");
+        if (f.open()) {
+            check(OfdxIO::save(f.fileName(), p1), "tolsrc ofdx save");
+            Project p2;
+            check(OfdxIO::load(f.fileName(), p2), "tolsrc ofdx load");
+            const QVector<ToleranceSource> &r = p2.toleranceSources();
+            check(r.size() == 2 && r[0].domain == "em" && r[0].key == "tol_i_epsr"
+                      && r[0].enabled && nearlyEq(r[0].center, 0.02) && nearlyEq(r[0].spread, 0.07)
+                      && r[1].domain == "acoustic" && r[1].key == "tol_i_room" && !r[1].enabled
+                      && nearlyEq(r[1].center, -1.5) && nearlyEq(r[1].spread, 3.0),
+                  "tolsrc: rows round-trip");
+            QFile jf(f.fileName());
+            check(jf.open(QIODevice::ReadOnly), "tolsrc ofdx reopen");
+            const QJsonObject root = QJsonDocument::fromJson(jf.readAll()).object();
+            check(root.value("tolerance").toObject().value("sources").toArray().size() == 2
+                      && root.contains("optical") && root.contains("acoustic"),
+                  "tolsrc: tolerance.sources written next to the existing sections");
+        }
+    }
+    // 3) 旧 .ofdx (tolerance キー無し) を読むと空のまま。clear() でも空に戻る
+    {
+        Project p;
+        ToleranceSource t;
+        t.domain = "em"; t.key = "x";
+        p.toleranceSources().push_back(t);
+        p.clear();
+        check(p.toleranceSources().isEmpty(), "tolsrc: clear() drops the edits");
+        QTemporaryFile old;
+        old.setFileTemplate(QDir::tempPath() + "/ofdx_tol_old_XXXXXX.ofdx");
+        if (old.open()) {
+            old.write("{ \"schemaVersion\": \"1.0\", \"domain\": \"em\" }");
+            old.flush();
+            Project q;
+            check(OfdxIO::load(old.fileName(), q) && q.toleranceSources().isEmpty(),
+                  "tolsrc: a legacy .ofdx without the key leaves the list empty");
+        }
+    }
+}
+
 // ── メッシュ細分化領域 (.ofdx "geometry.refine_regions") ────────────────────
 static void testRefineRegions()
 {
@@ -32879,6 +32953,7 @@ int main(int argc, char *argv[])
     testMeshDiagnostics();
     testMeshAxes();
     testRefineRegions();
+    testToleranceSources();
     testEmcStandards();
     testLumpedRlc();
     testReflection();

@@ -103,15 +103,15 @@ const bool s_i18n = [] {
               "レイリー分布では尺度パラメータです。この表は下の分布表示に"
               "使われ、比誘電率の行はモンテカルロで材料 1 の εr の変動として"
               "ソルバーへ渡ります (ほかの行はソルバーへ当てる先がありません)。"
-              "プロジェクトへの保存は未実装です。",
+              "編集した行はプロジェクト (.ofdx) に保存されます。",
               "Center and σ / half-width are editable (numbers only; invalid "
               "input reverts). σ is the standard deviation for a normal "
               "distribution, the half-width a for a uniform one, and the scale "
               "parameter for a Rayleigh one. The table feeds the distribution "
               "plot below, and the permittivity row reaches the solver in the "
               "Monte Carlo run as a variation of material 1's εr (the other "
-              "rows have nothing in the solver to act on). Saving it to the "
-              "project is not implemented.");
+              "rows have nothing in the solver to act on). Edited rows are saved "
+              "with the project (.ofdx).");
 
     // 分布名
     I18n::reg("tol_d_normal", "正規", "Normal");
@@ -342,7 +342,7 @@ ToleranceTab::ToleranceTab(Project *project, QWidget *parent)
     connect(m_sources, &QTableWidget::itemChanged,
             this, &ToleranceTab::onSourceEdited);
     sSrc->vbox()->addWidget(m_sources);
-    // 表は分布表示とモンテカルロ (比誘電率の行のみ) に使われる。保存は未実装 (注記で明示)
+    // 表は分布表示とモンテカルロ (比誘電率の行のみ) に使われ、編集は .ofdx に保存する
     sSrc->vbox()->addWidget(noteLabel(I18n::tr("tol_src_note"), sSrc));
     v->addWidget(sSrc);
 
@@ -444,6 +444,8 @@ ToleranceTab::ToleranceTab(Project *project, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
 
     connect(project, &Project::domainChanged, this, &ToleranceTab::rebuildDomain);
+    // 開いたファイルの要因表の編集 (.ofdx "tolerance") を反映する
+    connect(project, &Project::loaded, this, &ToleranceTab::rebuildDomain);
     rebuildDomain();
     updateMcUi();
 }
@@ -471,6 +473,7 @@ void ToleranceTab::rebuildDomain()
     for (int i = 0; i < n; ++i) {
         VarRow r;
         r.enabled      = defs[i].ck;
+        r.key          = QString::fromUtf8(defs[i].nameKey);
         r.name         = I18n::tr(defs[i].nameKey);
         r.unit         = defs[i].unit ? QString::fromUtf8(defs[i].unit)
                                       : I18n::tr(defs[i].unitKey);
@@ -478,6 +481,14 @@ void ToleranceTab::rebuildDomain()
         r.var.center   = defs[i].center;
         r.var.spread   = defs[i].spread;
         r.applied      = defs[i].applied;
+        // 保存されている編集を既定値へ重ねる (σ は正のときだけ — 不正値で
+        // 分布を壊さない)
+        for (const ToleranceSource &t : m_p->toleranceSources()) {
+            if (t.domain != domainKey(d) || t.key != r.key) continue;
+            r.enabled = t.enabled;
+            if (std::isfinite(t.center)) r.var.center = t.center;
+            if (std::isfinite(t.spread) && t.spread > 0.0) r.var.spread = t.spread;
+        }
         m_vars.append(r);
     }
     fillSourceTable();
@@ -727,6 +738,7 @@ void ToleranceTab::onSourceEdited(QTableWidgetItem *item)
 
     if (item->column() == ColCheck) {
         row.enabled = (item->checkState() == Qt::Checked);
+        storeSource(row);
         refreshVarChoices();
         updateDistribution();
         return;
@@ -745,7 +757,31 @@ void ToleranceTab::onSourceEdited(QTableWidgetItem *item)
     m_updating = true;
     item->setText(num(isSpread ? row.var.spread : row.var.center));
     m_updating = false;
+    storeSource(row);
     updateDistribution();
+}
+
+// 編集した行を Project へ書く (同じドメイン・要因の行があれば置き換える)。
+// .ofdx の "tolerance.sources" として保存される。
+void ToleranceTab::storeSource(const VarRow &row)
+{
+    const QString dom = domainKey(m_p->activeDomain());
+    QVector<ToleranceSource> &rows = m_p->toleranceSources();
+    ToleranceSource *hit = nullptr;
+    for (ToleranceSource &t : rows)
+        if (t.domain == dom && t.key == row.key) hit = &t;
+    if (!hit) {
+        rows.push_back(ToleranceSource());
+        hit = &rows.last();
+        hit->domain = dom;
+        hit->key = row.key;
+    }
+    const bool same = hit->enabled == row.enabled && hit->center == row.var.center
+                   && hit->spread == row.var.spread;
+    hit->enabled = row.enabled;
+    hit->center = row.var.center;
+    hit->spread = row.var.spread;
+    if (!same) m_p->touch();
 }
 
 // 有効かつ連続分布の変数だけを選択コンボへ入れる

@@ -1362,6 +1362,17 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         root["geometry"] = QJsonObject{ {"refine_regions", regs} };
     }
 
+    // ── 公差タブの要因表の編集 (.ofdx "tolerance") — 追加キーのみ ───────────
+    // 編集した行が無い既定状態では **キー自体を書かない** (出力はバイト一致)。
+    if (!p.toleranceSources().isEmpty()) {
+        QJsonArray rows;
+        for (const ToleranceSource &t : p.toleranceSources())
+            rows.append(QJsonObject{
+                {"domain", t.domain}, {"key", t.key}, {"enabled", t.enabled},
+                {"center", t.center}, {"spread", t.spread} });
+        root["tolerance"] = QJsonObject{ {"sources", rows} };
+    }
+
     // ── 回路系電磁解析のポート定義 (.ofdx "circuit") — 追加キーのみ ──────────
     // 既定 3 行のままなら **キー自体を書かない** ので、表を編集しない限り
     // .ofdx の出力は従来とバイト一致になる。
@@ -2360,6 +2371,23 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 r.ratio = o.value("ratio").toDouble(r.ratio);
                 regs.push_back(r);
             }
+        }
+    }
+    // 公差タブの要因表の編集 — キーが無い旧ファイルは既定値のまま
+    if (root.contains("tolerance")) {
+        const QJsonObject tj = root["tolerance"].toObject();
+        QVector<ToleranceSource> &rows = p.toleranceSources();
+        rows.clear();
+        for (const QJsonValue &v : tj["sources"].toArray()) {
+            const QJsonObject o = v.toObject();
+            ToleranceSource t;
+            t.domain = o.value("domain").toString();
+            t.key = o.value("key").toString();
+            if (t.domain.isEmpty() || t.key.isEmpty()) continue;
+            t.enabled = o.value("enabled").toBool(true);
+            t.center = o.value("center").toDouble(0.0);
+            t.spread = o.value("spread").toDouble(0.0);
+            rows.push_back(t);
         }
     }
     // 回路系電磁解析のポート定義 — キーが無い旧ファイルは既定 3 行のまま

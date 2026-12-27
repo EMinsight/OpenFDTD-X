@@ -1076,6 +1076,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 公差タブの要因表の編集を .ofdx に保存する (Project::toleranceSources)
+    qt_add_executable(ofdx_test_tolerance_save tests/test_tolerance_save.cpp)
+    target_include_directories(ofdx_test_tolerance_save PRIVATE src)
+    target_link_libraries(ofdx_test_tolerance_save PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_tolerance_save PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.tolerance_save COMMAND ofdx_test_tolerance_save)
+    if(UNIX)
+        set_tests_properties(gui.tolerance_save PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 結合線路のクロストーク (core/CoupledLines)
     qt_add_executable(ofdx_test_coupled_lines tests/test_coupled_lines.cpp)
     target_include_directories(ofdx_test_coupled_lines PRIVATE src)
