@@ -7775,6 +7775,23 @@ static void testMetaDesign()
         heavy.rcwaNy = 3;
         check(rcwaMatrixSize(heavy) == 2 * 319 * 7 && rcwaMatrixSize(heavy) > kMetaMaxCellMatrix,
               "meta-design: a very long supercell counts as too heavy to verify");
+        // 検証の大きさと残り時間の見積り
+        OpticalOpts unit;
+        unit.solver = OpticalSolver::RCWA;
+        unit.rcwaNx = 3;
+        unit.rcwaNy = 2;
+        check(rcwaMetaCellMatrix(unit, 4) == 2 * 25 * 5 && rcwaMetaMaxCells(unit, 250) == 4
+                  && rcwaMetaMaxCells(unit, 249) == 3 && rcwaMetaMaxCells(unit, 10) == 0,
+              "meta-design: the size of a supercell and the largest one allowed");
+        unit.solver = OpticalSolver::FMM;
+        unit.fmmHarmonics = 5;
+        check(rcwaMetaCellMatrix(unit, 3) == 2 * 31 * 11,
+              "meta-design: FMM uses its own number of harmonics");
+        const QVector<int> sz = { 100, 200, 300 };
+        check(std::fabs(metaCheckRemaining(sz, 0, 1e-6, 0.4) - 35.6) < 1e-9
+                  && std::fabs(metaCheckRemaining(sz, 1, 1e-6, 50.0) - 27.0) < 1e-9
+                  && metaCheckRemaining(sz, 3, 1e-6, 0.0) == 0.0,
+              "meta-design: the remaining time counts the run in progress and the rest");
 
         // 出射側の屈折率: 静的な値、無損失の Lorentz 極、損失・負の誘電率
         OpticalOpts x;
@@ -22574,6 +22591,11 @@ static void testTransmissionLine()
         t.z0FreqDep = false; t.z0ReIm = true;
         t.discBend = true; t.discBendMiter = true;
         t.discStep = true; t.discStepW2_mm = 0.35;
+        // ギャップのキーはベンド / ステップだけのときは書かない (旧ファイルとバイト一致)
+        check(!OfdxIO::serialize(p).contains("\"gap\"")
+                  && !OfdxIO::serialize(p).contains("gap_s_mm"),
+              "tline: bend and step alone write no gap key");
+        t.discGap = true; t.discGapS_mm = 0.15;
         check(OfdxIO::save(j, p), "tline: sidecar save");
 
         Project q;
@@ -22592,6 +22614,7 @@ static void testTransmissionLine()
         check(r2.discBend && r2.discBendMiter && r2.discStep
                   && r2.discStepW2_mm == 0.35,
               "tline: the discontinuity settings round-trip");
+        check(r2.discGap && r2.discGapS_mm == 0.15, "tline: the gap settings round-trip");
         // 同じ設定なら同じ結果になる (モデル → 計算まで一貫していること)
         tl::Line la, lb;
         la.kind = lb.kind = tl::Kind::Coax;
@@ -22620,6 +22643,8 @@ static void testTransmissionLine()
                       && z.tline().discStep == d.discStep
                       && z.tline().discStepW2_mm == d.discStepW2_mm,
                   "tline: no discontinuity key leaves the discontinuity defaults");
+            check(z.tline().discGap == d.discGap && z.tline().discGapS_mm == d.discGapS_mm,
+                  "tline: no gap key leaves the gap defaults");
         }
         // clear() で既定値へ戻る
         p.clear();
