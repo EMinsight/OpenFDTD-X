@@ -1290,6 +1290,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 || t.discGap != de.discGap || t.discGapS_mm != de.discGapS_mm
                 || t.discGapW2_mm != de.discGapW2_mm
                 || t.discTee != de.discTee || t.discTeeW3_mm != de.discTeeW3_mm
+                || t.discTeeWb_mm != de.discTeeWb_mm
                 || t.discCross != de.discCross || t.discCrossW2_mm != de.discCrossW2_mm) {
                 cur["discontinuity"] = QJsonObject{ {"bend", t.discBend},
                                                     {"bend_mitered", t.discBendMiter},
@@ -1314,6 +1315,12 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     QJsonObject dj = cur["discontinuity"].toObject();
                     dj["tee"] = t.discTee;
                     dj["tee_w3_mm"] = t.discTeeW3_mm;
+                    cur["discontinuity"] = dj;
+                }
+                // T 分岐の主線路の反対側の幅も追加キー (0 = 同じ幅なら書かない)
+                if (t.discTeeWb_mm != de.discTeeWb_mm) {
+                    QJsonObject dj = cur["discontinuity"].toObject();
+                    dj["tee_wb_mm"] = t.discTeeWb_mm;
                     cur["discontinuity"] = dj;
                 }
                 // クロスも同じく追加キー (既定なら書かない)
@@ -2279,6 +2286,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         t.discGapW2_mm = dj.value("gap_w2_mm").toDouble(t.discGapW2_mm);
         t.discTee = dj.value("tee").toBool(t.discTee);
         t.discTeeW3_mm = dj.value("tee_w3_mm").toDouble(t.discTeeW3_mm);
+        t.discTeeWb_mm = dj.value("tee_wb_mm").toDouble(t.discTeeWb_mm);
         t.discCross = dj.value("cross").toBool(t.discCross);
         t.discCrossW2_mm = dj.value("cross_w2_mm").toDouble(t.discCrossW2_mm);
         t.kind = qBound(0, tj.value("kind").toInt(t.kind), 4);

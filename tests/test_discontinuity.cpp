@@ -274,6 +274,23 @@ static void testTee()
         check(lossless, "tee: lossless (each column carries unit power)");
     }
 
+    // 主線路の両側で幅が違うとき: 両側を入れ替えると a・b の値が入れ替わり、分岐側
+    // (d2・B_T) は変わらない。分岐の参照面までの線路は広い側の W/2 から測る
+    {
+        const TeeEquiv ab = teeEquiv(4.4, 1.6, 1.0, 2.0, 0.5, 70, 3.2, 52, 3.4, 95, 3.0, 3e9);
+        const TeeEquiv ba = teeEquiv(4.4, 1.6, 2.0, 1.0, 0.5, 52, 3.4, 70, 3.2, 95, 3.0, 3e9);
+        check(ab.valid && ba.valid && ab.ta2 != ab.tb2 && ab.da_mm != ab.db_mm,
+              "tee: unequal main arms give different sides");
+        check(ab.ta2 == ba.tb2 && ab.tb2 == ba.ta2 && ab.da_mm == ba.db_mm
+                  && ab.db_mm == ba.da_mm && ab.fpa_GHz == ba.fpb_GHz,
+              "tee: swapping the main arms swaps their values");
+        near(ab.d2_mm, ba.d2_mm, 1e-15, "tee: branch shift independent of the side order");
+        near(ab.bt_S, ba.bt_S, 1e-18, "tee: B_T independent of the side order");
+        near(ab.l2_mm, 1.0 - ab.d2_mm, 1e-15, "tee: branch line measured from the wider side");
+        check(ab.inRange == (3.0 < std::min(ab.fpa_GHz, ab.fpb_GHz)),
+              "tee: range uses the lower cutoff of the two sides");
+    }
+
     // 低周波極限: 変成比 → 1、B_T → 0 で理想の並列接続に戻る
     const TeeEquiv lo = teeEquiv(9.8, 0.635, 0.6, 0.6, 0.6, 50, 6.6, 50, 6.6, 50, 6.6, 1e6);
     const TeeSParam sl = teeSParameters(lo, z50);
@@ -605,6 +622,32 @@ static void testTab()
         check(OfdxIO::load(ft, r) && r.tline().discTee && r.tline().discTeeW3_mm == 0.75,
               "persist: tee load");
         check(!old.tline().discTee && old.tline().discTeeW3_mm == 1.0, "persist: tee defaults");
+        // 主線路の反対側の幅: 行数は同じで、Z₀・参照面・変成比の行が両側の値になる
+        check(!OfdxIO::serialize(p).contains("tee_wb_mm"), "tab: no far-side key while it is the same");
+        check(t->item(before, 0) && t->item(before, 0)->text() == I18n::tr("tln_dc_tz3")
+                  && t->item(before + 2, 0)->text() == I18n::tr("tln_dc_tta"),
+              "tab: one value per row for equal main arms");
+        p.tline().discTeeWb_mm = 1.5;
+        emit p.loaded();
+        check(t->rowCount() == before + 8 && t->item(before, 0)
+                  && t->item(before, 0)->text() == I18n::tr("tln_dc_tz3b")
+                  && t->item(before + 1, 0)->text() == I18n::tr("tln_dc_trefb")
+                  && t->item(before + 1, 1)->text().count(QStringLiteral(" / ")) == 2
+                  && t->item(before + 2, 0)->text() == I18n::tr("tln_dc_ttab")
+                  && t->item(before + 2, 1)->text().contains(QStringLiteral(" / ")),
+              "tab: both sides shown for unequal main arms");
+        check(t->item(before + 1, 2) && t->item(before + 1, 2)->text() == I18n::tr("tln_dc_tham"),
+              "tab: unequal tee at 1 GHz is in range");
+        check(OfdxIO::serialize(p).contains("tee_wb_mm"), "tab: far-side width stored");
+        const QString fb = dir.filePath("teewb.ofdx");
+        check(OfdxIO::save(fb, p), "persist: unequal tee save");
+        Project rb;
+        check(OfdxIO::load(fb, rb) && rb.tline().discTeeWb_mm == 1.5, "persist: unequal tee load");
+        check(old.tline().discTeeWb_mm == 0.0, "persist: far-side width defaults to the same width");
+        p.tline().discTeeWb_mm = 0.0;
+        emit p.loaded();
+        check(t->item(before, 0) && t->item(before, 0)->text() == I18n::tr("tln_dc_tz3"),
+              "tab: back to equal main arms");
     }
     // クロス: 8 行増える (W2 の Z₀、C、L、L_c、S 4 つ)。既定 (W 3 / h 1.6、W2 1 mm) は範囲内
     QCheckBox *cross = nullptr;

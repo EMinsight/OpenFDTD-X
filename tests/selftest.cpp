@@ -22605,6 +22605,10 @@ static void testTransmissionLine()
                   && !OfdxIO::serialize(p).contains("tee_w3_mm"),
               "tline: bend, step and gap alone write no tee key");
         t.discTee = true; t.discTeeW3_mm = 0.45;
+        // 主線路の両側が同じ幅の T 分岐は反対側の幅のキーを書かない (従来の tee 付きと一致)
+        check(!OfdxIO::serialize(p).contains("tee_wb_mm"),
+              "tline: a tee with equal main arms writes no far-side key");
+        t.discTeeWb_mm = 1.2;
         // クロスのキーもそれまでの不連続部だけのときは書かない
         check(!OfdxIO::serialize(p).contains("\"cross\"")
                   && !OfdxIO::serialize(p).contains("cross_w2_mm"),
@@ -22631,6 +22635,7 @@ static void testTransmissionLine()
         check(r2.discGap && r2.discGapS_mm == 0.15, "tline: the gap settings round-trip");
         check(r2.discGapW2_mm == 0.9, "tline: the far width of the gap round-trips");
         check(r2.discTee && r2.discTeeW3_mm == 0.45, "tline: the tee settings round-trip");
+        check(r2.discTeeWb_mm == 1.2, "tline: the far-side width of the tee round-trips");
         check(r2.discCross && r2.discCrossW2_mm == 0.55, "tline: the cross settings round-trip");
         // 同じ設定なら同じ結果になる (モデル → 計算まで一貫していること)
         tl::Line la, lb;
@@ -22666,6 +22671,8 @@ static void testTransmissionLine()
                   "tline: no far-width key leaves the symmetric gap");
             check(z.tline().discTee == d.discTee && z.tline().discTeeW3_mm == d.discTeeW3_mm,
                   "tline: no tee key leaves the tee defaults");
+            check(z.tline().discTeeWb_mm == d.discTeeWb_mm,
+                  "tline: no far-side key leaves equal main arms");
             check(z.tline().discCross == d.discCross && z.tline().discCrossW2_mm == d.discCrossW2_mm,
                   "tline: no cross key leaves the cross defaults");
         }

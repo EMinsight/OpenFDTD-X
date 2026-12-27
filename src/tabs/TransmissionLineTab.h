@@ -81,6 +81,7 @@ private:
     QDoubleSpinBox *m_discGapS = nullptr;    // ギャップの間隔
     QDoubleSpinBox *m_discGapW2 = nullptr;   // ギャップの先の線路幅 (0 = 同じ幅)
     QDoubleSpinBox *m_discTeeW3 = nullptr;   // T 分岐の分岐側の幅
+    QDoubleSpinBox *m_discTeeWb = nullptr;   // T 分岐の主線路の反対側の幅 (0 = 同じ幅)
     QDoubleSpinBox *m_discCrossW2 = nullptr; // クロスの交差する線路の幅
     QTableWidget   *m_discTable = nullptr;
     MiniPlot       *m_discPlot = nullptr;

@@ -204,6 +204,14 @@ const bool s_i18n = [] {
     // T 分岐 (3 ポート — Hammerstad 1981)
     I18n::reg("tln_d_tee", "T 分岐 (3 ポート)", "T-junction (3-port)");
     I18n::reg("tln_dc_tw3", "T 分岐の分岐側の幅 W3 [mm]", "T-junction branch width W3 [mm]");
+    I18n::reg("tln_dc_twb", "T 分岐の主線路の反対側 (ポート 2) の幅 Wb [mm]",
+              "T-junction main-line width on the far side (port 2) Wb [mm]");
+    I18n::reg("tln_dc_tz3b", "T 分岐: 反対側 (Wb) / 分岐側 (W3) の Z₀",
+              "T-junction: Z₀ of the far side (Wb) / the branch (W3)");
+    I18n::reg("tln_dc_trefb", "T 分岐: 参照面の移動 この線路側 / Wb 側 / 分岐",
+              "T-junction: reference-plane shift, this side / Wb side / branch");
+    I18n::reg("tln_dc_ttab", "T 分岐: 主線路の変成比 n² (この線路側 / Wb 側)",
+              "T-junction: main-line transformer ratio n² (this side / Wb side)");
     I18n::reg("tln_dc_tz3", "T 分岐: 分岐側 (W3) の Z₀", "T-junction: Z₀ of the branch (W3)");
     I18n::reg("tln_dc_tref", "T 分岐: 参照面の移動 主線路 / 分岐",
               "T-junction: reference-plane shift, main line / branch");
@@ -220,17 +228,20 @@ const bool s_i18n = [] {
               "below the first higher-order mode cutoff f_p = %1 GHz");
     I18n::reg("tln_dc_lt", "T 分岐 |S11|", "T-junction |S11|");
     I18n::reg("tln_dc_tnote",
-              "▸ T 分岐は主線路 (この線路、両側とも同じ幅) に幅 W3 の分岐が付いた 3 ポートで、"
+              "▸ T 分岐は主線路 (ポート 1 側はこの線路、ポート 2 側は幅 Wb — 既定は同じ幅) に"
+              "幅 W3 の分岐が付いた 3 ポートで、"
               "ポート 1・2 が主線路、3 が分岐です。各ポートの S はその腕の線路の Z₀ を基準にし、"
               "参照面 (主線路は分岐の中心から W3/2、分岐は主線路の中心から W/2 を表の移動だけ"
-              "ずらした面) から見た接合部の値です。参照面までの線路は含みません。基準の列には、"
+              "ずらした面。両側で幅が違うときの W は広い側) から見た接合部の値です。参照面までの線路は含みません。基準の列には、"
               "変成比 1・B_T = 0 の理想の並列接続で同じ値がいくつになるかを並べます。"
               "出典に適用範囲の明記は無いので、高次モードの遮断より下を目安にしています。",
-              "▸ The T-junction is a 3-port: this line runs straight through (the same width on "
-              "both sides; ports 1 and 2) and a branch of width W3 leaves it (port 3). Each "
+              "▸ The T-junction is a 3-port: the main line runs straight through (this line on "
+              "port 1's side and width Wb on port 2's side, the same width by default; "
+              "ports 1 and 2) and a branch of width W3 leaves it (port 3). Each "
               "port's S uses that arm's own Z₀ and is the junction seen from its reference plane "
               "(W3/2 from the branch centre on the main line and W/2 from the main-line centre "
-              "on the branch, each moved by the shift in the table). The lines up to the "
+              "on the branch, W being the wider side when they differ, each moved by the shift "
+              "in the table). The lines up to the "
               "reference planes are not included. The basis column shows what an ideal parallel "
               "connection (ratio 1, B_T = 0) would give. The source states no fitted range, so "
               "staying below the higher-order mode cutoff is used as the guide.");
@@ -272,13 +283,16 @@ const bool s_i18n = [] {
               "Near/far-end crosstalk NEXT/FEXT");
     I18n::reg("tln_d_eye", "アイダイアグラム", "Eye diagram");
     I18n::reg("tln_uw_disc",
-              "主線路の両側で幅の違う T 分岐・クロス",
-              "T-junctions and crosses whose lines change width at the junction");
+              "向かい合う腕で幅の違うクロス (出典の式は向かい合う腕が同じ幅の形だけ)",
+              "crosses whose opposite arms differ in width (the source formulas cover only "
+              "crosses whose opposite arms have the same width)");
     I18n::reg("tln_uw_disc_ok",
-              "直角ベンド・幅のステップ・ギャップ (同じ幅 / 幅の違う 2 本) と開放端・T 分岐・"
+              "直角ベンド・幅のステップ・ギャップ (同じ幅 / 幅の違う 2 本) と開放端・T 分岐 "
+              "(主線路の両側で同じ幅 / 違う幅)・"
               "クロス (マイクロストリップ)",
               "the right-angle bend, the width step, the gap (equal or different widths), the "
-              "open end, the T-junction and the cross (microstrip)");
+              "open end, the T-junction (the same or different widths on the two sides of the "
+              "main line) and the cross (microstrip)");
     // クロストーク (実装済み)
     I18n::reg("tln_xt_show", "同じ線路をもう 1 本並べたときのクロストークを計算する",
               "Compute the crosstalk to a second identical line");
@@ -579,6 +593,9 @@ TransmissionLineTab::TransmissionLineTab(Project *project, QWidget *parent)
     dForm->addRow(I18n::tr("tln_dc_gw2"), m_discGapW2);
     m_discTeeW3 = spin(sD, 0.001, 1000.0, 1.0, 3);
     dForm->addRow(I18n::tr("tln_dc_tw3"), m_discTeeW3);
+    m_discTeeWb = spin(sD, 0.0, 1000.0, 0.0, 3);
+    m_discTeeWb->setSpecialValueText(I18n::tr("tln_dc_gw2same"));
+    dForm->addRow(I18n::tr("tln_dc_twb"), m_discTeeWb);
     m_discCrossW2 = spin(sD, 0.001, 1000.0, 1.0, 3);
     dForm->addRow(I18n::tr("tln_dc_xw2"), m_discCrossW2);
     sD->vbox()->addLayout(dForm);
@@ -610,6 +627,7 @@ TransmissionLineTab::TransmissionLineTab(Project *project, QWidget *parent)
     connect(m_discGapS, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
     connect(m_discGapW2, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
     connect(m_discTeeW3, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
+    connect(m_discTeeWb, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
     connect(m_discCrossW2, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
 
     // ── クロストーク ───────────────────────────────────────────────────────
@@ -795,6 +813,7 @@ void TransmissionLineTab::apply()
     t.discGap = m_disc[2]->isChecked();
     t.discTee = m_disc[3]->isChecked();
     t.discTeeW3_mm = m_discTeeW3->value();
+    t.discTeeWb_mm = m_discTeeWb->value();
     t.discCross = m_disc[4]->isChecked();
     t.discCrossW2_mm = m_discCrossW2->value();
     t.discGapS_mm = m_discGapS->value();
@@ -837,6 +856,7 @@ void TransmissionLineTab::refresh()
     m_disc[2]->setChecked(t.discGap);
     m_disc[3]->setChecked(t.discTee);
     m_discTeeW3->setValue(t.discTeeW3_mm);
+    m_discTeeWb->setValue(qMax(0.0, t.discTeeWb_mm));
     m_disc[4]->setChecked(t.discCross);
     m_discCrossW2->setValue(t.discCrossW2_mm);
     m_discGapS->setValue(t.discGapS_mm);
@@ -1063,6 +1083,7 @@ void TransmissionLineTab::updateDiscontinuity()
     m_discGapS->setEnabled(kindOk && t.discGap);
     m_discGapW2->setEnabled(kindOk && t.discGap);
     m_discTeeW3->setEnabled(kindOk && t.discTee);
+    m_discTeeWb->setEnabled(kindOk && t.discTee);
     m_discCrossW2->setEnabled(kindOk && t.discCross);
     m_discTable->setRowCount(0);
     m_discPlot->setSeries({});
@@ -1096,23 +1117,29 @@ void TransmissionLineTab::updateDiscontinuity()
         return gapAsym ? tline::gapSParametersAsym(gap, fx, r1.z0_ohm, rg.z0_ohm)
                        : tline::gapSParameters(gap, fx, r1.z0_ohm);
     };
-    // T 分岐: 主線路は両側ともこの線路、分岐は幅 W3。各腕の Z_L・εe は周波数ごとに
-    // 同じ tline::analyze で出す (表の Z₀ と食い違わない)
+    // T 分岐: 主線路のポート 1 側はこの線路、ポート 2 側は幅 Wb (0 = 同じ幅)、分岐は
+    // 幅 W3。各腕の Z_L・εe は周波数ごとに同じ tline::analyze で出す (表の Z₀ と食い違わない)
     struct TeeAt {
         tline::TeeEquiv e;
         double zRef[3] = { 0.0, 0.0, 0.0 };
     };
+    const bool teeAsym = t.discTeeWb_mm > 0.0;
+    const double teeWb = teeAsym ? t.discTeeWb_mm : t.w_mm;
     tline::Line L3 = L;
     L3.w_mm = t.discTeeW3_mm;
+    tline::Line Lb = L;
+    Lb.w_mm = teeWb;
     auto teeAt = [&](double fx) {
         TeeAt out;
         const tline::Result ra = tline::analyze(L, fx);
+        const tline::Result rb = teeAsym ? tline::analyze(Lb, fx) : ra;
         const tline::Result r3 = tline::analyze(L3, fx);
-        if (!ra.valid || !r3.valid) return out;
-        out.e = tline::teeEquiv(t.epsr, t.h_mm, t.w_mm, t.w_mm, t.discTeeW3_mm,
-                                ra.z0_ohm, ra.epsEff, ra.z0_ohm, ra.epsEff,
+        if (!ra.valid || !rb.valid || !r3.valid) return out;
+        out.e = tline::teeEquiv(t.epsr, t.h_mm, t.w_mm, teeWb, t.discTeeW3_mm,
+                                ra.z0_ohm, ra.epsEff, rb.z0_ohm, rb.epsEff,
                                 r3.z0_ohm, r3.epsEff, fx);
-        out.zRef[0] = out.zRef[1] = ra.z0_ohm;
+        out.zRef[0] = ra.z0_ohm;
+        out.zRef[1] = rb.z0_ohm;
         out.zRef[2] = r3.z0_ohm;
         return out;
     };
@@ -1232,11 +1259,22 @@ void TransmissionLineTab::updateDiscontinuity()
         auto ideal = [&](int j, int k) {
             return I18n::tr("tln_dc_tideal").arg(db(std::abs(si.s[j][k])));
         };
-        add(I18n::tr("tln_dc_tz3"), num(tee.zRef[2], 2) + QStringLiteral(" Ω"),
-            I18n::tr("tln_b_hj"));
-        add(I18n::tr("tln_dc_tref"), num(e.da_mm * 1.0e3, 1) + QStringLiteral(" / ")
-                                         + num(e.d2_mm * 1.0e3, 1) + QStringLiteral(" µm"), b);
-        add(I18n::tr("tln_dc_tta"), num(e.ta2, 4), b);
+        const QString sl = QStringLiteral(" / ");
+        if (teeAsym) {
+            // 主線路の両側で幅が違うと、Z₀・参照面の移動・変成比が両側で別の値になる
+            add(I18n::tr("tln_dc_tz3b"), num(tee.zRef[1], 2) + sl + num(tee.zRef[2], 2)
+                                             + QStringLiteral(" Ω"), I18n::tr("tln_b_hj"));
+            add(I18n::tr("tln_dc_trefb"), num(e.da_mm * 1.0e3, 1) + sl + num(e.db_mm * 1.0e3, 1)
+                                              + sl + num(e.d2_mm * 1.0e3, 1)
+                                              + QStringLiteral(" µm"), b);
+            add(I18n::tr("tln_dc_ttab"), num(e.ta2, 4) + sl + num(e.tb2, 4), b);
+        } else {
+            add(I18n::tr("tln_dc_tz3"), num(tee.zRef[2], 2) + QStringLiteral(" Ω"),
+                I18n::tr("tln_b_hj"));
+            add(I18n::tr("tln_dc_tref"), num(e.da_mm * 1.0e3, 1) + sl
+                                             + num(e.d2_mm * 1.0e3, 1) + QStringLiteral(" µm"), b);
+            add(I18n::tr("tln_dc_tta"), num(e.ta2, 4), b);
+        }
         add(I18n::tr("tln_dc_tbt"), num(e.bt_S * 1.0e3, 3) + QStringLiteral(" mS"), b);
         if (s.valid) {
             add(I18n::tr("tln_dc_ts11"), db(std::abs(s.s[0][0])), ideal(0, 0));
