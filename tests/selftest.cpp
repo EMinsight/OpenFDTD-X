@@ -21246,6 +21246,33 @@ static void testMeshRefine()
         check(!refineAxis(zero, {}).valid,
               "meshrefine: a zero-division axis is rejected");
     }
+
+    // ── 精度スライダ → メッシュ (refineToMaxSpacing) ─────────────────────
+    {
+        MeshAxis two;
+        two.nodes = { 0.0, 0.1, 0.3 };
+        two.divs  = { 10, 4 };   // セル幅 0.01 と 0.05
+        // 0.02 以下へ: 細かい方 (0.01) は残し、粗い方を 0.2/0.02 = 10 分割へ
+        const MeshRefineResult r = refineToMaxSpacing(two, 0.02);
+        check(r.valid && r.axis.nodes == two.nodes
+                  && r.axis.divs == QVector<int>({ 10, 10 })
+                  && r.cellsBefore == 14 && r.cellsAfter == 20 && r.spansApplied == 1,
+              "meshrefine: max spacing refines only the coarse segment, nodes kept");
+        check(std::fabs(r.maxStepRatio - 2.0) < 1e-12
+                  && std::fabs(r.minSpacingAfter - 0.01) < 1e-15,
+              "meshrefine: max spacing reports the neighbour ratio and smallest cell");
+        // 割り切れる長さで 1 つ余分に増えない (0.1 / 0.01 は浮動小数で 10.000…2)
+        check(refineToMaxSpacing(uni, 0.1).axis.divs == QVector<int>({ 10 })
+                  && refineToMaxSpacing(two, 0.01).axis.divs == QVector<int>({ 10, 20 }),
+              "meshrefine: an exact division does not add a cell");
+        // 既に十分細かければ入力のまま (ビット等価)、粗くはしない
+        check(sameAxis(refineToMaxSpacing(two, 0.5).axis, two)
+                  && refineToMaxSpacing(two, 0.5).cellsAfter == 14,
+              "meshrefine: max spacing never coarsens");
+        check(!refineToMaxSpacing(two, 0.0).valid && !refineToMaxSpacing(two, -1).valid
+                  && !refineToMaxSpacing(MeshAxis(), 0.01).valid,
+              "meshrefine: max spacing rejects a non-positive spacing or empty axis");
+    }
 }
 
 // ── デシベルのエネルギー加算と寄与分析 (core/LevelSum) ─────────────────────
