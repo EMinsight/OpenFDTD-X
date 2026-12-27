@@ -5868,6 +5868,50 @@ static void testSolverMetadata()
               "ga metadata has no source pulse (sigma = t0 = 0)");
     }
 
+    // 吸音率の意味が 2 本で揃っているか (ハイブリッド合成の注意表示)
+    {
+        typedef QtAcousticAdapter::AbsorptionMatch AM;
+        check(m.angleDependent == -1 && !m.rigidWalls,
+              "metadata without angle_dependent_absorption is unknown");
+        const auto meta = [&](const char *solver, const char *angle,
+                              const char *alpha) {
+            const QString path = tmp.filePath("angle.json");
+            QFile f(path);
+            if (f.open(QIODevice::WriteOnly))
+                f.write(QStringLiteral("{ \"solver\": \"%1\", "
+                                       "\"sample_rate\": 48000, "
+                                       "\"boundary_alpha\": [%3] %2 }")
+                            .arg(QLatin1String(solver), QLatin1String(angle),
+                                 QLatin1String(alpha)).toUtf8());
+            f.close();
+            return QtAcousticAdapter::readSolverMetadata(path);
+        };
+        const char *on = ", \"angle_dependent_absorption\": true";
+        const char *off = ", \"angle_dependent_absorption\": false";
+        const char *walls = "0.1, 0.1, 0.1, 0.1, 0, 0";
+        const auto low = [&](const char *a, const char *w) {
+            return meta("ofdx_acoustic_fdtd", a, w);
+        };
+        const auto high = [&](const char *a, const char *w) {
+            return meta("ofdx_acoustic_ga", a, w);
+        };
+        const auto match = &QtAcousticAdapter::hybridAbsorptionMatch;
+        check(match(low(on, walls), high(on, walls)) == AM::Consistent,
+              "hybrid absorption: both on is consistent");
+        check(match(low(off, walls), high(off, walls)) == AM::BothOff,
+              "hybrid absorption: both off is reported");
+        check(match(low(on, walls), high(off, walls)) == AM::Mismatched &&
+              match(low(off, walls), high(on, walls)) == AM::Mismatched,
+              "hybrid absorption: different settings are reported");
+        check(match(low(off, "0, 0, 0, 0, 0, 0"),
+                    high(off, "0, 0, 0, 0, 0, 0")) == AM::Consistent,
+              "hybrid absorption: rigid walls need no notice");
+        check(match(low("", walls), high(off, walls)) == AM::Unknown &&
+              match(QtAcousticAdapter::SolverMetadata(), high(off, walls))
+                  == AM::Unknown,
+              "hybrid absorption: a missing declaration stays silent");
+    }
+
     // rir.wav の隣を自動で探す
     {
         QFile f(tmp.filePath("rir.wav"));
@@ -6008,7 +6052,9 @@ static void testHybridRir()
     }
 
     // 4) 音源パルスの逆フィルタ: t0 が消え、反射の相対振幅が戻る。
-    //    (FDTD の出力は Green 関数ではなく「音源パルスとの畳み込み」)
+    //    (FDTD の出力は Green 関数ではなく「音源パルス s の時間微分との
+    //    畳み込み」— ソフト音源 dp/dt = ... + q の解は q'(t - r/c)/(4 pi r)。
+    //    この前提そのものは下の 9) が実際の FDTD で確かめる)
     {
         const double fsL = 1201.0, fmax = 68.6;
         const double sigma = 2.0 / (PI * fmax), t0 = 5.0 * sigma;
@@ -6019,7 +6065,7 @@ static void testHybridRir()
         std::vector<double> s(std::size_t(2.0 * t0 * fsL) + 200, 0.0);
         for (std::size_t i = 0; i < s.size(); ++i) {
             const double u = (double(i) / fsL - t0) / sigma;
-            s[i] = -u * std::exp(0.5 - 0.5 * u * u);
+            s[i] = (u * u - 1.0) * std::exp(0.5 - 0.5 * u * u);
         }
         std::vector<double> p(h.size(), 0.0);
         for (std::size_t i = 0; i < h.size(); ++i) {
@@ -6077,7 +6123,7 @@ static void testHybridRir()
         std::vector<double> low(3600, 0.0);
         for (std::size_t i = 0; i < low.size(); ++i) {
             const double u = (double(i) / fsL - t0 - 0.03) / sigma;
-            low[i] = -u * std::exp(0.5 - 0.5 * u * u);
+            low[i] = (u * u - 1.0) * std::exp(0.5 - 0.5 * u * u);
         }
         std::vector<double> high(144000, 0.0);
         high[std::size_t(0.03 * fs)] = 1.0;
@@ -6167,6 +6213,87 @@ static void testHybridRir()
         cfg2.sourceSigmaS = 0.0;
         check(!buildHybridRir(mono(x, 1201.0), mono(x, fs), cfg2).success(),
               "hybrid: crossover above the FDTD Nyquist is an error");
+    }
+
+    // 9) 自由音場の通し検証: 実際に 3 次元 FDTD (圧力にガウシアン微分 s を
+    //    足し込むソフト音源 — OpenAcoustics の ofdx_acoustic_fdtd と同じ
+    //    注入) を解いた受音波形を低域、幾何音響の規約 (直接音 1/(4 pi r) の
+    //    インパルス) を高域に入れて合成する。期待値は波動方程式の自由空間の
+    //    Green 関数 exp(-i w r/c)/(4 pi r): どの周波数でも振幅が 1/(4 pi r)、
+    //    位相が遅延 r/c だけ。受音波形を s そのものとの畳み込みと誤解すると、
+    //    低域が 6 dB/oct 下がり位相が 90 度ずれる (実際に起きていた)。
+    {
+        const double c = 343.0, dx = 0.125, r = 12 * dx;
+        const double fmax = c / (10.0 * dx), sigma = 2.0 / (PI * fmax);
+        const double t0 = 5.0 * sigma;
+        const double fsL = std::ceil(c * std::sqrt(3.0) / (0.99 * dx));
+        const double lam = c / (fsL * dx);          // クーラン数 (rho c で正規化)
+        const int n = 88, m = n / 2;                // 壁の反射は窓の後に届く
+        const int steps = int((2.0 * t0 + r / c) * fsL);
+        const std::size_t nn = std::size_t(n) * n * n;
+        const auto id = [n](int i, int j, int k) {
+            return (std::size_t(k) * n + j) * n + i;
+        };
+        std::vector<double> q(nn, 0.0), vx(nn, 0.0), vy(nn, 0.0), vz(nn, 0.0);
+        std::vector<double> rec;
+        for (int t = 0; t < steps; ++t) {
+            for (int k = 0; k < n - 1; ++k)
+                for (int j = 0; j < n - 1; ++j)
+                    for (int i = 0; i < n - 1; ++i) {
+                        const std::size_t a = id(i, j, k);
+                        vx[a] -= lam * (q[a + 1] - q[a]);
+                        vy[a] -= lam * (q[a + n] - q[a]);
+                        vz[a] -= lam * (q[a + std::size_t(n) * n] - q[a]);
+                    }
+            for (int k = 1; k < n - 1; ++k)
+                for (int j = 1; j < n - 1; ++j)
+                    for (int i = 1; i < n - 1; ++i) {
+                        const std::size_t a = id(i, j, k);
+                        q[a] -= lam * (vx[a] - vx[a - 1] + vy[a] - vy[a - n] +
+                                       vz[a] - vz[a - std::size_t(n) * n]);
+                    }
+            const double u = (double(t) / fsL - t0) / sigma;
+            q[id(m, m, m)] += -u * std::exp(0.5 - 0.5 * u * u);
+            rec.push_back(q[id(m + 12, m, m)]);
+        }
+        rec.resize(std::size_t(0.2 * fsL), 0.0);
+
+        // 高域の長さを変えても低域のレベルは変わらない (レベル整合は
+        // エネルギーを比べるので、RIR の長さに依ってはいけない)
+        const double lens[3] = {0.2, 0.45, 0.1};
+        for (int v = 0; v < 3; ++v) {
+            std::vector<double> ga(std::size_t(lens[v] * fs), 0.0);
+            ga[std::size_t(r / c * fs + 0.5)] = 1.0 / (4.0 * PI * r);
+            HybridRirConfig cfg;
+            cfg.crossoverHz = 100.0;
+            cfg.fdtdFmaxHz = fmax;
+            cfg.sourceSigmaS = sigma;
+            cfg.sourceT0S = t0;
+            const AcousticResult<AudioBuffer> res =
+                buildHybridRir(mono(rec, fsL), mono(ga, fs), cfg);
+            check(res.success(), "hybrid-free: build ok");
+            if (!res.success()) continue;
+            const std::vector<double> &y = res.value().channels[0];
+            double worstDb = 0.0, worstDeg = 0.0;
+            const double freqs[7] = {31.5, 40, 63, 80, 100, 125, 250};
+            for (int b = 0; b < 7; ++b) {
+                std::complex<double> h(0.0, 0.0);
+                for (std::size_t i = 0; i < y.size(); ++i)
+                    h += y[i] * std::polar(1.0, -2.0 * PI * freqs[b] *
+                                                    (double(i) / fs - r / c));
+                h *= 4.0 * PI * r;
+                worstDb = std::max(worstDb,
+                                   std::fabs(20.0 * std::log10(std::abs(h))));
+                worstDeg = std::max(worstDeg,
+                                    std::fabs(std::arg(h)) * 180.0 / PI);
+            }
+            check(worstDb < 0.3,
+                  "hybrid-free: |H| = 1/(4 pi r) from 31.5 Hz to 250 Hz "
+                  "(real FDTD + geometric RIR of any length)");
+            check(worstDeg < 5.0,
+                  "hybrid-free: phase is the pure delay r/c across the "
+                  "crossover");
+        }
     }
 }
 
@@ -7567,6 +7694,82 @@ static void testMetaDesign()
                   && metaVortexCells(vx, full, 3, 3).isEmpty(),
               "meta-design: vortex periods stay inside the aperture and propagate");
 
+        // 斜め入射でのレンズと渦光の検証: 構造が曲げる向きごとに解く
+        {
+            MetaDesignSpec ol = lz;                  // λ/p = 2.25、n = 1.5
+            ol.focal_um = 60.0;                      // 縁の n sinθ = 0.247
+            check(metaObliqueCells(ol, full, 30, 30).isEmpty(),
+                  "meta-oblique: normal incidence keeps the other method");
+            // 垂直入射の極限では TE と TM (= 向き x と y) の平均に一致する
+            MetaDesignSpec tiny = lz;
+            tiny.incidentY = 1e-9;
+            auto cellAt = [](int n, double az) {
+                MetaSteeringCell q;
+                q.sizes_nm = QVector<double>(n, 200.0);
+                q.azimuth_deg = az;
+                return q;
+            };
+            const double la1 = metaLensEfficiency(lz, 0.9, { { 1.5 / 4, 0.5 }, { 1.5 / 8, 0.7 } });
+            const MetaObliqueCheck o0 = metaObliqueEfficiency(tiny, 0.9,
+                { cellAt(4, 0), cellAt(8, 0), cellAt(4, 90), cellAt(8, 90), cellAt(4, 270),
+                  cellAt(8, 270) }, { 0.4, 0.8, 0.6, 0.6, 0.6, 0.6 });
+            check(std::fabs(o0.efficiency - la1) < 2e-4 && o0.steep == 0.0 && o0.center == 0.0,
+                  "meta-oblique: the limit of normal incidence is the TE/TM average");
+            ol.incident = 0.5;                       // G は −x 側に 0.25〜0.75
+            const auto oc = metaObliqueCells(ol, full, 30, 30);
+            bool only = !oc.isEmpty(), steepFirst = true, inLens = true;
+            for (int i = 0; i < oc.size(); ++i) {
+                only = only && (oc[i].azimuth_deg == 180.0 || oc[i].azimuth_deg == 90.0);
+                if (oc[i].azimuth_deg != 180.0) continue;
+                if (i > 0 && oc[i - 1].azimuth_deg == 180.0)
+                    steepFirst = steepFirst && oc[i].sizes_nm.size() > oc[i - 1].sizes_nm.size();
+                const double g = 2.25 / oc[i].sizes_nm.size();
+                inLens = inLens && g > 0.2 && g < 0.8
+                         && std::fabs(1.5 * std::sin(oc[i].angle_deg * pi / 180.0) - (g - 0.5)) < 1e-9;
+            }
+            check(only && steepFirst && inLens && oc.last().azimuth_deg == 180.0,
+                  "meta-oblique: only the directions the lens bends to are solved");
+            // T = 1 − |G| を与えると、開口の面積平均 1 − <|G|> になる
+            QVector<MetaSteeringCell> all;
+            QVector<double> lin;
+            for (const double az : { 0.0, 90.0, 180.0, 270.0 })
+                for (const int n : { 3, 9 }) {
+                    all << cellAt(n, az);
+                    lin << 1.0 - 2.25 / n;
+                }
+            double mean = 0.0;
+            const int ng = 400;
+            for (int i = 0; i < ng; ++i)
+                for (int j = 0; j < ng; ++j) {
+                    const double r = 10.0 * std::sqrt((i + 0.5) / ng), b = 2 * pi * j / ng;
+                    const double q = 1.5 * r / std::hypot(r, 60.0);
+                    mean += std::hypot(q * std::cos(b) + 0.5, q * std::sin(b)) / (ng * ng);
+                }
+            const MetaObliqueCheck o1 = metaObliqueEfficiency(ol, 1.0, all, lin);
+            check(std::fabs(o1.efficiency - (1.0 - mean)) < 1e-4,
+                  "meta-oblique: the efficiency is the area average over the lens");
+            // 渦光: 開口の大半は、傾いた光をまっすぐに戻す 1 方向だけになる
+            MetaDesignSpec ov = vx;
+            ov.lambda_nm = ol.lambda_nm;
+            ov.charge = 1;
+            ov.aperture_um = 10.0;
+            ov.incident = 0.0;
+            ov.incidentY = -0.45;                    // G ≈ +0.45 ŷ → N = 5
+            const auto ovc = metaObliqueCells(ov, full, 30, 30);
+            bool plusY = !ovc.isEmpty(), five = false;
+            for (const MetaSteeringCell &q : ovc) {
+                plusY = plusY && q.azimuth_deg == 90.0;
+                five = five || q.sizes_nm.size() == 5;
+            }
+            const MetaObliqueCheck o2 = metaObliqueEfficiency(ov, 1.0, ovc,
+                                                              QVector<double>(ovc.size(), 0.8));
+            check(plusY && five && o2.center > 0.0 && o2.center < 0.01
+                      && o2.efficiency > 0.78 && o2.efficiency < 0.81,
+                  "meta-oblique: a vortex mostly straightens the tilted light");
+            check(metaObliqueCells(ov, full, 2, 2).isEmpty(),
+                  "meta-oblique: periods that are too heavy are refused");
+        }
+
         OpticalOpts heavy;
         heavy.rcwaNx = 159;
         heavy.rcwaNy = 3;
@@ -8551,6 +8754,78 @@ static void testNeedleDesign()
               "needle: layer limit respected and reported");
     }
 
+    // ── (3b) 材料の選び直し ─────────────────────────────────────────────
+    {
+        // 単層 AR: 反射 0 になるのは n = √ns の四分の一波長層だけ
+        const std::vector<double> ix = { 2.35, 1.46, std::sqrt(ns), 1.38, 1.9 };
+        auto pick = [&](const std::vector<double> &idx, double a, double b, double goal,
+                        double tol, int samples) {
+            TargetBand t;
+            t.lam0_nm = a; t.lam1_nm = b; t.goal = goal; t.tol = tol; t.samples = samples;
+            return buildNeedleProblem([idx, ns](double, NeedlePalette &o) {
+                o.n0 = 1.0; o.nsub = ns;
+                o.mats.clear();
+                for (double n : idx) o.mats.push_back({ n, 0.0, 0.0 });
+                return true;
+            }, { t }, 0.0);
+        };
+        const NeedleProblem ar = pick(ix, 550, 550, 0.0, 0.001, 1);
+        const NeedleResult a = materialOptimize(ar, { { 0, 60.0 } });
+        check(a.valid && a.stack.size() == 1 && a.stack[0].mat == 2
+                  && std::fabs(a.stack[0].d_nm - 550.0 / (4 * ix[2])) < 0.05
+                  && a.meritRefined > 1.0 && a.meritEnd < 1e-3,
+              "material: single-layer AR picks n = sqrt(ns)");
+
+        // 反射鏡: 与えた層数で最大の反射率は、最高と最低の屈折率の四分の一波長
+        // 交互層。中間の屈折率だけで始めて、そこへ行き着くこと
+        const std::vector<double> im = { 1.7, 1.9, 2.35, 1.46 };
+        const NeedleProblem hr = pick(im, 550, 550, 1.0, 0.01, 1);
+        std::vector<NeedleLayer> s;
+        for (int i = 0; i < 7; ++i)
+            s.push_back(i % 2 ? NeedleLayer{ 0, 550.0 / (4 * 1.7) }
+                              : NeedleLayer{ 1, 550.0 / (4 * 1.9) });
+        const NeedleResult b = materialOptimize(hr, s);
+        const double y = std::pow(2.35, 8) / (std::pow(1.46, 6) * ns);
+        const double Rmax = std::pow((1 - y) / (1 + y), 2);      // 四分の一波長積層の閉形式
+        bool alt = b.stack.size() == 7;
+        for (std::size_t i = 0; alt && i < 7; ++i) alt = b.stack[i].mat == (i % 2 ? 3 : 2);
+        check(alt && b.insertions == 7
+                  && std::fabs(b.meritEnd - (1.0 - Rmax) / 0.01) < 1e-6,
+              "material: the mirror ends at the highest-contrast quarter-wave stack");
+        check(b.history.size() == 8 && b.stop == NeedleStop::NoGain,
+              "material: one accepted replacement per step");
+        NeedleOptions one;
+        one.maxInsertions = 1;
+        const NeedleResult b1 = materialOptimize(hr, s, one);
+        check(b1.insertions == 1 && b1.stop == NeedleStop::InsertionLimit
+                  && b1.meritEnd < b1.meritRefined,
+              "material: the replacement limit is respected and reported");
+
+        // 広帯域 AR 3 層: 全 4^3 通りを追い込んだ中の最良に届く。層数は増えない
+        const std::vector<double> iw = { 1.46, 1.75, 2.0, 2.35 };
+        const NeedleProblem bb = pick(iw, 400, 700, 0.0, 0.005, 31);
+        const NeedleResult w = materialOptimize(bb, { { 0, 94.0 }, { 2, 137.0 }, { 0, 94.0 } });
+        double fAll = 1e9;
+        NeedleOptions none;
+        none.maxInsertions = 0;                    // 膜厚の追い込みだけ
+        for (int q = 0; q < 64; ++q) {
+            std::vector<NeedleLayer> e;
+            for (int m : { q % 4, q / 4 % 4, q / 16 }) {
+                const double d = (e.size() == 1 ? 550.0 / 2 : 550.0 / 4) / iw[std::size_t(m)];
+                e.push_back({ m, d });
+            }
+            fAll = std::min(fAll, materialOptimize(bb, e, none).meritEnd);
+        }
+        check(w.valid && w.stack.size() <= 3 && w.meritEnd <= fAll * 1.02,
+              qPrintable(QString("material: 3-layer AR reaches the best of all 64 "
+                                 "combinations (%1 vs %2, from %3)")
+                             .arg(w.meritEnd).arg(fAll).arg(w.meritRefined)));
+        const NeedleResult w2 = materialOptimize(bb, { { 0, 94.0 }, { 2, 137.0 }, { 0, 94.0 } });
+        check(w2.meritEnd == w.meritEnd, "material: deterministic");
+        check(!materialOptimize(bb, {}).valid && !materialOptimize(bb, { { 9, 10.0 } }).valid,
+              "material: bad input rejected");
+    }
+
     // ── (4) 不正入力 ───────────────────────────────────────────────────
     {
         const NeedleProblem p = prob(400, 700, 0.0, 0.005, 5, 2);
@@ -8988,6 +9263,254 @@ static void testThinFilmStack()
         const StackAtLambda none = [](double, StackSample &) { return false; };
         check(!monteCarlo(none, t, 0.0, o).valid,
               "tmm: Monte Carlo invalid when no λ usable");
+    }
+
+    // ── (14b) 光学モニタ (前の層の誤差を次の層が打ち消す) ─────────────
+    // 停止の計算とは独立な filmResponse (真空側・垂直入射) で確かめる
+    {
+        const double lm = 550.0, nH = 2.35, nL = 1.46, nS = 1.52;
+        const auto T = [&](const std::vector<FilmLayer> &ls) {
+            return filmResponse(1.0, ls, nS, 0.0, lm, 0.0, Pol::S);
+        };
+        // 狭帯域フィルタ: (HL)^3 H LL H (LH)^3、すべて四分の一波長の整数倍
+        StackSample fp;
+        fp.n0 = 1.0; fp.nsub = nS;
+        const auto qw = [&](double n, int m) {
+            fp.layers.push_back({ n, 0.0, m * lm / (4.0 * n) });
+        };
+        for (int i = 0; i < 3; ++i) { qw(nH, 1); qw(nL, 1); }
+        qw(nH, 1); qw(nL, 2); qw(nH, 1);
+        for (int i = 0; i < 3; ++i) { qw(nL, 1); qw(nH, 1); }
+        const std::size_t n = fp.layers.size();
+        const std::vector<char> none(n, 0);
+        const std::vector<double> one(n, 1.0);
+
+        // 読みの誤差 0 なら設計どおり
+        std::vector<double> eps(n, 0.0);
+        std::vector<double> d = opticalMonitorRun(fp, lm, eps, none, one);
+        double worst = 1.0;
+        if (d.size() == n) {
+            worst = 0.0;
+            for (std::size_t j = 0; j < n; ++j)
+                worst = std::max(worst, std::fabs(d[j] - fp.layers[j].d_nm));
+        }
+        check(worst < 1e-9, "tmm-mon: a noiseless monitor gives the design");
+
+        // 最初の層 (基板側) だけ誤差を入れる。その層を止めた時点の信号は
+        // 極値からちょうど ε だけ離れ、行き過ぎ / 手前は ε の符号で決まる
+        for (double e : { 0.002, -0.002 }) {
+            eps.assign(n, 0.0);
+            eps[n - 1] = e;
+            d = opticalMonitorRun(fp, lm, eps, none, one);
+            const FilmLayer &L = fp.layers[n - 1];
+            FilmLayer La = L;
+            La.d_nm = d[n - 1];
+            check(std::fabs(std::fabs(T({ La }).T - T({ L }).T) - 0.002) < 1e-12
+                      && (La.d_nm > L.d_nm) == (e > 0.0),
+                  "tmm-mon: the first layer stops where the signal is off by eps");
+            // 2 層目以降は極値で止まるので、反射係数は必ず実数に戻る
+            double im = 0.0;
+            for (std::size_t j = n - 1; j-- > 0; ) {
+                std::vector<FilmLayer> ls(fp.layers.begin() + long(j),
+                                          fp.layers.end());
+                for (std::size_t q = 0; q < ls.size(); ++q)
+                    ls[q].d_nm = d[j + q];
+                im = std::max(im, std::fabs(std::sin(T(ls).phase_rad)));
+            }
+            check(im < 1e-9 && std::fabs(d[n - 2] - fp.layers[n - 2].d_nm) > 1.0,
+                  "tmm-mon: the next layer cancels the error (turning value)");
+        }
+        // 四分の一波長でない層: 傾きのある所で止めるので、誤差は ε / |dT/dd|
+        {
+            StackSample s;
+            s.nsub = nS;
+            s.layers.push_back({ nH, 0.0, 0.5 * lm / (4.0 * nH) });
+            const double h = 1e-3, e = 1e-5;
+            FilmLayer a = s.layers[0], b = a;
+            a.d_nm -= h; b.d_nm += h;
+            const double slope = std::fabs(T({ b }).T - T({ a }).T) / (2 * h);
+            const std::vector<double> ds =
+                opticalMonitorRun(s, lm, { e }, { 0 }, { 1.0 });
+            check(ds.size() == 1
+                      && std::fabs((ds[0] - s.layers[0].d_nm) * slope / e - 1.0)
+                             < 1e-3,
+                  "tmm-mon: off the turning point the error is eps / slope");
+        }
+
+        // モンテカルロ: 同じ大きさの膜厚誤差でも、独立な誤差 (水晶) では
+        // 中心波長が外れ、光学モニタでは保たれる
+        const StackAtLambda fn = [&](double, StackSample &s) { s = fp; return true; };
+        std::vector<TargetBand> t(1);
+        t[0].lam0_nm = t[0].lam1_nm = lm; t[0].samples = 1;
+        t[0].q = Quantity::T; t[0].goal = T(fp.layers).T;
+        t[0].tol = 0.05; t[0].weight = 1.0;
+        ToleranceOptions o;
+        o.trials = 400;
+        o.monitor = FilmMonitor::Optical;
+        o.monitorLambda_nm = lm;
+        o.sigmaSignal = 0.001;
+        const ToleranceResult ro = monteCarlo(fn, t, 0.0, o);
+        ToleranceOptions oq;
+        oq.trials = 400;
+        oq.sigmaRel = ro.thickRms;
+        const ToleranceResult rq = monteCarlo(fn, t, 0.0, oq);
+        check(ro.valid && ro.opticalLayers == int(n) && ro.quartzLayers == 0
+                  && ro.blindLayers == 0 && ro.thickRms > 0.005,
+              "tmm-mon: every layer of the filter is stopped optically");
+        check(rq.valid && ro.yield > 0.9 && rq.yield < 0.6,
+              qPrintable(QString("tmm-mon: compensation keeps the peak "
+                                 "(optical %1, independent %2, rms %3)")
+                             .arg(ro.yield).arg(rq.yield).arg(ro.thickRms)));
+        const ToleranceResult ro2 = monteCarlo(fn, t, 0.0, o);
+        check(ro2.meritMean == ro.meritMean, "tmm-mon: deterministic");
+        // 読みの誤差 0 は公称設計に一致。σ (レート) は効かない
+        o.sigmaSignal = 0.0; o.sigmaRel = 0.1; o.systematic = true;
+        const ToleranceResult rz = monteCarlo(fn, t, 0.0, o);
+        check(rz.valid && rz.yield == 1.0 && rz.thickRms < 1e-12,
+              "tmm-mon: the rate error does not reach optically stopped layers");
+        // 併用で膜厚誤差が 0 なら全層を水晶で止める = 公称設計
+        o.monitor = FilmMonitor::Both; o.sigmaSignal = 0.001;
+        o.sigmaRel = 0.0; o.systematic = false;
+        const ToleranceResult rb = monteCarlo(fn, t, 0.0, o);
+        check(rb.valid && rb.quartzLayers == int(n) && rb.thickRms == 0.0,
+              "tmm-mon: Both picks the crystal where it is better");
+
+        // 基板と同じ屈折率の層は信号が動かない → 止められないと数える。
+        // 併用なら水晶に回る。吸収層は光学モニタでも水晶に回る
+        const StackAtLambda blind = [&](double, StackSample &s) {
+            s = StackSample();
+            s.nsub = nS;
+            s.layers.push_back({ nS, 0.0, 90.0 });
+            return true;
+        };
+        const StackAtLambda metal = [&](double, StackSample &s) {
+            s = StackSample();
+            s.nsub = nS;
+            s.layers.push_back({ 0.2, 3.0, 20.0 });
+            return true;
+        };
+        o.monitor = FilmMonitor::Optical; o.sigmaRel = 0.005;
+        check(monteCarlo(blind, t, 0.0, o).blindLayers == 1,
+              "tmm-mon: an index-matched layer cannot be stopped optically");
+        check(monteCarlo(metal, t, 0.0, o).quartzLayers == 1,
+              "tmm-mon: an absorbing layer falls back to the crystal");
+        o.monitor = FilmMonitor::Both;
+        const ToleranceResult rbb = monteCarlo(blind, t, 0.0, o);
+        check(rbb.blindLayers == 0 && rbb.quartzLayers == 1,
+              "tmm-mon: Both sends the blind layer to the crystal");
+        o.monitorLambda_nm = 0.0;
+        check(!monteCarlo(fn, t, 0.0, o).valid,
+              "tmm-mon: a monitor wavelength is required");
+
+        // ── 屈折率のばらつき ──
+        // 読みの誤差が無ければ、どの層も極値 (四分の一波長の整数倍) で止まる。
+        // つまり屈折率がどれだけずれても n·d は設計のまま
+        {
+            std::vector<double> ns(n, 1.0);
+            for (std::size_t j = 0; j < n; ++j) ns[j] = 1.0 + 0.01 * (int(j % 5) - 2);
+            eps.assign(n, 0.0);
+            const std::vector<double> dn =
+                opticalMonitorRun(fp, lm, eps, none, one, nullptr, &ns);
+            double off = dn.size() == n ? 0.0 : 1.0;
+            for (std::size_t j = 0; j < dn.size(); ++j)
+                off = std::max(off, std::fabs(dn[j] * ns[j] - fp.layers[j].d_nm));
+            check(off < 1e-9, "tmm-mon: the monitor keeps n d when the index is off");
+        }
+        // 四分の一波長でない膜: 止まる位置は「最大と最小の間のどこか」が設計と
+        // 同じ。1/T は厚さの正弦なので、位相 0・π/2・π の 3 点の filmResponse
+        // だけから振れの中の位置 (−1..1) を出して、停止の計算と独立に比べる
+        {
+            StackSample s;
+            s.nsub = nS;
+            s.layers = { { 1.46, 0.0, 61.0 }, { 2.35, 0.0, 83.0 }, { 1.8, 0.0, 47.0 },
+                         { 2.35, 0.0, 29.0 } };
+            const std::vector<double> ns = { 1.02, 0.97, 1.03, 0.98 };
+            const std::vector<double> ds = opticalMonitorRun(
+                s, lm, std::vector<double>(4, 0.0), std::vector<char>(4, 0),
+                std::vector<double>(4, 1.0), nullptr, &ns);
+            std::vector<FilmLayer> act = s.layers;
+            for (std::size_t j = 0; j < 4 && ds.size() == 4; ++j) {
+                act[j].n *= ns[j];
+                act[j].d_nm = ds[j];
+            }
+            const auto place = [&](const std::vector<FilmLayer> &all, std::size_t j) {
+                std::vector<FilmLayer> ls(all.begin() + long(j), all.end());
+                const auto inv = [&](double d) { ls[0].d_nm = d; return 1.0 / T(ls).T; };
+                const double q = lm / (8.0 * ls[0].n), here = inv(all[j].d_nm);
+                const double y0 = inv(0.0), y1 = inv(q), y2 = inv(2.0 * q);
+                const double mid = 0.5 * (y0 + y2);
+                return (here - mid) / std::hypot(0.5 * (y0 - y2), y1 - mid);
+            };
+            double worst2 = ds.size() == 4 ? 0.0 : 1.0, moved = 0.0;
+            for (std::size_t j = 0; j < 4 && ds.size() == 4; ++j) {
+                worst2 = std::max(worst2, std::fabs(place(act, j) - place(s.layers, j)));
+                moved = std::max(moved, std::fabs(ds[j] * ns[j] - s.layers[j].d_nm));
+            }
+            check(worst2 < 1e-9 && moved > 0.1,
+                  qPrintable(QString("tmm-index: off quarter-wave, layers stop at the "
+                                     "design place in the swing (%1)").arg(worst2)));
+        }
+        // 単層の歩留まりは閉形式 (許容に入る |δn| の確率) と比べる
+        {
+            const StackAtLambda one1 = [&](double, StackSample &s) {
+                s = StackSample(); s.nsub = nS;
+                s.layers.push_back({ nH, 0.0, lm / (4.0 * nH) });
+                return true;
+            };
+            // 四分の一波長層の R = ((nS − n²)/(nS + n²))²。n が 1σ ずれた点の R を
+            // 許容の端にすると、合格は |z| < 約 1 = 68.3%
+            const double sg = 0.01;
+            const auto Rq = [&](double q) {
+                const double r = (nS - q * q) / (nS + q * q);
+                return r * r;
+            };
+            std::vector<TargetBand> tr(1);
+            tr[0].lam0_nm = tr[0].lam1_nm = lm; tr[0].samples = 1;
+            tr[0].q = Quantity::R; tr[0].goal = Rq(nH); tr[0].weight = 1.0;
+            tr[0].tol = 0.5 * (Rq(nH * (1 + sg)) - Rq(nH * (1 - sg)));
+            ToleranceOptions oi;
+            oi.trials = 20000; oi.sigmaIndex = sg; oi.sigmaSignal = 0.0;
+            oi.monitor = FilmMonitor::Optical; oi.monitorLambda_nm = lm;
+            const ToleranceResult ri = monteCarlo(one1, tr, 0.0, oi);
+            check(ri.valid && std::fabs(ri.yield - 0.6827) < 0.015
+                      && std::fabs(ri.thickRms / sg - 1.0) < 0.05,
+                  qPrintable(QString("tmm-index: single-layer yield %1 is the 1 sigma "
+                                     "probability").arg(ri.yield)));
+        }
+        // フィルタ: 膜厚が完全でも屈折率のずれで水晶の歩留まりは落ち、
+        // 光学モニタは補う
+        ToleranceOptions ox;
+        ox.trials = 400; ox.sigmaRel = 0.0; ox.sigmaIndex = 0.01;
+        ox.monitorLambda_nm = lm; ox.sigmaSignal = 0.0;
+        const ToleranceResult xq = monteCarlo(fn, t, 0.0, ox);
+        ox.monitor = FilmMonitor::Optical;
+        const ToleranceResult xo = monteCarlo(fn, t, 0.0, ox);
+        check(xq.valid && xo.valid && xq.yield < 0.6 && xo.yield > 0.9,
+              qPrintable(QString("tmm-index: the monitor makes up for the index "
+                                 "(quartz %1, optical %2)").arg(xq.yield).arg(xo.yield)));
+        ox.monitor = FilmMonitor::Both;
+        ox.sigmaSignal = 0.001; ox.sigmaIndex = 0.2;   // 膜厚誤差は 0 のまま
+        check(monteCarlo(fn, t, 0.0, ox).opticalLayers == int(n),
+              "tmm-index: Both counts the index against the crystal");
+        // 全層を同じ材料番号にすると、全層の n が同じ比率 = 波長をずらしたのとほぼ
+        // 同じで、独立なずれとは違う結果になる。番号の付け方 (値) には依らない
+        ox.monitor = FilmMonitor::Quartz;
+        ox.sigmaIndex = 0.01;
+        std::vector<int> ga, gb;
+        for (std::size_t j = 0; j < n; ++j) {
+            const bool hi = fp.layers[j].n == nH;
+            ga.push_back(hi ? 0 : 1); gb.push_back(hi ? 7 : -3);
+        }
+        ox.indexGroup = ga;
+        const ToleranceResult g1 = monteCarlo(fn, t, 0.0, ox);
+        ox.indexGroup = gb;
+        const ToleranceResult g2 = monteCarlo(fn, t, 0.0, ox);
+        check(g1.valid && g1.meritMean == g2.meritMean && g1.meritMean > xq.meritMean,
+              "tmm-index: one deviation per material shifts the filter more");
+        ox.indexGroup.pop_back();
+        check(!monteCarlo(fn, t, 0.0, ox).valid, "tmm-index: group size is checked");
+        ox.indexGroup.clear(); ox.sigmaIndex = -0.1;
+        check(!monteCarlo(fn, t, 0.0, ox).valid, "tmm-index: negative scatter rejected");
     }
 
     // ── (15) 多層・斜入射でもエネルギー保存 (無損失) ─────────────────────
@@ -12832,6 +13355,42 @@ static void testOrcwaIntegration()
                   "orcwa: the zero order leaves along the tilt used by the design");
             check(cl.validCount() == 2 && cl.points[0].copol > 0.9 && cl.points[0].copol <= 1.0,
                   "orcwa: the co-polarized share is computed for conical incidence");
+        }
+
+        // 斜め入射でのレンズ・渦光の検証は、1 周期を x に並べたまま入射面を回す。
+        // −y へ曲げる 1 周期を元の入射角で y に並べて解いた値と一致する
+        {
+            const QVector<double> z = { 120.0, 200.0, 280.0 };
+            double got[2][2] = {};
+            for (const bool turned : { false, true }) {
+                Project c;
+                setup(c, 6.0, 1.0);
+                OpticalOpts &o = c.optical();
+                o.rcwaRaster = 32;
+                o.rcwaTheta_deg = 20.0;
+                o.rcwaPhi_deg = turned ? 30.0 - 270.0 : 30.0;
+                check(applyRcwaMetaSupercell(o, 2, z) == 0, "orcwa: the turned cell is applied");
+                if (!turned) {
+                    for (int k = 0; k < o.rcwaShapes.size(); ++k) {
+                        RcwaShape &h = o.rcwaShapes[k];
+                        h.cx_nm -= k * 350.0;
+                        h.cy_nm += (3 - k) % 3 * 350.0;
+                    }
+                    std::swap(o.rcwaPeriodX, o.rcwaPeriodY);
+                    std::swap(o.rcwaNx, o.rcwaNy);
+                }
+                const QString at = runCase(c, turned ? "bend_turned" : "bend_direct", nullptr);
+                for (const rcwa::OrderPoint &op :
+                     rcwa::readOrders(at + QStringLiteral("/rcwa_orders.csv")).points)
+                    if (op.m == (turned ? 1 : 0) && op.n == (turned ? 0 : -1))
+                        got[turned][op.te] = op.t;
+            }
+            std::printf("  bend toward -y at 20/30 deg: TE %.5f %.5f, TM %.5f %.5f\n",
+                        got[0][1], got[1][1], got[0][0], got[1][0]);
+            check(got[0][0] > 0.05 && got[0][1] > 0.05
+                      && std::fabs(got[0][0] - got[1][0]) < 1e-4
+                      && std::fabs(got[0][1] - got[1][1]) < 1e-4,
+                  "orcwa: turning the plane of incidence equals turning the structures");
         }
 
         // 斜め入射 (20°): 設計した次数へ行き、その TM の電場の向きから求めた
@@ -31442,6 +32001,25 @@ int main(int argc, char *argv[])
                 check(false, "preview: ofdx reopen");
             }
             check(pv.ofdRows > 0 && pv.ofdBytes > 0, "preview: counts positive");
+        }
+
+        // コメント行 (# で始まる) が保存で消えないこと。位置は `end` の直前へ
+        // 移るが、読んだ順のまま全部残る (2026-12-26 まで捨てていた)。
+        {
+            QFile src(path);
+            QStringList want, got;
+            if (src.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                for (const QString &l : QString::fromUtf8(src.readAll()).split('\n')) {
+                    const QString s = l.trimmed();
+                    if (s.startsWith(QLatin1String("end"))) break;
+                    if (s.startsWith('#')) want << s;
+                }
+            }
+            for (const QString &l : text.split('\n'))
+                if (l.startsWith('#')) got << l;
+            check(want == got, "comments: every '#' line survives a save, in order");
+            check(OfdIO::serialize(p2) == text,
+                  "comments: a second save does not move or duplicate them");
         }
     }
 
