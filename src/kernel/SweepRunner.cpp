@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
@@ -92,13 +93,14 @@ void SweepRunner::applyPoint(Project &p, SweepKind kind, double value,
     else                                   pw.phi   = value;
 }
 
-void SweepRunner::applySample(Project &p, const QVector<SweepColumn> &columns,
+bool SweepRunner::applySample(Project &p, const QVector<SweepColumn> &columns,
                               const QVector<double> &values)
 {
+    bool allOk = true;
     const int n = qMin(columns.size(), values.size());
     for (int c = 0; c < n; ++c) {
         const SweepColumn &col = columns[c];
-        const double v = values[c];
+        const double v = values[c] * col.scale;
         switch (col.param) {
         case SweepParam::PlaneWaveTheta:
             applyPoint(p, SweepKind::PlaneWaveTheta, v);
@@ -121,8 +123,13 @@ void SweepRunner::applySample(Project &p, const QVector<SweepColumn> &columns,
             }
             break;
         }
+        case SweepParam::UnitSize:
+            if (!resizeUnit(p, col.index, col.axis, v, col.anchor).ok())
+                allOk = false;
+            break;
         }
     }
+    return allOk;
 }
 
 QString SweepRunner::pointDirName(int index)
@@ -286,6 +293,7 @@ bool SweepRunner::start(const Project &base, const SweepConfig &cfg)
     for (Slot &q : m_slots) q.index = -1;
     m_allOk = true;
     m_running = true;
+    ++m_serial;
     delete m_work;
     m_work = new Project(this);
     emit logLine(QStringLiteral("sweep: %1 points, %2 → %3, under %4")
@@ -334,11 +342,17 @@ void SweepRunner::launch(int slot)
         finish(false);
         return;
     }
-    if (!m_cfg.samples.isEmpty())
-        applySample(*m_work, m_cfg.columns,
-                    m_cfg.samples[qBound(0, int(value),
-                                         m_cfg.samples.size() - 1)]);
-    else
+    if (!m_cfg.samples.isEmpty()) {
+        if (!applySample(*m_work, m_cfg.columns,
+                         m_cfg.samples[qBound(0, int(value),
+                                              m_cfg.samples.size() - 1)])) {
+            emit logLine(QStringLiteral("sweep: point %1 asks for a size that "
+                                        "cannot be built — skipped").arg(index + 1));
+            m_slots[slot].dir = QDir(m_cfg.baseDir).filePath(pointDirName(index));
+            failPoint(slot);
+            return;
+        }
+    } else
         applyPoint(*m_work, m_cfg.kind, value, m_cfg.metaLayer);
 
     RunConfig rc = m_cfg.run;
@@ -351,6 +365,16 @@ void SweepRunner::launch(int slot)
         for (const char *n : { "rcwa_amplitudes.csv", "rcwa_orders.csv" })
             QFile::remove(QDir(rc.workingDir).filePath(QLatin1String(n)));
     m_slots[slot].runner->start(m_work, rc);
+}
+
+void SweepRunner::failPoint(int slot)
+{
+    // その場で終わらせると、作れない点が続いたときに launch() が点の数だけ
+    // 入れ子になる。いったん戻り、その間に中止・再開されていれば何もしない。
+    const int serial = m_serial;
+    QTimer::singleShot(0, this, [this, slot, serial] {
+        if (serial == m_serial) onPointFinished(slot, false);
+    });
 }
 
 void SweepRunner::onPointFinished(int slot, bool ok)

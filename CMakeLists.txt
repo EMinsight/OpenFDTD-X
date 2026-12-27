@@ -158,6 +158,8 @@ set(CORE_SOURCES
     # OptimizeTab の PSO / GA 手法の実体で、selftest から解析的に最適解が
     # 分かっているテスト関数と突き合わせる
     src/core/Optimizer.cpp
+    src/core/GaussianProcess.cpp
+    src/core/UnitResize.cpp
     src/core/Optimizer.h
     # トポロジー最適化の密度場パラメータ化 (フィルタ/射影/矩形分解) — Qt Core のみ
     src/core/DensityField.cpp

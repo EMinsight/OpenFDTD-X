@@ -21,6 +21,7 @@
 #include <QVector>
 
 #include "Runner.h"
+#include "../core/UnitResize.h"
 #include "../io/KernelResultReader.h"
 
 namespace ofd {
@@ -42,12 +43,17 @@ enum class SweepParam {
     PlaneWavePhi,        // φ [deg] (絶対値)
     MeshRefine,          // メッシュ分割数の倍率
     MaterialEpsrDelta,   // 材料 index の比誘電率へ加算する差分
+    UnitSize,            // ユニット index (0 始まり) の axis 方向の寸法 [m] (絶対値)
 };
 
 struct SweepColumn {
     SweepParam param = SweepParam::MaterialEpsrDelta;
     int        index = 1;      // MaterialEpsrDelta のとき材料番号
     QString    label;          // 表示用 (「比誘電率 εr」等)
+    double     scale = 1.0;    // samples の値に掛けてから当てる (mm の表 → m なら 1e-3)
+    // UnitSize のとき: 向き (0=x, 1=y, 2=z) と、寸法を変えるとき固定する側
+    int          axis = 0;
+    ResizeAnchor anchor = ResizeAnchor::Center;
 };
 
 struct SweepConfig {
@@ -98,7 +104,9 @@ public:
     static QVector<double> plan(const SweepConfig &cfg);
     // 1 サンプル (複数パラメータ同時) をプロジェクトへ当てる。
     // 列と値の数が食い違う場合は短い方までしか当てない (黙って壊さない)。
-    static void applySample(Project &p, const QVector<SweepColumn> &columns,
+    // 作れない寸法 (隣の節点を追い越す等) があれば false。その点は「失敗」と
+    // して記録し、カーネルは起動しない (元の寸法の結果を別の寸法と見せない)。
+    static bool applySample(Project &p, const QVector<SweepColumn> &columns,
                             const QVector<double> &values);
     // 1 点ぶんの値をプロジェクトへ当てる。平面波が無効なら有効化する
     // (スイープは平面波入射の解析なので、無効のままでは意味が無い)。
@@ -152,6 +160,7 @@ private:
     void stopRunners();
     void finish(bool ok);      // finished を出して掃引フォルダーを放す
     void onPointFinished(int slot, bool ok);
+    void failPoint(int slot);  // 起動せずに「失敗」で終える (戻ってから処理する)
 
     // 同時に動かす実行の 1 つ分。index < 0 = 空き
     struct Slot {
@@ -168,6 +177,7 @@ private:
     Project             *m_work = nullptr;   // 実行用の複製 (所有)
     int                  m_next = 0;         // 次に始める点
     bool                 m_running = false;
+    int                  m_serial = 0;       // start() のたびに増える
     bool                 m_allOk = true;
     WorkDirLock          m_dirLock;          // 掃引の親フォルダー
     QString              m_busyDir;

@@ -60,13 +60,31 @@ private:
     // 1 世代 = 1 回の start() として使う。
     void updateParetoFront();     // 2 目的の非劣解集合 (core/ParetoFront)
     void prepareResultTable();    // 結果表を実行前へ (Pareto で列が変わる)
+    // ── 変数表 ─────────────────────────────────────────────────────────────
+    void setParamRow(int row, const char *name, const char *init,
+                     const char *min, const char *max, const char *div,
+                     const char *unit, int quantity);
+    void setAddRow(int row);
+    void fillQuantities(QComboBox *q) const;   // 固定の 5 つ + ユニットの寸法
+    void refreshQuantities();                  // 形状が変わったら選択肢を作り直す
+    void onQuantityPicked(QComboBox *q);
+    void updateJobs();                         // 総ジョブ数と寸法の範囲の確認
+    // 寸法を振る列が範囲の両端で作れるか。作れなければ理由を返す
+    QString sizeProblem(const QVector<SweepColumn> &cols,
+                        const std::vector<optim::Variable> &vars,
+                        bool *offGrid) const;
+    void startGrid();                          // 変数表の全組合せを回す
+    QString designText(const QVector<double> &x, int digits) const;
+    void applyBest();
+
     void startOptimize();
     bool runGeneration();          // 現世代を投入する (false = 開始できない)
     void finishOptimize(bool ok);
     // 変数表のチェック行 → 設計変数 (対象量の列で実在の量に結び付ける)。
     // 1 行も取れなければ false。
     bool collectOptVars(QVector<SweepColumn> *cols,
-                        std::vector<optim::Variable> *vars) const;
+                        std::vector<optim::Variable> *vars,
+                        QVector<int> *divs = nullptr) const;
 
     Project   *m_p;
     QString    m_mode = "sweep";       // sweep|pso|adjoint|ga|bayes|topology
@@ -79,14 +97,21 @@ private:
     // パラメータ / Parameters
     QTableWidget *m_params;
     QLabel       *m_jobs;                // 総ジョブ数 (スイープ時のみ)
+    QComboBox    *m_anchor = nullptr;    // 寸法を変えるとき固定する側
+    QLabel       *m_sizeNote = nullptr;  // 作れない寸法・節点に乗らない面の注意
+    QStringList   m_unitKeys;            // 選択肢を作ったときのユニットの並び
+    bool          m_updating = false;
 
     // 目的関数 / FoM
     QLineEdit *m_fom;
     QCheckBox *m_cRuleOpt, *m_cSizeEm, *m_cThickAc, *m_cSym;
+    QLineEdit *m_sizeMax = nullptr;      // 物体寸法上限 [mm] (空 = なし)
 
     // ハイパーパラメータ / Hyper-parameters
     SectionBox *m_hyperSec;
     QWidget    *m_pagePop;               // PSO / GA
+    QWidget    *m_pageBayes;             // ベイズ
+    QLineEdit  *m_bInit, *m_bBatch, *m_bIters;
     QWidget    *m_pageAdjoint;           // 随伴
     QWidget    *m_pageTopology;          // トポロジー (光)
     QWidget    *m_adjointWarnRow;        // 光以外での注意バッジ
@@ -131,10 +156,13 @@ private:
     std::unique_ptr<optim::Optimizer> m_optimizer;
     bool                 m_optimizing = false;
     bool                 m_optStopped = false;
-    QVector<SweepColumn> m_optCols;
+    QVector<SweepColumn> m_optCols;      // 変数表で動かしている列 (掃引でも使う)
+    QVector<QVector<double>> m_samples;  // いま回している設計点 (表の単位)。
+                                         // 空 = 上の「振る量」1 つの掃引
+    QVector<double>      m_bestX;        // 最良点 (表の単位)
+    QPushButton         *m_applyBtn = nullptr;
     std::vector<double>  m_genFoms;      // 現世代の FoM (無効な点は NaN)
     int                  m_optGens = 0;  // 総世代数
-    int                  m_optPop = 0;   // 1 世代の個体数
 };
 
 } // namespace ofd

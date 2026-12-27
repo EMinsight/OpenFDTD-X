@@ -7,6 +7,7 @@
 //   ./ofdx_selftest [sample_dir]    (default: ../../data/sample)
 #include <QCoreApplication>
 #include <QDir>
+#include <QTimer>
 #include <QFileInfo>
 #include <QSet>
 #include <algorithm>
@@ -23449,6 +23450,411 @@ static void testFlankingTransmission()
     }
 }
 
+// ── ガウス過程とベイズ最適化 (core/GaussianProcess, core/Optimizer) ─────────
+// 当てはめは「2 点なら手で解ける」閉形式と、EI は数値積分と突き合わせる。
+// 最適化は最小値が分かっている Branin 関数 (0.397887、3 か所) で見る。
+static void testBayesOpt()
+{
+    g_file = "bayes";
+    namespace op = ofd::optim;
+
+    // 2 点・ℓ 固定の閉形式。ρ = m(1/ℓ) とすると μ = 平均、R⁻¹ が手で書ける
+    {
+        op::GaussianProcess gp;
+        const double len = 0.7;
+        check(gp.fitFixed({ { 0.0 }, { 1.0 } }, { 1.0, 4.0 }, { len }, 0.0),
+              "bayes: two points fit");
+        const auto corr = [len](double d) {
+            const double r = std::fabs(d) / len, s = std::sqrt(5.0) * r;
+            return (1.0 + s + 5.0 * r * r / 3.0) * std::exp(-s);
+        };
+        const double rho = corr(1.0), mu = 2.5, y0 = -1.5, y1 = 1.5;
+        const double det = 1.0 - rho * rho;
+        const double var = (y0 * y0 + y1 * y1 - 2.0 * rho * y0 * y1) / det / 2.0;
+        const double x = 0.3, a = corr(x), b = corr(1.0 - x);
+        const double wantM = mu + (a * (y0 - rho * y1) + b * (y1 - rho * y0)) / det;
+        const double rr = (a * a + b * b - 2.0 * rho * a * b) / det;
+        const double oneR = (a + b) / (1.0 + rho), one1 = 2.0 / (1.0 + rho);
+        const double wantS =
+            std::sqrt(var * (1.0 - rr + (1.0 - oneR) * (1.0 - oneR) / one1));
+        double m = 0.0, s = 0.0;
+        gp.predict({ x }, &m, &s);
+        check(std::fabs(m - wantM) < 1e-12 && std::fabs(s - wantS) < 1e-12,
+              "bayes: mean and deviation match the two-point closed form");
+        gp.predict({ 1.0 }, &m, &s);
+        check(std::fabs(m - 4.0) < 1e-12 && s < 1e-7,
+              "bayes: a noise-free fit passes through its points");
+        gp.predict({ 100.0 }, &m, &s);
+        check(std::fabs(m - mu) < 1e-9 && s > std::sqrt(var),
+              "bayes: far away it falls back to the mean, less certain than sigma");
+        check(!gp.fitFixed({ { 0.0 }, { 0.0 } }, { 1.0, 2.0 }, { len }, 0.0),
+              "bayes: a repeated point without noise is singular, not a fit");
+        check(!gp.fitFixed({ { 0.0 } }, { 1.0 }, { len }, 0.0)
+                  && !gp.fitFixed({ { 0.0 }, { 1.0 } }, { 1.0 }, { len }, 0.0),
+              "bayes: too few points or mismatched lengths are refused");
+    }
+    // EI = ∫ max(best − y, 0) N(y; m, s²) dy
+    for (double mean : { -1.0, 0.5, 2.0 }) {
+        const double best = 0.4, sd = 0.8, h = 1e-4;
+        double want = 0.0;
+        for (double y = mean - 10.0 * sd; y < best; y += h) {
+            const double c = std::min(y + 0.5 * h, best);
+            const double z = (c - mean) / sd;
+            want += (best - c) * std::exp(-0.5 * z * z)
+                    / (sd * std::sqrt(2.0 * 3.14159265358979323846)) * h;
+        }
+        check(std::fabs(op::expectedImprovement(best, mean, sd) - want) < 1e-6,
+              "bayes: expected improvement equals its defining integral");
+    }
+    check(op::expectedImprovement(1.0, 0.25, 0.0) == 0.75
+              && op::expectedImprovement(0.25, 1.0, 0.0) == 0.0,
+          "bayes: with no uncertainty the improvement is max(best - mean, 0)");
+    // 効かない変数は長さスケールが長くなる
+    {
+        std::vector<std::vector<double>> x;
+        std::vector<double> y;
+        for (int i = 0; i < 24; ++i) {
+            const double u = std::fmod(0.6180339887 * i, 1.0);
+            const double v = std::fmod(0.7548776662 * i, 1.0);
+            x.push_back({ u, v });
+            y.push_back(std::sin(6.0 * u) + 0.01 * v);
+        }
+        op::GaussianProcess gp;
+        check(gp.fit(x, y), "bayes: the likelihood fit succeeds");
+        check(gp.lengths()[1] > 4.0 * gp.lengths()[0],
+              "bayes: an idle variable gets the longer length scale");
+        double worst = 0.0, m = 0.0;
+        for (double u = 0.05; u < 1.0; u += 0.1) {
+            gp.predict({ u, 0.5 }, &m, nullptr);
+            worst = std::max(worst, std::fabs(m - std::sin(6.0 * u) - 0.005));
+        }
+        check(worst < 0.03, "bayes: the surrogate reproduces a smooth function");
+        op::GaussianProcess fixedLen;
+        fixedLen.fitFixed(x, y, { 0.05, 0.05 }, 1e-6);
+        check(gp.logLikelihood() > fixedLen.logLikelihood() + 5.0,
+              "bayes: the fitted scales beat an arbitrary choice");
+    }
+
+    const double pi = 3.14159265358979323846;
+    auto branin = [pi](const std::vector<double> &p) {
+        const double b = 5.1 / (4.0 * pi * pi), c = 5.0 / pi, t = 1.0 / (8.0 * pi);
+        const double q = p[1] - b * p[0] * p[0] + c * p[0] - 6.0;
+        return q * q + 10.0 * (1.0 - t) * std::cos(p[0]) + 10.0;
+    };
+    auto run = [&](op::Method m, int init, int batch, int gens, uint64_t seed,
+                   double sign, std::vector<double> *flat, bool *inside) {
+        std::vector<op::Variable> vars(2);
+        vars[0].lo = -5.0; vars[0].hi = 10.0;
+        vars[1].lo = 0.0;  vars[1].hi = 15.0;
+        op::Options o;
+        o.method = m; o.initial = init; o.population = batch;
+        o.generations = gens; o.seed = seed; o.maximize = sign < 0.0;
+        op::Optimizer opt(vars, o);
+        while (!opt.done()) {
+            std::vector<double> vals;
+            for (const std::vector<double> &p : opt.ask()) {
+                if (inside && !(p[0] >= -5.0 && p[0] <= 10.0 && p[1] >= 0.0
+                                && p[1] <= 15.0)) *inside = false;
+                if (flat) { flat->push_back(p[0]); flat->push_back(p[1]); }
+                vals.push_back(sign * branin(p));
+            }
+            opt.tell(vals);
+        }
+        check(opt.evaluations() == opt.plannedEvaluations(),
+              "bayes: every planned point was evaluated");
+        return sign * opt.bestValue();
+    };
+    int psoWorse = 0;
+    for (uint64_t seed : { 1u, 2u, 3u }) {
+        bool inside = true;
+        const double one = run(op::Method::Bayesian, 8, 1, 23, seed, 1.0, nullptr,
+                               &inside);
+        check(inside, "bayes: every asked point stays inside the box");
+        // 20 種の seed で測った誤差は最大 0.0125 (4 点ずつなら 0.0005)。
+        // libm の違いで経路が変わるので、1 点ずつの 4 倍を両方の許容にする
+        check(one < 0.397887 + 0.05,
+              "bayes: 30 runs reach the Branin minimum 0.3979 within 0.05");
+        const double four = run(op::Method::Bayesian, 8, 4, 9, seed, 1.0, nullptr,
+                                nullptr);
+        check(four < 0.397887 + 0.05,
+              "bayes: batches of four reach it within 0.05 in 40 runs");
+        const double pso = run(op::Method::ParticleSwarm, 0, 10, 4, seed, 1.0,
+                               nullptr, nullptr);
+        if (pso > four) ++psoWorse;
+    }
+    check(psoWorse == 3, "bayes: with 40 runs it beats PSO on every seed");
+    std::vector<double> a, b, neg;
+    const double lo = run(op::Method::Bayesian, 6, 2, 6, 9, 1.0, &a, nullptr);
+    run(op::Method::Bayesian, 6, 2, 6, 9, 1.0, &b, nullptr);
+    check(a == b, "bayes: the same seed replays the same points bit for bit");
+    const double hi = run(op::Method::Bayesian, 6, 2, 6, 9, -1.0, &neg, nullptr);
+    check(neg == a && hi == lo,
+          "bayes: maximising -f walks exactly the same path as minimising f");
+    bool distinct = true;
+    for (size_t i = 0; i < a.size(); i += 2)
+        for (size_t j = i + 2; j < a.size(); j += 2)
+            if (std::fabs(a[i] - a[j]) < 1e-6 && std::fabs(a[i + 1] - a[j + 1]) < 1e-6)
+                distinct = false;
+    check(distinct, "bayes: no point is run twice");
+
+    // 1 回に複数点を選ぶとき、同じ所に固まらない。選んだ点の予測値を「最良」に
+    // 数えないと、予測が最良を下回る点 (下の放物線の底) に全部が集まる
+    {
+        const auto gap = [](int nv, int init, uint64_t seed, auto f) {
+            op::Options o;
+            o.method = op::Method::Bayesian; o.initial = init; o.population = 4;
+            o.generations = 2; o.seed = seed;
+            op::Optimizer opt(std::vector<op::Variable>(size_t(nv)), o);
+            std::vector<double> vals;
+            for (const std::vector<double> &p : opt.ask()) vals.push_back(f(p));
+            opt.tell(vals);
+            double g = 1.0;
+            const std::vector<std::vector<double>> &q = opt.ask();
+            for (size_t i = 0; i < q.size(); ++i)
+                for (size_t k = 0; k < i; ++k) {
+                    double d = 0.0;
+                    for (int v = 0; v < nv; ++v)
+                        d = std::max(d, std::fabs(q[i][size_t(v)] - q[k][size_t(v)]));
+                    g = std::min(g, d);
+                }
+            return g;
+        };
+        check(gap(2, 8, op::Options().seed, [](const std::vector<double> &p) {
+                  return std::sin(9.0 * p[0]) * std::cos(5.0 * p[1]);
+              }) > 0.05, "bayes: a batch spreads over the promising regions");
+        const auto bowl = [](const std::vector<double> &p) {
+            return (p[0] - 0.37) * (p[0] - 0.37);
+        };
+        check(gap(1, 5, 1, bowl) > 1e-4 && gap(1, 5, 2, bowl) > 1e-4,
+              "bayes: a batch does not pile up at the predicted minimum");
+    }
+    // 初期の点は各変数の 8 段に 1 点ずつ
+    {
+        std::vector<op::Variable> vars(2);
+        vars[0].init = 0.55; vars[0].hasInit = true;
+        op::Options o;
+        o.method = op::Method::Bayesian; o.initial = 8; o.population = 2;
+        o.generations = 3;
+        op::Optimizer opt(vars, o);
+        std::vector<int> hit(8, 0);
+        for (const std::vector<double> &p : opt.ask()) ++hit[size_t(p[1] * 8.0)];
+        check(opt.ask().size() == 8 && opt.ask()[0][0] == 0.55
+                  && hit == std::vector<int>(8, 1),
+              "bayes: the first batch is a Latin hypercube starting at the "
+              "initial value");
+        opt.tell(std::vector<double>(8, std::nan("")));
+        check(opt.ask().size() == 2 && !opt.hasBest(),
+              "bayes: a batch with no result still leads to another batch");
+        o.initial = 0; o.population = 1;
+        check(op::Optimizer(vars, o).ask().size() == 6,
+              "bayes: the default first batch is 2(d + 1) points");
+        o.initial = 290; o.population = 5; o.generations = 3;
+        check(op::Optimizer(vars, o).valid(), "bayes: 300 points are allowed");
+        o.initial = 291;
+        check(!op::Optimizer(vars, o).valid(), "bayes: 301 points are refused");
+        o.initial = 1;
+        check(!op::Optimizer(vars, o).valid(), "bayes: one initial point is refused");
+    }
+    // 半分の領域が評価できない問題でも、同じ失敗を繰り返さず境界へ寄る
+    {
+        std::vector<op::Variable> vars(1);
+        vars[0].lo = -1.0; vars[0].hi = 1.0;
+        op::Options o;
+        o.method = op::Method::Bayesian; o.initial = 6; o.population = 1;
+        o.generations = 15;
+        op::Optimizer opt(vars, o);
+        int failed = 0;
+        while (!opt.done()) {
+            std::vector<double> vals;
+            for (const std::vector<double> &p : opt.ask()) {
+                const bool bad = p[0] > 0.3;
+                if (bad && opt.generation() > 0) ++failed;
+                vals.push_back(bad ? std::nan("") : (p[0] - 0.2) * (p[0] - 0.2));
+            }
+            opt.tell(vals);
+        }
+        check(std::fabs(opt.best()[0] - 0.2) < 0.01 && failed <= 5,
+              "bayes: points that cannot be evaluated are avoided, not retried");
+    }
+}
+
+// ── 物体の寸法を変える (core/UnitResize) と、寸法を振る掃引の列 ─────────────
+static void testUnitResize()
+{
+    g_file = "unit-resize";
+    // 基板 (x −20..20, z 0..2 mm) の上に厚さ 0 のパッチ (x −10..10, z = 2)、
+    // 給電は z = 0..2 の間。z の外側に空気
+    const auto build = [](Project &p) {
+        p.mesh(0).nodes = { -0.03, -0.02, -0.01, 0.01, 0.02, 0.03 };
+        p.mesh(0).divs = { 5, 5, 10, 5, 5 };
+        p.mesh(1) = p.mesh(0);
+        p.mesh(2).nodes = { -0.01, 0.0, 0.002, 0.012 };
+        p.mesh(2).divs = { 5, 4, 5 };
+        Geometry sub, patch;
+        const double s[6] = { -0.02, 0.02, -0.02, 0.02, 0.0, 0.002 };
+        const double t[6] = { -0.01, 0.01, -0.01, 0.01, 0.002, 0.002 };
+        std::copy(s, s + 6, sub.g);
+        std::copy(t, t + 6, patch.g);
+        p.geometries() = { sub, patch };
+        Feed f;
+        f.x = 0.005; f.z = 0.002;
+        p.feeds() = { f };
+        Probe q;
+        q.x = 0.01;
+        p.probes() = { q };
+        Load l;
+        l.x = -0.01;
+        p.loads() = { l };
+    };
+    const auto near = [](double a, double b) { return std::fabs(a - b) < 1e-15; };
+    double lo = 0.0, hi = 0.0;
+    {
+        Project p;
+        build(p);
+        const ResizeResult r = resizeUnit(p, 1, 0, 0.024, ResizeAnchor::Center);
+        check(r.ok() && !r.offGrid, "resize: the patch length changes on grid");
+        check(unitExtent(p.geometries()[1], 0, &lo, &hi) && near(lo, -0.012)
+                  && near(hi, 0.012), "resize: both faces move about the centre");
+        check(near(p.mesh(0).nodes[2], -0.012) && near(p.mesh(0).nodes[3], 0.012)
+                  && p.mesh(0).nodes[1] == -0.02
+                  && p.mesh(0).divs == QVector<int>({ 5, 5, 10, 5, 5 }),
+              "resize: the mesh nodes on the faces follow, the rest and the "
+              "divisions stay");
+        check(near(p.probes()[0].x, 0.012) && near(p.loads()[0].x, -0.012)
+                  && p.feeds()[0].x == 0.005,
+              "resize: a probe and a load on the faces follow, an inner feed "
+              "does not");
+        check(p.geometries()[0].g[0] == -0.02 && p.mesh(1).nodes[2] == -0.01
+                  && p.geometries()[1].g[2] == -0.01,
+              "resize: other objects and other axes are untouched");
+    }
+    {   // 基板を厚くすると、載っているパッチと給電点も上がる
+        Project p;
+        build(p);
+        check(resizeUnit(p, 0, 2, 0.003, ResizeAnchor::Low).ok()
+                  && p.geometries()[0].g[4] == 0.0 && near(p.geometries()[0].g[5], 0.003)
+                  && near(p.geometries()[1].g[4], 0.003)
+                  && near(p.geometries()[1].g[5], 0.003)
+                  && near(p.feeds()[0].z, 0.003) && near(p.mesh(2).nodes[2], 0.003),
+              "resize: whatever sits on the moving face moves with it");
+    }
+    {
+        Project p;
+        build(p);
+        check(resizeUnit(p, 1, 0, 0.015, ResizeAnchor::High).ok()
+                  && near(p.geometries()[1].g[0], -0.005)
+                  && p.geometries()[1].g[1] == 0.01, "resize: the high face stays");
+        std::swap(p.geometries()[0].g[0], p.geometries()[0].g[1]);
+        check(resizeUnit(p, 0, 0, 0.05, ResizeAnchor::Center).ok()
+                  && near(p.geometries()[0].g[0], 0.025)
+                  && near(p.geometries()[0].g[1], -0.025),
+              "resize: a unit written high-to-low keeps its order");
+    }
+    {   // 断るときは何も変えない
+        Project p, ref;
+        build(p);
+        build(ref);
+        const auto same = [&] {
+            for (int a = 0; a < 3; ++a)
+                if (p.mesh(a).nodes != ref.mesh(a).nodes) return false;
+            for (int i = 0; i < 2; ++i)
+                for (int k = 0; k < 8; ++k)
+                    if (p.geometries()[i].g[k] != ref.geometries()[i].g[k]) return false;
+            return p.feeds()[0].z == ref.feeds()[0].z;
+        };
+        const auto err = [&](int u, int a, double s, ResizeAnchor c) {
+            const ResizeError e = resizeUnit(p, u, a, s, c).error;
+            check(same(), "resize: a refused size leaves the project unchanged");
+            return e;
+        };
+        check(err(1, 0, 0.041, ResizeAnchor::Center) == ResizeError::NodeOrder,
+              "resize: a face may not pass the next mesh node");
+        check(err(1, 0, 0.0, ResizeAnchor::Center) == ResizeError::BadSize
+                  && err(1, 0, std::nan(""), ResizeAnchor::Low) == ResizeError::BadSize,
+              "resize: a size must be positive");
+        check(err(1, 2, 0.001, ResizeAnchor::Low) == ResizeError::NoExtent,
+              "resize: a zero-thickness sheet has no thickness to vary");
+        check(err(2, 0, 0.01, ResizeAnchor::Low) == ResizeError::BadUnit
+                  && err(0, 3, 0.01, ResizeAnchor::Low) == ResizeError::BadUnit,
+              "resize: unit and axis must exist");
+        // 右の面だけがパッチと同じ位置にある薄い物体 (左の面は節点に無い)
+        const QVector<Geometry> two = p.geometries();
+        Geometry thin = two[1];
+        thin.g[0] = 0.008;
+        p.geometries().push_back(thin);
+        check(err(1, 0, 0.012, ResizeAnchor::Center) == ResizeError::NodeOrder
+                  && p.geometries()[2].g[1] == 0.01,
+              "resize: a neighbour is not turned inside out");
+        p.geometries() = two;
+        check(err(0, 0, 0.06, ResizeAnchor::Center) == ResizeError::OutOfDomain,
+              "resize: a face may not leave the domain");
+        p.geometries()[0].g[4] = ref.geometries()[0].g[4] = -0.01;
+        check(err(0, 2, 0.02, ResizeAnchor::High) == ResizeError::DomainEdge
+                  && err(0, 2, 0.02, ResizeAnchor::Center) == ResizeError::DomainEdge,
+              "resize: a face on the domain boundary is not moved");
+        check(resizeUnit(p, 0, 2, 0.013, ResizeAnchor::Low).ok(),
+              "resize: with the boundary face fixed the other one moves");
+    }
+    {   // 面の上に節点が無い / 三角柱の断面 / 円柱
+        Project p;
+        build(p);
+        p.geometries()[1].g[1] = 0.0095;
+        const QVector<double> nodes = p.mesh(0).nodes;
+        check(resizeUnit(p, 1, 0, 0.0185, ResizeAnchor::Low).offGrid
+                  && p.mesh(0).nodes == nodes,
+              "resize: a face between nodes moves alone and is reported");
+        Geometry prism;
+        prism.shape = 33;
+        prism.g[0] = 0.0; prism.g[1] = 0.002;
+        check(!unitExtent(prism, 0, &lo, &hi) && unitExtent(prism, 2, &lo, &hi)
+                  && near(hi - lo, 0.002),
+              "resize: a prism only has a size along its own axis");
+    }
+    {   // 掃引の列: 表の mm を m にして当てる。作れない寸法は false
+        Project p;
+        build(p);
+        SweepColumn c;
+        c.param = SweepParam::UnitSize;
+        c.index = 1; c.axis = 0; c.scale = 1e-3;
+        check(SweepRunner::applySample(p, { c }, { 25.0 })
+                  && unitExtent(p.geometries()[1], 0, &lo, &hi)
+                  && near(hi - lo, 0.025), "resize: a sweep column sets a size in mm");
+        check(!SweepRunner::applySample(p, { c }, { 45.0 })
+                  && unitExtent(p.geometries()[1], 0, &lo, &hi)
+                  && near(hi - lo, 0.025),
+              "resize: a size that cannot be built fails the sample");
+    }
+    {   // 作れない点だけの掃引: カーネルを起動せず、全点「失敗」で終わる
+        Project p;
+        build(p);
+        SweepColumn c;
+        c.param = SweepParam::UnitSize;
+        c.index = 1;
+        QTemporaryDir dir;
+        SweepConfig cfg;
+        cfg.columns = { c };
+        cfg.samples = { { 0.05 }, { 0.06 }, { 0.07 } };
+        cfg.baseDir = dir.path();
+        SweepRunner sw;
+        QEventLoop loop;
+        bool ended = false, okAll = true;
+        int points = 0;
+        QObject::connect(&sw, &SweepRunner::pointFinished, &loop,
+                         [&](int, const SweepResult &r) { if (!r.ok) ++points; });
+        QObject::connect(&sw, &SweepRunner::finished, &loop, [&](bool ok) {
+            ended = true;
+            okAll = ok;
+            loop.quit();
+        });
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+        const bool started = sw.start(p, cfg);
+        if (started && !ended) loop.exec();
+        check(started && ended && !okAll && points == 3 && !sw.isRunning()
+                  && !QDir(dir.path()).exists(QStringLiteral("sweep_000")),
+              "resize: points that cannot be built fail without a kernel run");
+    }
+}
+
 // ── 微分なし最適化 PSO / GA (core/Optimizer) ───────────────────────────────
 // 判定は **最適解が解析的に分かっているテスト関数**との比較。数値の丸写しでは
 // なく「箱の中でランダムに取ると数十のオーダーの値が、4 桁以上落ちて既知の
@@ -32945,6 +33351,8 @@ int main(int argc, char *argv[])
     testBandSpectrumCsv();
     testTouchstoneToCsv();
     testOptimizer();
+    testBayesOpt();
+    testUnitResize();
     testFlankingTransmission();
     testTransmissionLine();
     testReceiverNoise();
