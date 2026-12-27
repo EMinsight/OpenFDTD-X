@@ -108,6 +108,7 @@
 #include "core/MeshRefine.h"
 #include "io/GdsGeometry.h"
 #include "core/FlankingTransmission.h"
+#include "core/ImpactSound.h"
 #include "core/ReceiverNoise.h"
 #include "core/TransmissionLine.h"
 #include "core/DensityField.h"
@@ -23318,6 +23319,35 @@ static void testFlankingTransmission()
     }
 }
 
+// ── 素床の床衝撃音の予測 (core/ImpactSound, EN 12354-2 附属書 B) ─────────────
+// 判定は式そのものの代数: m' = 100 で 164 − 70 = 94 dB、面密度が 10 倍で
+// 35 dB 下がる。範囲 (100〜600 kg/m²) の端、タブが RC スラブで出す値。
+static void testImpactSound()
+{
+    g_file = "impact";
+    namespace im = ofd::impact;
+    auto approx = [](double a, double b, double tol) { return std::fabs(a - b) <= tol; };
+    const im::BareFloor b100 = im::bareFloorLnw(100.0);
+    check(b100.valid && b100.inRange && approx(b100.lnEqW_dB, 94.0, 1e-12),
+          "impact: m' = 100 kg/m2 gives 164 - 70 = 94 dB");
+    const im::BareFloor b1000 = im::bareFloorLnw(1000.0);
+    check(b1000.valid && !b1000.inRange && approx(b1000.lnEqW_dB, 59.0, 1e-12),
+          "impact: ten times the mass is 35 dB lower (and out of range)");
+    check(im::bareFloorLnw(600.0).inRange && !im::bareFloorLnw(600.001).inRange
+              && !im::bareFloorLnw(99.999).inRange,
+          "impact: the fitted range is 100 to 600 kg/m2");
+    check(!im::bareFloorLnw(0.0).valid && !im::bareFloorLnw(-5.0).valid
+              && !im::bareFloorLnw(std::nan("")).valid,
+          "impact: a non-positive or NaN mass is rejected");
+    check(approx(im::surfaceMass(150.0, 2300.0), 345.0, 1e-12)
+              && approx(im::surfaceMass(200.0, 2300.0), 460.0, 1e-12),
+          "impact: surface mass is thickness times density");
+    // 手計算 (PowerShell): 164 − 35·log10(345) = 75.1763316724354、460 → 70.8034758911449
+    check(approx(im::bareFloorLnw(345.0).lnEqW_dB, 75.1763316724354, 1e-12)
+              && approx(im::bareFloorLnw(460.0).lnEqW_dB, 70.8034758911449, 1e-12),
+          "impact: RC 150 / 200 mm slabs by hand");
+}
+
 // ── 微分なし最適化 PSO / GA (core/Optimizer) ───────────────────────────────
 // 判定は **最適解が解析的に分かっているテスト関数**との比較。数値の丸写しでは
 // なく「箱の中でランダムに取ると数十のオーダーの値が、4 桁以上落ちて既知の
@@ -32814,6 +32844,7 @@ int main(int argc, char *argv[])
     testTouchstoneToCsv();
     testOptimizer();
     testFlankingTransmission();
+    testImpactSound();
     testTransmissionLine();
     testReceiverNoise();
     testTidy3dExportOptions();
