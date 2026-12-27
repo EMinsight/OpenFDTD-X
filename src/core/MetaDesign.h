@@ -161,6 +161,15 @@ constexpr double kMetaCheckRate = 1.7e-7;      // [s]
 constexpr int    kMetaRateMinMatrix = 300;
 // 縦横に同じ次数を使うとき、構造 n 個の 1 周期が limit 以下に収まる最大の次数
 int rcwaMetaMaxHarmonics(int n, int limit);
+// 位相ライブラリの点を同時に解く数。orcwa はスレッドを増やしてもほとんど速く
+// ならないので、1 スレッドの実行を並べる。threads = 利用者の設定、cores = 論理コア数。
+// メモリは 1 本あたり約 40 + 3.7e-4·大きさ² MB (実測) で、合計 4 GB までに抑える。
+int metaParallelRuns(int matrix, int threads, int cores);
+// 並べたときに 1 点が遅くなる割合 (4 コアで 4 本の実測 1.4〜1.6)
+constexpr double kMetaParallelLoss = 1.5;
+// 同時に解く計算の残り時間 [s]。ages = 計算中の各点の経過、queued = 未着手の点数、
+// each = 1 点の時間
+double metaSweepRemaining(QVector<double> ages, int queued, double each);
 // 残り時間 [s]。sizes = 解く順の大きさ、at = 計算中の番号、elapsed = その経過 [s]
 double metaCheckRemaining(const QVector<int> &sizes, int at, double rate, double elapsed);
 int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &sizes_nm);

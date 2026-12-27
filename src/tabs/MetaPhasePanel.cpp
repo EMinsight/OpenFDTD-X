@@ -20,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -61,7 +62,8 @@ void registerStrings()
     I18n::reg("mpl_t0", "0 次透過率", "Zero-order T");
     I18n::reg("mpl_phase", "位相 [°]", "Phase [deg]");
     I18n::reg("mpl_failed", "失敗", "failed");
-    I18n::reg("mpl_running", "実行中 %1 / %2 — %3", "Running %1 / %2 — %3");
+    I18n::reg("mpl_running", "%2 点中 %1 点が完了。計算中: %3",
+              "%1 of %2 points done. Running: %3");
     I18n::reg("mpl_left", "経過 %1、残り 約 %2", "Elapsed %1, about %2 left");
     I18n::reg("mpl_left_guess", "経過 %1、残り 約 %2 (おおよその目安)",
               "Elapsed %1, about %2 left (rough guess)");
@@ -70,6 +72,11 @@ void registerStrings()
     I18n::reg("mpl_estimate",
               "計算時間の目安: 約 %1 (寸法 %2 点 × 波長 %3 点)。PC の速さで変わります。",
               "Estimated time: about %1 (%2 sizes × %3 wavelengths). Depends on the PC.");
+    I18n::reg("mpl_parallel",
+              "%1 点を同時に計算します (ツールバーのスレッド数とコア数、メモリの目安で決まり"
+              "ます)。",
+              "Solves %1 points at the same time (set by the toolbar threads, the number of "
+              "cores and the estimated memory).");
     I18n::reg("mpl_estimate_cut",
               "次数を下げると大きく短くなります (時間は次数のほぼ 6 乗)。",
               "Fewer harmonics shorten it greatly (time grows with about the 6th power).");
@@ -215,16 +222,20 @@ MetaPhasePanel::MetaPhasePanel(Project *project, QWidget *parent)
     connect(m_sweeper, &SweepRunner::logLine, this, &MetaPhasePanel::sweepLog);
     connect(m_sweeper, &SweepRunner::pointStarted, this,
             [this](int i, int n, const QString &label) {
-        if (i > 0) {                     // 終わった点の平均で見積もり直す
-            m_guess = m_total.elapsed() * 1e-3 / i;
-            m_measured = true;
-        }
-        m_at = i;
         m_count = n;
-        m_label = label;
-        m_pointTime.start();
+        m_active.push_back({ i, label, m_total.elapsed() * 1e-3 });
         showProgress();
         m_tick->start();
+    });
+    connect(m_sweeper, &SweepRunner::pointFinished, this,
+            [this](int i, const SweepResult &) {
+        for (int k = 0; k < m_active.size(); ++k) {
+            if (m_active[k].index != i) continue;
+            m_spent += m_total.elapsed() * 1e-3 - m_active[k].since;
+            m_active.removeAt(k);
+            break;
+        }
+        m_guess = m_spent / ++m_done;    // 終わった点の平均で見積もり直す
     });
     m_tick = new QTimer(this);
     m_tick->setInterval(1000);
@@ -277,6 +288,12 @@ double pointSeconds(const Project &p)
 
 } // namespace
 
+int MetaPhasePanel::parallelRuns() const
+{
+    return metaParallelRuns(rcwaMetaCellMatrix(m_p->optical(), 1), m_runCfg.threads,
+                            QThread::idealThreadCount());
+}
+
 void MetaPhasePanel::updateEstimate()
 {
     const OpticalOpts &o = m_p->optical();
@@ -284,10 +301,13 @@ void MetaPhasePanel::updateEstimate()
     const bool show = Runner::kernelForProject(*m_p) == Kernel::RCWA && n > 0;
     m_estimate->setVisible(show);
     if (!show) return;
-    const double total = n * pointSeconds(*m_p);
+    const int k = std::min(parallelRuns(), n);
+    const double total = std::ceil(double(n) / k) * pointSeconds(*m_p)
+                       * (k > 1 ? kMetaParallelLoss : 1.0);
     QStringList s;
     s << I18n::tr("mpl_estimate").arg(timeSpanText(total, true)).arg(n)
              .arg(std::max(m_p->general().f1div, 0) + 1);
+    if (k > 1) s << I18n::tr("mpl_parallel").arg(k);
     if (total > 1800.0) s << I18n::tr("mpl_estimate_cut");
     // 検証の 1 周期は少なくとも構造 3 個
     const bool noCheck = rcwaMetaMaxCells(o, kMetaMaxCellMatrix) < 3;
@@ -304,13 +324,20 @@ void MetaPhasePanel::showProgress()
         m_tick->stop();
         return;
     }
-    const double left = std::max(0.0, m_guess - m_pointTime.elapsed() * 1e-3)
-                      + (m_count - m_at - 1) * m_guess;
-    const QString so = timeSpanText(m_total.elapsed() * 1e-3, false);
-    setStatus(I18n::tr("mpl_running").arg(m_at + 1).arg(m_count).arg(m_label)
+    const double now = m_total.elapsed() * 1e-3;
+    QVector<double> ages;
+    QStringList labels;
+    for (const Active &a : m_active) {
+        ages.push_back(now - a.since);
+        labels << a.label;
+    }
+    const double left = metaSweepRemaining(ages, m_count - m_done - m_active.size(), m_guess);
+    const QString so = timeSpanText(now, false);
+    setStatus(I18n::tr("mpl_running").arg(m_done).arg(m_count)
+                      .arg(labels.join(QStringLiteral(", ")))
                   + QLatin1Char('\n')
                   + (left <= 0.0 ? I18n::tr("mpl_left_over").arg(so)
-                                 : I18n::tr(m_measured ? "mpl_left" : "mpl_left_guess")
+                                 : I18n::tr(m_done > 0 ? "mpl_left" : "mpl_left_guess")
                                        .arg(so, timeSpanText(left, true))), false);
 }
 
@@ -362,6 +389,8 @@ void MetaPhasePanel::startOrStop()
     cfg.run.kernel = Kernel::RCWA;
     cfg.run.engine = Engine::CPU;        // RCWA は orcwa (CPU) だけが解ける
     cfg.run.mode = RunMode::Solver;      // RCWA にポスト処理は無い
+    cfg.parallel = parallelRuns();
+    if (cfg.parallel > 1) cfg.run.threads = 1;
     // 平面波の掃引 (sweep/) と混ざらない場所に置く
     cfg.baseDir = QDir(Runner::resolveWorkingDir(m_p, cfg.run))
                       .filePath(QStringLiteral("meta_sweep"));
@@ -377,8 +406,10 @@ void MetaPhasePanel::startOrStop()
     m_note = rcwaMetaContrastOk(o, layer) ? QString() : I18n::tr("mpl_contrast");
     m_runs.clear();
     m_stopped = false;
-    m_guess = pointSeconds(*m_p);
-    m_measured = false;
+    m_guess = pointSeconds(*m_p) * (cfg.parallel > 1 ? kMetaParallelLoss : 1.0);
+    m_spent = 0.0;
+    m_done = m_count = 0;
+    m_active.clear();
     m_total.start();
     m_result->setVisible(false);
     emit libraryChanged(MetaPhaseLibrary(), MetaLibraryContext());

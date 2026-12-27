@@ -7,19 +7,29 @@
 
 #include <QPointer>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace ofd;
 
 SweepRunner::SweepRunner(QObject *parent) : QObject(parent)
 {
-    m_runner = new Runner(this);
-    connect(m_runner, &Runner::logLine, this, &SweepRunner::logLine);
-    connect(m_runner, &Runner::finished, this, &SweepRunner::onPointFinished);
+    addSlot();
+}
+
+void SweepRunner::addSlot()
+{
+    const int i = m_slots.size();
+    Slot s;
+    s.runner = new Runner(this);
+    m_slots.push_back(s);
+    connect(s.runner, &Runner::logLine, this, &SweepRunner::logLine);
+    connect(s.runner, &Runner::finished, this, [this, i](bool ok) { onPointFinished(i, ok); });
 }
 
 QVector<double> SweepRunner::plan(const SweepConfig &cfg)
@@ -269,7 +279,11 @@ bool SweepRunner::start(const Project &base, const SweepConfig &cfg)
     m_basePath = basePath;
     m_results.clear();
     m_results.reserve(m_values.size());
-    m_index = -1;
+    m_resultIndex.clear();
+    m_next = 0;
+    m_cfg.parallel = qBound(1, cfg.parallel, int(m_values.size()));
+    while (m_slots.size() < m_cfg.parallel) addSlot();
+    for (Slot &q : m_slots) q.index = -1;
     m_allOk = true;
     m_running = true;
     delete m_work;
@@ -278,7 +292,7 @@ bool SweepRunner::start(const Project &base, const SweepConfig &cfg)
                      .arg(m_values.size())
                      .arg(pointLabel(m_cfg.kind, m_values.first()),
                           pointLabel(m_cfg.kind, m_values.last()), root));
-    launchNext();
+    fillSlots();
     return true;
 }
 
@@ -290,20 +304,23 @@ void SweepRunner::finish(bool ok)
     if (self && !isRunning()) m_dirLock.release();
 }
 
-void SweepRunner::launchNext()
+void SweepRunner::fillSlots()
 {
-    ++m_index;
-    if (m_index >= m_values.size()) {
-        m_running = false;
-        finish(m_allOk);
-        return;
-    }
+    // 起動に失敗した点は launch() の中で終わり、ここへ再び入ることがある
+    for (int i = 0; i < m_cfg.parallel && i < m_slots.size(); ++i)
+        if (m_running && m_slots[i].index < 0 && m_next < m_values.size()) launch(i);
+}
 
-    const double value = m_values[m_index];
+void SweepRunner::launch(int slot)
+{
+    const int index = m_next++;
+    m_slots[slot].index = index;
+    const double value = m_values[index];
     const QString label = m_cfg.samples.isEmpty()
         ? pointLabel(m_cfg.kind, value)
-        : QStringLiteral("#%1").arg(m_index + 1);
-    emit pointStarted(m_index, m_values.size(), label);
+        : QStringLiteral("#%1").arg(index + 1);
+    emit pointStarted(index, m_values.size(), label);
+    if (!m_running) return;    // 受け手が中止した
 
     // 元を読み直してから 1 値だけ差し替える
     QString err;
@@ -313,6 +330,7 @@ void SweepRunner::launchNext()
                          .arg(err));
         m_allOk = false;
         m_running = false;
+        stopRunners();
         finish(false);
         return;
     }
@@ -324,26 +342,48 @@ void SweepRunner::launchNext()
         applyPoint(*m_work, m_cfg.kind, value, m_cfg.metaLayer);
 
     RunConfig rc = m_cfg.run;
-    rc.workingDir = QDir(m_cfg.baseDir).filePath(pointDirName(m_index));
+    rc.workingDir = QDir(m_cfg.baseDir).filePath(pointDirName(index));
+    m_slots[slot].dir = rc.workingDir;
     QDir().mkpath(rc.workingDir);
     // 前回の掃引の結果を今回のものとして読まないよう先に消す (複素振幅を
     // 書かない古い orcwa に替えたときに残る)
     if (m_cfg.kind == SweepKind::MetaSize)
         for (const char *n : { "rcwa_amplitudes.csv", "rcwa_orders.csv" })
             QFile::remove(QDir(rc.workingDir).filePath(QLatin1String(n)));
-    m_runner->start(m_work, rc);
+    m_slots[slot].runner->start(m_work, rc);
 }
 
-void SweepRunner::onPointFinished(bool ok)
+void SweepRunner::onPointFinished(int slot, bool ok)
 {
     if (!m_running) return;   // stop() 後の取りこぼしを無視する
+    const int index = m_slots[slot].index;
+    if (index < 0) return;
     if (!ok) m_allOk = false;
 
-    const SweepResult r = collect(m_runner->workingDir(), m_cfg.run.kernel,
-                                  m_cfg.kind, m_values[m_index], ok);
-    m_results.push_back(r);
-    emit pointFinished(m_index, r);
-    launchNext();
+    const SweepResult r = collect(m_slots[slot].dir, m_cfg.run.kernel,
+                                  m_cfg.kind, m_values[index], ok);
+    m_slots[slot].index = -1;
+    const int at = int(std::lower_bound(m_resultIndex.begin(), m_resultIndex.end(), index)
+                       - m_resultIndex.begin());
+    m_resultIndex.insert(at, index);
+    m_results.insert(at, r);
+    emit pointFinished(index, r);
+    if (!m_running) return;   // 受け手が中止した
+    if (m_results.size() == m_values.size()) {
+        m_running = false;
+        finish(m_allOk);
+        return;
+    }
+    fillSlots();
+}
+
+void SweepRunner::stopRunners()
+{
+    // まず全部へ終了を頼み、それから待つ (1 つずつ待つと本数だけ長くなる)
+    for (Slot &q : m_slots) q.runner->requestStop();
+    QElapsedTimer t;
+    t.start();
+    for (Slot &q : m_slots) q.runner->stop(qMax(0, 2000 - int(t.elapsed())));
 }
 
 void SweepRunner::stop()
@@ -351,6 +391,10 @@ void SweepRunner::stop()
     if (!m_running) return;
     m_running = false;
     m_allOk = false;
-    m_runner->stop();
+    stopRunners();
+    int n = 0;
+    while (n < m_resultIndex.size() && m_resultIndex[n] == n) ++n;
+    m_results.resize(n);
+    m_resultIndex.resize(n);
     finish(false);
 }

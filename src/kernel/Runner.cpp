@@ -573,12 +573,19 @@ void Runner::launch(bool solverPhase)
     emit started();
 }
 
-void Runner::stop()
+void Runner::requestStop()
+{
+    m_postPending = false;
+    if (isRunning()) m_proc->terminate();
+}
+
+void Runner::stop(int waitMs)
 {
     m_postPending = false;
     if (!isRunning()) return;
     m_proc->terminate();
-    if (!m_proc->waitForFinished(2000))
+    // 待つあいだに終わると onFinished が m_proc を片付ける
+    if (!m_proc->waitForFinished(waitMs) && m_proc)
         m_proc->kill();
 }
 

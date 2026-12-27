@@ -57,6 +57,7 @@ struct SweepConfig {
     int       points = 37;     // >= 2
     int    metaLayer = 2;      // MetaSize: 構造を置く RCWA の層 (1 始まり)
     RunConfig run;             // 各実行の設定 (engine / threads / kernel)
+    int       parallel = 1;    // 同時に解く点の数 (1 = 順番に 1 点ずつ)
     QString   baseDir;         // 実行用の親ディレクトリ (空 = Runner の既定)
     // plan() の等間隔生成を使わず、振る値を直接与える (収束テストの
     // ×0.5 / ×0.707 / ×1 / ×1.414 / ×2 のような不等間隔の列のため)。
@@ -125,6 +126,8 @@ public:
 
     // ── 実行 ────────────────────────────────────────────────────────────
     bool isRunning() const { return m_running; }
+    // 点の番号の順。並列では終わった順に増えるが、中止したときは途中の抜けが
+    // 残らないよう、先頭から続いている分だけにする
     const QVector<SweepResult> &results() const { return m_results; }
     // 最後に始めた掃引の元の .ofd (start() が書き出したもの)
     QString basePath() const { return m_basePath; }
@@ -137,22 +140,33 @@ public:
 
 signals:
     void logLine(const QString &line);
+    // 並列では、前の点の pointFinished より先に次の点の pointStarted が来る
     void pointStarted(int index, int total, const QString &label);
     void pointFinished(int index, const SweepResult &result);
     void finished(bool ok);      // ok = 全点が正常終了
 
 private:
-    void launchNext();
+    void addSlot();
+    void fillSlots();          // 空きのある分だけ次の点を始める
+    void launch(int slot);
+    void stopRunners();
     void finish(bool ok);      // finished を出して掃引フォルダーを放す
-    void onPointFinished(bool ok);
+    void onPointFinished(int slot, bool ok);
 
-    Runner              *m_runner = nullptr;
+    // 同時に動かす実行の 1 つ分。index < 0 = 空き
+    struct Slot {
+        Runner *runner = nullptr;
+        int     index = -1;
+        QString dir;
+    };
+    QVector<Slot>        m_slots;
+    QVector<int>         m_resultIndex;      // m_results の各要素の点の番号 (昇順)
     SweepConfig          m_cfg;
     QString              m_basePath;         // 各点が読み直す元の .ofd
     QVector<double>      m_values;
     QVector<SweepResult> m_results;
     Project             *m_work = nullptr;   // 実行用の複製 (所有)
-    int                  m_index = -1;
+    int                  m_next = 0;         // 次に始める点
     bool                 m_running = false;
     bool                 m_allOk = true;
     WorkDirLock          m_dirLock;          // 掃引の親フォルダー
