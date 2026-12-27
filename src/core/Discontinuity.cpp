@@ -1,6 +1,7 @@
 // Discontinuity.cpp — マイクロストリップの不連続部 (式の素性はヘッダ参照)
 #include "Discontinuity.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ofd {
@@ -154,6 +155,89 @@ DiscSParam gapSParameters(const GapEquiv &g, double freq_Hz, double zRef_ohm)
     s.s11 = (a * r + b - c * r * r - d * r) / den;
     s.s22 = (-a * r + b - c * r * r + d * r) / den;
     s.s21 = 2.0 * r / den;
+    s.valid = true;
+    return s;
+}
+
+// T 分岐 — 式は Hammerstad 1981 (Qucs 技術文書の式番号 11.207–11.216 と照合)
+TeeEquiv teeEquiv(double epsr, double h_mm, double wa_mm, double wb_mm, double w2_mm,
+                  double zla_ohm, double era, double zlb_ohm, double erb,
+                  double zl2_ohm, double er2, double freq_Hz)
+{
+    TeeEquiv e;
+    if (!(epsr >= 1.0) || !(h_mm > 0.0) || !(wa_mm > 0.0) || !(wb_mm > 0.0)
+        || !(w2_mm > 0.0) || !(zla_ohm > 0.0) || !(zlb_ohm > 0.0) || !(zl2_ohm > 0.0)
+        || !(era >= 1.0) || !(erb >= 1.0) || !(er2 >= 1.0) || !(freq_Hz > 0.0))
+        return e;
+    const double zf0 = 376.730313668;   // 真空の波動インピーダンス
+    const double h = h_mm * 1.0e-3;     // 式は m 単位 (長さの比は単位に依らない)
+    // 等価平行平板の幅
+    const double da = zf0 / zla_ohm * h / std::sqrt(era);
+    const double db = zf0 / zlb_ohm * h / std::sqrt(erb);
+    const double d2 = zf0 / zl2_ohm * h / std::sqrt(er2);
+    // 最初の高次モードの遮断 [Hz]
+    const double fpa = 0.4e6 * zla_ohm / h;
+    const double fpb = 0.4e6 * zlb_ohm / h;
+    const double lda = kC0 / (std::sqrt(era) * freq_Hz);
+    const double ldb = kC0 / (std::sqrt(erb) * freq_Hz);
+    const double fa = freq_Hz / fpa, fb = freq_Hz / fpb;
+    // 主線路の参照面の移動
+    const double ra = zla_ohm / zl2_ohm, rb = zlb_ohm / zl2_ohm;
+    const double sda = 0.055 * d2 * ra * (1.0 - 2.0 * ra * fa * fa);
+    const double sdb = 0.055 * d2 * rb * (1.0 - 2.0 * rb * fb * fb);
+    // 分岐の参照面の移動
+    const double r = std::sqrt(zla_ohm * zlb_ohm) / zl2_ohm;
+    const double q = freq_Hz * freq_Hz / (fpa * fpb);
+    const double sd2 = std::sqrt(da * db)
+        * (0.5 - r * (0.05 + 0.7 * std::exp(-1.6 * r) + 0.25 * r * q - 0.17 * std::log(r)));
+    // 変成比 (巻数比の 2 乗)。周波数とともに負へ向かうので下限で止める
+    const double kTiny = 1.0e-6;
+    double ta2 = 1.0 - kPi * fa * fa * (ra * ra / 12.0 + std::pow(0.5 - sd2 / da, 2));
+    double tb2 = 1.0 - kPi * fb * fb * (rb * rb / 12.0 + std::pow(0.5 - sd2 / db, 2));
+    const bool clamped = ta2 < kTiny || tb2 < kTiny;
+    ta2 = std::max(ta2, kTiny);
+    tb2 = std::max(tb2, kTiny);
+    // 接合点の並列サセプタンス [S]
+    const double bt = 5.5 * std::sqrt(da * db / (lda * ldb)) * (epsr + 2.0) / epsr
+        / (zl2_ohm * std::sqrt(ta2 * tb2)) * std::sqrt(sda * sdb) / d2
+        * (1.0 + 0.9 * std::log(r) + 4.5 * r * q - 4.4 * std::exp(-1.3 * r)
+           - 20.0 * std::pow(zl2_ohm / zf0, 2));
+    if (!std::isfinite(bt) || !std::isfinite(sd2)) return e;
+
+    e.ta2 = ta2;
+    e.tb2 = tb2;
+    e.bt_S = bt;
+    e.da_mm = sda * 1.0e3;
+    e.db_mm = sdb * 1.0e3;
+    e.d2_mm = sd2 * 1.0e3;
+    e.la_mm = 0.5 * w2_mm - e.da_mm;
+    e.lb_mm = 0.5 * w2_mm - e.db_mm;
+    e.l2_mm = 0.5 * std::max(wa_mm, wb_mm) - e.d2_mm;
+    e.fpa_GHz = fpa * 1.0e-9;
+    e.fpb_GHz = fpb * 1.0e-9;
+    e.valid = true;
+    e.inRange = !clamped && freq_Hz < std::min(fpa, fpb);
+    return e;
+}
+
+// 接合点から見た各ポートのコンダクタンス g_k = 1/(τ_k·R_k) (分岐は τ = 1) を使うと、
+// 並列 B_T を挟んだ星形の S は閉形式になる:
+//   S_kk = −1 + 2 g_k / (jB + Σg)、 S_jk = 2 √(g_j g_k) / (jB + Σg)
+// (Qucs の式 11.219–11.224 と同じもの。そちらは全ポートが同じ基準のとき)
+TeeSParam teeSParameters(const TeeEquiv &e, const double zRef_ohm[3])
+{
+    TeeSParam s;
+    if (!e.valid) return s;
+    const double tau[3] = { e.ta2, e.tb2, 1.0 };
+    double g[3];
+    for (int k = 0; k < 3; ++k) {
+        if (!(zRef_ohm[k] > 0.0) || !(tau[k] > 0.0)) return s;
+        g[k] = 1.0 / (tau[k] * zRef_ohm[k]);
+    }
+    const std::complex<double> den(g[0] + g[1] + g[2], e.bt_S);
+    for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 3; ++k)
+            s.s[j][k] = (j == k ? -1.0 : 0.0) + 2.0 * std::sqrt(g[j] * g[k]) / den;
     s.valid = true;
     return s;
 }

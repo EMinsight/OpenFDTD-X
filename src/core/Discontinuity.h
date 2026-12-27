@@ -119,6 +119,41 @@ GapEquiv gapEquiv(double epsr, double w_mm, double h_mm, double s_mm,
 // π 形回路を周波数 f で、両ポートとも基準 zRef で見た S
 DiscSParam gapSParameters(const GapEquiv &g, double freq_Hz, double zRef_ohm);
 
+// ── T 分岐 (3 ポート) ───────────────────────────────────────────────────
+// Hammerstad, "Computer-Aided Design of Microstrip Couplers with Accurate
+// Discontinuity Models", IEEE MTT-S Int. Microwave Symp. Digest, pp. 54–56, 1981。
+// 係数は Qucs 技術文書 (Microstrip tee junction) で確かめた (式のみ。コードは独自)。
+// 主線路 a (幅 wa)・b (幅 wb) と分岐 2 (幅 w2)。等価回路は、各腕の参照面から
+// 接合点までの線路 (長さ la / lb / l2 — 負にもなる) と、主線路側の理想変成器
+// (巻数比の 2 乗 ta2 / tb2) と、接合点の並列サセプタンス B_T。
+// 周波数が上がると変成比が負へ向かう (Qucs と同じく下限で止める)。出典に
+// 適用範囲の明記は無いので、最初の高次モードの遮断 f_p = 0.4·Z_L/h [GHz, mm] を
+// 下回ることを目安に inRange とする。
+struct TeeEquiv {
+    bool   valid = false;
+    bool   inRange = false;
+    double ta2 = 1.0, tb2 = 1.0;     // 主線路 a / b の変成比 (巻数比の 2 乗)
+    double bt_S = 0.0;                // 接合点の並列サセプタンス [S]
+    double da_mm = 0.0, db_mm = 0.0;  // 主線路の参照面の移動
+    double d2_mm = 0.0;               // 分岐の参照面の移動
+    double la_mm = 0.0, lb_mm = 0.0, l2_mm = 0.0;   // 参照面から接合点までの線路長
+    double fpa_GHz = 0.0, fpb_GHz = 0.0;            // 主線路の高次モード遮断
+};
+
+// zla/era などは各腕の線路の Z_L と実効誘電率 (周波数 freq_Hz での値)
+TeeEquiv teeEquiv(double epsr, double h_mm, double wa_mm, double wb_mm, double w2_mm,
+                  double zla_ohm, double era, double zlb_ohm, double erb,
+                  double zl2_ohm, double er2, double freq_Hz);
+
+// 接合部 (変成器 + B_T) の 3×3 S。ポート 1 = a、2 = b、3 = 分岐で、
+// 各ポートを基準インピーダンス zRef[k] で見る (参照面の線路は含まない)。
+// 理想分岐 (変成比 1・B_T = 0) ならポートの並列接続そのものになる。
+struct TeeSParam {
+    bool valid = false;
+    std::complex<double> s[3][3];
+};
+TeeSParam teeSParameters(const TeeEquiv &e, const double zRef_ohm[3]);
+
 } // namespace tline
 } // namespace ofd
 

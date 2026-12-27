@@ -1,5 +1,5 @@
 // test_discontinuity.cpp — マイクロストリップの不連続部 (直角ベンド・幅のステップ・
-//                           ギャップ・開放端)
+//                           ギャップ・開放端・T 分岐)
 //
 // 参照: 公刊式の手計算値 (式の転記誤りの検出)、T 形回路の入力インピーダンスを
 // 直接たどった S11 (ABCD → S の変換とは別の経路)、無損失回路のエネルギー保存、
@@ -204,6 +204,91 @@ static void testNetwork()
     check(!discSParameters(DiscEquiv{}, 1e9, 50, 50).valid, "network: invalid circuit rejected");
 }
 
+// T 分岐。S は星形の閉形式で出すので、Qucs 技術文書の別の形
+// (n1 = τa(1 + 1/τb + jBz), S11 = (1 − n1)/(1 + n1) ほか。全ポート同じ基準のとき) と突き合わせる
+static void testTee()
+{
+    // 手計算 (PowerShell で式を打ち直した値): εr 9.8、h 0.635 mm、3 本とも Z 50 Ω・εe 6.6、5 GHz
+    const TeeEquiv e = teeEquiv(9.8, 0.635, 0.6, 0.6, 0.6, 50, 6.6, 50, 6.6, 50, 6.6, 5e9);
+    check(e.valid && e.inRange, "tee: solved, below the higher-order mode cutoff");
+    near(e.fpa_GHz, 31.496062992126, 1e-9, "tee: cutoff f_p = 0.4 Z/h");
+    near(e.da_mm, 0.0972667235025394, 1e-12, "tee: main-line reference shift");
+    near(e.d2_mm, 0.563123900127232, 1e-12, "tee: branch reference shift");
+    near(e.ta2, 0.990310000011265, 1e-12, "tee: transformer ratio");
+    near(e.bt_S, -2.4415558478263147e-4, 1e-15, "tee: junction susceptance");
+    near(e.la_mm, 0.3 - e.da_mm, 1e-15, "tee: main-arm line = W3/2 - d");
+    near(e.l2_mm, 0.3 - e.d2_mm, 1e-15, "tee: branch line = W/2 - d2 (negative here)");
+    check(e.ta2 == e.tb2 && e.da_mm == e.db_mm, "tee: equal main arms are symmetric");
+
+    // 理想の並列接続: 3 本とも同じ Z なら S11 = −1/3、S21 = S31 = 2/3
+    TeeEquiv id = e;
+    id.ta2 = id.tb2 = 1.0;
+    id.bt_S = 0.0;
+    const double z50[3] = { 50, 50, 50 };
+    const TeeSParam si = teeSParameters(id, z50);
+    check(si.valid, "tee: ideal junction solved");
+    near(si.s[0][0].real(), -1.0 / 3.0, 1e-15, "tee: ideal S11 = -1/3");
+    near(si.s[1][0].real(), 2.0 / 3.0, 1e-15, "tee: ideal S21 = 2/3");
+    near(si.s[2][0].real(), 2.0 / 3.0, 1e-15, "tee: ideal S31 = 2/3");
+
+    // 別の基準インピーダンス・非対称・高い周波数で、Qucs の形と一致・相反・無損失
+    struct Case { double wa, wb, w2, za, ea, zb, eb, z2, e2, f; };
+    const Case cs[] = { { 0.6, 0.6, 0.6, 50, 6.6, 50, 6.6, 50, 6.6, 5e9 },
+                        { 3.0, 3.0, 1.0, 50, 3.3, 50, 3.3, 90, 3.1, 2e9 },
+                        { 1.0, 2.0, 0.5, 70, 3.2, 52, 3.4, 95, 3.0, 8e9 } };
+    for (const Case &c : cs) {
+        const TeeEquiv t = teeEquiv(4.4, 1.6, c.wa, c.wb, c.w2, c.za, c.ea, c.zb, c.eb,
+                                    c.z2, c.e2, c.f);
+        check(t.valid, "tee: case solved");
+        const double z0 = 50.0;
+        const double zr[3] = { z0, z0, z0 };
+        const TeeSParam s = teeSParameters(t, zr);
+        const std::complex<double> j(0.0, 1.0);
+        const std::complex<double> jb = j * t.bt_S * z0;
+        const double ta = t.ta2, tb = t.tb2;
+        const std::complex<double> n1 = ta * (1.0 + 1.0 / tb + jb);
+        const std::complex<double> n2 = tb * (1.0 + 1.0 / ta + jb);
+        const std::complex<double> n3 = 1.0 / ta + 1.0 / tb + jb;
+        bool same = std::abs(s.s[0][0] - (1.0 - n1) / (1.0 + n1)) < 1e-12
+                 && std::abs(s.s[1][1] - (1.0 - n2) / (1.0 + n2)) < 1e-12
+                 && std::abs(s.s[2][2] - (1.0 - n3) / (1.0 + n3)) < 1e-12
+                 && std::abs(s.s[0][2] - 2.0 * std::sqrt(ta) / (1.0 + n1)) < 1e-12
+                 && std::abs(s.s[1][2] - 2.0 * std::sqrt(tb) / (1.0 + n2)) < 1e-12
+                 && std::abs(s.s[0][1] - 2.0 / (std::sqrt(ta * tb) * (1.0 + jb)
+                                                + std::sqrt(ta / tb) + std::sqrt(tb / ta))) < 1e-12;
+        check(same, "tee: closed form matches the Qucs form of S");
+        // 腕ごとの基準 (表示と同じ) でも、相反 (S 対称) と無損失 (列の電力和 1)
+        const double zArm[3] = { c.za, c.zb, c.z2 };
+        const TeeSParam sa = teeSParameters(t, zArm);
+        bool recip = true, lossless = true;
+        for (int a = 0; a < 3; ++a) {
+            double pw = 0.0;
+            for (int b = 0; b < 3; ++b) {
+                recip = recip && std::abs(sa.s[a][b] - sa.s[b][a]) < 1e-15;
+                pw += std::norm(sa.s[b][a]);
+            }
+            lossless = lossless && std::fabs(pw - 1.0) < 1e-12;
+        }
+        check(recip, "tee: reciprocal");
+        check(lossless, "tee: lossless (each column carries unit power)");
+    }
+
+    // 低周波極限: 変成比 → 1、B_T → 0 で理想の並列接続に戻る
+    const TeeEquiv lo = teeEquiv(9.8, 0.635, 0.6, 0.6, 0.6, 50, 6.6, 50, 6.6, 50, 6.6, 1e6);
+    const TeeSParam sl = teeSParameters(lo, z50);
+    check(std::fabs(lo.ta2 - 1.0) < 1e-8 && std::abs(sl.s[0][0] + 1.0 / 3.0) < 1e-5,
+          "tee: low-frequency limit is the ideal junction");
+    // 高次モードの遮断より上は範囲外。さらに上で変成比が負になる所は下限で止める
+    check(!teeEquiv(9.8, 0.635, 0.6, 0.6, 0.6, 50, 6.6, 50, 6.6, 50, 6.6, 32e9).inRange,
+          "tee: above f_p is out of range");
+    const TeeEquiv hi = teeEquiv(9.8, 0.635, 0.6, 0.6, 0.6, 50, 6.6, 50, 6.6, 50, 6.6, 200e9);
+    check(!hi.inRange && hi.ta2 > 0.0 && hi.ta2 <= 1e-6, "tee: negative ratio clamped");
+    check(!teeEquiv(9.8, 0.635, 0.0, 0.6, 0.6, 50, 6.6, 50, 6.6, 50, 6.6, 5e9).valid
+              && !teeEquiv(9.8, 0.635, 0.6, 0.6, 0.6, 50, 6.6, 50, 6.6, 0, 6.6, 5e9).valid
+              && !teeSParameters(TeeEquiv{}, z50).valid,
+          "tee: invalid input rejected");
+}
+
 static void testTab()
 {
     QTemporaryDir dir;
@@ -276,6 +361,36 @@ static void testTab()
             if (l->text().contains(I18n::tr("tln_dc_gnote"))) noted = true;
         check(noted, "tab: gap note shown");
     }
+    // T 分岐: 8 行増える (分岐の Z₀、参照面、変成比、B_T、S 4 つ)。既定の 1 GHz は範囲内
+    QCheckBox *tee = nullptr;
+    for (QCheckBox *c : tab.findChildren<QCheckBox *>())
+        if (c->text() == I18n::tr("tln_d_tee")) tee = c;
+    check(tee && tee->isEnabled(), "tab: tee offered for microstrip");
+    if (tee) {
+        check(!OfdxIO::serialize(p).contains("tee_w3_mm"), "tab: no tee key before the tee is on");
+        const int before = t->rowCount();
+        tee->setChecked(true);
+        check(p.tline().discTee && t->rowCount() == before + 8, "tab: tee rows");
+        check(t->item(before + 1, 2) && t->item(before + 1, 2)->text() == I18n::tr("tln_dc_tham"),
+              "tab: tee basis names the model");
+        check(t->item(before + 4, 2)
+                  && t->item(before + 4, 2)->text().startsWith(
+                         I18n::tr("tln_dc_tideal").section('%', 0, 0)),
+              "tab: tee S shown next to the ideal junction");
+        check(OfdxIO::serialize(p).contains("tee_w3_mm"), "tab: tee stored");
+        bool noted = false;
+        for (QLabel *l : tab.findChildren<QLabel *>())
+            if (l->text().contains(I18n::tr("tln_dc_tnote"))) noted = true;
+        check(noted, "tab: tee note shown");
+        // 保存と読み戻し、キーの無い旧ファイルは既定値
+        p.tline().discTeeW3_mm = 0.75;
+        const QString ft = dir.filePath("tee.ofdx");
+        check(OfdxIO::save(ft, p), "persist: tee save");
+        Project r;
+        check(OfdxIO::load(ft, r) && r.tline().discTee && r.tline().discTeeW3_mm == 0.75,
+              "persist: tee load");
+        check(!old.tline().discTee && old.tline().discTeeW3_mm == 1.0, "persist: tee defaults");
+    }
     if (qEnvironmentVariableIsSet("OFDX_SHOT")) {
         tab.resize(820, 2600);
         tab.show();
@@ -289,6 +404,7 @@ int main(int argc, char **argv)
     testFormulas();
     testNetwork();
     testGap();
+    testTee();
     testTab();
     printf("discontinuity: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
