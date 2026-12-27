@@ -101,13 +101,17 @@ const bool s_i18n = [] {
               "中心と σ / 半幅は編集できます (数値のみ。不正な入力は元の値へ"
               "戻します)。σ は正規分布では標準偏差、一様分布では半幅 a、"
               "レイリー分布では尺度パラメータです。この表は下の分布表示に"
-              "使われますが、プロジェクトへの保存とソルバー連携は未実装です。",
+              "使われ、比誘電率の行はモンテカルロで材料 1 の εr の変動として"
+              "ソルバーへ渡ります (ほかの行はソルバーへ当てる先がありません)。"
+              "プロジェクトへの保存は未実装です。",
               "Center and σ / half-width are editable (numbers only; invalid "
               "input reverts). σ is the standard deviation for a normal "
               "distribution, the half-width a for a uniform one, and the scale "
               "parameter for a Rayleigh one. The table feeds the distribution "
-              "plot below; saving it to the project and using it in the solver "
-              "are not implemented.");
+              "plot below, and the permittivity row reaches the solver in the "
+              "Monte Carlo run as a variation of material 1's εr (the other "
+              "rows have nothing in the solver to act on). Saving it to the "
+              "project is not implemented.");
 
     // 分布名
     I18n::reg("tol_d_normal", "正規", "Normal");
@@ -338,7 +342,7 @@ ToleranceTab::ToleranceTab(Project *project, QWidget *parent)
     connect(m_sources, &QTableWidget::itemChanged,
             this, &ToleranceTab::onSourceEdited);
     sSrc->vbox()->addWidget(m_sources);
-    // 表は分布表示に使われる。保存・ソルバー連携が無いことは注記で明示する
+    // 表は分布表示とモンテカルロ (比誘電率の行のみ) に使われる。保存は未実装 (注記で明示)
     sSrc->vbox()->addWidget(noteLabel(I18n::tr("tol_src_note"), sSrc));
     v->addWidget(sSrc);
 
