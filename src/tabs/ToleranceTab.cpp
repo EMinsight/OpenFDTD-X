@@ -82,9 +82,9 @@ const bool s_i18n = [] {
     I18n::reg("tol_sobol_na", "Sobol' 列で扱える変数は %1 個までです (適用中 %2 個)",
               "Sobol' sequences handle up to %1 variables (%2 applied)");
     I18n::reg("tol_sobol_tip",
-              "低食い違い列 (Joe-Kuo の方向数、seed 固定のデジタルシフト)。"
+              "低食い違い列 (seed 固定のデジタルシフト付き)。"
               "サンプル数を 2 の累乗にすると各変数の分布を等分に覆います。",
-              "Low-discrepancy sequence (Joe-Kuo direction numbers with a "
+              "Low-discrepancy sequence (with a "
               "fixed-seed digital shift). A power-of-two sample count covers "
               "each variable's distribution in equal strata.");
     I18n::reg("tol_yield_fmt", "歩留まり %1 % (%2 / %3 サンプル)",

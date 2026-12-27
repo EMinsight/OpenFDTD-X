@@ -14,56 +14,31 @@ namespace {
 const double kPi = 3.14159265358979323846;
 
 // ── Sobol' 列の方向数 ─────────────────────────────────────────────────────
-// 次元 2〜16 の (s, a, m_1..m_s) は S. Joe and F. Y. Kuo の new-joe-kuo-6.21201
-// (https://web.maths.unsw.edu.au/~fkuo/sobol/) の先頭 15 行そのもの。
-// 次元 1 は van der Corput 列 (m_k = 1) で表に行を持たない。
-// 表の数値は次の BSD 型ライセンスの下にある (表だけを写し、コードは写していない):
-//
-//   Copyright (c) 2008, Frances Y. Kuo and Stephen Joe
-//   All rights reserved.
-//
-//   Redistribution and use in source and binary forms, with or without
-//   modification, are permitted provided that the following conditions are met:
-//
-//     * Redistributions of source code must retain the above copyright
-//       notice, this list of conditions and the following disclaimer.
-//
-//     * Redistributions in binary form must reproduce the above copyright
-//       notice, this list of conditions and the following disclaimer in the
-//       documentation and/or other materials provided with the distribution.
-//
-//     * Neither the names of the copyright holders nor the names of the
-//       University of New South Wales and the University of Waikato
-//       and its contributors may be used to endorse or promote products derived
-//       from this software without specific prior written permission.
-//
-//   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS ``AS IS'' AND ANY EXPRESS
-//   OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
-//   OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO
-//   EVENT SHALL THE COPYRIGHT HOLDERS BE LIABLE FOR ANY DIRECT, INDIRECT,
-//   INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-//   LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA,
-//   OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-//   LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-//   NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
-//   EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+// 次元 1 は van der Corput 列 (m_k = 1)。次元 2〜16 は GF(2) 上の原始多項式
+// x^s + a_1 x^{s−1} + … + a_{s−1} x + 1 (a = a_1..a_{s−1} のビット、次数順・a 昇順の
+// 先頭 15 本 — 数学的事実の列挙) と、初期値 m_1..m_s (奇数、m_k < 2^k) の組。
+// 初期値はこのリポジトリで探索して決めた (外部の表は写していない): 次元を 1 つずつ
+// 足し、既に決めた全次元との 2D 射影の t 値 (2^1〜2^12 点、GF(2) の階数で判定) の和が
+// 最小になる組を、全候補から辞書順の先勝ちで選んだ貪欲法 (tools/sobol/sobol_directions.cpp
+// で作り直せる)。結果の質は公開表
+// (Joe-Kuo 2008) と同程度: 2^10 点で全 120 組の t 値の最大 4 (公開表 5)、和 234 (233)。
 struct SobolDim { int s; unsigned a; unsigned m[6]; };
 const SobolDim kSobolDims[kSobolMaxDims - 1] = {
     { 1, 0,  { 1 } },                          // d = 2
-    { 2, 1,  { 1, 3 } },
-    { 3, 1,  { 1, 3, 1 } },
-    { 3, 2,  { 1, 1, 1 } },
-    { 4, 1,  { 1, 1, 3, 3 } },
+    { 2, 1,  { 1, 1 } },
+    { 3, 1,  { 1, 1, 7 } },
+    { 3, 2,  { 1, 3, 3 } },
+    { 4, 1,  { 1, 1, 3, 11 } },
     { 4, 4,  { 1, 3, 5, 13 } },
-    { 5, 2,  { 1, 1, 5, 5, 17 } },
-    { 5, 4,  { 1, 1, 5, 5, 5 } },
-    { 5, 7,  { 1, 1, 7, 11, 19 } },
-    { 5, 11, { 1, 1, 5, 1, 1 } },
-    { 5, 13, { 1, 1, 1, 3, 11 } },
-    { 5, 14, { 1, 3, 5, 5, 31 } },
-    { 6, 1,  { 1, 3, 3, 9, 7, 49 } },
-    { 6, 13, { 1, 1, 1, 15, 21, 21 } },
-    { 6, 16, { 1, 3, 1, 13, 27, 49 } },        // d = 16
+    { 5, 2,  { 1, 3, 3, 9, 17 } },
+    { 5, 4,  { 1, 3, 5, 3, 25 } },
+    { 5, 7,  { 1, 1, 1, 13, 15 } },
+    { 5, 11, { 1, 1, 1, 3, 7 } },
+    { 5, 13, { 1, 3, 5, 1, 27 } },
+    { 5, 14, { 1, 3, 1, 1, 9 } },
+    { 6, 1,  { 1, 3, 1, 1, 3, 5 } },
+    { 6, 13, { 1, 3, 5, 13, 21, 55 } },
+    { 6, 16, { 1, 1, 5, 13, 11, 11 } },        // d = 16
 };
 
 constexpr int kSobolBits = 32;

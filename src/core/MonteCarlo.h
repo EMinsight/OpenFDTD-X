@@ -23,8 +23,8 @@
 //       approximate evaluation of integrals", USSR Comput. Math. Math. Phys.
 //       7(4), 86-112 (1967) / S. Joe, F. Y. Kuo, "Constructing Sobol' sequences
 //       with better two-dimensional projections", SIAM J. Sci. Comput. 30,
-//       2635-2654 (2008) — Sobol' 列。方向数は Joe-Kuo の new-joe-kuo-6.21201
-//       (BSD 型ライセンス — 著作権表示は MonteCarlo.cpp の表の直前)。
+//       2635-2654 (2008) — Sobol' 列と、方向数の初期値の選び方 (2D 射影の t 値)。
+//       初期値の表は公開表を写さず、同じ考え方で自前に探索した (MonteCarlo.cpp)。
 #ifndef OFD_CORE_MONTECARLO_H
 #define OFD_CORE_MONTECARLO_H
 

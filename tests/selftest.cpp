@@ -2907,8 +2907,8 @@ static void testProjectTemplates()
             };
             const double d1[] = { 0.5, 0.75, 0.25, 0.375, 0.875, 0.625, 0.125 };
             const double d2[] = { 0.5, 0.25, 0.75, 0.375, 0.875, 0.125, 0.625 };
-            // 次元 16: V1 = 1/2、V2 = 3/4、V3 = 1/8 (m = 1, 3, 1) → 0.5, 0.25, 0.75, 0.875
-            const double d16[] = { 0.5, 0.25, 0.75, 0.875 };
+            // 次元 16: V1 = 1/2、V2 = 1/4、V3 = 5/8 (m = 1, 1, 5) → 0.5, 0.75, 0.25, 0.875
+            const double d16[] = { 0.5, 0.75, 0.25, 0.875 };
             bool first = true;
             for (int i = 0; i < 7; ++i)
                 first = first && unshifted(i + 1, 0) == d1[i] && unshifted(i + 1, 1) == d2[i];
@@ -2934,6 +2934,36 @@ static void testProjectTemplates()
                 for (const int c : h) if (c != 1) net = false;
             }
             check(net, "mc: sobol dims 1 and 2 put one point in every elementary box");
+            // 方向数の表の質: 2^10 点で、どの 2 変数の組も t ≤ 4 の (t, 10, 2) ネット
+            // (2^a × 2^(10−t−a) のどの箱にも 2^t 点)。表を作ったときの値 (最大 4) の番人
+            {
+                const int k10 = 10, n10 = 1 << k10;
+                const std::vector<double> s10 = sample(vs, n10, Method::Sobol, 2026);
+                auto b10 = [&](int i, int j) {
+                    return std::uint32_t(std::llround(s10[size_t(i) * dims + j] * 4294967296.0 - 0.5));
+                };
+                int worstT = 0;
+                for (int j1 = 0; j1 < dims; ++j1)
+                    for (int j2 = j1 + 1; j2 < dims; ++j2) {
+                        int t = 0;
+                        for (; t <= k10; ++t) {
+                            bool okT = true;
+                            const int q = k10 - t;
+                            for (int a = 0; a <= q && okT; ++a) {
+                                std::vector<int> h(size_t(1) << q, 0);
+                                for (int i = 0; i < n10; ++i) {
+                                    const std::uint32_t bx = a ? b10(i, j1) >> (32 - a) : 0u;
+                                    const std::uint32_t by = (q - a) ? b10(i, j2) >> (32 - (q - a)) : 0u;
+                                    h[(bx << (q - a)) | by]++;
+                                }
+                                for (const int c : h) if (c != (1 << t)) { okT = false; break; }
+                            }
+                            if (okT) break;
+                        }
+                        worstT = std::max(worstT, t);
+                    }
+                check(worstT <= 4, "mc: every pair of sobol dims is a (t,10,2)-net with t <= 4");
+            }
             check(sample(vs, 64, Method::Sobol, 5) == sample(vs, 64, Method::Sobol, 5)
                       && sample(vs, 64, Method::Sobol, 5) != sample(vs, 64, Method::Sobol, 6),
                   "mc: sobol is deterministic per seed and the seed moves the shift");
