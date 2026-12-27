@@ -150,6 +150,17 @@ MetaSteeringCell designSteeringCell(const MetaDesignSpec &s, const MetaPhaseLibr
 // 518 が約 30 秒、2000 は 30 分程度になる。
 constexpr int kMetaMaxCellMatrix = 2000;
 int rcwaMatrixSize(const OpticalOpts &o);
+// 単位セルの設定 o を横に n 個並べたときの大きさ (applyRcwaMetaSupercell の後の値)
+int rcwaMetaCellMatrix(const OpticalOpts &o, int n);
+// 大きさが limit 以下に収まる最大の n (0 = 1 個でも超える)
+int rcwaMetaMaxCells(const OpticalOpts &o, int limit);
+// 計算時間の見積り。時間 = rate × 大きさ³ とする。kMetaCheckRate は 4 コア機での
+// 実測で、大きさが kMetaRateMinMatrix 以上の計算が終わったらその機械の値に置き換える。
+// 小さい計算は 3 乗に乗らない準備の時間が大半で、そこから見積もると 4 倍外れた。
+constexpr double kMetaCheckRate = 1.7e-7;      // [s]
+constexpr int    kMetaRateMinMatrix = 300;
+// 残り時間 [s]。sizes = 解く順の大きさ、at = 計算中の番号、elapsed = その経過 [s]
+double metaCheckRemaining(const QVector<int> &sizes, int at, double rate, double elapsed);
 int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &sizes_nm);
 
 // レンズの厳密な検証 (grating averaging)。半径 r の付近は角度 atan(r/f) の偏向と
