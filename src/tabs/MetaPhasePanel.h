@@ -34,7 +34,7 @@ public:
 
     // 実行前に編集中の値をモデルへ取り込み、対象層 (1 始まり) を返す関数
     void setPrepare(std::function<int()> f) { m_prepare = std::move(f); }
-    void setRunConfig(const RunConfig &cfg) { m_runCfg = cfg; }
+    void setRunConfig(const RunConfig &cfg) { m_runCfg = cfg; updateEstimate(); }
 
     void apply();        // widgets → model (掃引範囲)
     void refresh();      // model → widgets
@@ -53,6 +53,7 @@ signals:
 private:
     void startOrStop();
     void onFinished();
+    int  parallelRuns() const;
     void showProgress(); // 実行中の点と残り時間
     void rebuild();      // 波長・偏波の選択 → 表と図
     void exportCsv();
@@ -79,11 +80,12 @@ private:
     OpticalOpts m_opts;                   // 計算したときの層と分散 (出射側の屈折率)
     double  m_phi = 0.0;                  // 計算に使った入射角 φ (θ は m_ctx)
     QTimer *m_tick = nullptr;
-    QElapsedTimer m_total, m_pointTime;
-    int     m_at = 0, m_count = 0;        // 計算中の点と点数
-    QString m_label;
+    QElapsedTimer m_total;
+    struct Active { int index; QString label; double since; };  // since = 開始 [s]
+    QVector<Active> m_active;             // 計算中の点
+    int     m_count = 0, m_done = 0;      // 点数と終わった点
     double  m_guess = 0.0;                // 1 点の時間 [s] (点が終わるごとに実測の平均)
-    bool    m_measured = false;
+    double  m_spent = 0.0;                // 終わった点の時間の合計 [s]
     bool    m_stopped = false;            // 利用者が中止した
     QString m_note;                       // 計算開始時の注意 (ε の食い違い)
 };

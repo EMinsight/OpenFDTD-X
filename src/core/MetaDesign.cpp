@@ -886,6 +886,21 @@ int rcwaMetaMaxHarmonics(int n, int limit)
     return k;
 }
 
+int metaParallelRuns(int matrix, int threads, int cores)
+{
+    const double each = 40.0 + 3.7e-4 * matrix * double(matrix);       // [MB]
+    const int byMemory = int(std::min(16.0, 4096.0 / each));
+    return std::max(1, std::min({ threads, cores, byMemory }));
+}
+
+double metaSweepRemaining(QVector<double> ages, int queued, double each)
+{
+    if (ages.isEmpty()) return queued * each;
+    for (double &a : ages) a = std::max(0.0, each - a);    // 空くまでの時間
+    for (int i = 0; i < queued; ++i) *std::min_element(ages.begin(), ages.end()) += each;
+    return *std::max_element(ages.begin(), ages.end());
+}
+
 double metaCheckRemaining(const QVector<int> &sizes, int at, double rate, double elapsed)
 {
     double left = 0.0;

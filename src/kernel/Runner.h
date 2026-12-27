@@ -50,7 +50,8 @@ public:
 
     // Serialize project → .ofd/.ofdx in the working dir, then launch.
     void start(Project *project, const RunConfig &cfg = {});
-    void stop();
+    void stop(int waitMs = 2000);   // 終了を頼み、waitMs 待っても残れば強制終了
+    void requestStop();             // 終了を頼むだけ (待たない)
 
     static QString solverBinary(const RunConfig &cfg);
     static QString postBinary(const RunConfig &cfg);

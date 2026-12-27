@@ -7976,6 +7976,15 @@ static void testMetaDesign()
                   && rcwaMetaMaxHarmonics(3, kMetaMaxCellMatrix) == 8
                   && rcwaMetaMaxHarmonics(3, 10) == 0,
               "meta-design: the largest number of harmonics that can still be checked");
+        check(metaParallelRuns(300, 4, 8) == 4 && metaParallelRuns(300, 8, 2) == 2
+                  && metaParallelRuns(300, 64, 64) == 16 && metaParallelRuns(1922, 8, 8) == 2
+                  && metaParallelRuns(6000, 8, 8) == 1 && metaParallelRuns(300, 0, 0) == 1,
+              "meta-design: threads, cores and memory limit the parallel runs");
+        check(metaSweepRemaining({ 3.0 }, 2, 10.0) == 27.0
+                  && metaSweepRemaining({ 4.0, 1.0 }, 2, 10.0) == 19.0
+                  && metaSweepRemaining({ 4.0, 1.0 }, 1, 10.0) == 16.0
+                  && metaSweepRemaining({ 12.0 }, 0, 10.0) == 0.0,
+              "meta-design: the remaining time of a parallel sweep");
         const QVector<int> sz = { 100, 200, 300 };
         check(std::fabs(metaCheckRemaining(sz, 0, 1e-6, 0.4) - 35.6) < 1e-9
                   && std::fabs(metaCheckRemaining(sz, 1, 1e-6, 50.0) - 27.0) < 1e-9
@@ -10531,6 +10540,35 @@ static void testRunGating()
         check(!sw.start(q, sc) && sw.busyDir() == d.absolutePath() && left() == before
                   && !d.exists("base"),
               "lock: a sweep is refused before it writes");
+
+        // 並列の掃引: 起動した瞬間に失敗する点が続いても、全点を 1 回ずつ番号順に
+        // 記録して 1 回だけ終わる (各点の場所を先に占有しておき、カーネル無しで試す)
+        {
+            QTemporaryDir par;
+            SweepRunner ps;
+            SweepConfig pc = sc;
+            pc.points = 7;
+            pc.parallel = 3;
+            pc.baseDir = par.path();
+            std::vector<WorkDirLock> held(7);
+            for (int i = 0; i < 7; ++i)
+                held[i].acquire(par.filePath(SweepRunner::pointDirName(i)));
+            int ends = 0;
+            QVector<int> begun, ended;
+            QObject::connect(&ps, &SweepRunner::finished, [&](bool r) { ends += r ? 100 : 1; });
+            QObject::connect(&ps, &SweepRunner::pointStarted,
+                             [&](int i, int, const QString &) { begun << i; });
+            QObject::connect(&ps, &SweepRunner::pointFinished,
+                             [&](int i, const SweepResult &) { ended << i; });
+            check(ps.start(q, pc) && !ps.isRunning() && ends == 1,
+                  "sweep: parallel points that fail at once end the sweep once");
+            bool order = ps.results().size() == 7;
+            for (int i = 0; order && i < 7; ++i)
+                order = !ps.results()[i].ok && nearlyEq(ps.results()[i].value, 10.0 * i / 6);
+            std::sort(ended.begin(), ended.end());
+            check(order && begun == QVector<int>({ 0, 1, 2, 3, 4, 5, 6 }) && ended == begun,
+                  "sweep: every parallel point runs once and results stay in order");
+        }
 
         // 空けば使え、終わった (ここでは入力エラーの) 実行は受け手の後で放す
         other.reset();
@@ -13480,7 +13518,7 @@ static void testOrcwaIntegration()
     }
     // (7) 位相ライブラリ: SweepRunner で寸法を振り、複素振幅から位相を求める
     {
-        auto sweep = [&](Project &p, double from, double to, int n) {
+        auto sweep = [&](Project &p, double from, double to, int n, int parallel = 1) {
             static int k = 0;
             static QTemporaryDir root;
             SweepConfig cfg;
@@ -13491,7 +13529,8 @@ static void testOrcwaIntegration()
             cfg.metaLayer = 2;
             cfg.run.kernel = Kernel::RCWA;
             cfg.run.mode = RunMode::Solver;
-            cfg.run.threads = 2;
+            cfg.run.threads = parallel > 1 ? 1 : 2;
+            cfg.parallel = parallel;
             cfg.run.binaryDir = QFileInfo(bin).absolutePath();
             cfg.baseDir = root.filePath(QStringLiteral("s%1").arg(++k));
             SweepRunner sr;
@@ -13547,6 +13586,17 @@ static void testOrcwaIntegration()
         setup(pil, 6.0, 1.0);
         const MetaPhaseLibrary te = buildMetaPhaseLibrary(sweep(pil, 60.0, 340.0, 15),
                                                           f0, true, 0, 0);
+        // 点を並べて解いても、順番に解いた値と並びに一致する
+        {
+            const MetaPhaseLibrary par = buildMetaPhaseLibrary(sweep(pil, 60.0, 340.0, 15, 3),
+                                                               f0, true, 0, 0);
+            bool same = par.points.size() == 15 && par.validCount() == 15;
+            for (int k = 0; same && k < 15; ++k)
+                same = par.points[k].size_nm == te.points[k].size_nm
+                    && std::fabs(par.points[k].t0 - te.points[k].t0) < 1e-9
+                    && std::fabs(par.points[k].phase_deg - te.points[k].phase_deg) < 1e-6;
+            check(same, "orcwa: a parallel phase sweep equals the sequential one");
+        }
         bool rising = te.validCount() == 15;
         for (int k = 1; rising && k < te.points.size(); ++k)
             rising = te.points[k].phase_deg > te.points[k - 1].phase_deg;
