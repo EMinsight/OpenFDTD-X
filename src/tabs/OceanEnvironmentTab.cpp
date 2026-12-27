@@ -174,11 +174,14 @@ const bool s_i18n = [] {
     I18n::reg("oe_apply_note",
               "▸ 適用: SSP・底質・伝搬距離を水中音響タブへ反映。Bellhop "
               "環境ファイル (.env) と地形 (.bty) は計算実行時にも自動生成"
-              "される。SSP ファイル (.ssp) の書出しは未実装。",
+              "される。SSP は .env の中に書く (距離で変わらない 1 本のプロファイル"
+              "なので、距離依存 SSP 用の別ファイル .ssp は要らない)。",
               "▸ Apply transfers the SSP, sediment and range to the "
               "underwater acoustics tab. The Bellhop environment file (.env) "
               "and the bathymetry (.bty) are generated automatically when a "
-              "run starts. Writing an SSP (.ssp) file is not implemented.");
+              "run starts. The SSP is written inside the .env (a single, "
+              "range-independent profile, so the separate .ssp file used for "
+              "range-dependent SSPs is not needed).");
     I18n::reg("oe_bty_note",
               "▸ 海域水深から合成した参考断面です (実地形データ未使用)。",
               "▸ Synthetic reference section derived from the area depth "
@@ -1249,7 +1252,7 @@ OceanEnvironmentTab::OceanEnvironmentTab(Project *project, QWidget *parent)
     auto *btnRow = new QHBoxLayout();
     auto *applyBtn = new QPushButton(I18n::tr("oe_apply_btn"), sa);
     // .env は実際に書出せる (計算実行時と同じ BellhopIO::envText)。
-    // .bty / .ssp は未実装のためボタン名から外す
+    // .bty は計算実行時に自動で書く。.ssp は距離依存 SSP 用で、ここでは要らない
     auto *exportBtn = new QPushButton(I18n::tr("oe_export_btn"), sa);
     connect(exportBtn, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getSaveFileName(
