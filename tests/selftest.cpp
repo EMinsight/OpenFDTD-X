@@ -8843,6 +8843,70 @@ static void testNeedleDesign()
               "material: bad input rejected");
     }
 
+    // ── (3c) トンネル法 (膜厚の大域探索) ───────────────────────────────
+    {
+        // 2 層なら膜厚の全域を総当たりできる。追い込みだけでは谷に捕まる
+        // どの出発点からも、総当たりの最小に着くこと
+        const NeedleProblem p = prob(450, 650, 0.02, 0.01, 15, 2);
+        NeedleOptions box;
+        box.maxThick_nm = 400.0;
+        double grid = 1e9;
+        for (double x = 5.0; x <= 400.0; x += 5.0)
+            for (double y = 5.0; y <= 400.0; y += 5.0)
+                grid = std::min(grid, needleMerit(p, { { 0, x }, { 1, y } }));
+        const double from[4][2] = { { 350, 350 }, { 200, 200 }, { 300, 60 }, { 50, 380 } };
+        for (const auto &s : from) {
+            const NeedleResult r = tunnelOptimize(p, { { 0, s[0] }, { 1, s[1] } }, box);
+            bool inBox = r.stack.size() == 2;
+            for (const NeedleLayer &l : r.stack)
+                inBox = inBox && l.d_nm >= 5.0 && l.d_nm <= 400.0;
+            check(r.valid && inBox && r.insertions >= 1 && r.meritRefined > 2.0 * grid
+                      && r.meritEnd <= grid * 1.005 && r.stop == NeedleStop::NoGain,
+                  qPrintable(QString("tunnel: reaches the global minimum from (%1, %2) "
+                                     "(%3, grid %4, refined only %5)")
+                                 .arg(s[0]).arg(s[1]).arg(r.meritEnd).arg(grid)
+                                 .arg(r.meritRefined)));
+        }
+        // 谷のすぐ隣 (四分の一波長の 1 割以内) からの 1 回だけに絞ると、追い込み
+        // だけなら必ず同じ谷へ戻る。抜け出せるのは T の極に押し出されたときだけ
+        TunnelOptions near1;
+        near1.attempts = 1;
+        int escaped = 0;
+        for (const auto &s : { std::pair<double, double>(250, 120), { 120, 300 } })
+            escaped += tunnelOptimize(p, { { 0, s.first }, { 1, s.second } }, box, near1)
+                           .insertions;
+        check(escaped >= 1, "tunnel: the pole pushes the search out of the valley");
+
+        const std::vector<NeedleLayer> s0 = { { 0, 94 }, { 1, 60 }, { 0, 94 }, { 1, 60 } };
+        const NeedleProblem ar = prob(400, 700, 0.0, 0.005, 31, 2);
+        const NeedleResult a = tunnelOptimize(ar, s0), b = tunnelOptimize(ar, s0);
+        bool same = a.stack.size() == 4 && b.stack.size() == 4, down = a.history.size() > 1;
+        for (std::size_t i = 0; same && i < 4; ++i)
+            same = a.stack[i].mat == s0[i].mat && a.stack[i].d_nm == b.stack[i].d_nm;
+        for (std::size_t i = 1; i < a.history.size(); ++i)
+            down = down && a.history[i] <= 0.99 * a.history[i - 1];
+        check(same && down && int(a.history.size()) == a.insertions + 1
+                  && a.meritRefined > 1.0 && a.meritEnd < 1.0,
+              "tunnel: 4-layer AR falls within tolerance, each valley lower, deterministic");
+        TunnelOptions c;
+        c.cancelled = [] { return true; };
+        const NeedleResult k = tunnelOptimize(ar, s0, NeedleOptions(), c);
+        check(k.valid && k.stop == NeedleStop::Cancelled && k.insertions == 0
+                  && k.meritEnd == k.meritRefined,
+              "tunnel: a cancelled run returns the best so far");
+        c = TunnelOptions();
+        c.maxTunnels = 1;
+        check(tunnelOptimize(ar, s0, NeedleOptions(), c).stop == NeedleStop::InsertionLimit,
+              "tunnel: the move limit is reported");
+        // 目標に厳密に一致できる問題: 1 層・1 波長の R を、その層で作れる値にする
+        const NeedleProblem one = prob(550, 550, 0.08, 0.001, 1, 2);
+        const NeedleResult z = tunnelOptimize(one, { { 1, 300.0 } });
+        check(z.valid && z.stop == NeedleStop::Optimal && z.meritEnd < 1e-5,
+              "tunnel: stops when the target is met exactly");
+        check(!tunnelOptimize(ar, {}).valid && !tunnelOptimize(ar, { { 9, 10.0 } }).valid,
+              "tunnel: bad input rejected");
+    }
+
     // ── (4) 不正入力 ───────────────────────────────────────────────────
     {
         const NeedleProblem p = prob(400, 700, 0.0, 0.005, 5, 2);
