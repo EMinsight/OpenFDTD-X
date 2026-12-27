@@ -34,6 +34,8 @@ namespace preflight {
 //   6. セル総数が 3,000 万を超える (OpenAcoustics の上限)
 //   7. 指向性つきの音源に向き (aim) が無い / 指向性の名前が未知
 //      (.ofdx acoustic.feeds — ADR-0014)
+//   8. 室の一部 (.ofdx acoustic.room.fill — ADR-0017) の指定が不正、または
+//      音源・受音点がその中 (= 室の外) にある
 QStringList acousticRunProblems(const Project &p);
 
 // セル総数の上限 (OpenAcoustics の ac_setup / ga_setup と同じ値)

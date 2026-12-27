@@ -95,6 +95,9 @@ set(CORE_SOURCES
     # AcousticSolverTab と selftest が共有する
     src/core/AcousticPreflight.cpp
     src/core/AcousticPreflight.h
+    # 直方体でない室 (ADR-0017) の埋め草の計算と内外判定
+    src/core/RoomFill.cpp
+    src/core/RoomFill.h
     # 左ナビのタブキー → カテゴリ対応表 (ヘッダのみ)。
     # MainWindow::buildLeftNav / selftest が共有する (二重管理の防止)
     src/core/NavCatalog.h

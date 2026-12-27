@@ -2,6 +2,7 @@
 #include "AcousticPreflight.h"
 
 #include "Project.h"
+#include "RoomFill.h"
 #include "../I18n.h"
 
 namespace ofd {
@@ -58,6 +59,27 @@ const bool s_i18n = [] {
         "The directivity \"%2\" of source #%1 is not a name the solvers know "
         "(omni / subcardioid / cardioid / supercardioid / hypercardioid / "
         "figure8). Pick one in the feed table of the Acoustic Solver tab.");
+    I18n::reg("pfl_fill_bad",
+        "「室の一部」の指定が不正です (geometry #%1)。使えるのは体積のある "
+        "直方体 (shape 1) と三角柱 (31〜33) で、面は天井・側壁・後壁・床から"
+        "選びます。🔌 音響ソルバ連携タブの「障害物の材質」表の「室の一部」で"
+        "直してください (番号が geometry の数を超える行は .ofdx の "
+        "acoustic.room.fill を直してください)。",
+        "The “Part of room” setting of geometry #%1 is invalid. Only boxes "
+        "(shape 1) and triangular prisms (31-33) with a positive volume can be "
+        "used, with ceiling, side wall, rear wall or floor. Fix it in the "
+        "obstacle materials table of the Acoustic Solver tab (rows beyond the "
+        "geometry count: edit acoustic.room.fill in the .ofdx).");
+    I18n::reg("pfl_fill_feed",
+        "音源 #%1 の位置 (%2, %3, %4) が「室の一部」の geometry #%5 の中、"
+        "つまり室の外です。音源を室内へ動かしてください。",
+        "Source #%1 at (%2, %3, %4) is inside geometry #%5, which is marked as "
+        "part of the room boundary — outside the room. Move the source.");
+    I18n::reg("pfl_fill_point",
+        "受音点 #%1 の位置 (%2, %3, %4) が「室の一部」の geometry #%5 の中、"
+        "つまり室の外です。受音点を室内へ動かしてください。",
+        "Receiver #%1 at (%2, %3, %4) is inside geometry #%5, which is marked "
+        "as part of the room boundary — outside the room. Move the receiver.");
     return true;
 }();
 
@@ -138,6 +160,45 @@ QStringList acousticRunProblems(const Project &p)
                 out << I18n::tr("pfl_dir_aim").arg(QString::number(i + 1), what);
             }
         }
+    }
+
+    // 8) 直方体でない室 (ADR-0017) : 指定の不正と、室の外の音源・受音点
+    for (const AcousticOpts::RoomFill &f : p.acoustic().roomFills) {
+        if (!f.extra.value("enabled").toBool(true)) continue;
+        bool ok = f.geometry >= 1 && f.geometry <= p.geometries().size()
+               && f.role >= 1 && f.role <= 4;
+        if (ok) {
+            // 体積のある直方体・三角柱なら重心は必ず内側
+            const Geometry &g = p.geometries().at(f.geometry - 1);
+            double c[3] = { 0, 0, 0 };
+            ok = roomfill::shapeAllowed(g.shape);
+            for (int a = 0; ok && a < 3; ++a) {
+                int idx[3];
+                const int n = Geometry::coordIndices(g.shape, a, idx);
+                for (int i = 0; i < n; ++i) c[a] += g.g[idx[i]] / n;
+            }
+            ok = ok && roomfill::contains(g, c[0], c[1], c[2]);
+        }
+        if (!ok) {
+            out << I18n::tr("pfl_fill_bad").arg(f.geometry);
+            continue;
+        }
+        const Geometry &g = p.geometries().at(f.geometry - 1);
+        const auto inside = [&](const char *key, int i, double x, double y,
+                                double z) {
+            if (roomfill::contains(g, x, y, z))
+                out << I18n::tr(key).arg(QString::number(i + 1), num(x), num(y),
+                                         num(z), QString::number(f.geometry));
+        };
+        // 発火しない feed (multi_source オフの #2 以降) は剛体内でも計算できる
+        const int nf = p.acoustic().multiSource ? p.feeds().size()
+                                                : qMin(1, int(p.feeds().size()));
+        for (int i = 0; i < nf; ++i)
+            inside("pfl_fill_feed", i, p.feeds().at(i).x, p.feeds().at(i).y,
+                   p.feeds().at(i).z);
+        for (int i = 0; i < p.probes().size(); ++i)
+            inside("pfl_fill_point", i, p.probes().at(i).x, p.probes().at(i).y,
+                   p.probes().at(i).z);
     }
 
     // 6) セル総数
