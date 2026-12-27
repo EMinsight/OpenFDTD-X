@@ -212,8 +212,8 @@ const bool s_i18n = [] {
               "入射方向 θ = %1°, φ = %2° の後方散乱",
               "Backscatter for incidence θ = %1°, φ = %2°");
     I18n::reg("sct_mx_stale",
-              " — 計算したあとで設定が変わっています。計算し直してください。",
-              " — the settings have changed since; run it again.");
+              "計算したあとで設定が変わっています。計算し直してください。",
+              "The settings have changed since; run it again.");
     I18n::reg("sct_mx_failed",
               "計算できませんでした。計算コンソールのログを確認してください。",
               "The runs failed. See the log in the console.");
@@ -227,6 +227,23 @@ const bool s_i18n = [] {
               "周期境界では物体が無限に並ぶので、1 個ぶんの断面積になりません",
               "With periodic boundaries the object repeats for ever, so there is "
               "no cross-section of a single one");
+    I18n::reg("sct_se_run", "▶ シールド効果を計算 (1 回実行)",
+              "▶ Compute the shielding effectiveness (1 run)");
+    I18n::reg("sct_se_how",
+              "いまの偏波で 1 回計算し、観測点での電界と磁界が入射波より何 dB "
+              "小さいかを出します (設定は変わりません)。値は観測点に最も近い"
+              "格子点のものです。負の値は、入射波より強くなっていることを示します。",
+              "Runs once with the current polarisation and shows how many dB the "
+              "electric and magnetic fields at the observation points are below "
+              "the incident wave (your settings are not changed). Values are taken "
+              "at the nearest mesh node. Negative means stronger than the incident "
+              "wave.");
+    I18n::reg("sct_se_noprobe",
+              "観測点がありません (波源タブで追加してください)",
+              "There is no observation point (add one on the Source tab)");
+    I18n::reg("sct_se_probe", "観測点", "Observation point");
+    I18n::reg("sct_se_e", "SE (電界)", "SE (electric)");
+    I18n::reg("sct_se_h", "SE (磁界)", "SE (magnetic)");
     I18n::reg("sct_cs_run", "▶ 断面積を計算 (1 回実行)",
               "▶ Compute the cross-sections (1 run)");
     I18n::reg("sct_cs_how",
@@ -287,13 +304,14 @@ const bool s_i18n = [] {
               "▸ far1d.log carries no polarisation columns (E-theta / E-phi).");
     I18n::reg("sct_uw_ntff", "近傍界→遠方界変換の設定 (抽出面・広角オプション)",
               "the near-to-far-field settings (extraction surface, wide-angle option)");
-    I18n::reg("sct_uw_misc", "SE・FSS のチェック",
-              "the SE and FSS check boxes");
+    I18n::reg("sct_uw_misc", "FSS の透過率 / 反射率のチェック",
+              "the FSS transmittance / reflectance check box");
     I18n::reg("sct_uw_misc_ok",
-              "吸収断面積・消散断面積のチェック (下に計算ボタンが出ます) と、"
+              "シールド効果・吸収断面積・消散断面積のチェック (下に計算ボタンが"
+              "出ます) と、"
               "Mie のチェック — 上の結果表に完全導体球の厳密解を並べて表示します",
-              "the absorption and extinction check boxes (they show a run button "
-              "below) and the Mie check box - it adds the exact perfectly-conducting-sphere "
+              "the shielding, absorption and extinction check boxes (they show a "
+              "run button below) and the Mie check box - it adds the exact perfectly-conducting-sphere "
               "solution alongside the results above");
     return true;
 }();
@@ -567,6 +585,37 @@ ScatteringTab::ScatteringTab(Project *project, QWidget *parent)
     for (int i : { 2, 3 })                 // σ_abs / σ_ext
         connect(m_misc[i], &QCheckBox::toggled,
                 this, &ScatteringTab::refreshPolMatrix);
+    // シールド効果 (1 回実行)
+    m_seBox = new QWidget(sMisc);
+    auto *seV = new QVBoxLayout(m_seBox);
+    seV->setContentsMargins(0, 0, 0, 0);
+    auto *seHow = new QLabel(I18n::tr("sct_se_how"), m_seBox);
+    seHow->setWordWrap(true);
+    seHow->setStyleSheet("font-size:11px; color:palette(mid);");
+    seV->addWidget(seHow);
+    auto *seRow = new QHBoxLayout();
+    m_seRun = new QPushButton(I18n::tr("sct_se_run"), m_seBox);
+    m_seRun->setObjectName(QStringLiteral("sct_se_run"));
+    m_seStatus = new QLabel(m_seBox);
+    m_seStatus->setObjectName(QStringLiteral("sct_se_status"));
+    m_seStatus->setWordWrap(true);
+    seRow->addWidget(m_seRun);
+    seRow->addWidget(m_seStatus, 1);
+    seV->addLayout(seRow);
+    m_seTable = new QTableWidget(0, 4, m_seBox);
+    m_seTable->setObjectName(QStringLiteral("sct_se_table"));
+    m_seTable->setHorizontalHeaderLabels(
+        { I18n::tr("sct_res_freq"), I18n::tr("sct_se_probe"),
+          I18n::tr("sct_se_e"), I18n::tr("sct_se_h") });
+    m_seTable->horizontalHeader()->setStretchLastSection(true);
+    m_seTable->verticalHeader()->setVisible(false);
+    m_seTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_seTable->setMinimumHeight(110);
+    seV->addWidget(m_seTable);
+    m_seBox->setVisible(false);
+    sMisc->vbox()->addWidget(m_seBox);
+    connect(m_misc[0], &QCheckBox::toggled,
+            this, &ScatteringTab::refreshPolMatrix);
     v->addWidget(sMisc);
 
     v->addStretch(1);
@@ -641,18 +690,31 @@ ScatteringTab::ScatteringTab(Project *project, QWidget *parent)
     });
     connect(m_csRun, &QPushButton::clicked,
             this, &ScatteringTab::startCrossSections);
+    m_seRunner = new SweepRunner(this);
+    connect(m_seRunner, &SweepRunner::logLine, this, &ScatteringTab::sweepLog);
+    connect(m_seRunner, &SweepRunner::finished, this, [this](bool) {
+        const QVector<SweepResult> &rs = m_seRunner->results();
+        if (rs.size() == 1 && !m_seStopped)
+            m_seResult = shieldingPoints(rs.first(), m_seProbes);
+        m_seFailed = m_seResult.isEmpty() && !m_seStopped;
+        refreshPolMatrix();
+    });
+    connect(m_seRun, &QPushButton::clicked,
+            this, &ScatteringTab::startShielding);
     connect(m_mxRun, &QPushButton::clicked, this, &ScatteringTab::startPolMatrix);
     connect(project, &Project::loaded, this, [this] {
-        m_mxStopped = m_csStopped = true;   // 開く前の問題の結果は出さない
+        m_mxStopped = m_csStopped = m_seStopped = true;   // 開く前の問題の結果は出さない
         if (m_mxRunner->isRunning()) m_mxRunner->stop();
         if (m_csRunner->isRunning()) m_csRunner->stop();
+        if (m_seRunner->isRunning()) m_seRunner->stop();
         m_mxResult.clear();
         m_csResult.clear();
-        m_mxFailed = m_csFailed = false;
+        m_seResult.clear();
+        m_mxFailed = m_csFailed = m_seFailed = false;
         refreshPolMatrix();
     });
     connect(project, &Project::changed, this, [this] {
-        m_mxStale = m_csStale = true;
+        m_mxStale = m_csStale = m_seStale = true;
         refreshPolMatrix();
     });
 
@@ -830,6 +892,7 @@ void ScatteringTab::refreshPolMatrix()
     case PolRunBlock::NoFreq2:     why = "sct_mx_b_f2";     break;
     case PolRunBlock::Periodic:    why = "sct_mx_b_pbc";    break;
     }
+    refreshShielding(why);
     refreshCrossSections(why);
     m_mxRun->setText(I18n::tr(mxBusy ? "sct_mx_stop" : "sct_mx_run"));
     m_mxRun->setEnabled(mxBusy || !why);
@@ -844,7 +907,8 @@ void ScatteringTab::refreshPolMatrix()
     m_mxStatus->setText(I18n::tr("sct_mx_done")
                             .arg(QString::number(m_mxTheta, 'g', 6),
                                  QString::number(m_mxPhi, 'g', 6))
-                        + (m_mxStale ? I18n::tr("sct_mx_stale") : QString()));
+                        + (m_mxStale ? QStringLiteral(" — ") + I18n::tr("sct_mx_stale")
+                                     : QString()));
     for (const PolMatrix &m : m_mxResult) {
         const int r = m_mxTable->rowCount();
         m_mxTable->insertRow(r);
@@ -911,7 +975,8 @@ void ScatteringTab::refreshCrossSections(const char *why)
                                  QString::number(m_csSetup.phi, 'g', 6),
                                  m_csSetup.pol == 2 ? QStringLiteral("H")
                                                     : QStringLiteral("V"))
-                        + (m_csStale ? I18n::tr("sct_mx_stale") : QString()));
+                        + (m_csStale ? QStringLiteral(" — ") + I18n::tr("sct_mx_stale")
+                                     : QString()));
     for (const CrossSections &c : m_csResult) {
         const int r = m_csTable->rowCount();
         m_csTable->insertRow(r);
@@ -927,6 +992,78 @@ void ScatteringTab::refreshCrossSections(const char *why)
         m_csTable->setItem(r, 3, a);
     }
     m_csTable->resizeColumnsToContents();
+}
+
+// ── シールド効果 (kernel/ShieldingRun) ─────────────────────────────────────
+void ScatteringTab::startShielding()
+{
+    if (m_seRunner->isRunning()) {
+        m_seStopped = true;
+        m_seRunner->stop();
+        return;
+    }
+    SweepConfig cfg = shieldingSweep(*m_p);
+    cfg.run = m_runCfg;
+    cfg.run.mode = RunMode::Both;
+    cfg.run.kernel = Kernel::FDTD;
+    const QString wd = Runner::resolveWorkingDir(m_p, cfg.run);
+    if (!wd.isEmpty())
+        cfg.baseDir = QDir(wd).filePath(QStringLiteral("shielding"));
+    m_seProbes = m_p->probes();
+    m_seResult.clear();
+    m_seFailed = m_seStale = m_seStopped = false;
+    if (!m_seRunner->start(*m_p, cfg)) {
+        m_seFailed = true;
+        refreshPolMatrix();
+        if (!m_seRunner->busyDir().isEmpty())
+            m_seStatus->setText(I18n::tr("run_dir_busy").arg(m_seRunner->busyDir()));
+        return;
+    }
+    refreshPolMatrix();
+}
+
+// why: 実行できない理由のキー (nullptr = 実行できる)
+void ScatteringTab::refreshShielding(const char *why)
+{
+    if (!m_seBox || !m_seRunner) return;
+    m_seBox->setVisible(m_misc[0]->isChecked());
+    // 周期構造の遮蔽 (穴あき板など) は、断面積と違って意味を持つ
+    if (polarimetricBlock(*m_p) == PolRunBlock::Periodic) why = nullptr;
+    if (!why && m_p->probes().isEmpty()) why = "sct_se_noprobe";
+    const bool busy = m_seRunner->isRunning();
+    m_seRun->setText(I18n::tr(busy ? "sct_mx_stop" : "sct_se_run"));
+    m_seRun->setEnabled(busy || !why);
+    m_seTable->setRowCount(0);
+    m_seTable->setVisible(!m_seResult.isEmpty());
+    if (busy) {
+        m_seStatus->setText(I18n::tr("sct_cs_running"));
+        return;
+    }
+    if (m_seResult.isEmpty()) {
+        m_seStatus->setText(why ? I18n::tr(why)
+                                : m_seFailed ? I18n::tr("sct_mx_failed") : QString());
+        return;
+    }
+    m_seStatus->setText(m_seStale ? I18n::tr("sct_mx_stale") : QString());
+    const auto db = [](double v) {
+        if (std::fabs(v) < 0.05) v = 0.0;            // "-0.0 dB" と書かない
+        return std::isfinite(v) ? QStringLiteral("%1 dB").arg(v, 0, 'f', 1)
+                                : QStringLiteral("∞");
+    };
+    for (const ShieldingPoint &q : m_seResult) {
+        const Probe &pr = m_seProbes[q.probe];
+        const int r = m_seTable->rowCount();
+        m_seTable->insertRow(r);
+        m_seTable->setItem(r, 0, tabhelp::roItem(
+            QStringLiteral("%1 MHz").arg(q.freqHz * 1e-6, 0, 'g', 6)));
+        m_seTable->setItem(r, 1, tabhelp::roItem(
+            QStringLiteral("#%1 (%2, %3, %4) mm").arg(q.probe + 1)
+                .arg(pr.x * 1e3, 0, 'g', 5).arg(pr.y * 1e3, 0, 'g', 5)
+                .arg(pr.z * 1e3, 0, 'g', 5)));
+        m_seTable->setItem(r, 2, tabhelp::roItem(db(q.seE_dB)));
+        m_seTable->setItem(r, 3, tabhelp::roItem(db(q.seH_dB)));
+    }
+    m_seTable->resizeColumnsToContents();
 }
 
 // 断面積を選択中の単位で書く

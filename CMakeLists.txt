@@ -418,6 +418,8 @@ set(CORE_SOURCES
     src/kernel/PolarimetricRcs.h
     src/kernel/ScatterCrossSections.cpp
     src/kernel/ScatterCrossSections.h
+    src/kernel/ShieldingRun.cpp
+    src/kernel/ShieldingRun.h
 
     # 掃引結果 → 目的関数 (FoM) の評価と最良点の選択。最適化タブの「掃引」の
     # 判断部分で、最大化/最小化の向きもここに集約する (呼び出し側に書かない)

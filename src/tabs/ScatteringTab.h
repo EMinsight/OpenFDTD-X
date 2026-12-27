@@ -13,6 +13,8 @@
 
 #include "../kernel/PolarimetricRcs.h"
 #include "../kernel/ScatterCrossSections.h"
+#include "../kernel/ShieldingRun.h"
+#include "../core/Source.h"
 #include "../kernel/SweepRunner.h"
 
 class QCheckBox;
@@ -57,6 +59,9 @@ private:
     // 消散・散乱・吸収断面積 (kernel/ScatterCrossSections)
     void startCrossSections();
     void refreshCrossSections(const char *why);
+    // シールド効果 (kernel/ShieldingRun)
+    void startShielding();
+    void refreshShielding(const char *why);
     QString rcsText(double sigma, double freqHz) const;
 
     SectionBox *checkSection(QWidget *parent, const char *titleKey,
@@ -105,6 +110,14 @@ private:
     QVector<CrossSections> m_csResult;
     CrossSectionSetup m_csSetup;
     bool   m_csFailed = false, m_csStale = false, m_csStopped = false;
+    QWidget      *m_seBox = nullptr;
+    QPushButton  *m_seRun = nullptr;
+    QLabel       *m_seStatus = nullptr;
+    QTableWidget *m_seTable = nullptr;     // 観測点ごとの SE
+    SweepRunner  *m_seRunner = nullptr;
+    QVector<ShieldingPoint> m_seResult;
+    QVector<Probe> m_seProbes;             // 計算したときの観測点
+    bool   m_seFailed = false, m_seStale = false, m_seStopped = false;
     QComboBox *m_rcsUnit;                   // m² / dBsm / σ/λ²
 
     // NTFF

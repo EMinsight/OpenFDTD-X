@@ -68,6 +68,7 @@
 #include "../src/kernel/WorkDirLock.h"
 #include "kernel/PolarimetricRcs.h"
 #include "kernel/ScatterCrossSections.h"
+#include "kernel/ShieldingRun.h"
 #include "kernel/SweepRunner.h"
 #include "kernel/OptimizeFom.h"
 #include "io/EvReader.h"
@@ -23037,6 +23038,67 @@ static void testCrossSections()
           "cs: the setup is a snapshot of the incidence");
 }
 
+// ── シールド効果 (kernel/ShieldingRun) ─────────────────────────────────────
+static void testShielding()
+{
+    g_file = "shielding";
+    // 2 つの観測点 × (E, H)。x = 0, 0.1, 0.2 の 3 点
+    const auto block = [](int n, const char *f, char c, double a, double b, double d) {
+        const QString u = c == 'E' ? QStringLiteral("V/m") : QStringLiteral("A/m");
+        QString s = QStringLiteral("#%1 : frequency[Hz] = %2\n").arg(n).arg(QLatin1String(f));
+        s += QStringLiteral(" No.     X[m]        Y[m]        Z[m]      %1[%2]     %1x[%2]\n")
+                 .arg(QLatin1Char(c)).arg(u);
+        const double v[3] = { a, b, d };
+        for (int i = 0; i < 3; ++i)
+            s += QStringLiteral("   %1  %2   0.000e+00   0.000e+00  %3  9.999e+00\n")
+                     .arg(i).arg(0.1 * i, 0, 'e', 3).arg(v[i], 0, 'e', 6);
+        return s;
+    };
+    const double h0 = 1.0 / 376.730313668;       // 入射 1 V/m の磁界
+    Probe a, b;
+    a.x = 0.11;
+    b.x = 0.21;
+    const QVector<Probe> probes { a, b };
+    const QString log =
+        block(1, "1.00000e+09", 'E', 1, 0.1, 5) + block(1, "2.00000e+09", 'E', 1, 2, 5)
+        + block(2, "1.00000e+09", 'H', 1, 0.01 * h0, 5)
+        + block(2, "2.00000e+09", 'H', 1, h0, 5)
+        + block(3, "1.00000e+09", 'E', 1, 9, 0) + block(3, "2.00000e+09", 'E', 1, 9, 1)
+        + block(4, "1.00000e+09", 'H', 1, 9, h0) + block(4, "2.00000e+09", 'H', 1, 9, h0);
+    const QVector<ShieldingPoint> r =
+        shieldingPoints(KernelResultReader::parsePostTables(log), probes);
+    check(r.size() == 4, "se: one row per probe and frequency");
+    if (r.size() == 4) {
+        check(r[0].probe == 0 && r[0].freqHz == 1e9 && qAbs(r[0].seE_dB - 20) < 1e-6
+                  && qAbs(r[0].seH_dB - 40) < 1e-4,
+              "se: the node nearest the probe, relative to 1 V/m and 1/eta0");
+        check(r[1].freqHz == 2e9 && qAbs(r[1].seE_dB + 6.0206) < 1e-3
+                  && qAbs(r[1].seH_dB) < 1e-4, "se: a stronger field is negative");
+        check(r[2].probe == 1 && std::isinf(r[2].seE_dB) && r[2].seE_dB > 0,
+              "se: an exact zero is infinite shielding");
+    }
+    check(shieldingPoints(KernelResultReader::parsePostTables(
+              block(1, "1.00000e+09", 'E', 1, 1, 1)), probes).isEmpty(),
+          "se: no magnetic line, no result");
+    check(shieldingPoints(KernelResultReader::parsePostTables(
+              block(1, "1.00000e+09", 'H', 1, 1, 1)
+              + block(2, "1.00000e+09", 'E', 1, 1, 1)), probes).isEmpty(),
+          "se: swapped lines are refused");
+    Project p;
+    a.y = 0.02;
+    a.z = 0.03;
+    p.probes() = { a };
+    p.post().near1dNoinc = true;
+    p.planewave().pol = 2;
+    const SweepConfig cfg = shieldingSweep(p);
+    cfg.prepare(p);
+    const PostOpts &po = p.post();
+    check(cfg.samples[0][0] == 2.0 && po.near1d.size() == 2 && po.near1d[0].cmp == "E"
+              && po.near1d[1].cmp == "H" && po.near1d[1].dir == QLatin1Char('X')
+              && po.near1d[1].pos1 == 0.02 && po.near1d[1].pos2 == 0.03 && !po.near1dNoinc,
+          "se: the run asks for total E and H along x through each probe");
+}
+
 // ── 細分化の対象の検出と等比の遷移 (core/MeshTargets, core/MeshRefine) ─────────
 static void testMeshTargets()
 {
@@ -33897,6 +33959,7 @@ int main(int argc, char *argv[])
     testPolarimetricRcs();
     testCrossSections();
     testMeshTargets();
+    testShielding();
     testTidy3dExportOptions();
     testFar1dRcs();
     testLensSurfacePersistence();
