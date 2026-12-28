@@ -164,6 +164,9 @@ struct OpticalOpts {
     // θ = 90°) で意味が違う。既定 0 / 0 = 法線入射 (行を書かない)。
     double rcwaTheta_deg = 0.0;
     double rcwaPhi_deg = 0.0;
+    // 結果を見るときの直線偏光の角度 [deg] (0 = TM (p)、90 = TE (s))。orcwa は TE / TM の
+    // 両方を解くので .ofd には書かない (tabs/GratingPolarizationPanel)
+    double rcwaPsi_deg = 0.0;
     // 層の断面の円・楕円・矩形 (rcwashape 行)。既定は空 = 出力しない。形状が
     // あれば 2D 格子で書き出す (rcwaNeeds2D)。
     QVector<RcwaShape> rcwaShapes;

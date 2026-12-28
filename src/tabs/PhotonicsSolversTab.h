@@ -24,6 +24,7 @@ class QTableWidget;
 
 namespace ofd {
 
+class GratingPolarizationPanel;
 class Project;
 
 // ソルバ選択カード (mock のクリック選択カードUI)
@@ -83,6 +84,7 @@ private:
     QComboBox *m_trunc;
     QSpinBox  *m_slices;
     QLineEdit *m_incTheta, *m_incPhi, *m_incPsi;
+    GratingPolarizationPanel *m_polarization;    // ψ で入射したときの次数ごとの偏光
     QLabel    *m_incWarn = nullptr;     // 入射角が範囲外のときの警告
     QLineEdit *m_lamMin, *m_lamMax;
     QSpinBox  *m_lamPts;

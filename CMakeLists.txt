@@ -544,6 +544,8 @@ set(CORE_SOURCES
     src/optics/LightBody.h
     # 波動 → 幾何 の橋渡し (ガウシアンビームの伝搬) — Qt 非依存
     src/optics/GaussianBeam.cpp
+    src/optics/GratingPolarization.cpp
+    src/optics/GratingPolarization.h
     src/optics/GaussianBeam.h
 
     # 配光ファイル (IES LM-63) の読み書き — 照明設計ソフトへの受け渡し。
@@ -679,6 +681,8 @@ set(GUI_SOURCES
     src/tabs/SchematicTab.cpp
     src/tabs/SchematicTab.h
     src/tabs/PhotonicsSolversTab.cpp
+    src/tabs/GratingPolarizationPanel.cpp
+    src/tabs/GratingPolarizationPanel.h
     src/tabs/PhotonicsSolversTab.h
     src/tabs/AcousticSourceTab.cpp
     src/tabs/AcousticSourceTab.h
@@ -1166,6 +1170,21 @@ if(BUILD_TESTS)
     add_test(NAME circuit.cross_section_tab COMMAND ofdx_test_cross_section_tab)
     if(UNIX)
         set_tests_properties(circuit.cross_section_tab PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+    # RCWA の結果から、任意の直線偏光での次数ごとの偏光
+    qt_add_executable(ofdx_test_grating_polarization tests/test_grating_polarization.cpp)
+    target_include_directories(ofdx_test_grating_polarization PRIVATE src)
+    target_link_libraries(ofdx_test_grating_polarization PRIVATE ofdx_gui)
+    target_compile_definitions(ofdx_test_grating_polarization PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    set_target_properties(ofdx_test_grating_polarization PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME optics.grating_polarization COMMAND ofdx_test_grating_polarization)
+    if(UNIX)
+        set_tests_properties(optics.grating_polarization PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
     qt_add_executable(ofdx_test_heating_panel tests/test_heating_panel.cpp)

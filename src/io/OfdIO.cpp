@@ -792,9 +792,12 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             {"layers", o.rcwaLayers},
             {"layer_list", rcwaLayerList} };
         if (o.rcwa2d) rcwaObj["two_d"] = true;
-        if (o.rcwaTheta_deg != 0.0 || o.rcwaPhi_deg != 0.0)
-            rcwaObj["incidence"] = QJsonObject{
+        if (o.rcwaTheta_deg != 0.0 || o.rcwaPhi_deg != 0.0 || o.rcwaPsi_deg != 0.0) {
+            QJsonObject incidence{
                 {"theta_deg", o.rcwaTheta_deg}, {"phi_deg", o.rcwaPhi_deg} };
+            if (o.rcwaPsi_deg != 0.0) incidence["psi_deg"] = o.rcwaPsi_deg;
+            rcwaObj["incidence"] = incidence;
+        }
         if (!o.rcwaPoles.isEmpty()) {
             QJsonArray poles;
             for (const RcwaPole &q : o.rcwaPoles)
@@ -1946,6 +1949,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             const QJsonObject io = rc.value("incidence").toObject();
             o.rcwaTheta_deg = io.value("theta_deg").toDouble(o.rcwaTheta_deg);
             o.rcwaPhi_deg = io.value("phi_deg").toDouble(o.rcwaPhi_deg);
+            o.rcwaPsi_deg = io.value("psi_deg").toDouble();
         }
         if (rc.contains("dispersion")) {
             o.rcwaPoles.clear();

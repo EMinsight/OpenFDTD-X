@@ -1,5 +1,6 @@
 // PhotonicsSolversTab.cpp
 #include "PhotonicsSolversTab.h"
+#include "GratingPolarizationPanel.h"
 #include "../kernel/ChildProcess.h"
 #include "../kernel/ScratchDir.h"
 #include "TabHelpers.h"
@@ -342,18 +343,19 @@ const bool s_i18n = [] {
               "the re-run check boxes");
     I18n::reg("psol_uw_fdtd", "FDTD ページの入力 (シミュレーション時間・シャットオフ・サブピクセル・共形メッシュ等)",
               "the FDTD page inputs (simulation time, shutoff, subpixel averaging, conformal mesh, …)");
-    I18n::reg("psol_uw_rcwa", "次数の打ち切り方・偏光角 ψ・TE/TM・出力のチェック",
-              "the truncation scheme, the polarisation angle psi, TE/TM and the output check boxes");
-    I18n::reg("psol_uw_rcwa_ok", "周期・次数・層分割・波長範囲 (.ofdx へ保存されます)・入射角 θ, φ (orcwa へ渡します)",
-              "the period, orders, layer slicing and wavelength range (saved to .ofdx) and the incidence angles theta, phi (passed to orcwa)");
+    I18n::reg("psol_uw_rcwa", "次数の打ち切り方・TE/TM・出力のチェック",
+              "the truncation scheme, TE/TM and the output check boxes");
+    I18n::reg("psol_uw_rcwa_ok", "周期・次数・層分割・波長範囲 (.ofdx へ保存されます)・入射角 θ, φ (orcwa へ渡します)・偏光角 ψ (下の「次数ごとの偏光」)",
+              "the period, orders, layer slicing and wavelength range (saved to .ofdx) and the incidence angles theta, phi (passed to orcwa) and the polarisation angle psi (the polarisation of each order below)");
     I18n::reg("psol_inc_note",
               "θ は法線からの入射角 (−90° < θ < 90°)、φ は入射面の方位 (RCWA / FMM 共通)。"
               "波源タブの平面波 (FDTD — 波が来る方向) とは別の設定です。"
-              "ψ は未対応 — orcwa は TE / TM の両方を出力します。",
+              "ψ は直線偏光の角度 (0° = TM、90° = TE、垂直入射では x から y へ) で、下の「次数ごとの偏光」に効きます。",
               "θ is the angle from the normal (−90° < θ < 90°) and φ the azimuth of the plane "
               "of incidence (shared by RCWA and FMM). It is separate from the plane wave on the "
-              "Source tab (FDTD — the direction the wave comes from). ψ is not supported — "
-              "orcwa outputs both TE and TM.");
+              "Source tab (FDTD — the direction the wave comes from). ψ is the angle of "
+              "linear polarisation (0° = TM, 90° = TE, from x towards y at normal incidence) and applies to "
+              "the polarisation of each order below.");
     I18n::reg("psol_inc_warn",
               "▲ θ は −90° < θ < 90° で指定してください (このままでは計算を開始しません)",
               "▲ θ must satisfy −90° < θ < 90° (the run will not start as is)");
@@ -662,7 +664,7 @@ PhotonicsSolversTab::PhotonicsSolversTab(Project *project, QWidget *parent)
     for (auto *e : { m_px, m_py, m_lamMin, m_lamMax,
                      m_bpmDz, m_bpmNref })
         connect(e, &QLineEdit::editingFinished, this, applyCb);
-    for (auto *e : { m_incTheta, m_incPhi })
+    for (auto *e : { m_incTheta, m_incPhi, m_incPsi })
         connect(e, &QLineEdit::editingFinished, this, [this, applyCb] {
             applyCb();
             updateIncidenceWarn();
@@ -817,7 +819,9 @@ QWidget *PhotonicsSolversTab::buildRcwaPage()
     etaRow->addWidget(makeBadge(I18n::tr("psol_eta_rcwa"), "ok", s));
     etaRow->addStretch(1);
     s->form()->addRow(etaRow);
-    // Truncation 法・偏光角 ψ・TE/TM/出力チェックは apply() が読まない
+    m_polarization = new GratingPolarizationPanel(m_p, s);
+    s->vbox()->addWidget(m_polarization);
+    // Truncation 法・TE/TM/出力チェックは apply() が読まない
     // (周期/次数/層分割/波長範囲は .ofdx、入射角 θ/φ は rcwaincidence 行へ反映 —
     // 絶対規則 5)
     s->vbox()->addWidget(tabhelp::unwiredNote(s, I18n::tr("psol_uw_rcwa"), I18n::tr("psol_uw_rcwa_ok")));
@@ -1040,6 +1044,7 @@ void PhotonicsSolversTab::apply()
     // 入射角 (RCWA / FMM 共通、rcwaincidence 行)。FDTD の平面波には触れない
     o.rcwaTheta_deg = m_incTheta->text().toDouble();
     o.rcwaPhi_deg = m_incPhi->text().toDouble();
+    o.rcwaPsi_deg = m_incPsi->text().toDouble();
     // BPM (Δz は μm 入力 → .ofdx は nm)
     o.bpmAlgorithm = m_bpmAlgo->currentIndex();
     o.bpmInputMode = m_bpmInput->currentIndex();
@@ -1065,6 +1070,8 @@ void PhotonicsSolversTab::refresh()
     m_lamPts->setValue(o.lambdaDiv);
     m_incTheta->setText(QString::number(o.rcwaTheta_deg, 'g', 8));
     m_incPhi->setText(QString::number(o.rcwaPhi_deg, 'g', 8));
+    m_incPsi->setText(QString::number(o.rcwaPsi_deg, 'g', 8));
+    m_polarization->setAngle(o.rcwaPsi_deg);
     updateIncidenceWarn();
     m_bpmAlgo->setCurrentIndex(o.bpmAlgorithm);
     m_bpmInput->setCurrentIndex(o.bpmInputMode);
