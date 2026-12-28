@@ -670,6 +670,16 @@ const bool s_i18n = [] {
     I18n::reg("rah_ns_col_source", "音源名", "Source");
     I18n::reg("rah_ns_col_level", "寄与 dB(A)", "Contribution dB(A)");
     I18n::reg("rah_ns_col_measure", "対策", "Countermeasure");
+    I18n::reg("rah_ns_col_share", "割合", "Share");
+    I18n::reg("rah_ns_col_without", "これを無くすと", "Without it");
+    I18n::reg("rah_ns_none", "チェックの付いた騒音源がありません。", "No noise source is checked.");
+    I18n::reg("rah_ns_sum", "合計 %1 dB(A) (エネルギーの和)。上の帯域レベルから求めた実測は %2 dB(A) です。",
+              "Total %1 dB(A) (energy sum). The band levels above give %2 dB(A) measured.");
+    I18n::reg("rah_ns_more", "差の %1 dB(A) は、表に無い騒音か、入れた値が小さすぎる分です。",
+              "The remaining %1 dB(A) is noise missing from the table, or values that are too low.");
+    I18n::reg("rah_ns_less", "合計が実測を上回っています。入れた値が大きすぎるか、測ったときに止まっていた音源があります。",
+              "The total is above the measurement: a value is too high, or a source was off during the measurement.");
+    I18n::reg("rah_ns_match", "実測との差は 1 dB 以内です。", "It is within 1 dB of the measurement.");
     I18n::reg("rah_ns_add", "＋ 行追加", "＋ Add row");
     I18n::reg("rah_ns_del", "− 行削除", "− Delete row");
     I18n::reg("rah_ns_new", "新規騒音源", "New noise source");
@@ -2547,16 +2557,22 @@ QWidget *RoomAcousticsTab::buildNoisePage()
     // ── 騒音源内訳 (mock room-acoustics.jsx:697-709) — 編集可テーブル ──
     auto *sn = new SectionBox(I18n::tr("rah_ns_section"), page);
     sn->vbox()->addWidget(makeHint(I18n::tr("rah_ns_hint"), sn));
-    m_noiseSrc = new QTableWidget(0, 4, sn);
+    m_noiseSrc = new QTableWidget(0, 6, sn);
+    m_noiseSrc->setObjectName("noiseSourceTable");
     m_noiseSrc->setHorizontalHeaderLabels({
         "", I18n::tr("rah_ns_col_source"), I18n::tr("rah_ns_col_level"),
-        I18n::tr("rah_ns_col_measure") });
+        I18n::tr("rah_ns_col_measure"), I18n::tr("rah_ns_col_share"),
+        I18n::tr("rah_ns_col_without") });
     m_noiseSrc->horizontalHeader()->setSectionResizeMode(
         QHeaderView::ResizeToContents);
     m_noiseSrc->horizontalHeader()->setStretchLastSection(true);
     m_noiseSrc->verticalHeader()->setVisible(false);
     m_noiseSrc->setMinimumHeight(150);
     sn->vbox()->addWidget(m_noiseSrc);
+    m_noiseSum = new QLabel(sn);
+    m_noiseSum->setObjectName("noiseSourceSum");
+    m_noiseSum->setWordWrap(true);
+    sn->vbox()->addWidget(m_noiseSum);
     auto *nsBtns = new QHBoxLayout();
     auto *nsAdd = new QPushButton(I18n::tr("rah_ns_add"), sn);
     auto *nsDel = new QPushButton(I18n::tr("rah_ns_del"), sn);
@@ -2579,6 +2595,7 @@ QWidget *RoomAcousticsTab::buildNoisePage()
     connect(m_noiseSrc, &QTableWidget::cellChanged, this, [this] {
         if (m_updating) return;
         applyNoiseSources();
+        showNoiseBudget();
         m_p->touch();
     });
     connect(nsAdd, &QPushButton::clicked, this, [this] {
@@ -2682,6 +2699,36 @@ void RoomAcousticsTab::refreshNoiseSources()
         m_noiseSrc->setItem(r, 3, new QTableWidgetItem(row.measure));
     }
     m_updating = false;
+    showNoiseBudget();
+}
+
+// 騒音源の割合・無くしたときの合計・実測との差
+void RoomAcousticsTab::showNoiseBudget()
+{
+    const NoiseBudget b = noiseBudget(m_p->acoustic());
+    const auto &rows = m_p->acoustic().noiseSources;
+    const bool was = m_updating;
+    m_updating = true;
+    for (int r = 0; r < m_noiseSrc->rowCount() && r < rows.size(); ++r) {
+        const bool on = rows[r].enabled;
+        const QString dash = QString::fromUtf8("—");
+        const QString text[2] = { on ? QStringLiteral("%1 %").arg(100 * b.share[r], 0, 'f', 0) : dash,
+                                  on && std::isfinite(b.without_dBA[r]) ? QStringLiteral("%1 dB(A)").arg(b.without_dBA[r], 0, 'f', 1) : dash };
+        for (int c = 0; c < 2; ++c) {
+            auto *it = new QTableWidgetItem(text[c]);
+            it->setFlags(it->flags() & ~Qt::ItemIsEditable);
+            m_noiseSrc->setItem(r, 4 + c, it);
+        }
+    }
+    m_updating = was;
+    if (!b.any) {
+        m_noiseSum->setText(I18n::tr("rah_ns_none"));
+        return;
+    }
+    const double d = b.measured_dBA - b.listed_dBA;
+    m_noiseSum->setText(I18n::tr("rah_ns_sum").arg(b.listed_dBA, 0, 'f', 1).arg(b.measured_dBA, 0, 'f', 1) + QLatin1Char('\n')
+                        + (std::fabs(d) <= 1.0 ? I18n::tr("rah_ns_match")
+                           : b.hasUnlisted ? I18n::tr("rah_ns_more").arg(b.unlisted_dBA, 0, 'f', 1) : I18n::tr("rah_ns_less")));
 }
 
 // 改善後の再シミュレーション — 検出障害の対象面 α を引き上げた試算。
@@ -3796,6 +3843,7 @@ void RoomAcousticsTab::recomputeAll()
             ref.pts.push_back({ std::log10(octHz[b]), curve[b] });
     }
     m_ncPlot->setSeries({ ref, meas });
+    showNoiseBudget();
     m_ncBadge->setText(QStringLiteral("NC-%1   (%2)")
         .arg(nc)
         .arg(nc <= 25 ? I18n::tr("ra_nc_hall_ok") : I18n::tr("ra_nc_high")));

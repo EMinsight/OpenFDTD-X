@@ -227,6 +227,8 @@ private:
     MiniPlot  *m_ncPlot;
     QLabel    *m_ncBadge;
     QTableWidget *m_noiseSrc;    // 騒音源内訳 (編集可)
+    QLabel       *m_noiseSum;    // 内訳の合計・実測との差
+    void showNoiseBudget();
 
     // defects
     QTableWidget *m_defects;

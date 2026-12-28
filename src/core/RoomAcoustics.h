@@ -212,6 +212,18 @@ VaCase variableAcousticsCase(const AcousticOpts &a,
 // levels: 63,125,250,500,1k,2k,4k Hz のオクターブ帯域騒音レベル [dB]。
 // 戻り値: NC 値 (タンジェント法, 15..70 に丸め、範囲外は端値)。
 int ncRating(const double levels[7]);
+
+// 騒音源の内訳と、実測の帯域レベルの突き合わせ。レベルはエネルギーで足す (音源どうしは無相関とみなす)
+struct NoiseBudget {
+    bool   any = false;          // 有効な行がある
+    double listed_dBA = 0.0;     // 有効な行の合計
+    double measured_dBA = 0.0;   // 帯域レベル (63..4k) の A 特性の合計
+    double unlisted_dBA = 0.0;   // 実測 − 合計 の残り (hasUnlisted のとき)
+    bool   hasUnlisted = false;  // 実測のほうが大きい
+    QVector<double> share;       // 行ごとの割合 (0..1)。無効な行は 0
+    QVector<double> without_dBA; // その行を無くしたときの合計。ほかに何も無ければ -inf
+};
+NoiseBudget noiseBudget(const AcousticOpts &a);
 // NC-XX 基準曲線の帯域値 (プロット用)。nc は 15..70 の5刻み。
 QVector<double> ncCurve(int nc);
 

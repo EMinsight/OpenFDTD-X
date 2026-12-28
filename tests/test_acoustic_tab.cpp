@@ -6,7 +6,9 @@
 #include "io/OfdIO.h"
 #include "tabs/AcousticSourceTab.h"
 #include "tabs/AcousticTab.h"
+#include "core/RoomAcoustics.h"
 #include "tabs/RirSummaryPanel.h"
+#include "tabs/RoomAcousticsTab.h"
 #include "widgets/MiniPlot.h"
 
 #include <QApplication>
@@ -155,6 +157,36 @@ int main(int argc, char **argv)
     check(table->isHidden() && status->text() != I18n::tr("rsum_none") && !status->text().isEmpty(), "and is reported");
     check(RirSummaryPanel::bandInRange(0, 125) && !RirSummaryPanel::bandInRange(0, 100) && !RirSummaryPanel::bandInRange(1, 2500)
               && RirSummaryPanel::bandInRange(2, 16000), "band limits");
+
+    // ── 騒音源の内訳 ──
+    {
+        Project q;
+        AcousticOpts &n = q.acoustic();
+        // IEC 61672-1 の表の A 特性: 63 Hz -26.2 / 125 -16.1 / 250 -8.6 / 500 -3.2 / 1k 0 / 2k +1.2 / 4k +1.0
+        const double w[7] = { -26.2, -16.1, -8.6, -3.2, 0, 1.2, 1.0 };
+        double e = 0;
+        for (int b = 0; b < 7; ++b) e += std::pow(10, (n.noiseLevels[b] + w[b]) / 10);
+        NoiseSourceRow s;
+        s.level_dBA = 20;
+        n.noiseSources = { s, s, s };
+        n.noiseSources[1].level_dBA = 60;
+        n.noiseSources[1].enabled = false;
+        roomac::NoiseBudget b = roomac::noiseBudget(n);
+        const double two = 20 + 10 * std::log10(2.0);
+        check(std::fabs(b.listed_dBA - two) < 1e-9 && b.share[0] == 0.5 && b.share[1] == 0 && std::fabs(b.without_dBA[0] - 20) < 1e-9
+                  && std::fabs(b.without_dBA[1] - two) < 1e-9, "two equal sources add 3 dB, a row that is off does not count");
+        check(std::fabs(b.measured_dBA - 10 * std::log10(e)) < 0.05 && b.hasUnlisted
+                  && std::fabs(std::pow(10, b.unlisted_dBA / 10) + 200 - std::pow(10, b.measured_dBA / 10)) < 1e-6, "the measured A level and what is missing");
+        RoomAcousticsTab room(&q);
+        auto *list = room.findChild<QTableWidget *>("noiseSourceTable");
+        auto *sum = room.findChild<QLabel *>("noiseSourceSum");
+        check(list && sum && list->item(0, 4)->text() == "50 %" && list->item(0, 5)->text() == "20.0 dB(A)" && list->item(1, 4)->text() != "0 %"
+                  && sum->text().contains("23.0 dB(A)"), "and they are shown");
+        if (list) list->item(1, 0)->setCheckState(Qt::Checked);
+        check(n.noiseSources[1].enabled && list && list->item(1, 4)->text() == "100 %" && sum->text().contains(I18n::tr("rah_ns_less")), "checking a row updates them");
+        for (NoiseSourceRow &r : n.noiseSources) r.enabled = false;
+        check(!roomac::noiseBudget(n).any, "nothing checked");
+    }
     std::printf("%d failures\n", g_failures);
     return g_failures ? 1 : 0;
 }

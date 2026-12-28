@@ -1,6 +1,7 @@
 // RoomAcoustics.cpp
 #include "RoomAcoustics.h"
 #include "Project.h"
+#include "../acoustics/core/TransferPath.h"
 
 #include <cmath>
 
@@ -571,6 +572,33 @@ static const double kNcTable[][7] = {
     { 83, 79, 75, 72, 71, 70, 69 },   // NC-70
 };
 static const int kNcCount = int(sizeof(kNcSteps) / sizeof(int));
+
+NoiseBudget noiseBudget(const AcousticOpts &a)
+{
+    static const double octHz[7] = { 63, 125, 250, 500, 1000, 2000, 4000 };
+    NoiseBudget r;
+    double measured = 0.0, sum = 0.0;
+    for (int b = 0; b < 7; ++b) measured += acoustics::tpa::aWeight(octHz[b]) * std::pow(10.0, a.noiseLevels[b] / 10.0);
+    QVector<double> e;
+    for (const NoiseSourceRow &s : a.noiseSources) {
+        e.push_back(s.enabled ? std::pow(10.0, s.level_dBA / 10.0) : 0.0);
+        sum += e.back();
+        r.any = r.any || s.enabled;
+    }
+    r.measured_dBA = 10.0 * std::log10(measured);
+    if (!r.any) return r;
+    r.listed_dBA = 10.0 * std::log10(sum);
+    r.hasUnlisted = measured > sum;
+    if (r.hasUnlisted) r.unlisted_dBA = 10.0 * std::log10(measured - sum);
+    for (int i = 0; i < e.size(); ++i) {
+        double others = 0.0;                 // sum − e[i] は桁落ちするので足し直す
+        for (int k = 0; k < e.size(); ++k)
+            if (k != i) others += e[k];
+        r.share.push_back(e[i] / sum);
+        r.without_dBA.push_back(10.0 * std::log10(others));
+    }
+    return r;
+}
 
 int ncRating(const double levels[7])
 {
