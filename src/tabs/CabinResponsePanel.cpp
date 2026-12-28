@@ -9,6 +9,8 @@
 #include "../acoustics/qt/QtAcousticAdapter.h"
 #include "../widgets/MiniPlot.h"
 
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
@@ -62,12 +64,24 @@ const bool s_i18n = [] {
               "Place the source and the ear inside the cabin, at least 0.15 m apart in one direction.");
     I18n::reg("cfr_numbers", "表の吸音率は 0〜1、吸音面積は 0 以上の数で入れてください。",
               "Enter absorption coefficients from 0 to 1 and absorption areas of 0 or more.");
+    I18n::reg("cfr_p_on", "天井パネルの振動も入れる (300 Hz まで)", "Include the vibrating ceiling panel (up to 300 Hz)");
+    I18n::reg("cfr_p_row", "材質 / 前後 [m] / 左右 [m] / 厚さ [mm] / 損失係数", "Material / length [m] / width [m] / thickness [mm] / loss factor");
+    I18n::reg("cfr_p_steel", "鋼", "Steel");
+    I18n::reg("cfr_p_alu", "アルミ", "Aluminium");
+    I18n::reg("cfr_p_still", "吸音内装あり (板は動かない)", "With trim (panel fixed)");
+    I18n::reg("cfr_p_first",
+              "天井の板だけの最低の固有周波数は %1 Hz です (骨で区切られた平らな板 1 枚を、車室の中央に四辺で支えたとき。曲面の板はこれより硬くなります)。",
+              "The ceiling panel alone has its lowest mode at %1 Hz (one flat panel between stiffeners, supported on four edges at the centre; "
+              "a curved panel is stiffer).");
+    I18n::reg("cfr_p_big", "天井の板を車室より小さくしてください。", "Make the ceiling panel smaller than the cabin.");
+    I18n::reg("cfr_p_many", "板が大きすぎるか薄すぎて、固有振動の数が多くなり計算できません。骨で区切られた 1 枚分の大きさにするか、上限の周波数を下げてください。",
+              "The panel is too large or thin (too many modes). Enter the part between stiffeners, or lower the upper frequency.");
     I18n::reg("cfr_a_btn", "車内での聞こえ方を WAV に書き出す…", "Save how it sounds in the cabin (WAV)…");
     I18n::reg("cfr_a_hint",
               "音源の位置で鳴る音 (WAV) を選ぶと、耳の位置での音を「内装なし」「内装あり」の順に 1 つの WAV に書き出します。"
-              "20〜1000 Hz の音だけが残るので、こもった音になります。",
+              "20〜1000 Hz の音だけが残るので、こもった音になります。天井パネルの振動は入りません。",
               "Choose the sound made at the source position (WAV). The sound at the ear is saved to one WAV, first without and then "
-              "with the trim. Only 20-1000 Hz remains, so it sounds muffled.");
+              "with the trim. Only 20-1000 Hz remains, so it sounds muffled. The ceiling panel vibration is not included.");
     I18n::reg("cfr_a_in", "音源の WAV", "Source WAV");
     I18n::reg("cfr_a_out", "書き出す WAV", "Output WAV");
     I18n::reg("cfr_a_wav", "WAV (*.wav)", "WAV (*.wav)");
@@ -89,15 +103,15 @@ const bool s_i18n = [] {
               "(dB(A)) ではありません。\n"
               "▸ 吸音率と吸音面積の初期値は例です。残響室法で測った値に置き換えてください。間の周波数は直線でつなぎ、"
               "両端の外は端の値を使います。低い周波数の吸音率は測定でも不確かです。\n"
-              "▸ 直方体の車室で、壁は動かないとみなします。シートは床の吸音に足すだけで、形は入りません。車体のパネルの振動、"
+              "▸ 直方体の車室で、天井の板のほかの壁は動かないとみなします。シートは床の吸音に足すだけで、形は入りません。天井以外のパネルの振動、"
               "窓の開閉、トランクとのつながりは含みません。測定とは比べていません。",
               "▸ 0 dB is the pressure at 1 m from the same source in open space. The source strength is not included, so this is "
               "not the interior noise level in dB(A).\n"
               "▸ The initial absorption values are examples; replace them with values measured in a reverberation room. Values are "
               "interpolated linearly in between and held beyond the ends. Low-frequency absorption is uncertain even when "
               "measured.\n"
-              "▸ The cabin is a rectangular box with walls that do not move. The seats only add absorption to the floor; their "
-              "shape is not included. Vibrating body panels, open windows and coupling to the trunk are not included. Not compared "
+              "▸ The cabin is a rectangular box whose walls do not move, apart from the ceiling panel. The seats only add absorption to the floor; their "
+              "shape is not included. Other vibrating panels, open windows and coupling to the trunk are not included. Not compared "
               "with measurements.");
     return true;
 }();
@@ -145,6 +159,33 @@ CabinResponsePanel::CabinResponsePanel(QWidget *parent) : QWidget(parent)
     m_bare->setObjectName("cfr_bare");
     connect(m_bare, &QDoubleSpinBox::valueChanged, this, &CabinResponsePanel::update);
     form->addRow(I18n::tr("cfr_bare"), m_bare);
+    m_panel = new QCheckBox(I18n::tr("cfr_p_on"), this);
+    m_panel->setObjectName("cfr_panel");
+    form->addRow(m_panel);
+    auto *metal = new QHBoxLayout;
+    m_metal = new QComboBox(this);
+    m_metal->setObjectName("cfr_p_metal");
+    m_metal->addItems({ I18n::tr("cfr_p_steel"), I18n::tr("cfr_p_alu") });
+    metal->addWidget(m_metal);
+    m_panelSize[0] = spin(this, 0.05, 100.0, 1.20, 0.05);
+    m_panelSize[1] = spin(this, 0.05, 100.0, 0.45, 0.05);
+    m_thick = spin(this, 0.3, 50.0, 0.80, 0.1);
+    m_loss = spin(this, 0.0, 1.0, 0.02, 0.01);
+    QDoubleSpinBox *const four[4] = { m_panelSize[0], m_panelSize[1], m_thick, m_loss };
+    static const char *const kName[4] = { "cfr_p_x", "cfr_p_y", "cfr_p_t", "cfr_p_loss" };
+    for (int i = 0; i < 4; ++i) {
+        four[i]->setObjectName(kName[i]);
+        metal->addWidget(four[i]);
+        connect(four[i], &QDoubleSpinBox::valueChanged, this, &CabinResponsePanel::update);
+        four[i]->setEnabled(false);
+        connect(m_panel, &QCheckBox::toggled, four[i], &QWidget::setEnabled);
+    }
+    m_metal->setEnabled(false);
+    connect(m_panel, &QCheckBox::toggled, m_metal, &QWidget::setEnabled);
+    connect(m_metal, &QComboBox::currentIndexChanged, this, &CabinResponsePanel::update);
+    connect(m_panel, &QCheckBox::toggled, this, &CabinResponsePanel::update);
+    metal->addStretch(1);
+    form->addRow(I18n::tr("cfr_p_row"), metal);
     v->addLayout(form);
 
     m_trim = new QTableWidget(4, 5, this);
@@ -237,6 +278,7 @@ std::complex<double> CabinSetup::response(double f, bool trim) const
         if (room.seat)
             box.admittance[2][0] = std::min(1.0, box.admittance[2][0] + cv::admittance(at(3) / (room.size_m[0] * room.size_m[1])));
     }
+    if (panelOn) return cv::responseWithPanel(box, panel, f, room.c_mps, 1.2, source, ear, panelModes_Hz);
     return cv::response(box, 2.0 * 3.14159265358979323846 * f / room.c_mps, source, ear);
 }
 
@@ -382,7 +424,24 @@ void CabinResponsePanel::update()
     };
     CabinSetup s;
     if (const char *why = setup(s)) return stop(why);
-    const double top = std::min(m_room.fMax_Hz, 1000.0);
+    double top = std::min(m_room.fMax_Hz, 1000.0), first = 0.0;
+    if (m_panel->isChecked()) {
+        const bool steel = m_metal->currentIndex() == 0;
+        const double young = steel ? 206e9 : 70e9, density = steel ? 7850.0 : 2700.0, poisson = steel ? 0.30 : 0.33, t = 1e-3 * m_thick->value();
+        for (int d = 0; d < 2; ++d) {
+            s.panel.size_m[d] = m_panelSize[d]->value();
+            s.panel.from_m[d] = 0.5 * (m_room.size_m[d] - s.panel.size_m[d]);
+            if (s.panel.from_m[d] < 0.0) return stop("cfr_p_big");
+        }
+        s.panel.mass_kg_m2 = density * t;
+        s.panel.stiffness_Nm = young * t * t * t / (12.0 * (1.0 - poisson * poisson));
+        s.panel.loss = m_loss->value();
+        top = std::min(top, 300.0);
+        first = cv::panelMode(s.panel, 1, 1);
+        s.panelModes_Hz = std::max(2.0 * top, 3.0 * first);
+        if (cv::panelModeCount(s.panel, s.panelModes_Hz) > 200) return stop("cfr_p_many");
+        s.panelOn = true;
+    }
     const auto level = [&s](double f, bool trim) { return 20.0 * std::log10(std::max(1e-6, std::abs(s.response(f, trim)))); };
     MiniSeries with, without;
     with.color = QColor("#2a78d6");
@@ -391,15 +450,39 @@ void CabinResponsePanel::update()
     without.dashed = true;
     without.label = I18n::tr("cfr_without");
     const int n = 480;
-    with.pts.reserve(n + 1);
-    without.pts.reserve(n + 1);
-    clearVectorState();            // 文字列や色の処理のあと、計算の直前で
+    MiniSeries fixed;                  // 板は動かないとした、内装あり
+    fixed.color = QColor("#d9822b");
+    fixed.dashed = true;
+    fixed.label = I18n::tr("cfr_p_still");
+    CabinSetup still = s;
+    still.panelOn = false;
+    // 板を入れると 1 点に数 ms かかるので、手分けして求める (値は点ごとに独立なので、分け方で変わらない)
+    std::vector<double> a(std::size_t(n) + 1), b(a.size()), c(a.size());
+    const auto fill = [&](int first, int step) {
+        clearVectorState();            // 文字列や色の処理のあと、計算の直前で
+        for (int i = first; i <= n; i += step) {
+            const double f = 20.0 + (top - 20.0) * i / n;
+            a[std::size_t(i)] = level(f, true);
+            b[std::size_t(i)] = level(f, false);
+            if (s.panelOn) c[std::size_t(i)] = 20.0 * std::log10(std::max(1e-6, std::abs(still.response(f, true))));
+        }
+    };
+    const int hands = s.panelOn ? std::max(1, std::min(16, QThread::idealThreadCount())) : 1;
+    std::vector<std::unique_ptr<QThread>> crew;
+    for (int h = 1; h < hands; ++h) {
+        crew.emplace_back(createWorker([&fill, h, hands] { fill(h, hands); }));
+        crew.back()->start();
+    }
+    fill(0, hands);
+    for (auto &th : crew) th->wait();
     for (int i = 0; i <= n; ++i) {
         const double f = 20.0 + (top - 20.0) * i / n;
-        with.pts.append({ f, level(f, true) });
-        without.pts.append({ f, level(f, false) });
+        with.pts.append({ f, a[std::size_t(i)] });
+        without.pts.append({ f, b[std::size_t(i)] });
+        if (s.panelOn) fixed.pts.append({ f, c[std::size_t(i)] });
     }
-    m_plot->setSeries({ without, with });
+    if (s.panelOn) m_plot->setSeries({ without, fixed, with });
+    else m_plot->setSeries({ without, with });
 
     struct Peak { double f, dB; };
     std::vector<Peak> peaks;
@@ -413,6 +496,7 @@ void CabinResponsePanel::update()
     }
     QStringList said{ I18n::tr("cfr_top").arg(best.f, 0, 'f', 0).arg(best.dB, 0, 'f', 1) };
     said << (boom.f > 0.0 ? I18n::tr("cfr_boom").arg(boom.f, 0, 'f', 0).arg(boom.dB, 0, 'f', 1) : I18n::tr("cfr_no_boom"));
+    if (s.panelOn) said << I18n::tr("cfr_p_first").arg(first, 0, 'f', 1);
     m_summary->setText(said.join(QLatin1Char(' ')));
     std::sort(peaks.begin(), peaks.end(), [](const Peak &a, const Peak &b) { return a.dB > b.dB; });
     if (peaks.size() > 5) peaks.resize(5);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace ofd {
 namespace acoustics {
@@ -35,20 +36,19 @@ Cplx shape(Cplx q, Cplx a, double y)
     return std::cos(x) + a * s;
 }
 
+// ∫ψ²
+Cplx squared(Cplx q, Cplx a, double L)
+{
+    if (std::abs(q * L) < 1e-4) return L + a * L * L + a * a * L * L * L / 3.0;
+    const Cplx r = a / q, s = std::sin(q * L), c = std::cos(q * L);
+    return 0.5 * L * (1.0 + r * r) + (1.0 - r * r) * s * c / (2.0 * q) + r * s * s / q;
+}
+
 bool expand(double L, Cplx a, Cplx b, double src, double rec, int n, Axis *out)
 {
     out->q = eigenvalues(L, a, b, n);
     if (out->q.empty()) return false;
-    for (const Cplx &q : out->q) {
-        Cplx square;
-        if (std::abs(q * L) < 1e-4) {
-            square = L + a * L * L + a * a * L * L * L / 3.0;
-        } else {
-            const Cplx r = a / q, s = std::sin(q * L), c = std::cos(q * L);
-            square = 0.5 * L * (1.0 + r * r) + (1.0 - r * r) * s * c / (2.0 * q) + r * s * s / q;
-        }
-        out->weight.push_back(shape(q, a, src) * shape(q, a, rec) / square);
-    }
+    for (const Cplx &q : out->q) out->weight.push_back(shape(q, a, src) * shape(q, a, rec) / squared(q, a, L));
     return true;
 }
 } // namespace
@@ -157,6 +157,163 @@ Cplx response(const Box &box, double k, const double src[3], const double rec[3]
             sum += side[0].weight[i] * side[1].weight[j] * wave(q, a, m, near0) * wave(q, b, m, near1) / d * std::exp(-m * apart);
         }
     return 4.0 * kPi * sum;
+}
+
+double panelMode(const Panel &p, int m, int n)
+{
+    const double x = m * kPi / p.size_m[0], y = n * kPi / p.size_m[1];
+    return std::sqrt(p.stiffness_Nm / p.mass_kg_m2) * (x * x + y * y) / (2.0 * kPi);
+}
+
+int panelModeCount(const Panel &p, double top)
+{
+    int count = 0;
+    for (int m = 1; panelMode(p, m, 1) <= top; ++m)
+        for (int n = 1; panelMode(p, m, n) <= top; ++n)
+            if (++count > 1000) return count;
+    return count;
+}
+
+namespace {
+// ∫ ψ(y) sin(μ(y − from)) dy、板の幅 w にわたって。μ = mπ/w
+Cplx overlap(Cplx q, Cplx a, double from, double w, int m)
+{
+    const double mu = m * kPi / w;
+    if (std::abs(q) * w < 1e-5) q = 1e-5 / w;
+    if (std::abs(q - mu) < 1e-5 * mu || std::abs(q + mu) < 1e-5 * mu)      // 分母が 0 になる所は両側の平均
+        return 0.5 * (overlap(q * (1.0 + 1e-4), a, from, w, m) + overlap(q * (1.0 - 1e-4), a, from, w, m));
+    const Cplx j(0.0, 1.0);
+    const double sign = m % 2 ? -1.0 : 1.0;
+    const auto half = [&](Cplx s) { return std::exp(j * s * from) * mu * (1.0 - sign * std::exp(j * s * w)) / (mu * mu - s * s); };
+    const Cplx up = half(q), down = half(-q);
+    return 0.5 * (up + down) + a / q * Cplx(0.0, -0.5) * (up - down);
+}
+
+// 連立 1 次方程式 (部分ピボット選択)。b を答えに書き換える
+bool solve(std::vector<Cplx> &a, std::vector<Cplx> &b)
+{
+    const std::size_t n = b.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        std::size_t best = i;
+        for (std::size_t r = i + 1; r < n; ++r)
+            if (std::norm(a[r * n + i]) > std::norm(a[best * n + i])) best = r;
+        if (!(std::norm(a[best * n + i]) > 0.0)) return false;
+        if (best != i) {
+            for (std::size_t c = i; c < n; ++c) std::swap(a[i * n + c], a[best * n + c]);
+            std::swap(b[i], b[best]);
+        }
+        for (std::size_t r = i + 1; r < n; ++r) {
+            const Cplx w = a[r * n + i] / a[i * n + i];
+            for (std::size_t c = i + 1; c < n; ++c) a[r * n + c] -= w * a[i * n + c];
+            b[r] -= w * b[i];
+        }
+    }
+    for (std::size_t i = n; i-- > 0;) {
+        for (std::size_t c = i + 1; c < n; ++c) b[i] -= a[i * n + c] * b[c];
+        b[i] /= a[i * n + i];
+    }
+    return true;
+}
+} // namespace
+
+Cplx responseWithPanel(const Box &box, const Panel &panel, double f, double c, double rho, const double src[3], const double rec[3], double top)
+{
+    const Cplx none(std::numeric_limits<double>::quiet_NaN(), 0.0);
+    if (!(f > 0.0) || !(c > 0.0) || !(rho > 0.0) || !(panel.mass_kg_m2 > 0.0) || !(panel.stiffness_Nm > 0.0) || !(panel.loss >= 0.0)) return none;
+    const double omega = 2.0 * kPi * f, k = omega / c;
+    const Cplx direct = response(box, k, src, rec);
+    if (!std::isfinite(direct.real())) return none;
+    for (int d = 0; d < 2; ++d)
+        if (!(panel.from_m[d] >= 0.0) || !(panel.size_m[d] > 0.0) || !(panel.from_m[d] + panel.size_m[d] <= box.size_m[d] * (1.0 + 1e-12))) return none;
+    if (panelModeCount(panel, top) < 1 || panelModeCount(panel, top) > 400) return none;
+    std::vector<std::pair<int, int>> modes;
+    int most[2] = { 0, 0 };
+    for (int m = 1; panelMode(panel, m, 1) <= top; ++m)
+        for (int n = 1; panelMode(panel, m, n) <= top; ++n) {
+            modes.push_back({ m, n });
+            most[0] = std::max(most[0], m);
+            most[1] = std::max(most[1], n);
+        }
+    const Cplx j(0.0, 1.0), jk = j * k;
+    // 横の 2 方向: 固有関数と板のモードの重なり、音源・受音点での値 (どちらも √∫ψ² で割る)
+    struct Side { std::vector<Cplx> q, src, rec, over; std::size_t modes = 0; } side[2];
+    for (int d = 0; d < 2; ++d) {
+        const Cplx a = jk * box.admittance[d][0], b = jk * box.admittance[d][1];
+        const double L = box.size_m[d];
+        // 重なりは κ が板の波数を超えると κ⁻² で小さくなる
+        const double reach = std::max(k, 2.0 * most[d] * kPi / panel.size_m[d]);
+        const int count = 12 + int(std::ceil(reach * L / kPi));
+        side[d].q = eigenvalues(L, a, b, count);
+        if (side[d].q.empty()) return none;
+        side[d].modes = std::size_t(most[d]);
+        for (const Cplx &q : side[d].q) {
+            const Cplx root = std::sqrt(squared(q, a, L));
+            side[d].src.push_back(shape(q, a, src[d]) / root);
+            side[d].rec.push_back(shape(q, a, rec[d]) / root);
+            for (int m = 1; m <= most[d]; ++m) side[d].over.push_back(overlap(q, a, panel.from_m[d], panel.size_m[d], m) / root);
+        }
+    }
+    // 上下の方向: 板の面から z への 1 次元の応答 u(z)/d。u は床の条件を満たす解
+    const Cplx a = jk * box.admittance[2][0], b = jk * box.admittance[2][1];
+    const double H = box.size_m[2];
+    const auto rise = [&](Cplx t, double z) {
+        Cplx q = std::sqrt(k * k - t);
+        if (std::abs(q) * H < 1e-7) q = 1e-7 / H;
+        const double m = std::fabs(q.imag());
+        const auto pair = [&](double x, Cplx *even, Cplx *odd) {
+            const Cplx up = std::exp(j * q * x - m * x), down = std::exp(-j * q * x - m * x);
+            *even = 0.5 * (up + down);
+            *odd = Cplx(0.0, -0.5) * (up - down);
+        };
+        Cplx even, odd, eh, oh;
+        pair(z, &even, &odd);
+        pair(H, &eh, &oh);
+        return (even + a / q * odd) * std::exp(-m * (H - z)) / ((a + b) * eh - (q - a * b / q) * oh);
+    };
+    const std::size_t nx = side[0].q.size(), ny = side[1].q.size(), M = side[0].modes, N = side[1].modes;
+    std::vector<Cplx> atSrc(M * N), atRec(M * N), wall(nx * N * N);
+    for (std::size_t x = 0; x < nx; ++x) {
+        std::vector<Cplx> s(N), r(N);
+        for (std::size_t y = 0; y < ny; ++y) {
+            const Cplx t = side[0].q[x] * side[0].q[x] + side[1].q[y] * side[1].q[y], g = rise(t, H);
+            // 届かない成分 (e^{−√(κ²−k²)(H−z)} が 10⁻⁹ 未満) は計算しない
+            const double fade = std::fabs(std::sqrt(k * k - t).imag());
+            const Cplx gs = fade * (H - src[2]) > 21.0 ? Cplx(0.0) : rise(t, src[2]) * side[0].src[x] * side[1].src[y];
+            const Cplx gr = fade * (H - rec[2]) > 21.0 ? Cplx(0.0) : rise(t, rec[2]) * side[0].rec[x] * side[1].rec[y];
+            const Cplx *o = &side[1].over[y * N];
+            for (std::size_t n = 0; n < N; ++n) {
+                s[n] += gs * o[n];
+                r[n] += gr * o[n];
+                for (std::size_t l = 0; l < N; ++l) wall[(x * N + n) * N + l] += g * o[n] * o[l];
+            }
+        }
+        for (std::size_t m = 0; m < M; ++m)
+            for (std::size_t n = 0; n < N; ++n) {
+                atSrc[m * N + n] += side[0].over[x * M + m] * s[n];
+                atRec[m * N + n] += side[0].over[x * M + m] * r[n];
+            }
+    }
+    // 板の運動: Z v = ∫p ψ、p = 4πG(·, 音源) − jωρ ∫G v (v は外向き)
+    const std::size_t size = modes.size();
+    std::vector<Cplx> matrix(size * size), v(size);
+    const double area = panel.size_m[0] * panel.size_m[1];
+    for (std::size_t p = 0; p < size; ++p) {
+        const std::size_t m = std::size_t(modes[p].first - 1), n = std::size_t(modes[p].second - 1);
+        v[p] = 4.0 * kPi * atSrc[m * N + n];
+        for (std::size_t q = 0; q <= p; ++q) {
+            const std::size_t m2 = std::size_t(modes[q].first - 1), n2 = std::size_t(modes[q].second - 1);
+            Cplx sum = 0.0;
+            for (std::size_t x = 0; x < nx; ++x) sum += side[0].over[x * M + m] * side[0].over[x * M + m2] * wall[(x * N + n) * N + n2];
+            matrix[p * size + q] = matrix[q * size + p] = j * omega * rho * sum;
+        }
+        const double own = 2.0 * kPi * panelMode(panel, modes[p].first, modes[p].second);
+        matrix[p * size + p] += 0.25 * area * panel.mass_kg_m2 / (j * omega) * (own * own * Cplx(1.0, panel.loss) - omega * omega);
+    }
+    if (!solve(matrix, v)) return none;
+    Cplx p = direct;
+    for (std::size_t q = 0; q < size; ++q)
+        p -= j * omega * rho * v[q] * atRec[std::size_t(modes[q].first - 1) * N + std::size_t(modes[q].second - 1)];
+    return p;
 }
 
 std::vector<double> impulse(const std::function<std::complex<double>(double)> &h, double fs, std::size_t length, double low, double high,

@@ -145,6 +145,124 @@ void againstDifferences()
     }
 }
 
+// 板との連成を、空洞も板も差分で離散化した別の解き方と比べる。板は天井の 4 × 4 セル (0.6 m 角)
+cplx panelDifferences(const cavity::Box &box, const cavity::Panel &panel, double k, double c, double rho, int fine)
+{
+    const int m = fine ? 3 : 1, n[3] = { 8 * m, 6 * m, 4 * m }, band = n[1] * n[2], total = n[0] * band, width = 2 * band + 1;
+    const double h = 0.15 / m, omega = k * c;
+    const int stride[3] = { band, n[2], 1 };
+    std::vector<cplx> a(std::size_t(total) * width, 0.0);
+    for (int i = 0; i < total; ++i) {
+        const int at[3] = { i / stride[0], i / stride[1] % n[1], i % n[2] };
+        cplx d = k * k;
+        for (int e = 0; e < 3; ++e)
+            for (int side = 0; side < 2; ++side) {
+                const cplx y = cplx(0.0, k * box.admittance[e][side]);
+                if (at[e] == (side ? n[e] - 1 : 0)) { d -= y / (1.0 + 0.5 * h * y) / h; continue; }
+                d -= 1.0 / (h * h);
+                a[std::size_t(i) * width + band + (side ? stride[e] : -stride[e])] = 1.0 / (h * h);
+            }
+        a[std::size_t(i) * width + band] = d;
+    }
+    // LU (軸選択なし、下三角も残す)
+    for (int i = 0; i < total; ++i)
+        for (int j = i + 1; j <= std::min(total - 1, i + band); ++j) {
+            cplx &w = a[std::size_t(j) * width + band + i - j];
+            if (w == 0.0) continue;
+            w /= a[std::size_t(i) * width + band];
+            for (int q = 1; q <= band && i + q < total; ++q) a[std::size_t(j) * width + band + i - j + q] -= w * a[std::size_t(i) * width + band + q];
+        }
+    const auto solve = [&](std::vector<cplx> f) {
+        for (int i = 0; i < total; ++i)
+            for (int j = std::max(0, i - band); j < i; ++j) f[i] -= a[std::size_t(i) * width + band + j - i] * f[j];
+        for (int i = total - 1; i >= 0; --i) {
+            for (int j = i + 1; j <= std::min(total - 1, i + band); ++j) f[i] -= a[std::size_t(i) * width + band + j - i] * f[j];
+            f[i] /= a[std::size_t(i) * width + band];
+        }
+        return f;
+    };
+    const auto cell = [&](int x, int y, int z) { return x * stride[0] + y * stride[1] + z; };
+    const int w = 4 * m, count = w * w;                    // 板のセル。左手前の角は (0.15, 0.15)
+    const auto roof = [&](int p) { return cell(m + p / w, m + p % w, n[2] - 1); };
+    const cplx jw(0.0, omega), y(0.0, k * box.admittance[2][1]), film = 1.0 + 0.5 * h * y;
+    std::vector<cplx> f(total, 0.0);
+    f[fine ? cell(4, 4, 1) : cell(1, 1, 0)] = -4.0 * kPi / (h * h * h);
+    const std::vector<cplx> open = solve(f);
+    std::vector<std::vector<cplx>> from;
+    for (int p = 0; p < count; ++p) {                    // そのセルの板が外へ 1 m/s
+        std::fill(f.begin(), f.end(), 0.0);
+        f[roof(p)] = jw * rho / film / h;
+        from.push_back(solve(f));
+    }
+    std::vector<double> lap(std::size_t(count) * count, 0.0);          // 縁で 0 (外側のセルは逆符号)
+    for (int p = 0; p < count; ++p)
+        for (int e = 0; e < 4; ++e) {
+            const int x = p / w + (e == 0) - (e == 1), z = p % w + (e == 2) - (e == 3);
+            lap[std::size_t(p * count + p)] -= 1.0 / (h * h);
+            if (x < 0 || z < 0 || x >= w || z >= w) lap[std::size_t(p * count + p)] -= 1.0 / (h * h);
+            else lap[std::size_t(p * count + x * w + z)] += 1.0 / (h * h);
+        }
+    std::vector<cplx> g(std::size_t(count) * count), v(count);
+    for (int p = 0; p < count; ++p) {
+        v[p] = open[roof(p)] / film;
+        for (int q = 0; q < count; ++q) {
+            double twice = 0.0;
+            for (int l = 0; l < count; ++l) twice += lap[std::size_t(p * count + l)] * lap[std::size_t(l * count + q)];
+            g[std::size_t(p * count + q)] = panel.stiffness_Nm * cplx(1.0, panel.loss) * twice / jw - from[q][roof(p)] / film;
+            if (p == q) g[std::size_t(p * count + q)] += jw * panel.mass_kg_m2 + 0.5 * h * jw * rho / film;
+        }
+    }
+    for (int i = 0; i < count; ++i) {                    // 軸選択つきの掃き出し
+        int best = i;
+        for (int r = i; r < count; ++r) if (std::abs(g[std::size_t(r * count + i)]) > std::abs(g[std::size_t(best * count + i)])) best = r;
+        for (int q = 0; q < count; ++q) std::swap(g[std::size_t(i * count + q)], g[std::size_t(best * count + q)]);
+        std::swap(v[i], v[best]);
+        for (int r = 0; r < count; ++r) {
+            if (r == i) continue;
+            const cplx s = g[std::size_t(r * count + i)] / g[std::size_t(i * count + i)];
+            for (int q = i; q < count; ++q) g[std::size_t(r * count + q)] -= s * g[std::size_t(i * count + q)];
+            v[r] -= s * v[i];
+        }
+    }
+    const int rec = fine ? cell(19, 13, 7) : cell(6, 4, 2);
+    cplx p = open[rec];
+    for (int q = 0; q < count; ++q) p += from[q][rec] * v[q] / g[std::size_t(q * count + q)];
+    return p;
+}
+
+void panels()
+{
+    const cavity::Box box = { { 1.2, 0.9, 0.6 }, { { 0.4, 0.1 }, { 0.3, 0.1 }, { 0.35, 0.08 } } };
+    const double s[3] = { 0.225, 0.225, 0.075 }, r[3] = { 0.975, 0.675, 0.375 }, c = 343.0, rho = 1.2;
+    cavity::Panel panel;
+    panel.from_m[0] = panel.from_m[1] = 0.15;
+    panel.size_m[0] = panel.size_m[1] = 0.6;
+    panel.mass_kg_m2 = 2.0;
+    panel.loss = 0.4;             // 差分の板の固有周波数は粗い格子で 1 割ずれるので、共鳴を鈍らせて比べる
+    panel.stiffness_Nm = 2.0 * std::pow(2 * kPi * 60.0 / (2 * std::pow(kPi / 0.6, 2)), 2);      // 1 次が 60 Hz
+    CHECK_NEAR(cavity::panelMode(panel, 1, 1), 60.0, 1e-9);
+    CHECK_NEAR(cavity::panelMode(panel, 1, 2), 150.0, 1e-9);
+    CHECK(cavity::panelModeCount(panel, 59) == 0 && cavity::panelModeCount(panel, 61) == 1 && cavity::panelModeCount(panel, 151) == 3);
+    for (double f : { 40.0, 63.0, 90.0, 146.0, 170.0 }) {
+        const double k = 2 * kPi * f / c;
+        const cplx p = cavity::responseWithPanel(box, panel, f, c, rho, s, r, 3000), stiff = cavity::response(box, k, s, r);
+        const cplx a = panelDifferences(box, panel, k, c, rho, 0), b = panelDifferences(box, panel, k, c, rho, 1), limit = b + (b - a) / 8.0;
+        std::printf("  panel %g Hz: %.4f (one grid %.4f), effect of the panel %.2f\n", f, std::abs(limit - p) / std::abs(p), std::abs(b - p) / std::abs(p),
+                    std::abs(p - stiff) / std::abs(stiff));
+        CHECK(std::abs(limit - p) < 0.02 * std::abs(p));
+        CHECK(std::abs(p - cavity::responseWithPanel(box, panel, f, c, rho, r, s, 3000)) < 1e-6 * std::abs(p));       // 相反
+        CHECK(std::abs(p - cavity::responseWithPanel(box, panel, f, c, rho, s, r, 1000)) < 0.01 * std::abs(p));
+        cavity::Panel heavy = panel;
+        heavy.mass_kg_m2 *= 1e7;
+        heavy.stiffness_Nm *= 1e7;
+        CHECK(std::abs(cavity::responseWithPanel(box, heavy, f, c, rho, s, r, 1000) - stiff) < 1e-4 * std::abs(stiff));
+    }
+    CHECK(!std::isfinite(cavity::responseWithPanel(box, panel, 50, c, rho, s, r, 50).real()));       // モードが無い
+    CHECK(!std::isfinite(cavity::responseWithPanel(box, panel, 50, c, rho, s, r, 1e5).real()));      // 多すぎる
+    panel.from_m[0] = 0.7;
+    CHECK(!std::isfinite(cavity::responseWithPanel(box, panel, 50, c, rho, s, r, 1000).real()));     // はみ出す
+}
+
 void refused()
 {
     cavity::Box box = { { 2, 1.5, 1.2 }, { { 0.1, 0.1 }, { 0.1, 0.1 }, { 0.1, 0.1 } } };
@@ -199,6 +317,7 @@ int main()
     rigid();
     axes();
     againstDifferences();
+    panels();
     refused();
     return testutil::summary("cavity");
 }

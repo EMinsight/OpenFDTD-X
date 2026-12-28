@@ -6,7 +6,10 @@
 #include <complex>
 
 #include "../acoustics/core/AudioBuffer.h"
+#include "../acoustics/core/CavityResponse.h"
 
+class QCheckBox;
+class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
@@ -27,6 +30,9 @@ struct CabinSetup {
     CabinRoom room;
     double value[4][4] = {};                        // 表: 天井・床・左右・シート × 帯域
     double bare = 0.0, source[3] = {}, ear[3] = {};
+    bool panelOn = false;                           // 天井の板を動くとみなす (可聴化では使わない)
+    acoustics::cavity::Panel panel;
+    double panelModes_Hz = 0.0;
     std::complex<double> response(double frequency_Hz, bool trim) const;
 };
 
@@ -56,6 +62,9 @@ private:
 
     Room m_room;
     QDoubleSpinBox *m_source[3], *m_ear[3], *m_bare;
+    QCheckBox *m_panel;
+    QComboBox *m_metal;
+    QDoubleSpinBox *m_panelSize[2], *m_thick, *m_loss;
     QTableWidget *m_trim, *m_peaks;
     MiniPlot *m_plot;
     QLabel *m_summary, *m_audioStatus;

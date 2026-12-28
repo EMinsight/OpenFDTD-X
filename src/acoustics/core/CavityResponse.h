@@ -32,6 +32,19 @@ bool valid(const Box &box);
 // その方向の間隔は長さの 0.5 % 以上が要る (近いほど多くの項を足す)。求められなければ NaN
 std::complex<double> response(const Box &box, double k, const double src[3], const double rec[3], int axis = -1);
 
+// z = 上端の面 (天井) にはめた、四辺を単純支持した一様な薄い板。外側は真空とみなす (外への放射と外の音は入らない)。
+// 板の上の吸音 (admittance[2][1]) は、板に対して動く空気に効く。
+struct Panel {
+    double from_m[2] = { 0.0, 0.0 }, size_m[2] = { 0.0, 0.0 };       // x, y の範囲
+    double mass_kg_m2 = 0.0, stiffness_Nm = 0.0, loss = 0.0;         // 面密度、曲げ剛性 D、損失係数
+};
+double panelMode(const Panel &panel, int m, int n);                    // 真空中の固有周波数 [Hz] (m, n は 1 から)
+int panelModeCount(const Panel &panel, double upTo_Hz);                // それ以下のモードの数 (1000 を超えたら 1001)
+// 板と空洞を両方向に連成させた応答。上と同じ 1 m の音圧との比。modes_Hz までの板のモードを使う
+// (計算する周波数の 2 倍ほどが要る)。モードが 1 つも無いか 400 を超えるとき、2 点が条件に合わないときは NaN
+std::complex<double> responseWithPanel(const Box &box, const Panel &panel, double frequency_Hz, double c_mps, double rho_kg_m3,
+                                       const double src[3], const double rec[3], double modes_Hz);
+
 // 1 方向の固有値 κ (ψ'' = −κ²ψ)。a, b: 両端の jkβ。低いほうから n 個。求められなければ空
 std::vector<std::complex<double>> eigenvalues(double length_m, std::complex<double> a, std::complex<double> b, int n);
 

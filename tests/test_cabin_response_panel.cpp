@@ -10,6 +10,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -113,6 +114,41 @@ int main(int argc, char **argv)
     top->setText("120");
     check(peaks->rowCount() >= 1 && num(0, 0) <= 120, "the upper frequency is respected");
     top->setText("200");
+
+    // 天井の板: 入れると山が変わり、値は計算と合い、外すと元に戻る
+    const double still = num(0, 1);
+    auto *on = tab.findChild<QCheckBox *>("cfr_panel");
+    QElapsedTimer clock;
+    clock.start();
+    on->setChecked(true);
+    std::printf("  with the panel: %.2f s, peak %.1f Hz %.1f dB (fixed %.1f dB)\n", 1e-3 * double(clock.elapsed()), num(0, 0), num(0, 1), still);
+    CabinSetup q;
+    q.room.size_m[0] = 2.40; q.room.size_m[1] = 1.45; q.room.size_m[2] = 1.15;
+    q.room.c_mps = c;
+    q.bare = 0.02;
+    const double absorb[4][4] = { { .05, .10, .25, .50 }, { .03, .08, .25, .45 }, { .05, .10, .20, .30 }, { .2, .4, .8, 1.2 } };
+    for (int r = 0; r < 4; ++r) for (int k = 0; k < 4; ++k) q.value[r][k] = absorb[r][k];
+    for (int d = 0; d < 3; ++d) { q.source[d] = src[d]; q.ear[d] = ear[d]; }
+    q.panelOn = true;
+    q.panelModes_Hz = 400;
+    q.panel.from_m[0] = 0.60; q.panel.from_m[1] = 0.50;
+    q.panel.size_m[0] = 1.20; q.panel.size_m[1] = 0.45;
+    q.panel.mass_kg_m2 = 6.28; q.panel.stiffness_Nm = 9.6586; q.panel.loss = 0.02;
+    const double level = 20 * std::log10(std::abs(q.response(exact(num(0, 0)), true)));
+    check(std::fabs(num(0, 1) - level) < 0.06, "the level with a steel panel");
+    q.panelModes_Hz = 800;
+    check(std::fabs(20 * std::log10(std::abs(q.response(exact(num(0, 0)), true))) - level) < 0.1, "enough panel modes");
+    check(said->text().contains(I18n::tr("cfr_p_first").arg(11.0, 0, 'f', 1)), "the lowest panel mode");
+    tab.findChild<QComboBox *>("cfr_p_metal")->setCurrentIndex(1);
+    check(std::fabs(num(0, 1) - level) > 0.1, "aluminium is lighter, so the peak changes");
+    tab.findChild<QComboBox *>("cfr_p_metal")->setCurrentIndex(0);
+    spin("cfr_p_y")->setValue(1.5);
+    check(said->text() == I18n::tr("cfr_p_big"), "wider than the cabin");
+    spin("cfr_p_y")->setValue(1.4);
+    check(said->text() == I18n::tr("cfr_p_many"), "too many modes");
+    spin("cfr_p_y")->setValue(0.45);
+    on->setChecked(false);
+    check(num(0, 1) == still, "the panel off is as before");
 
     // 聞こえ方の書き出し: 143 Hz の音の大きさの変化が、応答の比になる
     CabinSetup s;
