@@ -106,7 +106,7 @@ private:
     QPushButton  *m_rcwaAdd, *m_rcwaDel;
     QTableWidget *m_rcwaPoles;      // 分散極: 層 / 材質 / ε∞ / ae / be / ce
     QPushButton  *m_rcwaPoleAdd, *m_rcwaPoleDel;
-    QTableWidget *m_rcwaShapes;     // 形状: 層 / 種類 / cx / cy / rx (wx) / ry (wy) [nm]
+    QTableWidget *m_rcwaShapes;     // 形状: 層 / 種類 / cx / cy / rx (wx) / ry (wy) [nm] / 角度
     QPushButton  *m_rcwaShapeAdd, *m_rcwaShapeDel;
     QSpinBox     *m_rcwaRaster;     // 形状の層の格子 (rcwaraster)
     QLabel       *m_rcwaWarn;

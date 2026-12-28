@@ -306,6 +306,8 @@ QString OfdIO::serialize(const Project &p)
                 << num(sh.rx_nm * 1e-9);
             if (sh.ellipse || sh.rect)
                 out << " " << num(sh.ry_nm * 1e-9);
+            if (sh.rect && sh.angle_deg != 0.0)      // 0 なら書かない (従来とバイト一致)
+                out << " " << num(sh.angle_deg);
             out << "\n";
         }
         if (oo.rcwaRaster != 64)
@@ -667,12 +669,13 @@ bool OfdIO::parse(const QString &text, Project &project, QString *err)
             project.optical().rcwaPhi_deg = d(1);
         }
         // rcwashape = <layer> circle <cx> <cy> <r> | ellipse <cx> <cy> <rx> <ry>
-        //             | rect <cx> <cy> <wx> <wy>
+        //             | rect <cx> <cy> <wx> <wy> [<角度 deg>]
         // 形状名が分からない行は extraLines に残す (下の else) — 黙って捨てない
         else if (key == "rcwashape" &&
                  ((t.size() == 5 && t[1] == QLatin1String("circle")) ||
                   (t.size() == 6 && (t[1] == QLatin1String("ellipse") ||
-                                    t[1] == QLatin1String("rect"))))) {
+                                    t[1] == QLatin1String("rect"))) ||
+                  (t.size() == 7 && t[1] == QLatin1String("rect")))) {
             RcwaShape sh;
             sh.layer = n(0);
             sh.ellipse = (t[1] == QLatin1String("ellipse"));
@@ -681,6 +684,7 @@ bool OfdIO::parse(const QString &text, Project &project, QString *err)
             sh.cy_nm = d(3) * 1e9;
             sh.rx_nm = d(4) * 1e9;
             sh.ry_nm = (sh.ellipse || sh.rect) ? d(5) * 1e9 : sh.rx_nm;
+            if (t.size() == 7) sh.angle_deg = d(6);
             project.optical().rcwaShapes.push_back(sh);
         }
         else if (key == "rcwaraster" && t.size() >= 1) {
@@ -814,6 +818,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     {"cx_nm", sh.cx_nm}, {"cy_nm", sh.cy_nm},
                     {"rx_nm", sh.rx_nm} };
                 if (sh.ellipse || sh.rect) so["ry_nm"] = sh.ry_nm;
+                if (sh.rect && sh.angle_deg != 0.0) so["angle_deg"] = sh.angle_deg;
                 shapes.append(so);
             }
             rcwaObj["shapes"] = shapes;
@@ -1747,6 +1752,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 sh.rx_nm = so.value("rx_nm").toDouble(sh.rx_nm);
                 sh.ry_nm = (sh.ellipse || sh.rect)
                     ? so.value("ry_nm").toDouble(sh.rx_nm) : sh.rx_nm;
+                if (sh.rect) sh.angle_deg = so.value("angle_deg").toDouble(0.0);
                 o.rcwaShapes.push_back(sh);
             }
         }
