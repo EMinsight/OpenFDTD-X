@@ -606,22 +606,44 @@ double metaLensEdgeSin(const MetaDesignSpec &s)
     return a / std::hypot(a, s.focal_um);
 }
 
+namespace {
+
+// 垂直入射で構造 n 個の 1 周期。n·unit = 周期 / p (対角は unit = 1/√2)
+MetaSteeringCell normalCell(const MetaDesignSpec &s, const MetaPhaseLibrary &lib, int n,
+                            bool diagonal)
+{
+    const double ratio = s.lambda_nm / s.period_nm;
+    MetaDesignSpec q = s;                    // 寸法の並びは n だけで決まる
+    q.kind = MetaPhaseKind::Steering;
+    q.exitIndex = ratio;
+    q.angle_deg = std::asin(1.0 / n) / kDeg;
+    MetaSteeringCell c = designSteeringCell(q, lib);
+    if (c.error != MetaDesignError::None) return c;
+    c.azimuth_deg = diagonal ? 45.0 : 0.0;
+    c.angle_deg = std::asin(ratio / (s.exitIndex * c.span())) / kDeg;
+    return c;
+}
+
+} // namespace
+
 QVector<MetaSteeringCell> metaLensCells(const MetaDesignSpec &s, const MetaPhaseLibrary &lib,
-                                        int maxCells, int maxExtra)
+                                        int maxCells, int maxExtra, bool diagonal)
 {
     QVector<MetaSteeringCell> out;
     if (s.kind != MetaPhaseKind::Lens || !specOk(s) || !(s.aperture_um > 0.0)
         || s.oblique()) return out;
-    const double ratio = s.lambda_nm / (s.exitIndex * s.period_nm);   // = N sinθ
+    const int step = diagonal ? 2 : 1;                     // 対角は偶数個
+    const double unit = diagonal ? std::sqrt(0.5) : 1.0;
+    const double ratio = s.lambda_nm / (s.exitIndex * s.period_nm * unit);   // = N sinθ
     // 縁より急 (N が小さい) な側から。3 未満は向きを選べない
-    int first = std::max(3, int(std::floor(std::min(ratio / metaLensEdgeSin(s), 1e6) + 1e-9)));
-    while (ratio / first >= 1.0) ++first;
-    MetaDesignSpec q = s;
-    q.kind = MetaPhaseKind::Steering;
-    for (const int n : { first, int(std::ceil(1.4 * first)), 2 * first }) {
+    int first = std::max(diagonal ? 4 : 3,
+                         int(std::floor(std::min(ratio / metaLensEdgeSin(s), 1e6) + 1e-9))
+                             / step * step);
+    while (ratio / first >= 1.0) first += step;
+    for (const int n : { first, (int(std::ceil(1.4 * first)) + step - 1) / step * step,
+                         2 * first }) {
         if (n > (out.isEmpty() ? maxCells : maxExtra)) break;
-        q.angle_deg = std::asin(ratio / n) / kDeg;
-        const MetaSteeringCell c = designSteeringCell(q, lib);
+        const MetaSteeringCell c = normalCell(s, lib, n, diagonal);
         if (c.error != MetaDesignError::None) break;
         out.push_back(c);
     }
@@ -665,25 +687,26 @@ double metaLensEfficiency(const MetaDesignSpec &s, double axis, QVector<QPointF>
 }
 
 QVector<MetaSteeringCell> metaVortexCells(const MetaDesignSpec &s, const MetaPhaseLibrary &lib,
-                                          int maxCells, int maxExtra)
+                                          int maxCells, int maxExtra, bool diagonal)
 {
     QVector<MetaSteeringCell> out;
     if (s.kind != MetaPhaseKind::Vortex || !specOk(s) || !(s.aperture_um > 0.0)
         || s.oblique()) return out;
-    const double ratio = s.lambda_nm / (s.exitIndex * s.period_nm);   // = N sinθ
-    int first = 3;                          // 最も急な側。3 未満は向きを選べない
-    while (ratio / first >= 1.0 && first <= maxCells) ++first;
-    const double edge = kPi * s.aperture_um * 1e3 / (std::abs(s.charge) * s.period_nm);
+    const int step = diagonal ? 2 : 1;                     // 対角は偶数個
+    const double unit = diagonal ? std::sqrt(0.5) : 1.0;
+    const double ratio = s.lambda_nm / (s.exitIndex * s.period_nm * unit);   // = N sinθ
+    int first = diagonal ? 4 : 3;           // 最も急な側。3 未満は向きを選べない
+    while (ratio / first >= 1.0 && first <= maxCells) first += step;
+    const double edge = kPi * s.aperture_um * 1e3 / (std::abs(s.charge) * s.period_nm * unit);
     if (first > maxCells || edge < first) return out;
-    const int last = std::max(first, std::min({ maxExtra, 100, int(std::ceil(edge)) }));
-    MetaDesignSpec q = s;
-    q.kind = MetaPhaseKind::Steering;
+    const int last = std::max(first, std::min({ maxExtra / step * step, 100,
+                                  (int(std::ceil(std::min(edge, 1e6))) + step - 1) / step * step }));
     int prev = 0;
-    for (const int n : { last, int(std::lround(std::sqrt(double(first) * last))), first }) {
+    for (const int n : { last, int(std::lround(std::sqrt(double(first) * last) / step)) * step,
+                         first }) {
         if (n == prev) continue;
         prev = n;
-        q.angle_deg = std::asin(ratio / n) / kDeg;
-        const MetaSteeringCell c = designSteeringCell(q, lib);
+        const MetaSteeringCell c = normalCell(s, lib, n, diagonal);
         if (c.error != MetaDesignError::None) return {};
         out.push_back(c);
     }
@@ -710,6 +733,32 @@ double metaVortexEfficiency(const MetaDesignSpec &s, double axis, QVector<QPoint
     for (int i = 0; i < n; ++i)
         sum += c.at(edge / std::sqrt(u0 + (1.0 - u0) * (i + 0.5) / n));
     return sum / n * (1.0 - u0);
+}
+
+double metaAveragedEfficiency(const MetaDesignSpec &s, double axis,
+                              const QVector<MetaSteeringCell> &cells, const QVector<double> &t)
+{
+    if (cells.isEmpty() || cells.size() != t.size()) return 0.0;
+    QVector<QPointF> v[2];                                 // 縦横、対角
+    for (int i = 0; i < cells.size(); ++i)
+        v[cells[i].diagonal()].push_back({ std::fabs(std::sin(cells[i].angle_deg * kDeg)), t[i] });
+    const bool vortex = s.kind == MetaPhaseKind::Vortex;
+    if (vortex && !v[0].isEmpty() && !v[1].isEmpty()) {
+        // 渦光の中心は最も急な角度より内側を透過 0 と数える。その境目を縦横に合わせる
+        const AngleCurve c(axis, v[1]);
+        const double steepest = AngleCurve(axis, v[0]).v.last().x();
+        QVector<QPointF> w = { { steepest, c.at(steepest) } };
+        for (const QPointF &q : v[1]) if (q.x() < steepest) w.push_back(q);
+        v[1] = w;
+    }
+    double sum = 0.0;
+    int n = 0;
+    for (const QVector<QPointF> &q : v)
+        if (!q.isEmpty()) {
+            sum += (vortex ? metaVortexEfficiency : metaLensEfficiency)(s, axis, q);
+            ++n;
+        }
+    return sum / n;
 }
 
 namespace {
@@ -766,6 +815,25 @@ bool MetaSteeringCell::diagonal() const
 double MetaSteeringCell::span() const
 {
     return sizes_nm.size() * (diagonal() ? std::sqrt(0.5) : 1.0);
+}
+
+MetaObliqueCheck metaVortexGaps(const MetaDesignSpec &s, const QVector<MetaSteeringCell> &cells)
+{
+    MetaObliqueCheck out;
+    double shortest[2] = {}, longest[2] = {};              // 縦横、対角の周期 / p
+    for (const MetaSteeringCell &c : cells) {
+        const int d = c.diagonal();
+        longest[d] = std::max(longest[d], c.span());
+        shortest[d] = shortest[d] > 0.0 ? std::min(shortest[d], c.span()) : c.span();
+    }
+    // 縦横で解いた最も短い周期より内側は、どの向きも透過 0 と数えている
+    out.center = metaVortexShare(s, shortest[0]);
+    const int n = longest[1] > 0.0 ? 2 : 1;
+    for (int d = 0; d < n; ++d) {
+        out.gentle += (1.0 - metaVortexShare(s, longest[d])) / n;
+        out.steep += std::max(0.0, metaVortexShare(s, shortest[d]) - out.center) / n;
+    }
+    return out;
 }
 
 QVector<MetaSteeringCell> metaObliqueCells(const MetaDesignSpec &s, const MetaPhaseLibrary &lib,

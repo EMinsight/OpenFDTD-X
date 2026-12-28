@@ -8310,6 +8310,69 @@ static void testMetaDesign()
                   && metaVortexCells(vx, full, 3, 3).isEmpty(),
               "meta-design: vortex periods stay inside the aperture and propagate");
 
+        // 垂直入射でも格子の対角 (45°) の 1 周期を解き、縦横と半分ずつ平均する
+        {
+            const double u = std::sqrt(0.5);
+            MetaDesignSpec vz = vx;                  // 3 個では伝搬せず、4 個から
+            bool ok = true;
+            for (const bool lens : { true, false }) {
+                const MetaDesignSpec &m = lens ? lz : vz;
+                const auto design = lens ? metaLensCells : metaVortexCells;
+                const auto dc = design(m, full, 40, 30, true);
+                const auto ac = design(m, full, 40, 30, false);
+                ok = ok && !dc.isEmpty() && !ac.isEmpty();
+                for (const MetaSteeringCell &q : dc)
+                    ok = ok && q.azimuth_deg == 45.0 && q.sizes_nm.size() % 2 == 0
+                         && std::fabs(m.exitIndex * std::sin(q.angle_deg * pi / 180.0)
+                                      * q.sizes_nm.size() * u - m.lambda_nm / m.period_nm) < 1e-9;
+                for (const MetaSteeringCell &q : ac)
+                    ok = ok && !q.diagonal()
+                         && std::fabs(m.exitIndex * std::sin(q.angle_deg * pi / 180.0)
+                                      * q.sizes_nm.size() - m.lambda_nm / m.period_nm) < 1e-9;
+                // 縁を覆う側から始まる (レンズ) / 縁を覆う側で終わる (渦光)
+                const double edge = lens ? metaLensEdgeSin(m)
+                                         : m.charge * m.lambda_nm
+                                               / (pi * m.exitIndex * m.aperture_um * 1e3);
+                if (!dc.isEmpty()) {
+                    const double s0 = std::sin(dc.first().angle_deg * pi / 180.0);
+                    ok = ok && (lens ? s0 >= edge * (1.0 - 1e-9) : s0 <= edge * (1.0 + 1e-9));
+                }
+                // 透過が角度だけで決まるなら、対角を足しても平均は同じ。対角だけが低ければ
+                // 半分だけ下がる
+                auto line = [&](const QVector<MetaSteeringCell> &c, double drop) {
+                    QVector<double> t;
+                    for (const MetaSteeringCell &q : c)
+                        t << (1.0 - (q.diagonal() ? drop : 0.5)
+                                        * std::sin(q.angle_deg * pi / 180.0));
+                    return metaAveragedEfficiency(m, 1.0, c, t);
+                };
+                const double a = line(ac, 0.5), same = line(ac + dc, 0.5), less = line(ac + dc, 1.0);
+                const double solo = line(dc, 1.0);
+                ok = ok && std::fabs(same - a) < 2e-3 && less < a - 0.01;
+                if (lens) ok = ok && std::fabs(less - 0.5 * (a + solo)) < 1e-12;
+            }
+            check(ok, "meta-design: the diagonal periods at normal incidence carry half the weight");
+            // 解いた範囲の外の割合: 縁の 1 周期が 10p の渦光で、縦横は 3〜8p、対角は 6〜10 個
+            // (4.24〜7.07p) を解いたとき
+            MetaDesignSpec g = vx;
+            g.charge = 1;
+            g.aperture_um = 10.0 * g.period_nm * 1e-3 / pi;
+            auto cell = [](int n, double az) {
+                MetaSteeringCell q;
+                q.sizes_nm = QVector<double>(n, 200.0);
+                q.azimuth_deg = az;
+                return q;
+            };
+            const QVector<MetaSteeringCell> ax = { cell(8, 0), cell(3, 0) };
+            const MetaObliqueCheck g1 = metaVortexGaps(g, ax);
+            const MetaObliqueCheck g2 = metaVortexGaps(g, ax + QVector<MetaSteeringCell>{
+                                                              cell(10, 45), cell(6, 45) });
+            check(std::fabs(g1.gentle - 0.36) < 1e-9 && g1.steep == 0.0
+                      && std::fabs(g1.center - 0.09) < 1e-9 && std::fabs(g2.gentle - 0.43) < 1e-9
+                      && std::fabs(g2.steep - 0.045) < 1e-9 && std::fabs(g2.center - 0.09) < 1e-9,
+                  "meta-design: the unsolved share of a vortex counts both kinds of direction");
+        }
+
         // 斜め入射でのレンズと渦光の検証: 構造が曲げる向きごとに解く
         {
             MetaDesignSpec ol = lz;                  // λ/p = 2.25、n = 1.5
