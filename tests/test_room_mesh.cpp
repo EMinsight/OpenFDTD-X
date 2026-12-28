@@ -526,6 +526,13 @@ int main(int argc, char **argv)
         check(a != b && pixels(a, QColor("#7bd389")) >= 80
               && pixels(e, QColor("#7bd389")) == 0,
               "the 3D view draws the room, only in the acoustic domain");
+        view.setDomain(Domain::Acoustic);
+        view.setRoomPart(-1);
+        view.setViewStyle(ViewStyle::Wireframe);
+        const QImage lines = view.grab().toImage();
+        const QColor back = lines.pixelColor(lines.width() - 3, 3);
+        check(pixels(a, back) + 5000 < pixels(lines, back),
+              "the faces are filled from the start, and not in wireframe");
     }
 
     // ── セルの大きさ ──

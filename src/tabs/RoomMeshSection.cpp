@@ -8,6 +8,7 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
 #include <QHeaderView>
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
 namespace ofd {
 
@@ -43,14 +45,14 @@ const bool s_i18n = [] {
     I18n::reg("rms_tpl_vault", "かまぼこ天井", "Barrel vault");
     I18n::reg("rms_tpl_dome", "ドーム (円・楕円の平面)", "Dome (round or oval plan)");
     I18n::reg("rms_tpl_tilt", "2 方向に傾いた天井", "Ceiling tilted two ways");
-    I18n::reg("rms_tpl_size", "大きさ X × Y × Z", "Size X × Y × Z");
+    I18n::reg("rms_tpl_size", "大きさ XYZ [m]", "Size XYZ [m]");
     I18n::reg("rms_tpl_side", "曲げる壁", "Curved wall");
     I18n::reg("rms_tpl_axis", "軸の向き", "Axis");
     I18n::reg("rms_tpl_rise_arc", "ふくらみ", "Bulge");
     I18n::reg("rms_tpl_rise_vault", "アーチの高さ", "Rise of the arch");
     I18n::reg("rms_tpl_rise_dome", "ドームの高さ", "Rise of the dome");
-    I18n::reg("rms_tpl_rise_x", "X 方向の高低差", "Rise along X");
-    I18n::reg("rms_tpl_rise_y", "Y 方向の高低差", "Rise along Y");
+    I18n::reg("rms_tpl_rise_x", "X の高低差", "Rise along X");
+    I18n::reg("rms_tpl_rise_y", "Y の高低差", "Rise along Y");
     I18n::reg("rms_tpl_rise_tip",
         "大きさ (囲む箱) に含まれます。円弧は半円まで。ドームは 0 で平らな天井に"
         "なります。",
@@ -222,19 +224,23 @@ RoomMeshSection::RoomMeshSection(Project *project, Source source, QWidget *paren
     };
     vbox()->addWidget(muted(I18n::tr("rms_hint")));
 
+    // 既定の窓ではタブの幅が 400 px ほどなので、短い行に分けて並べる
+    const auto line = [this](std::initializer_list<QWidget *> widgets) {
+        auto *h = new QHBoxLayout();
+        for (QWidget *w : widgets) h->addWidget(w);
+        h->addStretch(1);
+        vbox()->addLayout(h);
+    };
+
     // 取り込んだモデルから
-    auto *row = new QHBoxLayout();
     m_split = new QComboBox(this);             // 並びは roommesh::Split と同じ
     for (const char *k : { "rms_split_auto", "rms_split_part", "rms_split_crease",
                            "rms_split_dir" })
         m_split->addItem(I18n::tr(k));
     m_split->setToolTip(I18n::tr("rms_split_tip"));
     auto *make = new QPushButton(I18n::tr("rms_make"), this);
-    row->addWidget(new QLabel(I18n::tr("rms_split"), this));
-    row->addWidget(m_split);
-    row->addWidget(make);
-    row->addStretch(1);
-    vbox()->addLayout(row);
+    line({ new QLabel(I18n::tr("rms_split"), this), m_split });
+    line({ make });
 
     // ひな形から
     const auto length = [this](double lo, double hi) {
@@ -243,27 +249,22 @@ RoomMeshSection::RoomMeshSection(Project *project, Source source, QWidget *paren
         s->setDecimals(3);
         s->setSingleStep(0.1);
         s->setSuffix(QStringLiteral(" m"));
+        s->setMaximumWidth(100);
         return s;
     };
-    auto *shape = new QHBoxLayout();
     m_kind = new QComboBox(this);              // 並びは roommesh::Template::Kind と同じ
     m_kind->setObjectName(QStringLiteral("roomTemplate"));
     for (const char *k : { "rms_tpl_arc", "rms_tpl_vault", "rms_tpl_dome",
                            "rms_tpl_tilt" })
         m_kind->addItem(I18n::tr(k));
-    shape->addWidget(new QLabel(I18n::tr("rms_tpl"), this));
-    shape->addWidget(m_kind);
-    shape->addWidget(new QLabel(I18n::tr("rms_tpl_size"), this));
     for (int a = 0; a < 3; ++a) {
         m_size[a] = length(0.01, 10000.0);
         m_size[a]->setObjectName(QStringLiteral("roomSize%1").arg(a));
+        m_size[a]->setSuffix(QString());       // 単位は見出しに書く
+        m_size[a]->setMaximumWidth(86);
         // 打っている途中の値で、ふくらみまで直してしまわない
         m_size[a]->setKeyboardTracking(false);
-        shape->addWidget(m_size[a]);
     }
-    shape->addStretch(1);
-    vbox()->addLayout(shape);
-    auto *detail = new QHBoxLayout();
     m_sideLabel = new QLabel(this);
     m_side = new QComboBox(this);
     m_side->setObjectName(QStringLiteral("roomSide"));
@@ -275,11 +276,10 @@ RoomMeshSection::RoomMeshSection(Project *project, Source source, QWidget *paren
     m_riseY->setObjectName(QStringLiteral("roomRiseY"));
     m_riseY->setToolTip(I18n::tr("rms_tpl_tilt_tip"));
     auto *fromTpl = new QPushButton(I18n::tr("rms_tpl_make"), this);
-    for (QWidget *w : std::initializer_list<QWidget *>{
-             m_sideLabel, m_side, m_riseLabel, m_rise, m_riseYLabel, m_riseY, fromTpl })
-        detail->addWidget(w);
-    detail->addStretch(1);
-    vbox()->addLayout(detail);
+    line({ new QLabel(I18n::tr("rms_tpl"), this), m_kind, m_sideLabel, m_side });
+    line({ new QLabel(I18n::tr("rms_tpl_size"), this), m_size[0], m_size[1], m_size[2] });
+    line({ m_riseLabel, m_rise, m_riseYLabel, m_riseY });
+    line({ fromTpl });
 
     m_cell = new QDoubleSpinBox(this);
     m_cell->setObjectName(QStringLiteral("roomCell"));
@@ -648,9 +648,13 @@ void RoomMeshSection::fillTable()
         auto *role = qobject_cast<QComboBox *>(m_table->cellWidget(r, CRole));
         if (!role) {
             role = new QComboBox(m_table);
+            int widest = 0;
             for (const char *k : { "rmesh_role1", "rmesh_role2", "rmesh_role3",
-                                   "rmesh_role4" })
+                                   "rmesh_role4" }) {
                 role->addItem(I18n::tr(k));
+                widest = qMax(widest, role->fontMetrics().horizontalAdvance(I18n::tr(k)));
+            }
+            role->setMinimumWidth(widest + 44);    // 列の幅はこれで決まる (余白と矢印)
             role->setToolTip(I18n::tr("rms_role_tip"));
             m_table->setCellWidget(r, CRole, role);
             connect(role, &QComboBox::currentIndexChanged, this,

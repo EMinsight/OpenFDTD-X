@@ -562,7 +562,7 @@ void Viewport3D::drawRoomMesh(QPainter &p)
     constexpr int kFill = 5000, kSoft = 4000;
     const int nt = m.triangleCount();
     p.save();
-    if (m_solid && nt <= kFill) {
+    if (m_viewStyle != ViewStyle::Wireframe && nt <= kFill) {
         p.setRenderHint(QPainter::Antialiasing, false);  // 隣との境に筋を出さない
         p.setPen(Qt::NoPen);
         for (int t = 0; t < nt; ++t) {
