@@ -1405,6 +1405,26 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         const QJsonObject cur = toJson(p.channel());
         if (cur != toJson(ChannelOpts{})) root["channel"] = cur;
     }
+    // ── 発熱・SAR・温度の計算 ("thermal") — 追加キー。既定のままなら書かない ──
+    {
+        const auto toJson = [](const ThermalOpts &t) {
+            return QJsonObject{ {"power_w", t.power_W}, {"available_power", t.available},
+                                {"power_density_wm2", t.density_Wm2}, {"film_wm2k", t.film_Wm2K},
+                                {"edge", t.edge}, {"time_min", t.time_min} };
+        };
+        QJsonObject cur = toJson(p.thermal());
+        QJsonArray mats;
+        const auto add = [&mats](int id, const MaterialThermal &m) {
+            if (m != MaterialThermal{})
+                mats.append(QJsonObject{ {"id", id}, {"role", m.role}, {"density_kgm3", m.density},
+                                         {"heat_jkgk", m.heat}, {"conductivity_wmk", m.conductivity},
+                                         {"perfusion_ml_min_kg", m.perfusion} });
+        };
+        add(1, p.thermal().conductor);
+        for (int i = 0; i < p.materials().size(); ++i) add(i + 2, p.materials()[i].thermal);
+        if (!mats.isEmpty()) cur["materials"] = mats;
+        if (cur != toJson(ThermalOpts{})) root["thermal"] = cur;
+    }
     {
         // API key is NOT persisted here — it lives in QSettings
         const Tidy3dOpts &t = p.tidy3d();
@@ -2494,6 +2514,28 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         t.showTouchstone = sh.value("touchstone").toBool(t.showTouchstone);
         t.z0FreqDep = sh.value("z0_freq_dep").toBool(t.z0FreqDep);
         t.z0ReIm = sh.value("z0_reim").toBool(t.z0ReIm);
+    }
+    // 発熱・SAR・温度の計算 — キーが無い旧ファイルは既定値のまま
+    if (root.contains("thermal")) {
+        const QJsonObject o = root["thermal"].toObject();
+        ThermalOpts &t = p.thermal();
+        t.power_W = o.value("power_w").toDouble(t.power_W);
+        t.available = o.value("available_power").toBool(t.available);
+        t.density_Wm2 = o.value("power_density_wm2").toDouble(t.density_Wm2);
+        t.film_Wm2K = o.value("film_wm2k").toDouble(t.film_Wm2K);
+        t.edge = qBound(0, o.value("edge").toInt(t.edge), 2);
+        t.time_min = o.value("time_min").toDouble(t.time_min);
+        for (const QJsonValue &v : o["materials"].toArray()) {
+            const QJsonObject mo = v.toObject();
+            const int id = mo.value("id").toInt(-1);
+            if (id != 1 && (id < 2 || id - 2 >= p.materials().size())) continue;
+            MaterialThermal &m = id == 1 ? t.conductor : p.materials()[id - 2].thermal;
+            m.role = qBound(0, mo.value("role").toInt(m.role), 3);
+            m.density = mo.value("density_kgm3").toDouble(m.density);
+            m.heat = mo.value("heat_jkgk").toDouble(m.heat);
+            m.conductivity = mo.value("conductivity_wmk").toDouble(m.conductivity);
+            m.perfusion = mo.value("perfusion_ml_min_kg").toDouble(m.perfusion);
+        }
     }
     // 電波伝搬タブ — キーが無い旧ファイルは既定値のまま
     if (root.contains("channel")) {

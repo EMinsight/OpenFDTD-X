@@ -12,6 +12,8 @@
 #include <QString>
 #include <QVector>
 
+#include <vector>
+
 namespace ofd {
 
 // データセット 1 個の情報 (列挙結果)
@@ -70,6 +72,12 @@ public:
     // 3 次元データセット (frames×rows×cols) の 1 フレームを読む
     static bool readFrame(const QString &path, const QString &dset, int frame,
                           QVector<double> &out, int &rows, int &cols,
+                          QString *err = nullptr);
+
+    // 最も外側の添字 index の 1 枚を float で読む (次元数は問わない。/freqdomain/E の
+    // 1 周波数など)。dims には残りの次元が入る
+    static bool readOuter(const QString &path, const QString &dset, int index,
+                          std::vector<float> &out, QVector<qlonglong> &dims,
                           QString *err = nullptr);
 
     // 任意次元 (スカラー〜4D) のデータセットを double でフラット読みする。

@@ -1193,6 +1193,19 @@ struct ChannelOpts {
     FloorPlanOpts plan;
 };
 
+// ── 発熱・SAR・温度の計算 (.ofdx "thermal") ─────────────────────────────────
+// 結果の HDF5 から kernel/FieldHeating が計算する。材料ごとの値は Material::thermal。
+// 既定のままなら .ofdx に書かない。
+struct ThermalOpts {
+    double power_W = 1.0;                        // 給電の合計の電力
+    bool   available = false;                    // true = 供給電力 (反射して戻る分を含む)
+    double density_Wm2 = 10.0;                   // 平面波の入射電力密度
+    double film_Wm2K = 10.0;                     // 空気に触れる面の熱伝達率
+    int    edge = 0;                             // 計算領域の端 0 = 空気へ / 1 = 断熱 / 2 = 温度固定
+    double time_min = 30.0;                      // 加熱時間
+    MaterialThermal conductor;                   // 完全導体 (材料番号 1)
+};
+
 // ── メッシュ細分化領域 (.ofdx "geometry.refine_regions") ────────────────────
 // GeometryTab「細分化領域」表の 1 行。局所的に格子を細かく (あるいは粗く)
 // したい直方体領域の *定義* で、利用者が入力するデータそのもの。
@@ -1532,6 +1545,7 @@ public:
     UnderwaterOpts     &underwater()  { return m_underwater; }
     TransmissionLineOpts &tline()    { return m_tline; }
     ChannelOpts          &channel()  { return m_channel; }
+    ThermalOpts          &thermal()  { return m_thermal; }
     Tidy3dOpts         &tidy3d()      { return m_tidy3d; }
     QVector<RefineRegion> &refineRegions() { return m_refineRegions; }
     QVector<CircuitPortRow> &circuitPorts() { return m_circuitPorts; }
@@ -1561,6 +1575,7 @@ public:
     const UnderwaterOpts    &underwater() const { return m_underwater; }
     const TransmissionLineOpts &tline() const { return m_tline; }
     const ChannelOpts          &channel() const { return m_channel; }
+    const ThermalOpts          &thermal() const { return m_thermal; }
     const Tidy3dOpts        &tidy3d()     const { return m_tidy3d; }
     const QVector<RefineRegion> &refineRegions() const { return m_refineRegions; }
     const QVector<CircuitPortRow> &circuitPorts() const { return m_circuitPorts; }
@@ -1643,6 +1658,7 @@ private:
     UnderwaterOpts     m_underwater;
     TransmissionLineOpts m_tline;
     ChannelOpts          m_channel;
+    ThermalOpts          m_thermal;
     Tidy3dOpts         m_tidy3d;
     QVector<RefineRegion> m_refineRegions;   // 既定は空 (.ofdx へ書かない)
     // 既定行のままなら .ofdx へキーを書かない (旧ファイルとバイト一致)

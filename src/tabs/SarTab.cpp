@@ -1,9 +1,11 @@
 // SarTab.cpp
 #include "SarTab.h"
+#include "HeatingPanel.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
 #include "../em/LayeredTissue.h"
 #include "../em/SarMetrics.h"
+#include "../kernel/FieldHeating.h"
 #include "../widgets/MiniPlot.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
@@ -43,12 +45,15 @@ const bool s_i18n = [] {
     I18n::reg("sar_hint",
               "人体内の比吸収率 (SAR) を算出し、電波防護指針への適合を評価。"
               "OpenFDTD本家の代表的用途。\n"
-              "(人体モデルの SAR 計算は未実装です。平らな層の計算は「層構造の組織」にあります)",
+              "FDTD で計算した形状の SAR と温度は「発熱・SAR・温度上昇の分布」で、"
+              "平らな層の目安は「層構造の組織」で求めます "
+              "(SAM 頭部と数値人体モデルの取り込みは未実装です)",
               "Computes the specific absorption rate (SAR) inside the human body "
               "and checks it against the RF exposure guidelines — a flagship use "
               "of the original OpenFDTD.\n"
-              "(SAR in the body models is not implemented. The Layered tissue section "
-              "computes flat layers.)");
+              "“Heat, SAR and temperature rise” works on any shape computed with FDTD, and "
+              "“Layered tissue” gives estimates for flat layers. (Importing the SAM head or an "
+              "anatomical model is not implemented.)");
     I18n::reg("sar_model", "人体モデル", "Human model");
     I18n::reg("sar_model_head", "SAM頭部ファントム", "SAM head phantom");
     I18n::reg("sar_model_flat", "平板ファントム", "Flat phantom");
@@ -209,9 +214,9 @@ const bool s_i18n = [] {
     I18n::reg("sar_ly_after", "%1 分後", "after %1 min");
     I18n::reg("sar_ly_steady", "定常", "steady");
     I18n::reg("sar_unc_why",
-              "不確かさの合成には、SAR 分布の計算そのもの (格子・収束・位置決めの誤差) が要ります",
-              "The uncertainty budget needs the SAR distribution itself (grid, convergence and "
-              "positioning errors)");
+              "不確かさの合成には、格子・収束・位置決めを変えた計算の組と、規格の検証データとの照合が要ります",
+              "The uncertainty budget needs a set of runs with varied grid, convergence and positioning, "
+              "and the comparison with the reference data of the standard");
     I18n::reg("sar_zone_head", "参考レベルになる距離 (遠方界の式):",
               "Distance where the reference level is reached (far-field formula):");
     I18n::reg("sar_zone_line", "    %1 — 一般環境 %2、職業 %3",
@@ -225,8 +230,13 @@ const bool s_i18n = [] {
 
     // 出力
     I18n::reg("sar_out_section", "出力 / Output", "Output");
-    I18n::reg("sar_btn_dist", "🗺 SAR分布 (断面/3D)",
-              "🗺 SAR distribution (slice / 3D)");
+    I18n::reg("sar_btn_dist", "🗺 SAR分布 (断面) へ",
+              "🗺 Go to the SAR distribution (slice)");
+    I18n::reg("sar_anim_why", "H5アニメは電磁界の時系列だけを読みます。温度の時間変化は、上の節のグラフで見られます",
+              "The H5 animation reads only field series. The section above plots the temperature over time");
+    I18n::reg("sar_report_why", "適合宣言には、規格の検証データとの照合と不確かさの評価が要ります (どちらも未実装)",
+              "A declaration needs the comparison with the reference data of the standard and the uncertainty "
+              "budget, and neither is implemented");
     I18n::reg("sar_btn_anim", "🎬 H5アニメで可視化",
               "🎬 Visualize as an H5 animation");
     I18n::reg("sar_btn_report", "📄 適合宣言用レポート (IEC 62704)",
@@ -235,20 +245,28 @@ const bool s_i18n = [] {
     // 安全規制に関わる表のため強い注記を付ける (絶対規則 5)。
     // 算出値は持たない (未計算) ので「サンプル値」ではなく状態を説明する。
     I18n::reg("sar_status_warn",
-              "⚠ 算出値は未計算です — 人体モデルの SAR 分布の計算は未実装のため、"
-              "「算出値」「判定」は空欄のままです (適合宣言に使用不可)。",
-              "⚠ No computed values — the SAR distribution in the body model is not "
-              "implemented, so the “Computed” and “Verdict” columns stay empty (must not be "
-              "used for a declaration of conformity).");
+              "⚠ 適合宣言には使えません。算出値は上の「発熱・SAR・温度上昇の分布」の結果です。"
+              "SAM 頭部・数値人体モデルの取り込みと不確かさの評価は未実装です。",
+              "⚠ Not for a declaration of conformity. The computed values come from “Heat, SAR and "
+              "temperature rise” above. Importing the SAM head or an anatomical model and the "
+              "uncertainty budget are not implemented.");
+    I18n::reg("sar_from_none", "まだ計算していないので、算出値は空欄です。",
+              "Nothing has been calculated yet, so the computed values are empty.");
+    I18n::reg("sar_from_feed", "%1 MHz、給電の正味の入力電力 %2 W での値。指針値もこの周波数で引いています。",
+              "Values at %1 MHz for a net input power of %2 W. The limits are for this frequency, too.");
+    I18n::reg("sar_from_wave", "%1 MHz、平面波の入射電力密度 %2 W/m² での値。指針値もこの周波数で引いています。",
+              "Values at %1 MHz for a plane wave of %2 W/m². The limits are for this frequency, too.");
+    I18n::reg("sar_v_ok", "指針値以下", "Within the limit");
+    I18n::reg("sar_v_over", "超過", "Over the limit");
     I18n::reg("sar_limits_note",
               "▸ 「指針値」欄は規格の基本制限そのもの (周波数と曝露区分から選択)。"
-              "算出値を埋めるには ofd カーネルによる SAR 分布計算と "
-              "IEC 62704-1 の空間平均処理が必要です (いずれも未実装)。",
+              "SAR は計算した電力を出し続けたときの値です。間欠的に送信する機器では、"
+              "平均化時間 (6 分・30 分) の平均の電力を入れてください。温度上昇は定常の最大です。",
               "▸ The “Guideline” column holds the basic restrictions of the "
               "standards themselves (selected by frequency and exposure "
-              "category). Filling the computed column requires an SAR "
-              "distribution from the ofd kernel plus the IEC 62704-1 spatial "
-              "averaging — neither is implemented yet.");
+              "category). The SAR is for the given power applied continuously; for a device that "
+              "transmits in bursts, enter the power averaged over the averaging time (6 or 30 min). "
+              "The temperature rise is the steady maximum.");
     I18n::reg("sar_col_avg", "平均化", "Averaging");
     I18n::reg("sar_uw_dev", "機器の選択 (既定値の目安としてのみ使います)",
               "the device selection (used only as a hint for the defaults)");
@@ -276,12 +294,12 @@ const bool s_i18n = [] {
               "▸ 距離 %1 m は反応性近傍界の境界 λ/(2π) = %2 m より内側です。"
               "遠方界の式は使えません — この配置では SAR を場の分布から直接"
               "求める必要があります (携帯電話やウェアラブルの密着配置がこれに"
-              "当たります)。",
+              "当たります)。FDTD で解いて「発熱・SAR・温度上昇の分布」で計算してください。",
               "▸ The distance of %1 m is inside the reactive near-field "
               "boundary lambda/(2*pi) = %2 m. The far-field formula does not "
               "apply - this arrangement needs SAR from the field distribution "
               "itself (a handset or wearable held against the body is such a "
-              "case).");
+              "case). Run FDTD and use \"Heat, SAR and temperature rise\".");
     I18n::reg("sar_exp_ok",
               "S = %1 W/m²    E_rms = %2 V/m    (P_t = %3 W, %4 dBm)",
               "S = %1 W/m^2    E_rms = %2 V/m    (P_t = %3 W, %4 dBm)");
@@ -413,7 +431,7 @@ QTableWidget *makeTable(const QStringList &headers, int rows, QWidget *parent,
 
 // 評価指標表の行定義。
 // 「指針値」は規格そのもの (src/em/SarMetrics) から周波数・曝露区分に応じて
-// 引く実データ。「算出値」「判定」は SAR 分布の計算が未実装なので空欄のまま
+// 引く実データ。「算出値」は HeatingPanel の結果で、計算するまでは空欄
 // (固定のサンプル値を出さない — CLAUDE.md 絶対規則 5・6)。
 struct MetricRow {
     const char    *nameKey;
@@ -433,6 +451,19 @@ const MetricRow kMetrics[5] = {
     { "sar_m_temp_basis", em::Standard::IeeeC95_1_2019,
       em::Metric::LocalTemperatureRise, "sar_std_ieee2019"   },
 };
+
+// 計算結果から指標の値を取る。無ければ false
+bool metricValue(const HeatingResult &r, em::Metric m, double *v)
+{
+    switch (m) {
+    case em::Metric::LocalSar10g:  *v = r.sar10g.peak; return r.sar10g.valid;
+    case em::Metric::LocalSar1g:   *v = r.sar1g.peak;  return r.sar1g.valid;
+    case em::Metric::WholeBodySar: *v = r.wholeBody_Wkg; return r.tissue_kg > 0.0;
+    case em::Metric::IncidentPowerDensity: *v = r.job.opts.density_Wm2; return r.job.wave.on;
+    case em::Metric::LocalTemperatureRise: *v = r.tissueRise_K; return r.tissue_kg > 0.0 && std::isfinite(*v);
+    default: return false;
+    }
+}
 
 // 平均化の説明 ("10 g / 6 min")
 QString averagingText(const em::ExposureLimit &l)
@@ -533,10 +564,12 @@ SarTab::SarTab(Project *project, QWidget *parent)
     v->addWidget(buildPointSarSection(body));
     v->addWidget(buildLayeredSection(body));
 
+    m_heating = new HeatingPanel(m_p, body);
+    v->addWidget(m_heating);
+    connect(m_heating, &HeatingPanel::resultChanged, this, &SarTab::fillMetricsTable);
+
     // ── 評価指標 / Metrics ──────────────────────────────────────────────────
     auto *sme = new SectionBox(I18n::tr("sar_metrics_section"), body);
-    // 算出値は持たない (SAR 分布の計算が未実装)。固定のサンプル値を出さず、
-    // 空欄 +「未評価」とし、何が足りないかを明示する (絶対規則 5・6)。
     auto *statusWarn = new QLabel(I18n::tr("sar_status_warn"), sme);
     statusWarn->setWordWrap(true);
     statusWarn->setStyleSheet("font-weight:600; color:#B91C1C;");
@@ -545,7 +578,10 @@ SarTab::SarTab(Project *project, QWidget *parent)
                             I18n::tr("sar_col_limit"), I18n::tr("sar_col_avg"),
                             I18n::tr("sar_col_std"),
                             I18n::tr("sar_col_verdict") }, 5, sme, 165);
+    m_metrics->setObjectName(QStringLiteral("sarMetrics"));
     sme->vbox()->addWidget(m_metrics);
+    m_metricsFrom = makeHint(QString(), sme);
+    sme->vbox()->addWidget(m_metricsFrom);
     auto *limitsNote = new QLabel(I18n::tr("sar_limits_note"), sme);
     limitsNote->setWordWrap(true);
     limitsNote->setStyleSheet("font-size:11px; color:palette(mid);");
@@ -559,15 +595,12 @@ SarTab::SarTab(Project *project, QWidget *parent)
     // ── 出力 / Output ───────────────────────────────────────────────────────
     auto *so = new SectionBox(I18n::tr("sar_out_section"), body);
     auto *ob = new QHBoxLayout();
-    // 出力 3 ボタンは未配線 — 押せる形で放置しない (絶対規則 5)。
-    // 理由は「作図が未実装」ではない: **SAR 分布そのものを計算していない**ので
-    // 描く元データが無い (上の指標表も「未評価」)。理由文を取り違えると
-    // 「絵さえ描けば出せる」と読めてしまうので kEngine にする
     auto *distBtn   = new QPushButton(I18n::tr("sar_btn_dist"), so);
     auto *animBtn   = new QPushButton(I18n::tr("sar_btn_anim"), so);
     auto *reportBtn = new QPushButton(I18n::tr("sar_btn_report"), so);
-    for (auto *b : { distBtn, animBtn, reportBtn })
-        tabhelp::markNotImplemented(b, I18n::tr(tabhelp::notimpl::kEngine));
+    connect(distBtn, &QPushButton::clicked, this, [this] { ensureWidgetVisible(m_heating, 0, m_heating->height()); });
+    tabhelp::markNotImplemented(animBtn, I18n::tr("sar_anim_why"));
+    tabhelp::markNotImplemented(reportBtn, I18n::tr("sar_report_why"));
     ob->addWidget(distBtn);
     ob->addWidget(animBtn);
     ob->addWidget(reportBtn);
@@ -971,7 +1004,12 @@ void SarTab::fillMetricsTable()
 {
     bool okF = false;
     const double fMHz = m_freq->text().trimmed().toDouble(&okF);
-    const double f_Hz = (okF && fMHz > 0.0) ? fMHz * 1.0e6 : -1.0;
+    const HeatingResult *res = m_heating->result();
+    const double f_Hz = res ? res->job.freq_Hz : (okF && fMHz > 0.0) ? fMHz * 1.0e6 : -1.0;
+    m_metricsFrom->setText(!res ? I18n::tr("sar_from_none")
+        : I18n::tr(res->job.wave.on ? "sar_from_wave" : "sar_from_feed")
+              .arg(QString::number(f_Hz / 1.0e6, 'g', 6),
+                   QString::number(res->job.wave.on ? res->job.opts.density_Wm2 : res->job.feed_W, 'g', 4)));
     const em::Category cat = (m_category->currentIndex() == 1)
                                  ? em::Category::Occupational
                                  : em::Category::GeneralPublic;
@@ -986,8 +1024,10 @@ void SarTab::fillMetricsTable()
                               f_Hz > 0.0 ? f_Hz : 0.0);
 
         m_metrics->setItem(r, 0, textItem(I18n::tr(row.nameKey)));
-        // 算出値: SAR 分布が無いので常に未計算
-        m_metrics->setItem(r, 1, numItem(dash));
+        double value = 0.0;
+        const bool has = res && metricValue(*res, row.metric, &value);
+        m_metrics->setItem(r, 1, numItem(has ? QString::number(value, 'g', 4)
+            + (lim.defined ? " " + QString::fromUtf8(lim.unit) : QString()) : dash));
         // 指針値 (規格値)
         const QString limitText =
             lim.defined ? QString::number(lim.value, 'g', 3) + " "
@@ -998,12 +1038,12 @@ void SarTab::fillMetricsTable()
                                                       : dash));
         m_metrics->setItem(r, 4,
                            textItem(I18n::tr(row.stdKey) + " / " + catText));
-        // 判定: 未計算なので「未評価」。周波数が適用範囲外なら「対象外」
-        const em::Verdict v = em::evaluate(lim, 0.0, /*hasValue=*/false);
-        const bool na = (v == em::Verdict::NotApplicable);
+        // 判定: 未計算なら「未評価」。周波数が適用範囲外なら「対象外」
+        const em::Verdict v = em::evaluate(lim, value, has);
         m_metrics->setItem(r, 5,
-                           badgeItem(I18n::tr(na ? "sar_na" : "sar_uneval"),
-                                     kMuted));
+            v == em::Verdict::Compliant ? badgeItem(I18n::tr("sar_v_ok"), "#15803D")
+            : v == em::Verdict::NonCompliant ? badgeItem(I18n::tr("sar_v_over"), "#B91C1C")
+            : badgeItem(I18n::tr(v == em::Verdict::NotApplicable ? "sar_na" : "sar_uneval"), kMuted));
 
         // 出典条項と適用周波数範囲をツールチップに (表示欄は狭いため)
         if (lim.defined) {

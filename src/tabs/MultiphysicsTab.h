@@ -4,7 +4,8 @@
 //   - 連成方式 (弱/強/双方向) と反復条件
 //   - ドメイン別詳細: 熱光学+プラズマ効果 (光) / SAR→Bioheat (EM) /
 //     振動音響 (音響) / 海洋環境 (水中)
-// 表示専用 (Project に対応フィールドが無いためローカル状態のみ)。
+// 発熱と温度は HeatingPanel が FDTD の結果から計算する。ほかは表示専用
+// (Project に対応フィールドが無いためローカル状態のみ)。
 #pragma once
 #include <QScrollArea>
 
@@ -16,6 +17,7 @@ class QTableWidget;
 
 namespace ofd {
 
+class HeatingPanel;
 class Project;
 class SectionBox;
 
@@ -40,6 +42,11 @@ private:
 
     QLabel       *m_hint;         // ドメイン名を含む説明文
     QTableWidget *m_modules;      // 連成モジュール一覧
+
+    HeatingPanel *m_heating = nullptr;      // EM / 光: FDTD の結果 → 温度
+    QLineEdit    *m_dndt = nullptr;
+    QLabel       *m_dndtOut = nullptr;
+    void updateThermoOptic();               // 温度上昇 → Δn
 
     QTableWidget *m_thermalTbl = nullptr;   // 熱解析レイヤの実測値
     QLabel       *m_thermalStatus = nullptr;

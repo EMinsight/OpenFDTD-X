@@ -159,6 +159,9 @@
 #include "em/CrossSection.h"
 #include "em/FloorPlan.h"
 #include "em/LayeredTissue.h"
+#include "em/VoxelThermal.h"
+#include "core/GeometryInside.h"
+#include "kernel/FieldHeating.h"
 #include "io/UnderwaterPe.h"
 #include "em/RadiatedEmission.h"
 #include "em/MieSphere.h"
@@ -17640,6 +17643,583 @@ static void testParabolicEquation()
         check(OfdxIO::save(f, p, nullptr) && OfdxIO::load(f, q, nullptr) && q.underwater().peAngle_deg == 45
                   && q.underwater().peFine, "pe: settings survive a save");
     }
+}
+
+// 発熱密度・SAR の立方体平均・温度上昇 (em/VoxelThermal)
+static void testVoxelThermal()
+{
+    g_file = "voxel_thermal";
+    using namespace ofd::em;
+    using namespace ofd::em::voxel;
+    const double PI = 3.14159265358979323846;
+    const auto near = [](double a, double b, double rel) { return std::fabs(a - b) <= rel * std::fabs(b); };
+    const auto lin = [](double a, double b, int n) {
+        std::vector<double> v;
+        for (int i = 0; i <= n; ++i) v.push_back(a + (b - a) * i / n);
+        return v;
+    };
+
+    // ── 発熱密度。成分ごとに違う 1 次の電界。1 次なら辺の平均がセルの中心の値になる
+    {
+        Grid g;
+        g.x = { 0, 1e-3, 3e-3, 4e-3 };
+        g.y = { 0, 2e-3, 3e-3 };
+        g.z = { 0, 1e-3, 2e-3, 4e-3, 5e-3 };
+        const auto field = [](int d, double x, double y, double z, double *re, double *im) {
+            *re = (d + 1) + 300 * x * (d != 0) - 500 * y * (d != 1) + 200 * z * (d != 2);
+            *im = 0.5 * d - 400 * x * (d != 0) + 100 * y * (d != 1);
+        };
+        const auto magnet = [](int d, double x, double y, double z, double *re, double *im) {
+            const double q[3] = { x, y, z };                       // 面の値なので d の向きだけに変わる
+            *re = 10 * (d + 1) + 2000 * q[d];
+            *im = 5 - 1000 * q[d];
+        };
+        std::vector<float> e(g.nodes() * 6), h(e.size());
+        std::size_t n = 0;
+        for (double x : g.x) for (double y : g.y) for (double z : g.z) for (int d = 0; d < 3; ++d, n += 2) {
+            double r, i;
+            field(d, x, y, z, &r, &i);
+            e[n] = float(r); e[n + 1] = float(i);
+            magnet(d, x, y, z, &r, &i);
+            h[n] = float(r); h[n + 1] = float(i);
+        }
+        std::vector<int> mat(g.cells(), 2);
+        mat[g.at(0, 0, 0)] = 0;
+        mat[g.at(2, 1, 3)] = 3;
+        const std::vector<double> se = { 0, 0, 2.0, 0.0 }, sm = { 0, 0, 0.0, 1000.0 };
+        const std::vector<double> q = lossDensity(g, 1e9, mat, se, sm, e, h, Incident());
+        const double eta = 376.730313668;
+        bool ok = q.size() == g.cells();
+        for (std::size_t i = 0; ok && i < 3; ++i) for (std::size_t j = 0; j < 2; ++j) for (std::size_t k = 0; k < 4; ++k) {
+            const double x = (g.x[i] + g.x[i + 1]) / 2, y = (g.y[j] + g.y[j + 1]) / 2, z = (g.z[k] + g.z[k + 1]) / 2;
+            const int m = mat[g.at(i, j, k)];
+            double want = 0;
+            for (int d = 0; d < 3; ++d) {
+                double r, c;
+                if (m == 2) { field(d, x, y, z, &r, &c); want += 1.0 * (r * r + c * c); }
+                if (m == 3) { magnet(d, x, y, z, &r, &c); want += 500.0 * (r * r + c * c) / (eta * eta); }
+            }
+            ok = ok && std::fabs(q[g.at(i, j, k)] - want) <= 1e-5 * want + 1e-12;
+        }
+        check(ok, "voxel: the heat is the field at the cell centre, with the material of the cell");
+        check(lossDensity(g, 1e9, mat, se, sm, e, {}, Incident()).empty()
+                  && !lossDensity(g, 1e9, mat, se, {}, e, {}, Incident()).empty(),
+              "voxel: the magnetic field is needed only for magnetic loss");
+
+        // 散乱界が 0 の平面波。振幅 1 がどのセルでも同じ
+        const std::vector<float> zero(e.size(), 0.0f);
+        const Incident w = incidentWave(40, 25, 2);
+        const std::vector<double> qi = lossDensity(g, 3e10, std::vector<int>(g.cells(), 2), se, {}, zero, {}, w);
+        bool flat = qi.size() == g.cells();
+        for (double v : qi) flat = flat && near(v, 1.0, 1e-12);
+        for (double v : lossDensity(g, 3e10, std::vector<int>(g.cells(), 3), se, sm, zero, zero, w))
+            flat = flat && near(v, 500.0 / (eta * eta), 1e-7);
+        check(flat, "voxel: an unscattered plane wave of 1 V/m heats evenly, by E or by H");
+        // 散乱界に、位相の基準が領域の中心の逆相の入射界を入れると打ち消す
+        std::vector<float> anti(e.size());
+        n = 0;
+        for (double &x : g.x) x += 0.3;
+        for (double &y : g.y) y += 0.2;
+        for (double &z : g.z) z -= 0.4;
+        const double c0 = 299792458.0, k0 = 2 * PI * 1e9 / c0, mid[3] = { 0.302, 0.2015, -0.3975 };
+        for (double x : g.x) for (double y : g.y) for (double z : g.z) {
+            const double ph = k0 * ((x - mid[0]) * w.dir[0] + (y - mid[1]) * w.dir[1] + (z - mid[2]) * w.dir[2]);
+            for (int d = 0; d < 3; ++d, n += 2) {
+                anti[n] = float(-w.e[d] * std::cos(ph));
+                anti[n + 1] = float(w.e[d] * std::sin(ph));
+            }
+        }
+        const std::vector<double> qa = lossDensity(g, 1e9, std::vector<int>(g.cells(), 2), se, {}, anti, {}, w);
+        check(*std::max_element(qa.begin(), qa.end()) < 2e-3, "voxel: the incident wave is measured from the domain centre");
+    }
+    {   // 向き: θ = 0 から来る波は −z へ進む。E × H は進む向き
+        bool ok = true;
+        for (int pol : { 1, 2 }) for (double t : { 0.0, 35.0, 90.0, 140.0 }) for (double f : { 0.0, 70.0, 200.0 }) {
+            const Incident w = incidentWave(t, f, pol);
+            const double a = t * PI / 180, b = f * PI / 180;
+            const double from[3] = { std::sin(a) * std::cos(b), std::sin(a) * std::sin(b), std::cos(a) };
+            const double x[3] = { w.e[1] * w.h[2] - w.e[2] * w.h[1], w.e[2] * w.h[0] - w.e[0] * w.h[2],
+                                  w.e[0] * w.h[1] - w.e[1] * w.h[0] };
+            for (int d = 0; d < 3; ++d)
+                ok = ok && std::fabs(w.dir[d] + from[d]) < 1e-12 && std::fabs(x[d] - w.dir[d]) < 1e-12;
+            ok = ok && w.on && (pol == 2) == (std::fabs(w.e[2]) < 1e-12 && std::fabs(w.e[0] * from[0] + w.e[1] * from[1]) < 1e-12
+                                              && (t == 0.0 || t == 90.0 || t == 35.0 || t == 140.0) && pol == 2);
+        }
+        check(ok, "voxel: the incident wave comes from (theta, phi) with V or H polarisation");
+    }
+    {   // 分散材料の損失。ω·ε0·Im と同じ
+        const double f = 2e14, w = 2 * PI * f, e0 = 8.8541878128e-12;
+        const std::complex<double> j(0, 1), eps = 2.0 + 3e15 / (j * w) + (-4e15) / (6e14 + j * w);
+        check(near(dispersiveConductivity(3e15, -4e15, 6e14, f), -w * e0 * eps.imag(), 1e-6),
+              "voxel: the loss of a dispersive material");
+    }
+
+    // ── SAR
+    {
+        Grid g;
+        g.x = lin(0, 0.06, 25);
+        g.y = lin(0, 0.06, 20);
+        g.z = lin(-0.01, 0.07, 32);                                  // z < 0 と z > 0.06 は空気
+        std::vector<double> rho(g.cells(), 0), mixed(rho), flat(rho), decay(rho);
+        for (std::size_t i = 0; i < g.nx(); ++i) for (std::size_t j = 0; j < g.ny(); ++j) for (std::size_t k = 0; k < g.nz(); ++k) {
+            const double z = (g.z[k] + g.z[k + 1]) / 2;
+            if (z < 0 || z > 0.06) continue;
+            const std::size_t c = g.at(i, j, k);
+            rho[c] = 1100;
+            mixed[c] = (i + k) % 3 ? 900 : 1200;
+            flat[c] = 2 * mixed[c];
+            decay[c] = 1100 * std::exp(-z / 0.01);
+        }
+        const SarMap u = averagedSar(g, mixed, flat, 0.001);
+        bool even = u.valid;
+        for (std::size_t c = 0; even && c < rho.size(); ++c)
+            even = rho[c] > 0 ? near(u.value[c], 2.0, 1e-9) : u.value[c] == 0.0;
+        check(even, "voxel: uniform absorption gives the same SAR in every tissue cell and none in the air");
+        const double a = std::cbrt(0.01 / 1100);
+        const SarMap s = averagedSar(g, rho, decay, 0.01);
+        // 連続の値は表面に接した立方体の平均。立方体はセルの中心にしか置けないので少し低い
+        const double exact = 0.01 / a * (1 - std::exp(-a / 0.01));
+        check(s.valid && s.peak < 1.01 * exact && s.peak > 0.90 * exact, "voxel: the 10 g cube averages a decaying field");
+        check(near(s.side_m, a, 0.07) && (s.side_m >= a * 0.999), "voxel: the cube has the asked mass");
+        const double a1 = std::cbrt(0.001 / 1100), exact1 = 0.01 / a1 * (1 - std::exp(-a1 / 0.01));
+        const SarMap s1 = averagedSar(g, rho, decay, 0.001);
+        check(s1.peak < 1.01 * exact1 && s1.peak > 0.85 * exact1 && s1.peak > s.peak,
+              "voxel: 1 g gives more than 10 g, and no jump in the outermost layer");
+        check(!averagedSar(g, rho, flat, 5.0).valid, "voxel: no SAR when the tissue is lighter than the cube");
+        std::atomic<bool> stop(true);
+        check(!averagedSar(g, rho, flat, 0.001, &stop).valid, "voxel: the averaging can be cancelled");
+    }
+    {   // 角を 1 cm 欠いた塊で、y に増える発熱。空気が 1 割までの立方体は自分の値 (= y)、それを
+        // 超えたら周りの立方体の最大 (もっと大きい y) になる
+        Grid g;
+        g.x = g.z = lin(0, 0.026, 26);
+        g.y = lin(0, 0.03, 30);
+        std::vector<double> rho(g.cells(), 0), q(rho);
+        for (std::size_t i = 0; i < g.nx(); ++i) for (std::size_t j = 0; j < g.ny(); ++j) for (std::size_t k = 0; k < g.nz(); ++k) {
+            if (i < 10 && k < 10) continue;
+            rho[g.at(i, j, k)] = 1000;
+            q[g.at(i, j, k)] = 1000 * (double(j) + 0.5);
+        }
+        const SarMap s = averagedSar(g, rho, q, 0.001);
+        check(s.valid && near(s.value[g.at(12, 14, 12)], 14.5, 1e-6) && s.value[g.at(11, 14, 11)] > 18.0,
+              "voxel: a cube with more than a tenth of air is not used");
+    }
+    {   // 厚さ 9 mm の板。1 g の立方体は空気を 1 割より多く含むので、面の中心に置いた立方体になる。
+        // x に減る発熱では、x の小さい側へ伸ばした立方体が最大
+        Grid g;
+        g.x = lin(0, 0.06, 60);
+        g.y = lin(0, 0.05, 25);
+        g.z = { -0.02, -0.0045, 0.0045, 0.02 };
+        std::vector<double> rho(g.cells(), 0), q(rho);
+        for (std::size_t i = 0; i < g.nx(); ++i) for (std::size_t j = 0; j < g.ny(); ++j) {
+            rho[g.at(i, j, 1)] = 1000;
+            q[g.at(i, j, 1)] = 1000 * 0.01 / 0.001 * (std::exp(-g.x[i] / 0.01) - std::exp(-g.x[i + 1] / 0.01));
+        }
+        const SarMap s = averagedSar(g, rho, q, 0.001);
+        const double w = std::sqrt(0.001 / 1000 / 0.009);
+        const auto mean = [w](double a) { return 0.01 / w * (std::exp(-a / 0.01) - std::exp(-(a + w) / 0.01)); };
+        // 角では x の途中のセルから y の向きに伸ばした方が小さく、x の端の熱い所を多く含む
+        const std::size_t top = s.cell / g.nz(), j = top % g.ny();
+        check(s.valid && near(s.value[g.at(0, 12, 1)], mean(0), 5e-3) && near(s.value[g.at(29, 12, 1)], mean(0.03 - w), 5e-3)
+                  && (j == 0 || j + 1 == g.ny()) && s.peak > mean(0) && s.side_m > w,
+              "voxel: a thin plate uses the cubes that start at a face of the cell");
+    }
+
+    // ── 温度
+    {
+        HeatProblem p;
+        p.grid.x = { 0, 0.001, 0.003, 0.004, 0.0065, 0.01 };
+        p.grid.y = { 0, 1 };
+        p.grid.z = { 0, 1 };
+        const std::size_t n = p.grid.cells();
+        p.conductivity.assign(n, 0.4);
+        p.heat.assign(n, 5e4);
+        for (Edge &e : p.edge) e = Edge::Insulated;
+        p.edge[1] = Edge::Convection;
+        p.film_Wm2K = 20;
+        HeatField f = steadyRise(p);
+        check(f.ok && !f.noSink && near(f.source_W, 500, 1e-12) && near(f.toAir_W, 500, 1e-8) && f.peak == f.rise[f.cell],
+              "voxel: the heat leaves through the convecting end");
+        // 有限体積法の熱流は面で厳密。隣のセルとの差 = 熱流 × 中心の間の熱抵抗
+        bool steps = true;
+        for (std::size_t i = 0; i + 1 < n; ++i) {
+            const double q = 5e4 * p.grid.x[i + 1], d = (p.grid.x[i + 2] - p.grid.x[i]) / 2;
+            steps = steps && near(f.rise[i] - f.rise[i + 1], q * d / 0.4, 1e-6);
+        }
+        check(steps && near(f.rise[n - 1], 500.0 / 20 + 500.0 * 0.00175 / 0.4, 1e-7),
+              "voxel: conduction on an uneven mesh, film and half a cell at the end");
+        p.edge[1] = Edge::Fixed;
+        p.edgeRise = 3;
+        f = steadyRise(p);
+        check(f.ok && near(f.rise[n - 1], 3 + 500.0 * 0.00175 / 0.4, 1e-7) && near(f.toFixed_W, 500, 1e-8) && f.toAir_W == 0.0,
+              "voxel: an end of fixed temperature");
+        p.edge[1] = Edge::Insulated;
+        f = steadyRise(p);
+        check(f.ok && f.noSink && std::isnan(f.rise[0]), "voxel: a body that cannot lose heat has no steady state");
+        p.capacity.assign(n, 2e6);
+        HeatHistory h = riseAfter(p, 100, 10);
+        check(h.ok && near(h.last.peak, 2.5, 1e-9) && near(h.time.back(), 100, 1e-12) && h.peak.size() == h.time.size(),
+              "voxel: an insulated body warms at q / (rho c)");
+        p.perfusion.assign(n, 1e4);
+        const double want = 5.0 * (1 - std::exp(-1e4 * 300 / 2e6));
+        const double e1 = std::fabs(riseAfter(p, 300, 20).last.peak - want), e2 = std::fabs(riseAfter(p, 300, 40).last.peak - want);
+        check(e1 < 5e-4 * want && e1 / e2 > 3.5 && e1 / e2 < 4.5, "voxel: blood flow, second order in time");
+        f = steadyRise(p);
+        check(near(f.toBlood_W, 500, 1e-8) && near(f.peak, 5, 1e-8), "voxel: blood flow carries the heat away");
+        p.fixed.assign(n, 0);
+        p.fixed[0] = 1;
+        p.fixedRise = 7;
+        p.perfusion.clear();
+        f = steadyRise(p);
+        check(f.ok && f.rise[0] == 7.0 && near(f.toFixed_W, 5e4 * 0.009, 1e-8)
+                  && near(f.rise[1] - 7, 5e4 * 0.009 * 0.0015 / 0.4, 1e-6),
+              "voxel: a material of fixed temperature takes the heat of the others");
+        std::atomic<bool> stop(true);
+        check(!steadyRise(p, &stop).ok && !riseAfter(p, 10, 10, &stop).ok, "voxel: the temperature can be cancelled");
+        p.heat.pop_back();
+        check(!steadyRise(p).ok && !riseAfter(p, 10).ok, "voxel: arrays of the wrong size are refused");
+    }
+    {   // 2 種類の材料の界面 (直列の熱抵抗) と、空気に触れる中の面
+        HeatProblem p;
+        p.grid.x = { 0, 0.01, 0.02, 0.03 };
+        p.grid.y = { 0, 1 };
+        p.grid.z = { 0, 1 };
+        p.conductivity = { 2.0, 0.5, 0.0 };                          // 3 つ目は空気
+        p.heat = { 1e4, 0, 1e9 };                                    // 空気の発熱は数えない
+        for (Edge &e : p.edge) e = Edge::Insulated;
+        p.film_Wm2K = 25;
+        const HeatField f = steadyRise(p);
+        check(f.ok && near(f.source_W, 100, 1e-12) && near(f.toAir_W, 100, 1e-8) && f.rise[2] == 0.0
+                  && near(f.rise[1], 100 * (1 / 25.0 + 0.005 / 0.5), 1e-8)
+                  && near(f.rise[0] - f.rise[1], 100 * (0.005 / 2.0 + 0.005 / 0.5), 1e-8),
+              "voxel: two materials in series and a face to the air inside the domain");
+    }
+    {   // コの字の物体。片方の足だけが発熱し、もう片方の足だけが冷える
+        HeatProblem p;
+        p.grid.x = { 0, 1, 2, 3 };
+        p.grid.y = { 0, 1 };
+        p.grid.z = { 0, 1, 2 };
+        p.conductivity = { 1, 1, 0, 1, 1, 1 };
+        p.heat = { 1, 0, 0, 0, 0, 0 };
+        for (Edge &e : p.edge) e = Edge::Insulated;
+        p.edge[1] = Edge::Fixed;
+        p.film_Wm2K = 0;
+        HeatField f = steadyRise(p);
+        check(f.ok && !f.noSink && near(f.toFixed_W, 1, 1e-8), "voxel: the way out is followed through a bent body");
+        p.conductivity[3] = 0;                                       // 切る
+        f = steadyRise(p);
+        check(f.ok && f.noSink && std::isnan(f.rise[0]) && f.rise[4] == 0.0, "voxel: only the cut-off body has no steady state");
+    }
+    {   // 層構造の組織 (別の実装) と、定常・時間変化とも合う
+        LayeredExposure e;
+        const LayeredResult r = solveLayeredTissue(e);
+        HeatProblem p;
+        p.grid.x = p.grid.y = { 0, 0.01 };
+        p.grid.z = lin(0, 0.1, 400);
+        const std::size_t n = p.grid.cells();
+        for (std::size_t k = 0; k < n; ++k) {
+            const double z = (p.grid.z[k] + p.grid.z[k + 1]) / 2;
+            const TissueThermal t = e.thermal[z < e.skin_m ? 0 : z < e.skin_m + e.fat_m ? 1 : 2];
+            p.conductivity.push_back(t.conductivity);
+            p.capacity.push_back(t.rho * t.heat);
+            p.perfusion.push_back(perfusionCoefficient(t.perfusion, t.rho));
+            const std::size_t b = std::size_t(std::lower_bound(r.z.begin(), r.z.end(), z) - r.z.begin());
+            const double s = b == 0 ? r.sar[0] : b >= r.z.size() ? 0.0
+                : r.sar[b - 1] + (r.sar[b] - r.sar[b - 1]) * (z - r.z[b - 1]) / (r.z[b] - r.z[b - 1]);
+            p.heat.push_back(s * t.rho);
+        }
+        for (Edge &x : p.edge) x = Edge::Insulated;
+        p.edge[4] = Edge::Convection;
+        p.edge[5] = Edge::Fixed;
+        p.film_Wm2K = e.surface_Wm2K;
+        check(near(steadyRise(p).peak, r.maxRiseSteady, 5e-3) && near(riseAfter(p, e.time_s).last.peak, r.maxRiseTime, 5e-3),
+              "voxel: agrees with the layered-tissue solver, steady and after 30 min");
+    }
+}
+
+// 点が形状の中にあるか (core/GeometryInside)。体積と重心の閉形式
+static void testGeometryInside()
+{
+    g_file = "geometry_inside";
+    const double PI = 3.14159265358979323846;
+    const int n = 72;
+    std::vector<double> ax[3];
+    for (int d = 0; d < 3; ++d) for (int i = 0; i <= n; ++i) ax[d].push_back(-1 + 2.0 * i / n + 0.01 * d);
+    const double cell = std::pow(2.0 / n, 3);
+    // 台形の断面の柱: 幅が a0→a1、b0→b1 と直線で変わるときの体積と、軸の向きの重心
+    const auto taper = [](double w0, double w1, double a0, double b0, double a1, double b1, double f, double *vol, double *at) {
+        const double h = w1 - w0;
+        *vol = f * h * (a0 * b0 / 3 + a1 * b1 / 3 + (a0 * b1 + a1 * b0) / 6);
+        *at = w0 + f * h * h * (a0 * b0 / 12 + a1 * b1 / 4 + (a0 * b1 + a1 * b0) / 12) / *vol;
+    };
+    bool ok = true;
+    for (int shape : { 1, 2, 11, 12, 13, 31, 32, 33, 41, 42, 43, 51, 52, 53 }) {
+        Project p;
+        Material m;
+        p.materials().append(m);
+        p.materials().append(m);
+        Geometry g;
+        g.shape = shape;
+        g.materialId = 3;
+        double vol = 0, at[3] = { 0, 0, 0 };
+        const int own = shape % 10 - 1;
+        if (shape < 31) {
+            const double q[6] = { -0.8, 0.6, 0.7, -0.5, -0.3, 0.9 };       // y は大小を逆に書いた
+            for (int i = 0; i < 6; ++i) g.g[i] = q[i];
+            const double l[3] = { 1.4, 1.2, 1.2 };
+            vol = l[0] * l[1] * l[2] * (shape == 1 ? 1.0 : shape == 2 ? PI / 6 : PI / 4);
+            for (int d = 0; d < 3; ++d) at[d] = (q[2 * d] + q[2 * d + 1]) / 2;
+        } else if (shape < 41) {
+            const double q[8] = { -0.7, 0.8, -0.8, 0.7, -0.1, -0.6, -0.2, 0.9 };
+            for (int i = 0; i < 8; ++i) g.g[i] = q[i];
+            vol = 1.5 * std::fabs((q[3] - q[2]) * (q[7] - q[5]) - (q[4] - q[2]) * (q[6] - q[5])) / 2;
+            at[own] = 0.05;
+            at[(own + 1) % 3] = (q[2] + q[3] + q[4]) / 3;
+            at[(own + 2) % 3] = (q[5] + q[6] + q[7]) / 3;
+        } else {
+            const double q[8] = { -0.8, 0.7, 0.1, -0.15, 1.5, 0.6, 0.5, 1.2 };
+            for (int i = 0; i < 8; ++i) g.g[i] = q[i];
+            taper(q[0], q[1], q[4], q[5], q[6], q[7], shape < 51 ? 1.0 : PI / 4, &vol, &at[own]);
+            at[(own + 1) % 3] = q[2];
+            at[(own + 2) % 3] = q[3];
+        }
+        p.geometries().append(g);
+        const std::vector<int> mat = cellMaterials(p, ax[0], ax[1], ax[2]);
+        double v = 0, c[3] = { 0, 0, 0 };
+        for (std::size_t i = 0; i < mat.size(); ++i) {
+            if (mat[i] != 3) { ok = ok && mat[i] == 0; continue; }
+            v += cell;
+            const std::size_t k[3] = { i / n / n, i / n % n, i % n };
+            for (int d = 0; d < 3; ++d) c[d] += cell * (ax[d][k[d]] + ax[d][k[d] + 1]) / 2;
+        }
+        bool good = std::fabs(v / vol - 1) < 0.03;
+        for (int d = 0; d < 3; ++d) good = good && std::fabs(c[d] / v - at[d]) < 1.0 / n + 1e-3;   // 半セル
+        if (!good) std::fprintf(stderr, "  shape %d volume %g / %g centroid %g %g %g / %g %g %g\n", shape, v, vol,
+                                c[0] / v, c[1] / v, c[2] / v, at[0], at[1], at[2]);
+        ok = ok && good;
+    }
+    check(ok, "inside: volume and centroid of every shape");
+
+    Geometry box;
+    box.shape = 1;
+    const double q[6] = { 0, 1, 0, 1, 0, 0 };
+    for (int i = 0; i < 6; ++i) box.g[i] = q[i];
+    const double on[3] = { 1, 0.5, 0 }, off[3] = { 1, 0.5, 1e-3 };
+    check(insideGeometry(box, on, 1e-9) && !insideGeometry(box, off, 1e-9), "inside: the border belongs to the shape");
+    box.shape = 99;
+    check(!insideGeometry(box, on, 1e-9), "inside: an unknown shape holds nothing");
+    // 後の形状が前の形状を上書きする
+    Project p;
+    p.materials().append(Material());
+    p.materials().append(Material());
+    Geometry a, b;
+    a.shape = b.shape = 1;
+    a.materialId = 2;
+    b.materialId = 3;
+    for (int d = 0; d < 3; ++d) { a.g[2 * d] = b.g[2 * d] = 0; a.g[2 * d + 1] = 2; b.g[2 * d + 1] = 1; }
+    p.geometries().append(a);
+    p.geometries().append(b);
+    check(cellMaterials(p, { 0, 1, 2, 3 }, { 0, 1 }, { 0, 1 }) == std::vector<int>({ 3, 2, 0 }),
+          "inside: a later shape wins, and the rest is air");
+}
+
+// 発熱・SAR・温度の設定の保存と、HDF5 からの計算 (kernel/FieldHeating)
+static void testFieldHeating()
+{
+    g_file = "field_heating";
+    QTemporaryDir dir;
+    // 4 x 4 x 6 セル。下の 4 層が組織 (材料 2)、その上の 1 層が金属 (材料 3)、残りが空気
+    Project p;
+    p.materials().clear();
+    p.geometries().clear();
+    Material tissue, metal;
+    tissue.epsr = 40;
+    tissue.esgm = 2.0;
+    metal.esgm = 50.0;
+    p.materials().append(tissue);
+    p.materials().append(metal);
+    for (int i = 0; i < 2; ++i) {
+        Geometry g;
+        g.shape = 1;
+        g.materialId = 2 + i;
+        const double q[6] = { 0, 0.04, 0, 0.04, i ? 0.04 : 0.0, i ? 0.05 : 0.04 };
+        for (int k = 0; k < 6; ++k) g.g[k] = q[k];
+        p.geometries().append(g);
+    }
+    for (int d = 0; d < 3; ++d) {
+        p.mesh(d).nodes = { 0.0, d == 2 ? 0.06 : 0.04 };
+        p.mesh(d).divs = { d == 2 ? 6 : 4 };
+    }
+    p.planewave().enabled = false;
+
+    // 既定のままなら何も書かない。書いたら全部戻る
+    const auto sidecar = [&dir](const Project &q) {
+        const QString f = dir.filePath("s.ofdx");
+        OfdxIO::save(f, q);
+        QFile in(f);
+        return in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
+    };
+    const QByteArray before = sidecar(p);
+    check(!before.isEmpty() && !before.contains("\"thermal\""), "heating: nothing is written by default");
+    ThermalOpts &t = p.thermal();
+    t.power_W = 0.25; t.available = true; t.density_Wm2 = 55; t.film_Wm2K = 7; t.edge = 2; t.time_min = 6;
+    t.conductor = { 1, 8960, 385, 400, 0 };
+    p.materials()[0].thermal = { 3, 1090, 3421, 0.49, 37 };
+    p.materials()[1].thermal = { 2, 2700, 900, 237, 1 };
+    sidecar(p);
+    Project r;
+    r.materials().clear();
+    r.materials().append(Material());
+    r.materials().append(Material());
+    OfdxIO::load(dir.filePath("s.ofdx"), r);
+    const ThermalOpts &u = r.thermal();
+    check(u.power_W == 0.25 && u.available && u.density_Wm2 == 55 && u.film_Wm2K == 7 && u.edge == 2 && u.time_min == 6
+              && u.conductor == t.conductor && r.materials()[0].thermal == p.materials()[0].thermal
+              && r.materials()[1].thermal == p.materials()[1].thermal,
+          "heating: the settings come back from the side file");
+    p.thermal() = ThermalOpts();
+    p.materials()[0].thermal = p.materials()[1].thermal = MaterialThermal();
+    check(sidecar(p) == before, "heating: back to the defaults, back to the same bytes");
+
+    HeatingJob job;
+    const QString file = dir.filePath("time_series_data.h5");
+#ifndef OFD_USE_HDF5
+    check(prepareHeating(p, file, 0, &job) == HeatingStatus::NoHdf5 && heatingFrequencies(file).isEmpty(),
+          "heating: a build without HDF5 says so");
+#else
+    check(prepareHeating(p, file, 0, &job) == HeatingStatus::NoFile, "heating: no file");
+    // 電界は Ez だけ。周波数 0 番は 1、1 番は 3 V/m (一様)。給電 2 つ
+    struct Set { const char *name; std::vector<hsize_t> dims; std::vector<double> v; };
+    const auto write = [&file](const std::vector<Set> &sets) {
+        const hid_t f = H5Fcreate(file.toLocal8Bit().constData(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+        for (const char *g : { "/geometry", "/freqdomain", "/metadata", "/post" })
+            H5Gclose(H5Gcreate2(f, g, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT));
+        for (const Set &s : sets) {
+            const hid_t sp = s.dims.empty() ? H5Screate(H5S_SCALAR) : H5Screate_simple(int(s.dims.size()), s.dims.data(), nullptr);
+            const hid_t ds = H5Dcreate2(f, s.name, H5T_NATIVE_FLOAT, sp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            H5Dwrite(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, s.v.data());
+            H5Dclose(ds);
+            H5Sclose(sp);
+        }
+        H5Fclose(f);
+    };
+    std::vector<double> e(2 * 5 * 5 * 7 * 6, 0.0);
+    for (std::size_t i = 0; i < e.size(); i += 6) e[i + 4] = i < e.size() / 2 ? 1.0 : 3.0;
+    std::vector<Set> sets = {
+        { "/geometry/Xn", { 5 }, { 0, 0.01, 0.02, 0.03, 0.04 } }, { "/geometry/Yn", { 5 }, { 0, 0.01, 0.02, 0.03, 0.04 } },
+        { "/geometry/Zn", { 7 }, { 0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06 } },
+        { "/freqdomain/freq", { 2 }, { 1e9, 2e9 } }, { "/freqdomain/E", { 2, 5, 5, 7, 3, 2 }, e },
+        { "/metadata/NFeed", {}, { 2 } }, { "/metadata/IPlanewave", {}, { 0 } },
+        { "/post/Pin0", { 2, 2 }, { 0.01, 0.02, 0.03, 0.06 } }, { "/post/Pin1", { 2, 2 }, { 0.02, 0.05, 0.06, 0.11 } },
+    };
+    write(sets);
+    check(heatingFrequencies(file) == QVector<double>({ 1e9, 2e9 }), "heating: the frequencies in the file");
+    check(prepareHeating(p, file, 2, &job) == HeatingStatus::NoFields, "heating: a frequency that is not there");
+    p.thermal().power_W = 0.8;
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::Ok && std::fabs(job.scale - 0.8 / 0.04) < 1e-6
+              && std::fabs(job.feed_W - 0.8) < 1e-9,
+          "heating: scaled to the net input power of all feeds");
+    p.thermal().available = true;
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::Ok && std::fabs(job.scale - 0.8 / 0.08) < 1e-6
+              && std::fabs(job.feed_W - 0.4) < 1e-7,
+          "heating: scaled to the available power, the net power is less");
+    p.thermal().available = false;
+
+    p.materials()[0].thermal = { 3, 1250, 3500, 0.5, 0 };
+    prepareHeating(p, file, 1, &job);
+    HeatingResult h = runHeating(job);
+    // σ|E|²/2 = 2·9/2 = 9、50·9/2 = 225 に倍率 20。体積は 6.4e-5 と 1.6e-5 m³
+    check(h.status == HeatingStatus::Ok && std::fabs(h.byMaterial_W[2] - 180 * 6.4e-5) < 1e-7
+              && std::fabs(h.byMaterial_W[3] - 4500 * 1.6e-5) < 1e-6 && std::fabs(h.total_W - h.byMaterial_W[2] - h.byMaterial_W[3]) < 1e-12,
+          "heating: heat of each material at the chosen frequency");
+    check(std::fabs(h.tissue_kg - 0.08) < 1e-7 && std::fabs(h.wholeBody_Wkg - 0.144) < 1e-6
+              && std::fabs(h.sar10g.peak - 0.144) < 1e-6 && std::fabs(h.sar1g.peak - 0.144) < 1e-6,
+          "heating: SAR of the tissue only");
+    // 金属は熱を解かないので、組織の熱は全部の面から空気へ
+    check(h.hasHeat && std::fabs(h.steady.source_W - h.byMaterial_W[2]) < 1e-12
+              && std::fabs(h.steady.toAir_W / h.steady.source_W - 1) < 1e-7 && h.tissueRise_K == h.steady.peak,
+          "heating: only the solved materials are in the temperature");
+    const double airy = h.steady.peak;
+    p.materials()[1].thermal = { 1, 2700, 900, 237, 0 };             // 金属も解くと、組織より熱くなる
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    check(h.steady.peak > airy && h.tissueRise_K < h.steady.peak && h.tissueRise_K > airy
+              && std::fabs(h.steady.source_W / h.total_W - 1) < 1e-9,
+          "heating: a hot metal warms the tissue, and the tissue maximum is its own");
+    p.materials()[1].thermal.role = 2;
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    check(h.steady.peak < airy && h.steady.toFixed_W > 0.0, "heating: a heat sink material cools the tissue");
+    // 同じ放熱体を完全導体 (材料番号 1) で作っても、組織の温度は同じ
+    const double sunk = h.tissueRise_K;
+    for (Geometry &q : p.geometries()) if (q.materialId == 3) q.materialId = 1;
+    p.thermal().conductor = p.materials()[1].thermal;
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    check(h.steady.toFixed_W > 0.0 && std::fabs(h.tissueRise_K / sunk - 1) < 1e-9,
+          "heating: a perfect conductor uses its own thermal data");
+    for (Geometry &q : p.geometries()) if (q.materialId == 1) q.materialId = 3;
+    p.thermal().conductor = MaterialThermal();
+    // 端の扱い。周期境界の向きは断熱になる
+    p.materials()[1].thermal.role = 0;
+    p.thermal().edge = 1;
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    const double top = 180 * 0.04 * (1 / 10.0 + 0.005 / 0.5);        // 上の面だけから逃げる
+    check(std::fabs(h.steady.rise[job.grid.at(0, 0, 3)] / top - 1) < 1e-6, "heating: insulated edges");
+    p.thermal().edge = 0;
+    p.general().pbcX = p.general().pbcY = true;
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    check(std::fabs(h.steady.toAir_W / h.steady.source_W - 1) < 1e-7
+              && std::fabs(h.steady.rise[job.grid.at(0, 1, 2)] - h.steady.rise[job.grid.at(3, 2, 2)]) < 1e-9
+              && std::fabs(h.steady.rise[job.grid.at(0, 1, 2)] - h.steady.rise[job.grid.at(1, 1, 2)]) < 1e-9,
+          "heating: no heat crosses a periodic boundary");
+    p.general().pbcX = p.general().pbcY = false;
+    std::atomic<bool> stop(true);
+    check(runHeating(job, &stop).status == HeatingStatus::Cancelled, "heating: can be cancelled");
+
+    // 使えない条件
+    p.materials()[0].thermal.density = 0;
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::BadInput, "heating: a density of zero is refused");
+    p.materials()[0].thermal.density = 1250;
+    p.thermal().time_min = 0;
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::BadInput, "heating: a heating time of zero is refused");
+    p.thermal().time_min = 30;
+    p.materials()[0].esgm = p.materials()[1].esgm = 0;
+    prepareHeating(p, file, 1, &job);
+    check(runHeating(job).status == HeatingStatus::NoLoss, "heating: lossless materials give no heat");
+    p.materials()[0].esgm = 2;
+    p.mesh(0).divs = { 5 };
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::MeshMismatch, "heating: a different number of cells");
+    p.mesh(0).divs = { 4 };
+    p.mesh(0).nodes = { 0.0, 0.0401 };
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::MeshMismatch, "heating: a different size");
+    p.mesh(0).nodes = { 0.0, 0.04 };
+
+    std::vector<Set> other = sets;
+    other[7].v = { 0.01, 0.0, 0.03, 0.0 };
+    write(other);
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::NoPower && prepareHeating(p, file, 0, &job) == HeatingStatus::Ok,
+          "heating: no input power at that frequency");
+    other = sets;
+    other[5].v = { 0 };
+    write(other);
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::NoExcitation, "heating: no feed and no wave");
+    // 平面波。散乱界 0 なら入射界の振幅 1 V/m が、電力密度の √(2·η0·S) 倍になる
+    other = sets;
+    other[4].v.assign(other[4].v.size(), 0.0);
+    other[6].v = { 1 };
+    other.push_back({ "/metadata/Planewave", { 2 }, { 30, 40 } });
+    other.push_back({ "/metadata/Planewave_pol", {}, { 1 } });
+    write(other);
+    p.thermal().density_Wm2 = 10;
+    p.materials()[1].esgm = 0;
+    check(prepareHeating(p, file, 0, &job) == HeatingStatus::Ok && job.wave.on, "heating: a plane wave is recognised");
+    h = runHeating(job);
+    check(std::fabs(h.wholeBody_Wkg / (2.0 * 0.5 * 2 * 376.730313668 * 10 / 1250) - 1) < 1e-6,
+          "heating: a plane wave is scaled to its power density");
+#endif
 }
 
 // 層構造の組織の SAR と温度上昇 (em/LayeredTissue)
@@ -36731,6 +37311,9 @@ int main(int argc, char *argv[])
     testPlasmaDispersion();
     testSarMetrics();
     testLayeredTissue();
+    testVoxelThermal();
+    testGeometryInside();
+    testFieldHeating();
     testParabolicEquation();
     testCrossSection();
     testSolverSelection();

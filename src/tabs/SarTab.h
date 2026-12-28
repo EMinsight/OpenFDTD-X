@@ -19,6 +19,7 @@ class QTableWidget;
 namespace ofd {
 
 class Project;
+class HeatingPanel;
 class MiniPlot;
 
 class SarTab : public QScrollArea {
@@ -81,7 +82,9 @@ private:
     MiniPlot     *m_lySarPlot = nullptr, *m_lyTempPlot = nullptr;
 
     // 評価指標 / metrics
+    HeatingPanel *m_heating = nullptr;  // FDTD の結果 → SAR と温度の分布
     QTableWidget *m_metrics = nullptr;
+    QLabel       *m_metricsFrom = nullptr;
     QCheckBox    *m_bioHeat = nullptr;
     QCheckBox    *m_uncertainty = nullptr;
     QCheckBox    *m_zoning = nullptr;

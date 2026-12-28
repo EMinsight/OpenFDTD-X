@@ -48,8 +48,10 @@ const bool s_i18nGeneral = [] {
     I18n::reg("g_opt_match", "整合損を含む", "Include matching loss");
     I18n::reg("g_opt_pol", "偏波回転", "Polarization rotation");
     I18n::reg("g_opt_iter_skip", "イテレーション飛ばし", "Iteration skip");
-    I18n::reg("g_uw_opt", "整合損失・偏波・反復スキップの 3 チェック (.ofd に対応キーがありません)",
-              "the matching-loss / polarisation / iteration-skip check boxes (there is no corresponding .ofd key)");
+    I18n::reg("g_uw_opt", "偏波回転・イテレーション飛ばしの 2 チェック (.ofd に対応キーがありません)",
+              "the polarisation-rotation and iteration-skip check boxes (there is no corresponding .ofd key)");
+    I18n::reg("g_uw_opt_ok", "整合損 (matchingloss。ポスト処理タブと同じ項目)",
+              "matching loss (matchingloss, the same item as on the post-processing tab)");
     return true;
 }();
 }
@@ -192,15 +194,21 @@ GeneralTab::GeneralTab(Project *project, QWidget *parent)
     sAdv->form()->addRow(I18n::tr("g_plot3dgeom"), m_plot3dgeom);
     v->addWidget(sAdv);
 
-    // 計算条件オプション (mock の g_opt) — 本家 .ofd には無いのでローカル状態。
+    // 計算条件オプション (mock の g_opt)。整合損は後処理の matchingloss キー
+    // (ポスト処理タブと同じ項目)。残り 2 つは本家 .ofd に無いのでローカル状態。
     auto *sOpt = new SectionBox(I18n::tr("g_opt"), body);
     m_optMatch     = new QCheckBox(I18n::tr("g_opt_match"), sOpt);
     m_optPol       = new QCheckBox(I18n::tr("g_opt_pol"), sOpt);
     m_optIterSkip  = new QCheckBox(I18n::tr("g_opt_iter_skip"), sOpt);
     for (auto *c : { m_optMatch, m_optPol, m_optIterSkip })
         sOpt->vbox()->addWidget(c);
-    // 3 チェックとも apply() で読まれない (保存・計算に未反映)
-    sOpt->vbox()->addWidget(ofd::tabhelp::unwiredNote(sOpt, I18n::tr("g_uw_opt")));
+    m_optMatch->setObjectName(QStringLiteral("generalMatchingLoss"));
+    connect(m_optMatch, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_updating) return;
+        m_p->post().matchingloss = on;
+        m_p->touch();
+    });
+    sOpt->vbox()->addWidget(ofd::tabhelp::unwiredNote(sOpt, I18n::tr("g_uw_opt"), I18n::tr("g_uw_opt_ok")));
     v->addWidget(sOpt);
 
     v->addStretch(1);
@@ -342,6 +350,7 @@ void GeneralTab::refresh()
     m_tw->setText(QString::number(g.tw, 'g', 6));
     m_rfeed->setText(QString::number(g.rfeed, 'g', 6));
     m_plot3dgeom->setChecked(g.plot3dgeom != 0);
+    m_optMatch->setChecked(m_p->post().matchingloss);
     m_updating = false;
     updateAbcView();
 }

@@ -9,6 +9,22 @@
 
 namespace ofd {
 
+// 発熱・SAR・温度の計算 (kernel/FieldHeating) で使う材料の性質。.ofd にキーが無いので
+// .ofdx "thermal" に保存する
+struct MaterialThermal {
+    // 0 = 熱を解かない (空気と同じ) / 1 = 固体 / 2 = 温度が上がらない (放熱板など) /
+    // 3 = 生体組織 (SAR も求める)
+    int    role = 0;
+    double density = 1000.0;          // [kg/m³]
+    double heat = 1000.0;             // 比熱 [J/(kg·K)]
+    double conductivity = 1.0;        // 熱伝導率 [W/(m·K)]
+    double perfusion = 0.0;           // 血流 [mL/min/kg] (生体組織だけ)
+    bool operator==(const MaterialThermal &o) const
+    { return role == o.role && density == o.density && heat == o.heat
+          && conductivity == o.conductivity && perfusion == o.perfusion; }
+    bool operator!=(const MaterialThermal &o) const { return !(*this == o); }
+};
+
 struct Material {
     int     type = 1;      // 1 = normal, 2 = dispersive
     // type 1
@@ -27,6 +43,8 @@ struct Material {
     double  rho = 1.225;          // density [kg/m^3]
     double  soundSpeed = 343.0;   // [m/s]
     double  absorption = 0.02;    // absorption coefficient α [0..1]
+
+    MaterialThermal thermal;
 };
 
 // Lumped element — "load = dir x y z {R|L|C} value" line.

@@ -69,6 +69,7 @@
 #include "tabs/OptimizeTab.h"
 #include "tabs/ToleranceTab.h"
 #include "tabs/ScriptsTab.h"
+#include "tabs/HeatingPanel.h"
 #include "tabs/MultiphysicsTab.h"
 #include "tabs/AnalysisGroupsTab.h"
 #include "tabs/DatasetsTab.h"
@@ -1748,6 +1749,7 @@ void MainWindow::onRunnerFinished(bool ok)
                 if (lp.isEmpty()) mp->clearThermal();
                 else              mp->loadThermalFrom(lp);
             }
+            for (HeatingPanel *h : findChildren<HeatingPanel *>()) h->fileUpdated();
         }
         if (!sweeps.isEmpty() || !patterns.isEmpty()) {
             m_plotPanel->setRunResults(sweeps, patterns);

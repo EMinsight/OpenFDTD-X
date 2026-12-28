@@ -103,6 +103,8 @@ set(CORE_SOURCES
     src/core/NavCatalog.h
     src/core/Material.h
     src/core/Geometry.h
+    src/core/GeometryInside.cpp
+    src/core/GeometryInside.h
     src/core/Source.h
     src/core/MeshAxis.h
     src/core/PostOpts.h
@@ -256,6 +258,8 @@ set(CORE_SOURCES
     src/em/ConductedEmission.h
     src/em/LayeredTissue.cpp
     src/em/LayeredTissue.h
+    src/em/VoxelThermal.cpp
+    src/em/VoxelThermal.h
     src/em/CrossSection.cpp
     src/em/CrossSection.h
     src/em/EmcStandards.cpp
@@ -442,6 +446,8 @@ set(CORE_SOURCES
     src/kernel/PeriodicTransmission.h
     src/kernel/ScatterCrossSections.cpp
     src/kernel/ScatterCrossSections.h
+    src/kernel/FieldHeating.cpp
+    src/kernel/FieldHeating.h
     src/kernel/ShieldingRun.cpp
     src/kernel/ShieldingRun.h
 
@@ -718,6 +724,8 @@ set(GUI_SOURCES
     src/tabs/ChannelTab.h
     src/tabs/FloorPlanPanel.cpp
     src/tabs/FloorPlanPanel.h
+    src/tabs/HeatingPanel.cpp
+    src/tabs/HeatingPanel.h
     src/tabs/ThinFilmTab.cpp
     src/tabs/ThinFilmTab.h
     src/tabs/IlluminationTab.cpp
@@ -1102,6 +1110,18 @@ if(BUILD_TESTS)
     add_test(NAME circuit.cross_section_tab COMMAND ofdx_test_cross_section_tab)
     if(UNIX)
         set_tests_properties(circuit.cross_section_tab PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+    qt_add_executable(ofdx_test_heating_panel tests/test_heating_panel.cpp)
+    target_include_directories(ofdx_test_heating_panel PRIVATE src)
+    target_link_libraries(ofdx_test_heating_panel PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_heating_panel PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME em.heating_panel COMMAND ofdx_test_heating_panel)
+    if(UNIX)
+        set_tests_properties(em.heating_panel PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

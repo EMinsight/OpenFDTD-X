@@ -161,7 +161,7 @@ void FieldHeatmap::paintEvent(QPaintEvent *)
     // ── カラーバー ──
     const int bx = area.right() + 1 + 22;
     const int by = area.top() + 18;
-    const int bh = area.height() - 52;
+    const int bh = area.height() - 66;          // 下に 0 の値・量の名前・単位の 3 行
     if (bh > 10) {
         QLinearGradient g(0, by + bh, 0, by);   // 下=0.0, 上=1.0
         for (int s = 0; s <= 10; ++s)

@@ -301,6 +301,45 @@ bool H5Reader::readFrame(const QString &path, const QString &dset, int frame,
     return true;
 }
 
+bool H5Reader::readOuter(const QString &path, const QString &dset, int index,
+                         std::vector<float> &out, QVector<qlonglong> &dims,
+                         QString *err)
+{
+    out.clear();
+    dims.clear();
+    Ids id;
+    id.file = openRead(path, err);
+    if (id.file < 0) return false;
+    id.dset = H5Dopen2(id.file, dset.toUtf8().constData(), H5P_DEFAULT);
+    if (id.dset < 0) { setErr(err, QStringLiteral("no dataset %1").arg(dset)); return false; }
+    id.space = H5Dget_space(id.dset);
+    const int nd = H5Sget_simple_extent_ndims(id.space);
+    if (nd < 1) { setErr(err, QStringLiteral("%1 is a scalar").arg(dset)); return false; }
+    std::vector<hsize_t> count(static_cast<std::size_t>(nd)), start(count.size(), 0);
+    H5Sget_simple_extent_dims(id.space, count.data(), nullptr);
+    if (index < 0 || hsize_t(index) >= count[0]) {
+        setErr(err, QStringLiteral("%1: no entry %2").arg(dset).arg(index));
+        return false;
+    }
+    start[0] = hsize_t(index);
+    count[0] = 1;
+    hsize_t total = 1;
+    for (int d = 1; d < nd; ++d) {
+        dims.push_back(qlonglong(count[std::size_t(d)]));
+        total *= count[std::size_t(d)];
+    }
+    out.resize(std::size_t(total));
+    if (total == 0) return true;
+    H5Sselect_hyperslab(id.space, H5S_SELECT_SET, start.data(), nullptr, count.data(), nullptr);
+    id.mem = H5Screate_simple(1, &total, nullptr);
+    if (H5Dread(id.dset, H5T_NATIVE_FLOAT, id.mem, id.space, H5P_DEFAULT, out.data()) < 0) {
+        out.clear();
+        setErr(err, QStringLiteral("read failed: %1").arg(dset));
+        return false;
+    }
+    return true;
+}
+
 bool H5Reader::readAll(const QString &path, const QString &dset,
                        QVector<double> &out, QVector<qlonglong> &dims,
                        QString *err)
@@ -823,6 +862,12 @@ bool H5Reader::readFrame(const QString &, const QString &, int,
     return false;
 }
 
+bool H5Reader::readOuter(const QString &, const QString &, int, std::vector<float> &,
+                         QVector<qlonglong> &, QString *err)
+{
+    if (err) *err = QStringLiteral("built without HDF5 (USE_HDF5=OFF)");
+    return false;
+}
 bool H5Reader::readAll(const QString &, const QString &, QVector<double> &,
                        QVector<qlonglong> &, QString *err)
 {
