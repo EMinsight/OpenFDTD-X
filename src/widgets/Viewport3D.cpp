@@ -149,6 +149,8 @@ const bool s_i18n = [] {
     ofd::I18n::reg("vp_drop_s33", "三角柱 Z", "Z triangular pillar");
     ofd::I18n::reg("vp_drop_s43", "角錐 Z",   "Z pyramid");
     ofd::I18n::reg("vp_drop_s53", "円錐台 Z", "Z truncated cone");
+    ofd::I18n::reg("vp_ov_status", "%1   セル数: %L2   方位 %3°  仰角 %4°",
+              "%1   cells: %L2   az %3°  el %4°");
     return true;
 }();
 
@@ -296,6 +298,14 @@ QString posText(const double p[3])
 } // namespace
 
 // ── ComponentDrop (ComponentsTab と共有するドラッグ&ドロップ契約) ───────────
+QString ofd::ComponentDrop::displayName(const QString &name)
+{
+    const auto *c = ComponentCatalog::findByName(name);
+    if (!c) return name;
+    return I18n::instance().lang() == QLatin1String("en")
+               ? name : QString::fromUtf8(c->sub);
+}
+
 const char *ofd::ComponentDrop::mimeType()
 {
     return "application/x-openfdtd-component";
@@ -323,7 +333,7 @@ bool ofd::ComponentDrop::canPlace(const QString &cat, const QString &name,
     const DropSpec sp = dropSpecFor(cat, name);
     if (sp.kind != DropKind::Unsupported) return true;
     if (why)
-        *why = I18n::tr(QLatin1String(sp.reasonKey)).arg(name);
+        *why = I18n::tr(QLatin1String(sp.reasonKey)).arg(displayName(name));
     return false;
 }
 
@@ -339,7 +349,7 @@ bool ofd::ComponentDrop::canPlace(const QString &cat, const QString &name,
         return false;
     }
     if (!domain.isEmpty() && !ComponentCatalog::allowedInDomain(name, domain)) {
-        if (why) *why = I18n::tr("vp_drop_r_domain").arg(name);
+        if (why) *why = I18n::tr("vp_drop_r_domain").arg(displayName(name));
         return false;
     }
     return canPlace(cat, name, why);
@@ -876,8 +886,8 @@ void Viewport3D::paintEvent(QPaintEvent *)
     // overlay text
     p.setPen(QColor(255,255,255,150));
     p.drawText(8, height() - 10,
-               QStringLiteral("%1   cells: %L2   az %3°  el %4°")
-               .arg(domainKey(m_domain))
+               I18n::tr("vp_ov_status")
+               .arg(I18n::tr("d_" + domainKey(m_domain)))
                .arg(m_project->totalCells())
                .arg(int(m_azimuthDeg)).arg(int(m_elevationDeg)));
 }
@@ -1597,7 +1607,7 @@ bool Viewport3D::placeComponent(const QString &cat, const QString &name,
     // モデルが変わった → ビューポート / ツリー / ステータスバーが自動更新
     m_project->touch();
     if (msg) {
-        *msg = I18n::tr("vp_drop_added").arg(name, what,
+        *msg = I18n::tr("vp_drop_added").arg(ComponentDrop::displayName(name), what,
                                              posText(pos) + "   " + where);
         // 音響ドメインの吸音系コンポーネントは剛体形状としてしか置かれない
         // — 吸音率が設定されたと誤解しないよう注記する

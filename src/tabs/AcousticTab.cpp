@@ -90,8 +90,8 @@ const bool s_i18n = [] {
     // ソルバー / Solver
     I18n::reg("ac2_solver_section", "ソルバー", "Solver");
     I18n::reg("ac2_sv_fdtd", "FDTD (波動)", "FDTD (wave)");
-    I18n::reg("ac2_sv_ray", "Raycast (幾何)", "Raycast (geom.)");
-    I18n::reg("ac2_sv_ism", "Image-Source", "Image-Source");
+    I18n::reg("ac2_sv_ray", "レイキャスト (幾何)", "Raycast (geom.)");
+    I18n::reg("ac2_sv_ism", "鏡像法 (Image-Source)", "Image-Source");
     I18n::reg("ac2_sv_hybrid", "ハイブリッド", "Hybrid");
     I18n::reg("ac2_sv_desc_fdtd",
               "波動FDTD — 低域 (<500Hz) の正確な解析、回折・干渉を含む",
@@ -129,9 +129,9 @@ const bool s_i18n = [] {
     I18n::reg("ac2_col_name", "名前", "Name");
     I18n::reg("ac2_mic_add", "＋ 受音点を追加…", "＋ Add receiver…");
     I18n::reg("ac2_mic_del", "− 選択行を削除", "− Delete selected");
-    I18n::reg("ac2_rcv_omni", "Omni", "Omni");
-    I18n::reg("ac2_rcv_stereo", "Stereo", "Stereo");
-    I18n::reg("ac2_rcv_binaural", "Binaural", "Binaural");
+    I18n::reg("ac2_rcv_omni", "無指向", "Omni");
+    I18n::reg("ac2_rcv_stereo", "ステレオ", "Stereo");
+    I18n::reg("ac2_rcv_binaural", "両耳 (バイノーラル)", "Binaural");
     I18n::reg("ac2_mic_note",
               "▸ 受音点は .ofdx に保存され、行数が「受音点数」と連動します。"
               "位置は「x, y, z」[m] で編集してください "
@@ -175,9 +175,9 @@ const bool s_i18n = [] {
               "Peak: %2 dBFS / suggested gain: %3 dB\n"
               "See the \"%4\" tab for A/B waveforms and details.");
     I18n::reg("ac2_aural_src", "ソース音源", "Source signal");
-    I18n::reg("ac2_src_click", "クリック / Click", "Click");
+    I18n::reg("ac2_src_click", "クリック", "Click");
     I18n::reg("ac2_src_speech", "音声サンプル", "Speech sample");
-    I18n::reg("ac2_src_music", "音楽 (anechoic)", "Music (anechoic)");
+    I18n::reg("ac2_src_music", "音楽 (無響録音)", "Music (anechoic)");
     I18n::reg("ac2_src_custom", "カスタム WAV…", "Custom WAV…");
     I18n::reg("ac2_src_why",
               "無響の音声・音楽素材は第三者の録音のため同梱していません。"
@@ -206,7 +206,7 @@ const bool s_i18n = [] {
               "畳み込みはドライ音源をモノにまとめ、RIR の各チャネルへ掛けます。"
               "つまり出力チャネル数は RIR のチャネル数そのもので、選ぶものでは"
               "ありません (下の表示が実際に書き出される形式です)。両耳や "
-              "Ambisonics の RIR は、上のソルバー「Image-Source」で作れます。",
+              "Ambisonics の RIR は、上のソルバー「鏡像法」で作れます。",
               "The convolution downmixes the dry source to mono and applies "
               "each RIR channel to it, so the number of output channels is the "
               "RIR's own — it is not a choice. The boxes below show what will "

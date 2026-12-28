@@ -1,5 +1,6 @@
 // MeshImporter.cpp — STL / OBJ / PLY / 3MF の取込 (仕様は MeshImporter.h)
 #include "MeshImporter.h"
+#include "../I18n.h"
 #include "Mesh3mf.h"
 
 #include <QHash>
@@ -25,7 +26,8 @@ QString MeshImporter::fileDialogFilter()
     QStringList globs;
     for (const QString &e : supportedExtensions())
         globs << QStringLiteral("*.") + e;
-    return QStringLiteral("Mesh (%1);;All files (*)").arg(globs.join(' '));
+    return I18n::tr("flt_mesh").arg(globs.join(' '))
+           + QStringLiteral(";;") + I18n::tr("flt_all");
 }
 
 // 三角形 1 枚を積む: 頂点・bbox・面積・枚数を同時に更新する。

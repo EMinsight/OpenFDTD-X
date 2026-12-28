@@ -57,7 +57,7 @@ const bool s_i18n = [] {
     I18n::reg("sar_model", "人体モデル", "Human model");
     I18n::reg("sar_model_head", "SAM頭部ファントム", "SAM head phantom");
     I18n::reg("sar_model_flat", "平板ファントム", "Flat phantom");
-    I18n::reg("sar_model_voxel", "数値人体モデル (voxel)",
+    I18n::reg("sar_model_voxel", "数値人体モデル (ボクセル)",
               "Numerical human model (voxel)");
 
     // 数値人体モデル (voxel)
@@ -81,10 +81,10 @@ const bool s_i18n = [] {
     I18n::reg("sar_liq_head", "頭部液剤 (HSL)", "Head simulating liquid (HSL)");
     I18n::reg("sar_liq_body", "体部液剤 (BSL)", "Body simulating liquid (BSL)");
     I18n::reg("sar_gap", "離隔距離", "Separation distance");
-    I18n::reg("sar_gap_unit", "mm (Touch / Tilt 15°)", "mm (Touch / Tilt 15°)");
+    I18n::reg("sar_gap_unit", "mm (頬に密着 / 15° 傾け)", "mm (Touch / Tilt 15°)");
 
     // 曝露源
-    I18n::reg("sar_src_section", "曝露源 / Exposure source", "Exposure source");
+    I18n::reg("sar_src_section", "曝露源", "Exposure source");
     I18n::reg("sar_device", "機器", "Device");
     I18n::reg("sar_dev_phone", "スマートフォン (内蔵アンテナ)",
               "Smartphone (internal antenna)");
@@ -102,7 +102,7 @@ const bool s_i18n = [] {
               "dBm (maximum transmit condition)");
 
     // 評価指標
-    I18n::reg("sar_metrics_section", "評価指標 / Metrics", "Metrics");
+    I18n::reg("sar_metrics_section", "評価指標", "Metrics");
     I18n::reg("sar_col_metric", "指標", "Metric");
     I18n::reg("sar_col_value", "算出値", "Computed");
     I18n::reg("sar_col_limit", "指針値", "Guideline");
@@ -131,13 +131,13 @@ const bool s_i18n = [] {
     I18n::reg("sar_uneval", "未評価", "Not evaluated");
     // 曝露区分 (指針値は区分で変わる)
     I18n::reg("sar_category", "曝露区分", "Exposure category");
-    I18n::reg("sar_cat_gp", "一般環境 (uncontrolled)",
+    I18n::reg("sar_cat_gp", "一般環境 (非管理環境)",
               "General public (uncontrolled)");
-    I18n::reg("sar_cat_occ", "職業 (controlled)", "Occupational (controlled)");
+    I18n::reg("sar_cat_occ", "職業 (管理環境)", "Occupational (controlled)");
     I18n::reg("sar_m_temp_basis", "局所温度上昇 (健康影響の根拠値)",
               "Local temperature rise (adverse-effect basis)");
     // 点 SAR 換算 (定義式による実計算)
-    I18n::reg("sar_point_section", "点 SAR 換算 / Point SAR conversion",
+    I18n::reg("sar_point_section", "点 SAR 換算",
               "Point SAR conversion");
     I18n::reg("sar_pt_hint",
               "定義式 SAR = σ|E|²/(2ρ) (|E| は振幅) をその場で評価します。"
@@ -162,9 +162,9 @@ const bool s_i18n = [] {
               "bound ΔT = SAR·t/c_p (conduction and perfusion neglected).");
     I18n::reg("sar_pt_bad", "⚠ 入力が不正です (σ ≥ 0, ρ > 0, |E| ≥ 0)",
               "⚠ Invalid input (σ ≥ 0, ρ > 0, |E| ≥ 0)");
-    I18n::reg("sar_bioheat", "Pennes BioHeat 方程式で温度上昇も計算",
+    I18n::reg("sar_bioheat", "ペンネスの生体熱方程式で温度上昇も計算",
               "Also compute the temperature rise with the Pennes BioHeat equation");
-    I18n::reg("sar_ly_section", "層構造の組織 / Layered tissue", "Layered tissue");
+    I18n::reg("sar_ly_section", "層構造の組織", "Layered tissue");
     I18n::reg("sar_ly_hint",
               "皮膚・脂肪・筋肉の平らな層に、平面波が垂直に当たるときの SAR と温度上昇です。誘電率は "
               "Gabriel の Cole-Cole 式で、曝露源の周波数を使います (10 MHz〜100 GHz)。",
@@ -229,7 +229,7 @@ const bool s_i18n = [] {
               "Exposure zoning (distance to the reference level)");
 
     // 出力
-    I18n::reg("sar_out_section", "出力 / Output", "Output");
+    I18n::reg("sar_out_section", "出力", "Output");
     I18n::reg("sar_btn_dist", "🗺 SAR分布 (断面) へ",
               "🗺 Go to the SAR distribution (slice)");
     I18n::reg("sar_anim_why", "H5アニメは電磁界の時系列だけを読みます。温度の時間変化は、上の節のグラフで見られます",

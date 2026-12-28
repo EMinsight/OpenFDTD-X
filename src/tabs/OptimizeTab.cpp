@@ -39,7 +39,7 @@ const bool s_i18n = [] {
     I18n::reg("opz_sweep", "パラメータスイープ", "Parameter sweep");
     I18n::reg("opz_pso", "粒子群最適化 (PSO)", "Particle swarm (PSO)");
     I18n::reg("opz_ga", "遺伝的アルゴリズム", "Genetic algorithm");
-    I18n::reg("opz_gradient", "勾配法 (Adjoint)", "Gradient (adjoint)");
+    I18n::reg("opz_gradient", "勾配法 (随伴法)", "Gradient (adjoint)");
     I18n::reg("opz_bayesian", "ベイズ最適化", "Bayesian optimization");
     I18n::reg("opz_topology", "トポロジー最適化 (逆設計)",
               "Topology optimization (inverse design)");
@@ -84,7 +84,7 @@ const bool s_i18n = [] {
               "max(|S11(2.4~2.5GHz)|² ) — worst in-band reflection");
     I18n::reg("opz_fom_opt", "T_drop(λ=1550) - 0.5 × T_thru(λ=1550)",
               "T_drop(λ=1550) - 0.5 × T_thru(λ=1550)");
-    I18n::reg("opz_fom_ac", "C80(1kHz) — clarity を最大化",
+    I18n::reg("opz_fom_ac", "C80(1kHz) — 明瞭度を最大化",
               "C80(1kHz) — maximize clarity");
     I18n::reg("opz_fom_uw", "min(TL(50km, 100Hz)) — 50km での伝搬損失を最小化",
               "min(TL(50km, 100Hz)) — minimize transmission loss at 50 km");
@@ -1825,7 +1825,7 @@ void OptimizeTab::updateMode()
     if (m_mode == "topology" && d == Domain::Optical) updateTopology();
     m_adjointWarnRow->setVisible(d != Domain::Optical);
     m_adjointWarn->setText(I18n::tr("opz_adjoint_warn")
-        .arg(domainKey(d).toUpper()));
+        .arg(I18n::tr("d_" + domainKey(d))));
 }
 
 // ── 最適化ループ (PSO / GA) ────────────────────────────────────────────────

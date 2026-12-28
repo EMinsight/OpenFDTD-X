@@ -46,7 +46,7 @@ void MeshPreview::paintEvent(QPaintEvent *)
     p.setPen(palette().color(QPalette::WindowText));
     if (hs.size() < 2 || vs.size() < 2) {
         p.drawText(rect(), Qt::AlignCenter,
-                   QStringLiteral("メッシュ未定義 / no mesh"));
+                   QStringLiteral("メッシュ未定義"));
         return;
     }
     p.drawText(QRect(0, 0, width(), headH), Qt::AlignLeft | Qt::AlignVCenter,

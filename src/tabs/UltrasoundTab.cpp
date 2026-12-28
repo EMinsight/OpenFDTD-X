@@ -101,7 +101,7 @@ const bool s_i18n = [] {
     I18n::reg("us_mat_fat", "脂肪", "Fat");
     I18n::reg("us_mat_liver", "肝臓", "Liver");
     I18n::reg("us_mat_bone", "骨 (皮質)", "Bone (cortical)");
-    I18n::reg("us_powerlaw", "Power-law 吸収 (fractional Laplacian)",
+    I18n::reg("us_powerlaw", "べき乗則の吸収 (分数階ラプラシアン)",
               "Power-law absorption (fractional Laplacian)");
     I18n::reg("us_nonlinear", "非線形 (B/A)", "Nonlinear (B/A)");
     // 媒質表 — 文献値データベースであることと、材料への反映

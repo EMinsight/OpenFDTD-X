@@ -170,6 +170,9 @@ const bool s_i18n = [] {
               "the time step (CFL factor), the simulation time and the auto "
               "shutoff level — written to the .ofd timestep / solver keys when "
               "the checkbox above is ON");
+    I18n::reg("sreg_ref_vol", "体積平均", "Volume Average");
+    I18n::reg("sreg_pml_std", "標準", "Standard");
+    I18n::reg("sreg_pml_stab", "安定化", "Stabilized");
     return true;
 }();
 
@@ -295,7 +298,7 @@ SolverRegionTab::SolverRegionTab(Project *project, QWidget *parent)
     m_meshRefine = new QComboBox(sm);
     m_meshRefine->addItem(I18n::tr("sreg_ref_stair"));
     m_meshRefine->addItem(I18n::tr("sreg_ref_curve"));
-    m_meshRefine->addItem("Volume Average");
+    m_meshRefine->addItem(I18n::tr("sreg_ref_vol"));
     m_meshRefine->addItem("Yu-Mittra");
     m_meshRefine->setCurrentIndex(1);    // 既定 "curve"
     sm->form()->addRow(I18n::tr("sreg_ref"), m_meshRefine);
@@ -391,7 +394,7 @@ SolverRegionTab::SolverRegionTab(Project *project, QWidget *parent)
     sb->form()->addRow(bcDerived);
 
     m_pmlProfile = new QComboBox(sb);
-    m_pmlProfile->addItems({ "Standard", "Stabilized", "CPML" });
+    m_pmlProfile->addItems({ I18n::tr("sreg_pml_std"), I18n::tr("sreg_pml_stab"), "CPML" });
     sb->form()->addRow(I18n::tr("sreg_pml_profile"), m_pmlProfile);
 
     m_pmlLayers = new QSpinBox(sb);

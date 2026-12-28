@@ -89,7 +89,7 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_vis_echo", "エコー応答", "Echo response");
     // PE パラメータ
     I18n::reg("uwx_pe_algo", "アルゴリズム", "Algorithm");
-    I18n::reg("uwx_pe_pade", "split-step Padé (%1 項)", "Split-step Padé (%1 terms)");
+    I18n::reg("uwx_pe_pade", "分割ステップ・パデ近似 (%1 項)", "Split-step Padé (%1 terms)");
     I18n::reg("uwx_pe_angular", "計算する角度 [±°]", "Angles computed [±°]");
     I18n::reg("uwx_pe_fine", "刻みを半分にする (検算用、約 4 倍の時間)",
               "Halve the steps (to check convergence, about 4 times as long)");
@@ -317,7 +317,7 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_sbp_plot_x", "軸からの角 [deg]", "Angle from axis [deg]");
     I18n::reg("uwx_sbp_plot_y", "相対レベル [dB]", "Relative level [dB]");
     I18n::reg("uwx_sbp_gauss",
-              "ガウス開口 (apodize した送波器)。サイドローブを持ちません。"
+              "ガウス開口 (端を弱めた送波器)。サイドローブを持ちません。"
               "半値全幅 %1°、表 %2 点 (刻み %3°)。等価幅 %4 (sinθ)",
               "Gaussian aperture (an apodised projector); no sidelobes. "
               "-3 dB width %1 deg, table %2 points (step %3 deg). "
@@ -374,6 +374,10 @@ const bool s_i18nUnderwater = [] {
               "BELLHOP の設定 (上部の実行ボタン) と PE の設定 (このタブのボタン)",
               "the BELLHOP settings (run button at the top) and the PE settings (button in "
               "this tab)");
+    I18n::reg("uw_ax_depth", "深さ [m]", "depth [m]");
+    I18n::reg("uw_flat_bottom", "平らな海底", "flat bottom");
+    I18n::reg("uw_flt_table", "表 (*.csv *.txt *.dat);;すべてのファイル (*)",
+              "CSV / text (*.csv *.txt *.dat);;All files (*)");
     return true;
 }();
 
@@ -657,7 +661,7 @@ void UwSspPlot::paintEvent(QPaintEvent *)
     p.translate(10, plot.center().y());
     p.rotate(-90);
     p.drawText(QRectF(-60, -6, 120, 12), Qt::AlignCenter,
-               QStringLiteral("depth [m]"));
+               I18n::tr("uw_ax_depth"));
     p.restore();
 }
 
@@ -1365,7 +1369,7 @@ void UnderwaterTab::loadBeamCsv()
 {
     const QString path = QFileDialog::getOpenFileName(
         this, I18n::tr("uwx_sbp_load"), QString(),
-        QStringLiteral("CSV / text (*.csv *.txt *.dat);;All files (*)"));
+        I18n::tr("uw_flt_table"));
     if (path.isEmpty()) return;
 
     QString err;
@@ -1534,7 +1538,7 @@ void UnderwaterTab::showTlResult(const QString &workingDir,
     for (const BathyPoint &b : u.bathymetry) depthMax = qMax(depthMax, b.depth_m);
     const QString src = field.ntheta > 1 && u.bathyPlan.isValid() ? u.bathyPlan.source
                       : u.bathymetry.isEmpty()
-                            ? QStringLiteral("flat bottom")
+                            ? I18n::tr("uw_flat_bottom")
                             : u.bathySource;
     if (field.ntheta > 1) {
         const double bottom = BellhopIO::bottomDepth(u);

@@ -42,7 +42,7 @@ const bool s_i18n = [] {
     I18n::reg("t_channel", "📡 電波伝搬", "📡 Propagation");
 
     // 概要
-    I18n::reg("chn_title", "電波伝搬・チャネル解析 / Propagation & channel",
+    I18n::reg("chn_title", "電波伝搬・チャネル解析",
               "Propagation & channel");
     I18n::reg("chn_hint",
               "屋内・市街地の電波カバレッジとチャネル特性。FDTDは近傍・小規模、"
@@ -65,7 +65,7 @@ const bool s_i18n = [] {
     I18n::reg("chn_method_hybrid", "ハイブリッド", "Hybrid");
 
     // 環境モデル
-    I18n::reg("chn_envm_section", "環境モデル / Environment", "Environment");
+    I18n::reg("chn_envm_section", "環境モデル", "Environment");
     I18n::reg("chn_layout", "間取り/地形", "Floor plan / terrain");
     I18n::reg("chn_browse", "📁 参照…", "📁 Browse…");
     I18n::reg("chn_envm_hint",
@@ -104,7 +104,7 @@ const bool s_i18n = [] {
     I18n::reg("chn_rx_points", "指定点", "Specified points");
 
     // ── リンク条件 (計算入力) ──
-    I18n::reg("chn_link_section", "リンク条件 / Link budget inputs",
+    I18n::reg("chn_link_section", "リンク条件",
               "Link budget inputs");
     I18n::reg("chn_link_hint",
               "▸ 下のチャネル特性は、この条件を見通し内 (LOS) の伝搬モデルに"
@@ -129,7 +129,7 @@ const bool s_i18n = [] {
               "compute");
 
     // チャネル特性
-    I18n::reg("chn_metrics_section", "チャネル特性 / Channel metrics",
+    I18n::reg("chn_metrics_section", "チャネル特性",
               "Channel metrics");
     I18n::reg("chn_col_metric", "指標", "Metric");
     I18n::reg("chn_col_value", "値", "Value");

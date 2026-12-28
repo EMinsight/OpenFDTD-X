@@ -259,7 +259,7 @@ void VocalAnalysisTab::runAnalysis()
         } catch (const std::exception &e) {
             *fault = e.what();
         } catch (...) {
-            *fault = "unknown exception";
+            *fault = I18n::tr("err_unknown_exc").toStdString();
         }
     });
     // スレッド自体の後始末はタブの寿命と切り離す (タブが先に消えても漏れない)

@@ -168,5 +168,19 @@ QLabel *unwiredNote(QWidget *parent, const QString &what,
 //   group 0 = ポスト(1) の項目、group 1 = ポスト(2) の項目
 QString postPrereqWarning(const Project &p, int group);
 
+// 新規プロジェクトの既定行 (レンズの表・解析グループ) や内蔵の物性表は、英語の
+// 決まった文字列を値として持つ (.ofdx に書かれるので変えられない)。画面には表示
+// 言語に合わせた文字列を出し、編集を読み戻すときに元へ戻す。表に無い文字列
+// (利用者が書いたもの) はどちら向きもそのまま返す。
+QString shownDefault(const QString &stored);
+QString storedDefault(const QString &shown);
+
+// "日本語 / English" と書いた表の見出しから、表示言語の側だけを取り出す
+// (併記の表示ではそのまま)。
+QString oneLanguage(const char *bilingual);
+
+// 物性表の表示名 (optics::MaterialInfo::label) の英語の説明を日本語にする。
+QString materialLabel(const char *label);
+
 } // namespace tabhelp
 } // namespace ofd

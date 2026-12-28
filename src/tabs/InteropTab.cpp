@@ -804,7 +804,7 @@ void InteropTab::importTouchstone()
     const QString outPath = tabhelp::saveTextFile(
         this, I18n::tr("iop_snp_title"),
         QFileInfo(path).completeBaseName() + QStringLiteral("_sparam.csv"),
-        QStringLiteral("CSV (*.csv);;All files (*)"), csv);
+        QStringLiteral("CSV (*.csv);;") + I18n::tr("flt_all"), csv);
     if (outPath.isEmpty()) return;     // 取り消し / 失敗
 
     QString msg = I18n::tr("iop_snp_ok")

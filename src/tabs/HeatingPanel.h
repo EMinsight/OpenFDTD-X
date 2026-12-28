@@ -5,6 +5,9 @@
 #pragma once
 #include "../widgets/SectionBox.h"
 
+#include <QPointer>
+#include <QThread>
+#include <QVector>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -59,6 +62,7 @@ private:
     QString          m_seen;              // 周波数を読んだファイルと更新時刻
     std::shared_ptr<HeatingResult>     m_r;
     std::shared_ptr<std::atomic<bool>> m_cancel;
+    QVector<QPointer<QThread>> m_threads;    // 動いているか、中止して終わるのを待っている計算
     QLineEdit       *m_path;
     QComboBox       *m_freq, *m_kind, *m_edge, *m_preset, *m_quantity, *m_axis;
     QDoubleSpinBox  *m_power, *m_density, *m_film, *m_time;

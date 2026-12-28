@@ -236,7 +236,7 @@ const bool s_i18n = [] {
               "Run extraction above.");
 
     // SPICE ネットリストの取込
-    I18n::reg("cir_net_section", "回路図ネットリストの取込 / Netlist import",
+    I18n::reg("cir_net_section", "回路図ネットリストの取込",
               "Netlist import");
     I18n::reg("cir_net_hint",
               "外部の回路図エディタ (KiCad / LTspice / ngspice など) が出した "
@@ -2142,7 +2142,7 @@ void CircuitSolversTab::exportSpiceSubckt()
                                 + QStringLiteral("/extracted.cir");
     const QString path = QFileDialog::getSaveFileName(
         this, I18n::tr("cir_exp_spice"), base,
-        QStringLiteral("SPICE (*.cir *.sp *.net);;All files (*)"));
+        QStringLiteral("SPICE (*.cir *.sp *.net);;") + I18n::tr("flt_all"));
     if (path.isEmpty()) return;
     QString err;
     if (!SpiceIO::writeSubckt(path, sub, &err)) {
@@ -2197,7 +2197,7 @@ void CircuitSolversTab::exportTouchstone1p()
                                 + QStringLiteral("/circuit.s1p");
     const QString path = QFileDialog::getSaveFileName(
         this, I18n::tr("cir_exp_snp"), base,
-        QStringLiteral("Touchstone (*.s1p);;All files (*)"));
+        QStringLiteral("Touchstone (*.s1p);;") + I18n::tr("flt_all"));
     if (path.isEmpty()) return;
     QString err;
     if (!Touchstone::writeS1p(path, freqHz, s11, &err)) {

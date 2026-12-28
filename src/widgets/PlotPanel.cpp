@@ -147,6 +147,17 @@ const bool s_i18n = [] {
         "※ 波動アナロジー (電磁 FDTD) — 定量的な音響量ではありません",
         "* Wave analogy (electromagnetic FDTD) — not quantitative "
         "acoustic quantities");
+    ofd::I18n::reg("pp_nodata", "まだ結果がありません — ソルバーを実行してください",
+              "no data — run the solver");
+    ofd::I18n::reg("pp_peak", "  (ピーク %1)", "  (peak %1)");
+    ofd::I18n::reg("pp_log", " (対数)", " (log)");
+    ofd::I18n::reg("pp_feed_z0", "給電点 #%1   Z0 = %2 Ω", "feed #%1   Z0 = %2 Ω");
+    ofd::I18n::reg("pp_steps", "ステップ: 0 … %1", "step: 0 … %1");
+    ofd::I18n::reg("pp_zin_range", "f: %1 … %2 Hz   Z: %3 … %4 Ω   反射: %5 … %6 dB   (給電点 #%7, Z0=%8Ω)",
+              "f: %1 … %2 Hz   Z: %3 … %4 Ω   Ref: %5 … %6 dB   (feed #%7, Z0=%8Ω)");
+    ofd::I18n::reg("pp_ref", "反射[dB]", "Ref[dB]");
+    ofd::I18n::reg("pp_far_range", "角度: 0 … 360°   E-abs: %1 … %2 dB   f=%3 Hz",
+              "deg: 0 … 360   E-abs: %1 … %2 dB   f=%3 Hz");
     return true;
 }();
 } // namespace
@@ -585,11 +596,10 @@ void PlotPanel::paintFreqChar(QPainter &p, const QRectF &plot,
     p.drawText(QPointF(plot.right() - 190, plot.top() + 16), "Rin");
     p.drawText(QPointF(plot.right() - 150, plot.top() + 16), "Xin(--)");
     p.setPen(QColor("#888888"));
-    p.drawText(QPointF(plot.right() - 80, plot.top() + 16), "Ref[dB]");
+    p.drawText(QPointF(plot.right() - 80, plot.top() + 16), I18n::tr("pp_ref"));
     p.setPen(palette().text().color());
     p.drawText(QPointF(plot.left(), plot.bottom() + 16),
-        QStringLiteral("f: %1 … %2 Hz   Z: %3 … %4 Ω   Ref: %5 … %6 dB"
-                       "   (feed #%7, Z0=%8Ω)")
+        I18n::tr("pp_zin_range")
             .arg(QString::number(fmin, 'g', 4),
                  QString::number(fmax, 'g', 4),
                  QString::number(zmin, 'g', 3),
@@ -793,7 +803,7 @@ void PlotPanel::paintSmith(QPainter &p, const QRectF &plot,
         ty += 16.0;
     };
     p.setPen(palette().text().color());
-    line(QStringLiteral("feed #%1   Z0 = %2 Ω").arg(s.feedIndex)
+    line(I18n::tr("pp_feed_z0").arg(s.feedIndex)
              .arg(QString::number(s.z0, 'g', 4)));
     line(I18n::tr("pp_smith_range")
              .arg(QString::number(pts.first().freqHz, 'g', 4),
@@ -891,7 +901,7 @@ void PlotPanel::paintFarPattern(QPainter &p, const QRectF &plot,
     }
     p.setPen(palette().text().color());
     p.drawText(QPointF(plot.left(), plot.bottom() + 16),
-        QStringLiteral("deg: 0 … 360   E-abs: %1 … %2 dB   f=%3 Hz")
+        I18n::tr("pp_far_range")
             .arg(QString::number(dbMin, 'f', 0),
                  QString::number(dbMax, 'f', 1),
                  QString::number(m_patterns.first().freqHz, 'g', 4)));
@@ -991,8 +1001,7 @@ void PlotPanel::paintPostSpectrum(QPainter &p, const QRectF &plot,
         QString name = (c < t.yNames.size()) ? t.yNames[c]
                                              : QStringLiteral("y%1").arg(c + 1);
         if (r.hasPeak)
-            name += QStringLiteral("  (peak ") + freqLabel(r.peakFreqHz)
-                    + QStringLiteral(")");
+            name += I18n::tr("pp_peak").arg(freqLabel(r.peakFreqHz));
         p.drawText(QPointF(plot.left() + 8, legendY), name);
         legendY += 14;
     }
@@ -1124,7 +1133,7 @@ void PlotPanel::paintPostTable(QPainter &p, const QRectF &plot)
                                             'g', 4))
                        .arg(QString::number(lg ? std::pow(10.0, hi) : hi,
                                             'g', 4))
-                       .arg(lg ? QStringLiteral(" (log)") : QString()));
+                       .arg(lg ? I18n::tr("pp_log") : QString()));
         legendY += 15;
     }
 
@@ -1263,7 +1272,7 @@ void PlotPanel::paintEvent(QPaintEvent *)
         }
         if (m_steps.isEmpty()) {
             p.drawText(plot, Qt::AlignCenter,
-                       QStringLiteral("no data — run the solver"));
+                       I18n::tr("pp_nodata"));
             return;
         }
 
@@ -1296,6 +1305,6 @@ void PlotPanel::paintEvent(QPaintEvent *)
                    acoustic ? QStringLiteral("⟨v⟩") : QStringLiteral("⟨H⟩"));
         p.setPen(palette().text().color());
         p.drawText(QPointF(plot.left(), plot.bottom() + 16),
-                   QStringLiteral("step: 0 … %1").arg(smax));
+                   I18n::tr("pp_steps").arg(smax));
     }
 }

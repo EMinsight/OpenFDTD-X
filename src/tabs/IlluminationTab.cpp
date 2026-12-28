@@ -43,7 +43,7 @@ namespace {
 const bool s_i18n = [] {
     using ofd::I18n;
     // 上段
-    I18n::reg("ilm_title", "照明光学・測色 / Illumination & colorimetry",
+    I18n::reg("ilm_title", "照明光学・測色",
               "Illumination & colorimetry");
     I18n::reg("ilm_hint",
               "非結像光学系の配光設計と測色評価。LightTools / Photopia 相当。"
@@ -59,7 +59,7 @@ const bool s_i18n = [] {
     I18n::reg("ilm_app_solar",     "太陽光集光", "Solar concentrator");
 
     // 光源
-    I18n::reg("ilm_src_sec", "光源 / Light source", "Light source");
+    I18n::reg("ilm_src_sec", "光源", "Light source");
     I18n::reg("ilm_model", "モデル", "Model");
     I18n::reg("ilm_mdl_lambert", "ランバート面", "Lambertian surface");
     I18n::reg("ilm_mdl_ray",     "レイデータ (実測)", "Ray data (measured)");
@@ -120,12 +120,12 @@ const bool s_i18n = [] {
     I18n::reg("ilm_slash", "/", "/");
     I18n::reg("ilm_kelvin", "K", "K");
     I18n::reg("ilm_target_sec", "設計目標", "Design targets");
-    I18n::reg("ilm_tg_cct", "CCT", "CCT");
+    I18n::reg("ilm_tg_cct", "相関色温度", "CCT");
     I18n::reg("ilm_tg_pm", "K ±", "K ±");
     I18n::reg("ilm_tg_duv", "K · |Duv| ≤", "K · |Duv| ≤");
 
     // 光学系
-    I18n::reg("ilm_opt_sec", "光学系 / Optics", "Optics");
+    I18n::reg("ilm_opt_sec", "光学系", "Optics");
     I18n::reg("ilm_o_reflector", "リフレクタ (自由曲面)", "Reflector (freeform)");
     I18n::reg("ilm_o_tir",       "TIRレンズ", "TIR lens");
     I18n::reg("ilm_o_diffuser",  "拡散板 (BSDF)", "Diffuser plate (BSDF)");
@@ -140,7 +140,7 @@ const bool s_i18n = [] {
     I18n::reg("ilm_sf_abg",      "ABGモデル", "ABG model");
 
     // 測光・測色
-    I18n::reg("ilm_photo_sec", "測光・測色 / Photometry & color",
+    I18n::reg("ilm_photo_sec", "測光・測色",
               "Photometry & color");
     I18n::reg("ilm_c_metric", "指標", "Metric");
     I18n::reg("ilm_c_value",  "値", "Value");
@@ -283,7 +283,7 @@ const bool s_i18n = [] {
               "efficiency, beam angle, uniformity)");
 
     // 非順次レイトレース (optics/IlluminationTrace) の入力と結果
-    I18n::reg("ilm_tr_sec", "レイトレース幾何 / Ray-trace geometry",
+    I18n::reg("ilm_tr_sec", "レイトレース幾何",
               "Ray-trace geometry");
     I18n::reg("ilm_tr_refl", "リフレクタ (回転放物面) 焦点距離 / 開口半径 / 反射率",
               "Reflector (paraboloid) focal length / rim radius / reflectance");

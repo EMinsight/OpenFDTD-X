@@ -54,8 +54,8 @@ using namespace ofd;
 namespace {
 const bool s_i18nOptRay = [] {
     using ofd::I18n;
-    // Raycast 設定 / Geometric Optics
-    I18n::reg("optray_section", "Raycast 設定 / Geometric Optics",
+    // 幾何光学 (レイキャスト) の設定 / Geometric Optics
+    I18n::reg("optray_section", "幾何光学 (光線追跡) の設定",
               "Raycast settings / Geometric optics");
     I18n::reg("optray_num_rays", "レイ数", "# rays");
     I18n::reg("optray_rays_unit", "本", "rays");
@@ -180,7 +180,7 @@ const bool s_i18nOptRay = [] {
     I18n::reg("optray_gpu_hint", "OptiX / Embree 経由 (レイトレーサ未実装)",
               "via OptiX / Embree (ray tracer not implemented)");
     // 光学系定義 / Optical system
-    I18n::reg("optray_sys_section", "光学系定義 / Optical system",
+    I18n::reg("optray_sys_section", "光学系定義",
               "Optical system definition");
     I18n::reg("optray_col_type", "面タイプ", "Surface type");
     I18n::reg("optray_col_thick", "厚さ", "Thickness");
@@ -194,8 +194,8 @@ const bool s_i18nOptRay = [] {
     I18n::reg("optray_spot", "スポットダイアグラム", "Spot diagram");
     I18n::reg("optray_mtf", "MTF", "MTF");
     I18n::reg("optray_ray_aberr", "光線収差図", "Ray aberration plot");
-    // ハイブリッド連携 / FDTD↔Ray bridge
-    I18n::reg("optray_hyb_section", "ハイブリッド連携 / FDTD↔Ray bridge",
+    // ハイブリッド連携 (FDTD ↔ 光線)
+    I18n::reg("optray_hyb_section", "ハイブリッド連携 (FDTD ↔ 光線)",
               "Hybrid coupling / FDTD↔Ray bridge");
     I18n::reg("optray_hyb_region", "FDTD領域", "FDTD region");
     I18n::reg("optray_hyb_region_badge",
@@ -279,14 +279,14 @@ const bool s_i18nOptRay = [] {
               "single equivalent Gaussian beam, which carries the diffractive "
               "spreading analytically out to the far field.");
     I18n::reg("optm_uw_hybrid2",
-              "「モード分解」と伝搬モデルの「BPM」「Physical Optics」"
+              "「モード分解」と伝搬モデルの「BPM」「物理光学」"
               "(モード分解には境界の界分布そのものが要り、BPM と物理光学は"
               "別の伝搬計算が要ります)",
               "mode decomposition and the BPM / Physical Optics propagation "
               "models (mode decomposition needs the boundary field itself, and "
               "those two need a different propagation calculation)");
     I18n::reg("optm_uw_hybrid2_ok",
-              "「ガウシアンビーム」と伝搬モデルの「Geometric」— 境界のビーム"
+              "「ガウシアンビーム」と伝搬モデルの「幾何光学」— 境界のビーム"
               "半径・波長・屈折率から、回折の広がり (optics/GaussianBeam) と"
               "幾何光学が使える距離を出します",
               "the Gaussian-beam option and the Geometric propagation model — "
@@ -338,6 +338,12 @@ const bool s_i18nOptRay = [] {
               "(optics/DispersionModels)");
     I18n::reg("optm_uw_out", "この節の設定",
               "the settings in this section");
+    I18n::reg("opt_wide_pade", "広角 パデ (1,1)", "Wide-Angle Padé(1,1)");
+    I18n::reg("opt_in_gauss", "ガウスビーム", "Gaussian");
+    I18n::reg("opt_hyb_geo", "幾何光学", "Geometric");
+    I18n::reg("opt_hyb_po", "物理光学", "Physical Optics");
+    I18n::reg("opt_fdm_bpm", "FDM-BPM (差分)", "FDM-BPM");
+    I18n::reg("opt_fft_bpm", "FFT-BPM (フーリエ)", "FFT-BPM");
     return true;
 }();
 
@@ -382,7 +388,7 @@ const bool s_i18nOptModes = [] {
               "Design-target curve computed from the target band, Q, insertion "
               "loss and stopband rejection — not a solver result");
     // Ring 追加行
-    I18n::reg("optm_fsr", "FSR (Free Spectral Range)", "FSR");
+    I18n::reg("optm_fsr", "FSR (自由スペクトル領域)", "FSR");
     I18n::reg("optm_finesse", "フィネス", "Finesse");
     I18n::reg("optm_q_factor", "Q値", "Q-factor");
     I18n::reg("optm_thru_port", "スルーポート出力", "Thru port output");
@@ -400,13 +406,13 @@ const bool s_i18nOptModes = [] {
     // メタサーフェス
     I18n::reg("optm_meta_period", "格子周期", "Lattice period");
     I18n::reg("optm_meta_nano", "ナノ構造", "Nanostructure");
-    I18n::reg("optm_meta_pillar", "柱 / Pillar", "Pillar");
-    I18n::reg("optm_meta_hole", "穴 / Hole", "Hole");
-    I18n::reg("optm_meta_cross", "クロス / Cross", "Cross");
+    I18n::reg("optm_meta_pillar", "柱", "Pillar");
+    I18n::reg("optm_meta_hole", "穴", "Hole");
+    I18n::reg("optm_meta_cross", "クロス", "Cross");
     I18n::reg("optm_meta_phase", "位相設計", "Phase design");
-    I18n::reg("optm_meta_flat", "等位相波面 (flat lens)",
+    I18n::reg("optm_meta_flat", "等位相波面 (平面レンズ)",
               "Flat phase front (flat lens)");
-    I18n::reg("optm_meta_steer", "偏向 / Beam steering", "Beam steering");
+    I18n::reg("optm_meta_steer", "偏向", "Beam steering");
     I18n::reg("optm_meta_oam", "渦光 / OAM", "Vortex beam / OAM");
     // フォトニック結晶
     I18n::reg("optm_phc_lattice", "格子タイプ", "Lattice type");
@@ -753,11 +759,12 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     {
         auto *page = new SectionBox(I18n::tr("opt_bpm_section"), m_solverStack);
         m_bpmAlgo = new QComboBox(page);
-        m_bpmAlgo->addItems({ "FFT-BPM", "FDM-BPM", "Wide-Angle Padé(1,1)" });
+        m_bpmAlgo->addItems({ I18n::tr("opt_fft_bpm"), I18n::tr("opt_fdm_bpm"),
+                              I18n::tr("opt_wide_pade") });
         m_bpmDz = new QLineEdit(page); m_bpmDz->setMaximumWidth(100);
         m_bpmN0 = new QLineEdit(page); m_bpmN0->setMaximumWidth(100);
         m_bpmInput = new QComboBox(page);
-        m_bpmInput->addItems({ "TE₀", "TE₁", "TM₀", "Gaussian" });
+        m_bpmInput->addItems({ "TE₀", "TE₁", "TM₀", I18n::tr("opt_in_gauss") });
         page->form()->addRow(I18n::tr("opt_bpm_algo"), m_bpmAlgo);
         page->form()->addRow(I18n::tr("opt_bpm_dz"), m_bpmDz);
         page->form()->addRow(I18n::tr("opt_bpm_n0"), m_bpmN0);
@@ -1210,7 +1217,8 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     shyb->form()->addRow(I18n::tr("optray_hyb_bconv"),
                          hrow({ m_hybModeDecomp, m_hybGaussian }));
     m_hybPropModel = new QComboBox(shyb);
-    m_hybPropModel->addItems({ "Geometric", "BPM", "Physical Optics" });
+    m_hybPropModel->addItems({ I18n::tr("opt_hyb_geo"), "BPM",
+                               I18n::tr("opt_hyb_po") });
     m_hybPropModel->setCurrentIndex(0);          // mock 既定 = Geometric
     shyb->form()->addRow(I18n::tr("optray_hyb_prop"), m_hybPropModel);
     shyb->vbox()->addWidget(mutedLabel(I18n::tr("optray_hyb_hint"), shyb));

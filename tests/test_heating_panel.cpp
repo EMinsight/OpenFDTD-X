@@ -17,8 +17,11 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <thread>
+#include <vector>
 
 #ifdef OFD_USE_HDF5
 #include <hdf5.h>
@@ -31,6 +34,7 @@ int g_failures = 0;
 void check(bool ok, const char *what)
 {
     std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    std::fflush(stdout);                  // 落ちたとき、どこまで進んだか分かるように
     if (!ok) ++g_failures;
 }
 } // namespace
@@ -107,6 +111,27 @@ int main(int argc, char **argv)
         put("/metadata/Planewave", { 2 }, { 0, 0 });
         put("/metadata/Planewave_pol", {}, { 1 });
         H5Fclose(f);
+    }
+    // HDF5 はスレッド安全でないので、同時に読んでも順番に呼ばれること
+    // (計算を中止してすぐやり直すと、2 つのスレッドが同じファイルを読む)
+    {
+        std::atomic<int> good{ 0 };
+        std::vector<std::thread> crew;
+        const QString h5 = dir.filePath("time_series_data.h5");
+        for (int k = 0; k < 6; ++k)
+            crew.emplace_back([&good, h5] {
+                for (int i = 0; i < 200; ++i) {
+                    std::vector<float> v;
+                    QVector<qlonglong> dims;
+                    QVector<double> freq, x, y, z;
+                    if (H5Reader::readOuter(h5, "/freqdomain/E", 0, v, dims) && v.size() == 900
+                        && H5Reader::readAll(h5, "/freqdomain/freq", freq, dims) && freq.size() == 1
+                        && H5Reader::ofdGridCoords(h5, x, y, z) && z.size() == 6)
+                        ++good;
+                }
+            });
+        for (std::thread &t : crew) t.join();
+        check(good == 1200, "several threads can read results at once");
     }
     int signals_ = 0;
     QObject::connect(panel, &HeatingPanel::resultChanged, [&] { ++signals_; });

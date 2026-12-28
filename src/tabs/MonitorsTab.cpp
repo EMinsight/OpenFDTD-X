@@ -68,7 +68,7 @@ const bool s_i18n = [] {
                    "Frequency-domain E/H field");
     ofd::I18n::reg("mn_mode_exp", "モード展開", "Mode expansion");
     ofd::I18n::reg("mn_movie", "動画モニター", "Movie monitor");
-    ofd::I18n::reg("mn_flux", "電力モニター (Flux)", "Power monitor (Flux)");
+    ofd::I18n::reg("mn_flux", "電力モニター", "Power monitor (Flux)");
     ofd::I18n::reg("mn_far_field", "遠方界 (NTFF)", "Far field (NTFF)");
     ofd::I18n::reg("mn_index", "屈折率モニター", "Index monitor");
     ofd::I18n::reg("mn_qanalysis", "Q値解析", "Q-factor analysis");
@@ -115,8 +115,8 @@ const bool s_i18n = [] {
                    "Time-domain pressure field");
     ofd::I18n::reg("mon_ac_field_freq", "周波数領域 音圧場",
                    "Frequency-domain pressure field");
-    ofd::I18n::reg("mon_ac_line", "Line — 音圧 freq", "Line — pressure freq");
-    ofd::I18n::reg("mon_ac_volume", "Volume — 音圧 3D", "Volume — pressure 3D");
+    ofd::I18n::reg("mon_ac_line", "線 — 音圧の周波数領域", "Line — pressure freq");
+    ofd::I18n::reg("mon_ac_volume", "体積 — 音圧 3 次元", "Volume — pressure 3D");
     ofd::I18n::reg("mon_ac_d_point", "音圧 時間応答 1点",
                    "Pressure time response at one point");
     ofd::I18n::reg("mon_ac_d_plane", "面上 周波数領域 音圧",
@@ -134,6 +134,43 @@ const bool s_i18n = [] {
               "reach the solver.");
     I18n::reg("mon_uw_sync_ok", "サンプリング周波数 (音響設定へ反映されます)",
               "the sampling frequency (applied to the acoustic settings)");
+    I18n::reg("mon_s_point", "点", "Point");
+    I18n::reg("mon_s_line", "線", "Line");
+    I18n::reg("mon_s_plane", "面", "Plane");
+    I18n::reg("mon_s_volume", "体積", "Volume");
+    I18n::reg("mon_s_mode", "モード", "Mode");
+    I18n::reg("mon_s_movie", "動画", "Movie");
+    I18n::reg("mon_s_flux", "電力", "Flux");
+    I18n::reg("mon_s_ntff", "遠方界", "NTFF");
+    I18n::reg("mon_s_index", "屈折率", "Index");
+    I18n::reg("mon_s_q", "Q 値", "Q");
+    I18n::reg("mon_s_global", "時間", "Time");
+    I18n::reg("mon_s_pml", "PML", "PML");
+    I18n::reg("mon_s_spl", "音圧レベル", "SPL");
+    I18n::reg("mon_s_irf", "インパルス応答", "IRF");
+    I18n::reg("mon_s_binaural", "両耳", "Binaural");
+    I18n::reg("mon_s_micarray", "マイク列", "MicArray");
+    I18n::reg("mon_s_tl", "伝搬損失", "TL");
+    I18n::reg("mon_s_beam", "指向性", "Beam");
+    I18n::reg("mon_s_vswr", "VSWR", "VSWR");
+    I18n::reg("mon_s_spara", "S パラメータ", "S-param");
+    I18n::reg("mon_s_radeff", "放射効率", "RadEff");
+    I18n::reg("mon_s_sar", "SAR", "SAR");
+    I18n::reg("mon_n_line", "線 — E/H 周波数領域", "Line — E/H freq");
+    I18n::reg("mon_n_volume", "体積 — E/H 3 次元", "Volume — E/H 3D");
+    I18n::reg("mon_n_global", "全領域の時間応答", "Global time monitor");
+    I18n::reg("mon_n_spl", "音圧レベル計", "SPL Meter");
+    I18n::reg("mon_n_irf", "インパルス応答", "IRF (Impulse resp.)");
+    I18n::reg("mon_n_binaural", "両耳マイク", "Binaural Mic");
+    I18n::reg("mon_n_micarray", "マイクアレイ", "Mic Array");
+    I18n::reg("mon_n_tl", "伝搬損失 (TL)", "TL (Transmission Loss)");
+    I18n::reg("mon_n_beam", "ソナーの指向性", "Beampattern (Sonar)");
+    I18n::reg("mon_n_vswr", "VSWR・インピーダンス", "VSWR/Impedance");
+    I18n::reg("mon_n_spara", "S パラメータ", "S-parameters");
+    I18n::reg("mon_n_radeff", "放射効率", "Radiation efficiency");
+    I18n::reg("mon_n_sar", "SAR (比吸収率)", "SAR (Specific AR)");
+    I18n::reg("mon_apod", "時間窓 (アポダイゼーション)", "apodization");
+    I18n::reg("mon_window_off", "なし", "OFF");
     return true;
 }();
 
@@ -148,11 +185,11 @@ struct AddType { const char *id, *ic, *shortNm, *name, *desc; unsigned domains;
 const AddType kAddTypes[] = {
     { "point",  "⊙",  "Point",    "mn_field_time",       "mon_d_point",    D_ALL,
             "mon_ac_field_time",   "mon_ac_d_point" },
-    { "line",   "━",  "Line",     "Line — E/H freq",     "mon_d_line",     D_ALL,
+    { "line",   "━",  "Line",     "mon_n_line",     "mon_d_line",     D_ALL,
             "mon_ac_line" },
     { "plane",  "▭",  "Plane",    "mn_field_freq",       "mon_d_plane",    D_ALL,
             "mon_ac_field_freq",   "mon_ac_d_plane" },
-    { "volume", "▦",  "Volume",   "Volume — E/H 3D",     "mon_d_volume",   D_ALL,
+    { "volume", "▦",  "Volume",   "mon_n_volume",     "mon_d_volume",   D_ALL,
             "mon_ac_volume" },
     { "mode",   "⊛",  "Mode",     "mn_mode_exp",         "mon_d_mode",     D_EM | D_OPT },
     { "movie",  "▶",  "Movie",    "mn_movie",            "mon_d_movie",    D_ALL },
@@ -160,21 +197,21 @@ const AddType kAddTypes[] = {
     { "ntff",   "⌖",  "NTFF",     "mn_far_field",        "mon_d_ntff",     D_EM | D_OPT },
     { "index",  "⊚",  "Index",    "mn_index",            "mon_d_index",    D_EM | D_OPT },
     { "q",      "⌬",  "Q",        "mn_qanalysis",        "mon_d_q",        D_EM | D_OPT },
-    { "global", "⌛",  "Time",     "Global time monitor", "mon_d_global",   D_ALL },
+    { "global", "⌛",  "Time",     "mon_n_global", "mon_d_global",   D_ALL },
     // PML は水中音響 (BELLHOP は開境界を自前処理) には存在しないので出さない
     { "pml",    "⌟",  "PML",      "mn_pml",              "mon_d_pml",      D_EM | D_OPT | D_AC },
     // 音響専用
-    { "spl",    "♪",  "SPL",      "SPL Meter",           "mon_d_spl",      D_AC | D_UW },
-    { "irf",    "⏱",  "IRF",      "IRF (Impulse resp.)", "mon_d_irf",      D_AC | D_UW },
-    { "binaural","🎤","Binaural", "Binaural Mic",        "mon_d_binaural", D_AC },
-    { "micarray","📐","MicArray", "Mic Array",           "mon_d_micarray", D_AC | D_UW },
-    { "tl",     "🌊", "TL",       "TL (Transmission Loss)", "mon_d_tl",    D_UW },
-    { "beam",   "⚓", "Beam",     "Beampattern (Sonar)", "mon_d_beam",     D_UW },
+    { "spl",    "♪",  "SPL",      "mon_n_spl",           "mon_d_spl",      D_AC | D_UW },
+    { "irf",    "⏱",  "IRF",      "mon_n_irf", "mon_d_irf",      D_AC | D_UW },
+    { "binaural","🎤","Binaural", "mon_n_binaural",        "mon_d_binaural", D_AC },
+    { "micarray","📐","MicArray", "mon_n_micarray",           "mon_d_micarray", D_AC | D_UW },
+    { "tl",     "🌊", "TL",       "mon_n_tl", "mon_d_tl",    D_UW },
+    { "beam",   "⚓", "Beam",     "mon_n_beam", "mon_d_beam",     D_UW },
     // EM専用
-    { "vswr",   "📡", "VSWR",     "VSWR/Impedance",      "mon_d_vswr",     D_EM },
-    { "spara",  "📊", "S-param",  "S-parameters",        "mon_d_spara",    D_EM | D_OPT },
-    { "radeff", "⊕",  "RadEff",   "Radiation efficiency","mon_d_radeff",   D_EM },
-    { "sar",    "⚡", "SAR",      "SAR (Specific AR)",   "mon_d_sar",      D_EM },
+    { "vswr",   "📡", "VSWR",     "mon_n_vswr",      "mon_d_vswr",     D_EM },
+    { "spara",  "📊", "S-param",  "mon_n_spara",        "mon_d_spara",    D_EM | D_OPT },
+    { "radeff", "⊕",  "RadEff",   "mon_n_radeff","mon_d_radeff",   D_EM },
+    { "sar",    "⚡", "SAR",      "mon_n_sar",   "mon_d_sar",      D_EM },
 };
 
 // タイプ ID → 定義 (手書きの .ofdx や将来の追加で未知 ID が来たら nullptr)
@@ -190,7 +227,7 @@ QString kindLabel(const QString &id)
 {
     const AddType *t = findAddType(id);
     if (!t) return id;
-    return QString::fromUtf8(t->ic) + " " + QString::fromUtf8(t->shortNm);
+    return QString::fromUtf8(t->ic) + " " + I18n::tr(QStringLiteral("mon_s_") + id);
 }
 
 unsigned domainBit(Domain d)
@@ -268,14 +305,14 @@ MonitorsTab::MonitorsTab(Project *project, QWidget *parent)
     auto *ah = new QHBoxLayout(m_apodRow);
     ah->setContentsMargins(0, 0, 0, 0);
     m_apod = new QComboBox(m_apodRow);
-    m_apod->addItem("OFF");
+    m_apod->addItem(I18n::tr("mon_window_off"));
     m_apod->addItem(I18n::tr("mon_apod_start"));
     m_apod->addItem(I18n::tr("mon_apod_end"));
     m_apod->addItem(I18n::tr("mon_apod_full"));
     ah->addWidget(m_apod);
     ah->addWidget(new QLabel(I18n::tr("mon_apod_hint"), m_apodRow));
     ah->addStretch(1);
-    m_settings->form()->addRow("apodization", m_apodRow);
+    m_settings->form()->addRow(I18n::tr("mon_apod"), m_apodRow);
     // apodization は結果プロットのスペクトル表示と共有する (QSettings)。
     // .ofd に対応キーが無いのでプロジェクトには保存しない — セッション設定。
     m_apod->setCurrentIndex(
@@ -487,7 +524,7 @@ void MonitorsTab::rebuildDomain()
         ++idx;
     }
     m_addSection->setTitle(I18n::tr("mon_add_title") + " "
-        + I18n::tr("mon_add_suffix").arg(idx).arg(domainKey(d).toUpper()));
+        + I18n::tr("mon_add_suffix").arg(idx).arg(I18n::tr("d_" + domainKey(d))));
 
     // ── 設定行の表示切替 ────────────────────────────────────────────────────
     auto setRowVisible = [this](QWidget *field, bool on) {

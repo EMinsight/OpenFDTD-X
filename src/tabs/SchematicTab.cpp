@@ -150,7 +150,7 @@ const bool s_i18n = [] {
     I18n::reg("sch_mode_mixed", "混合 (光電子共存)",
               "Mixed (co-simulated opto-electronic)");
 
-    I18n::reg("sch_lib_section", "要素ライブラリ / Element library", "Element library");
+    I18n::reg("sch_lib_section", "要素ライブラリ", "Element library");
     I18n::reg("sch_lib_hint",
               "各要素は S パラメータ / コンパクトモデル "
               "(回路図キャンバス・ドラッグ配置は未実装)。",
@@ -159,9 +159,9 @@ const bool s_i18n = [] {
     I18n::reg("sch_el_wg_s",   "Si リブ 450×220nm", "Si rib 450×220nm");
     I18n::reg("sch_el_eom_s",  "GHz級",             "GHz class");
 
-    I18n::reg("sch_net_section", "ネットリスト / Connections", "Connections (netlist)");
-    I18n::reg("sch_col_from",    "From",       "From");
-    I18n::reg("sch_col_to",      "To",         "To");
+    I18n::reg("sch_net_section", "ネットリスト", "Connections (netlist)");
+    I18n::reg("sch_col_from",    "接続元",       "From");
+    I18n::reg("sch_col_to",      "接続先",         "To");
     I18n::reg("sch_col_wl",      "波長依存",   "Wavelength dep.");
     I18n::reg("sch_net_hint",
               "接続は編集でき、プロジェクト (.ofdx) に保存されます。"
@@ -417,7 +417,7 @@ const bool s_i18n = [] {
     I18n::reg("sch_rx_resp", "受光感度 [A/W]", "Responsivity [A/W]");
     I18n::reg("sch_rx_load", "負荷抵抗 [Ω]", "Load resistance [ohm]");
     I18n::reg("sch_rx_bw", "帯域 [GHz]", "Bandwidth [GHz]");
-    I18n::reg("sch_rx_rin", "RIN [dB/Hz]", "RIN [dB/Hz]");
+    I18n::reg("sch_rx_rin", "相対強度雑音 RIN [dB/Hz]", "RIN [dB/Hz]");
     I18n::reg("sch_rx_fmt",
               "光電流 %1 mA / 雑音電流 %2 nA(rms) / SNR %3 dB / NEP %4 pW/√Hz\n"
               "内訳: ショット %5 / 熱 %6 / RIN %7 (電力比)",
@@ -443,6 +443,23 @@ const bool s_i18n = [] {
               "the definitions. The temperature comes from the field above "
               "(thermal noise scales with the absolute temperature). Avalanche "
               "gain and amplifier noise are not included.");
+    I18n::reg("sch_el_0", "導波路", "Waveguide");
+    I18n::reg("sch_el_1", "リング共振器", "Ring resonator");
+    I18n::reg("sch_el_2", "分布ブラッグ反射鏡 (DBR)", "DBR Mirror");
+    I18n::reg("sch_el_2_s", "25 周期", "25 periods");
+    I18n::reg("sch_el_3", "マッハツェンダー干渉計 (MZI)", "MZI");
+    I18n::reg("sch_el_4", "MMI 1×2", "MMI 1×2");
+    I18n::reg("sch_el_4_s", "50:50 の分岐", "50:50 splitter");
+    I18n::reg("sch_el_5", "MMI 2×2", "MMI 2×2");
+    I18n::reg("sch_el_5_s", "3 dB 結合器", "3dB coupler");
+    I18n::reg("sch_el_6", "回折格子結合器", "Grating coupler");
+    I18n::reg("sch_el_7", "端面結合器", "Edge coupler");
+    I18n::reg("sch_el_7_s", "スポットサイズ変換、−1.5 dB", "SSC, -1.5dB");
+    I18n::reg("sch_el_8", "位相器 (熱光学)", "Phase shifter (TO)");
+    I18n::reg("sch_el_9", "受光素子 (PD)", "PD detector");
+    I18n::reg("sch_el_10", "レーザー光源", "Laser source");
+    I18n::reg("sch_el_10_s", "DFB、1550 nm", "DFB 1550nm");
+    I18n::reg("sch_el_11", "変調器 (EOM)", "Modulator (EOM)");
     return true;
 }();
 
@@ -467,23 +484,23 @@ QLabel *mutedLabel(const QString &text, QWidget *parent)
 // mock の要素ライブラリ (12 種) をそのまま転記。sub が翻訳キーのものは keyed=true。
 struct ElemDef {
     const char *ic;
-    const char *name;
+    const char *name;     // I18n キー
     const char *sub;      // keyed のときは I18n キー
     bool        keyed;
 };
 const ElemDef kElements[12] = {
-    { "⫴",  "Waveguide",          "sch_el_wg_s",     true  },
-    { "⌑",  "Ring resonator",     "R=5μm, Q=15k",    false },
-    { "≡",  "DBR Mirror",         "25 periods",      false },
-    { "▷◁", "MZI",                "ΔL=50μm",         false },
-    { "⊞",  "MMI 1×2",            "50:50 splitter",  false },
-    { "⊟",  "MMI 2×2",            "3dB coupler",     false },
-    { "◈",  "Grating coupler",    "-2.8dB @1550",    false },
-    { "⊰",  "Edge coupler",       "SSC, -1.5dB",     false },
-    { "⌬",  "Phase shifter (TO)", "Vπ=3.5V",         false },
-    { "⚡", "PD detector",        "R=0.9 A/W",       false },
-    { "☼",  "Laser source",       "DFB 1550nm",      false },
-    { "◐",  "Modulator (EOM)",    "sch_el_eom_s",    true  },
+    { "⫴",  "sch_el_0",          "sch_el_wg_s",     true  },
+    { "⌑",  "sch_el_1",     "R=5μm, Q=15k",    false },
+    { "≡",  "sch_el_2",         "sch_el_2_s",      true  },
+    { "▷◁", "sch_el_3",                "ΔL=50μm",         false },
+    { "⊞",  "sch_el_4",            "sch_el_4_s",  true  },
+    { "⊟",  "sch_el_5",            "sch_el_5_s",     true  },
+    { "◈",  "sch_el_6",    "-2.8dB @1550",    false },
+    { "⊰",  "sch_el_7",       "sch_el_7_s",     true  },
+    { "⌬",  "sch_el_8", "Vπ=3.5V",         false },
+    { "⚡", "sch_el_9",        "R=0.9 A/W",       false },
+    { "☼",  "sch_el_10",       "sch_el_10_s",      true  },
+    { "◐",  "sch_el_11",    "sch_el_eom_s",    true  },
 };
 
 // 熱光学の定数 (Si @ 1550 nm、室温)。ModeSolverTab / MultiphysicsTab と同値。
@@ -541,7 +558,7 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
         auto *ic = new QLabel(QString::fromUtf8(e.ic), card);
         ic->setStyleSheet("font-size:11px; font-weight:600; color:#0078D4;");
         head->addWidget(ic);
-        auto *nameL = new QLabel(QString::fromUtf8(e.name), card);
+        auto *nameL = new QLabel(I18n::tr(e.name), card);
         nameL->setStyleSheet("font-size:11px; font-weight:600;");
         head->addWidget(nameL);
         head->addStretch(1);
@@ -676,7 +693,7 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
             const QString path = QFileDialog::getOpenFileName(
                 this, I18n::tr("sch_nw_pick"), QString(),
                 QStringLiteral("Touchstone (*.s1p *.s2p *.s3p *.s4p *.s5p *.s6p *.s7p "
-                               "*.s8p *.snp);;(*)"));
+                               "*.s8p *.snp);;") + I18n::tr("flt_all"));
             if (!path.isEmpty()) assignSParameters(m_elems->item(row, 0)->text(), path);
         });
         run->addStretch(1);

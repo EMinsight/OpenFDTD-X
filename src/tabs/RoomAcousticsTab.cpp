@@ -66,7 +66,7 @@ const bool s_i18n = [] {
               "solver as input when you run \"🔌 Acoustic Solver\" (whether "
               "it is used is up to that solver).");
     // ホールプリセット
-    I18n::reg("rah_hall_section", "ホールモデル / Hall preset (実測データ)",
+    I18n::reg("rah_hall_section", "ホールモデル (実測データ)",
               "Hall preset (measured data)");
     I18n::reg("rah_cat_concert", "🎻 コンサートホール (世界)",
               "🎻 Concert halls (world)");
@@ -131,7 +131,7 @@ const bool s_i18n = [] {
     I18n::reg("rah_ir_file", "実測ファイル", "Measured file");
     I18n::reg("rah_browse", "参照…", "Browse…");
     I18n::reg("rah_inv_filter", "逆フィルタ", "Inverse filter");
-    I18n::reg("rah_ess", "ESS (Exponential Sine Sweep) 逆畳み込み",
+    I18n::reg("rah_ess", "指数サインスイープ (ESS) の逆畳み込み",
               "ESS (exponential sine sweep) deconvolution");
     I18n::reg("rah_harm_sep", "高調波歪分離", "Harmonic-distortion separation");
     I18n::reg("rah_schroeder_section", "Schroeder 減衰曲線",
@@ -181,7 +181,7 @@ const bool s_i18n = [] {
               "次数どうしが重なっています)。",
               "▸ No harmonic slot could be separated (the sweep is too short "
               "or its range too narrow, so the orders overlap).");
-    I18n::reg("rah_inr_check", "帯域内 INR (Impulse-to-Noise Ratio) を表示",
+    I18n::reg("rah_inr_check", "帯域内 INR (インパルス対雑音比) を表示",
               "Show the per-band INR (impulse-to-noise ratio)");
     I18n::reg("rah_inr_tip",
               "帯域信号のピークと末尾ノイズフロアの差 [dB] (ISO 18233:2006 §3.6)。"
@@ -352,7 +352,7 @@ const bool s_i18n = [] {
     I18n::reg("rah_cv_aperture_unit", "m² (可変 0〜80)", "m² (variable 0–80)");
     I18n::reg("rah_cv_volume", "副室体積", "Chamber volume");
     I18n::reg("rah_cv_detect",
-              "二段減衰検出 (T20/T30乖離 + Bayesian減衰分解)",
+              "二段減衰検出 (T20/T30乖離 + ベイズ法による減衰の分解)",
               "Double-slope detection (T20/T30 divergence + Bayesian decay "
               "decomposition)");
     // 吸音材/散乱体DB
@@ -470,7 +470,7 @@ const bool s_i18n = [] {
               "C423 it is the mean over 250/500/1k/2k Hz rounded to the "
               "nearest 0.05 (125 Hz and 4 kHz do not enter). A material with "
               "little absorption therefore rounds to 0.00.");
-    I18n::reg("rah_scatter_section", "散乱係数 s (Scattering coefficient)",
+    I18n::reg("rah_scatter_section", "散乱係数 s",
               "Scattering coefficient s");
     I18n::reg("rah_scatter_hint",
               "ISO 17497。0=完全鏡面反射、1=完全拡散。幾何音響の反射モデルに直結。",
@@ -508,7 +508,7 @@ const bool s_i18n = [] {
     I18n::reg("rah_mic_pos", "マイク位置", "Mic position");
     I18n::reg("rah_gbf_hint", "(推奨 >6dB) — リンギング前の余裕",
               "(recommend >6 dB) — margin before ringing");
-    I18n::reg("rah_notch", "notch フィルタの候補を出す",
+    I18n::reg("rah_notch", "ノッチフィルタの候補を出す",
               "Suggest notch filter candidates");
     // **鳴く周波数の予測ではない**ことを必ず併記する
     I18n::reg("rah_notch_note",
@@ -586,7 +586,7 @@ const bool s_i18n = [] {
     I18n::reg("rah_time_s", "時間 [s]", "time [s]");
     I18n::reg("rah_col_recommend", "推奨", "Recommended");
     I18n::reg("rah_on", "ON", "ON");
-    I18n::reg("rah_off", "OFF", "OFF");
+    I18n::reg("rah_off", "なし", "OFF");
     I18n::reg("rah_bqi_range", "≥0.55 (優良)", "≥0.55 (excellent)");
     // 空間印象の行
     I18n::reg("rah_lf", "LF (初期側方エネルギー比)",
@@ -594,7 +594,7 @@ const bool s_i18n = [] {
     I18n::reg("rah_lfc", "LFC", "LFC");
     I18n::reg("rah_bqi_row", "1-IACC_E3 (BQI)", "1-IACC_E3 (BQI)");
     I18n::reg("rah_iacc_l", "IACC_L (後期)", "IACC_L (late)");
-    I18n::reg("rah_glate", "G_late", "G_late");
+    I18n::reg("rah_glate", "後期の強さ G_late", "G_late");
     I18n::reg("rah_mean_asw", "ASW (音の幅)", "ASW (source width)");
     I18n::reg("rah_mean_lfc", "同 (余弦重み)", "same (cosine weighted)");
     I18n::reg("rah_mean_bqi", "初期側方反射の質",
@@ -602,8 +602,8 @@ const bool s_i18n = [] {
     I18n::reg("rah_mean_lev", "LEV (包まれ感)", "LEV (envelopment)");
     I18n::reg("rah_mean_late", "残響エネルギー", "Reverberant energy");
     // ステージ支援 ST の行
-    I18n::reg("rah_st_early", "ST_early (ST1)", "ST_early (ST1)");
-    I18n::reg("rah_st_late", "ST_late", "ST_late");
+    I18n::reg("rah_st_early", "ST_early (ST1、初期)", "ST_early (ST1)");
+    I18n::reg("rah_st_late", "ST_late (後期)", "ST_late");
     I18n::reg("rah_st_canopy", "上部反射板高さ", "Canopy height");
     I18n::reg("rah_st_m_ensemble", "アンサンブルのしやすさ", "Ease of ensemble");
     I18n::reg("rah_st_m_return", "響きの返り", "Reverberant return");
@@ -653,9 +653,9 @@ const bool s_i18n = [] {
     I18n::reg("rah_a_panel_t15", "音響パネル T15", "Acoustic panel T15");
     I18n::reg("rah_a_wood_panel", "木質パネル", "Wood panel");
     // 電気音響設計
-    I18n::reg("rah_sp_line8", "Line array 8box", "Line array 8box");
-    I18n::reg("rah_sp_point", "Point source CD", "Point source CD");
-    I18n::reg("rah_sp_front", "Front fill", "Front fill");
+    I18n::reg("rah_sp_line8", "ラインアレイ (8 連)", "Line array 8box");
+    I18n::reg("rah_sp_point", "点音源 (CD ホーン)", "Point source CD");
+    I18n::reg("rah_sp_front", "フロントフィル", "Front fill");
     // 残響式 (Fitzroy)
     I18n::reg("rah_fitzroy", "Fitzroy (非均一)", "Fitzroy (non-uniform)");
     // 騒音源内訳
@@ -848,6 +848,11 @@ const bool s_i18n = [] {
               "The lectern mic and the loudspeakers are "
               "auto-placed from the hall dimensions; the farthest seat is the "
               "analysis receiver P1..P4 farthest from the talker.");
+    I18n::reg("rah_stage", "舞台", "STAGE");
+    I18n::reg("rah_itdg_value", "ITDG (初期時間遅延) = %1 ms  (%2)",
+              "ITDG = %1 ms  (%2)");
+    I18n::reg("rah_rt_mid", "RT60 (中音域) = %1 s   (1 kHz の吸音力 %2 m² Sabin)",
+              "RT60(mid) = %1 s   (A@1k = %2 Sabin)");
     return true;
 }();
 
@@ -1095,7 +1100,7 @@ void CoverageMap::paintEvent(QPaintEvent *)
     p.drawRect(QRectF(W/2 - 30, 12, 60, 14));
     p.setPen(palette().text().color());
     QFont f = p.font(); f.setPointSizeF(7.5); p.setFont(f);
-    p.drawText(QRectF(W/2 - 30, 0, 60, 12), Qt::AlignCenter, "STAGE");
+    p.drawText(QRectF(W/2 - 30, 0, 60, 12), Qt::AlignCenter, I18n::tr("rah_stage"));
 
     // 値レンジ (色スケール正規化)
     double lo = 1e300, hi = -1e300;
@@ -1344,7 +1349,7 @@ void RoomAcousticsTab::startSeatAuralization(const QString &dry, const QString &
         } catch (const std::exception &e) {
             *fault = e.what();
         } catch (...) {
-            *fault = "unknown exception";
+            *fault = I18n::tr("err_unknown_exc").toStdString();
         }
     });
     connect(th, &QThread::finished, th, &QObject::deleteLater);
@@ -3728,7 +3733,7 @@ void RoomAcousticsTab::recomputeAll()
     }
     m_echoPlot->setYRange(-30, 2);
     m_echoPlot->setSeries({ lateS, earlyS, direct });
-    m_itdgLabel->setText(QStringLiteral("ITDG = %1 ms  (%2)")
+    m_itdgLabel->setText(I18n::tr("rah_itdg_value")
         .arg(QString::number(itdgMs(refl), 'f', 1),
              itdgMs(refl) < 25 ? I18n::tr("ra_itdg_good")
                                : I18n::tr("ra_itdg_far")));
@@ -3764,7 +3769,7 @@ void RoomAcousticsTab::recomputeAll()
     m_rtPlot->setYRange(0, 2.6);
     m_rtPlot->setSeries({ rt });
     const double tMid = (rt60(a, 2) + rt60(a, 3)) / 2.0;
-    m_rtBadge->setText(QStringLiteral("RT60(mid) = %1 s   (A@1k = %2 Sabin)")
+    m_rtBadge->setText(I18n::tr("rah_rt_mid")
         .arg(QString::number(tMid, 'f', 2))
         .arg(QString::number(totalAbsorption(a, 3), 'f', 0)));
 

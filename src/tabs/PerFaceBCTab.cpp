@@ -22,7 +22,7 @@ namespace {
 const bool s_i18n = [] {
     ofd::I18n::reg("pfb_title", "境界面別設定", "Per-face boundary conditions");
     ofd::I18n::reg("pfb_hint",
-        "Ansys Lumerical FDTD と同様、6面それぞれに独立して境界条件を設定。\n"
+        "6 面それぞれに独立して境界条件を設定。\n"
         "対称面を活用すると計算量を1/2〜1/8に削減できます。",
         "Like Ansys Lumerical FDTD, each of the six faces has its own boundary "
         "condition.\nExploiting symmetry planes reduces computation to 1/2-1/8.");
@@ -38,7 +38,7 @@ const bool s_i18n = [] {
     ofd::I18n::reg("pfb_pml", "PML設定", "PML parameters");
     ofd::I18n::reg("pfb_profile", "プロファイル", "Profile");
     ofd::I18n::reg("pfb_prof_std", "標準", "Standard");
-    ofd::I18n::reg("pfb_prof_stretched", "Stretched (推奨)",
+    ofd::I18n::reg("pfb_prof_stretched", "座標の引き伸ばし (推奨)",
                    "Stretched (recommended)");
     ofd::I18n::reg("pfb_layers", "層数", "Layers");
     ofd::I18n::reg("pfb_poly", "多項式次数", "Polynomial order");
@@ -70,6 +70,7 @@ const bool s_i18n = [] {
               "the per-face boundary-condition combo boxes and the symmetry / periodic check boxes");
     I18n::reg("pfb_uw_pml", "PML の詳細チェック",
               "the detailed PML check boxes");
+    I18n::reg("pfb_layers_def", "8 層、次数 4", "8 layers, order=4");
     return true;
 }();
 
@@ -109,7 +110,7 @@ PerFaceBCTab::PerFaceBCTab(Project *project, QWidget *parent)
             m_faceBC[r]->addItem(I18n::tr(key));
         m_faceBC[r]->setCurrentIndex(r == 4 ? 1 : 0);   // Z最小面のみ PEC
         m_faces->setCellWidget(r, 1, m_faceBC[r]);
-        m_faces->setItem(r, 2, new QTableWidgetItem("8 layers, order=4"));
+        m_faces->setItem(r, 2, new QTableWidgetItem(I18n::tr("pfb_layers_def")));
         m_faces->setItem(r, 3, new QTableWidgetItem(
             r == 4 ? I18n::tr("pfb_ground") : QString()));
     }

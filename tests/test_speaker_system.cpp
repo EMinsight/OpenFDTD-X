@@ -94,6 +94,8 @@ int main(int argc, char **argv)
     const QString elevation = text(0, Elevation);
     table->item(0, Azimuth)->setText("15");
     check(a.pa.speakers["L"].gainDb == -3.5 && a.pa.speakers["L"].az == 15 && text(0, Elevation) == elevation && reset->isEnabled(), "gain and aiming");
+    table->item(0, CoverageH)->setText("0");
+    check(a.pa.speakers["L"].coverageH == 0 && a.pa.speakers["L"].coverageV == 0 && text(0, Q) == "1.0", "0 degrees makes it omnidirectional");
     reset->click();
     check(!a.pa.speakers["L"].aimed && a.pa.speakers["L"].gainDb == -3.5 && !reset->isEnabled(), "back to the default aiming");
     dirBox(0)->setCurrentIndex(0);
@@ -167,6 +169,27 @@ int main(int argc, char **argv)
     check(shown(I18n::tr("rah_pa_spread").arg(QString::number(pa::seats(a, pa::layout(a)).stiLow, 'f', 2),
                                               QString::number(pa::seats(a, pa::layout(a)).directStd, 'f', 1))),
           "the map follows");
+    // 後ろ向きに置いても客席を向くところまで戻る (今の向きの近くだけを探さない)。
+    // 角度は ±180° に収まり、左右の音量が違うときは左右対称に縛らない
+    const double good = pa::seats(a, pa::layout(a)).score();
+    const auto aimed = [&](double azL, double azR, double gainR) {
+        QVector<PaSpeaker> sp = pa::layout(a);
+        for (PaSpeaker &s : sp) {
+            if (s.id == "L") s.az = azL;
+            if (s.id == "R") { s.az = azR; s.gainDb = gainR; }
+        }
+        pa::optimiseAim(a, &sp, -1);
+        return sp;
+    };
+    const auto backwards = aimed(179, -179, 0);
+    check(pa::seats(a, backwards).score() > good - 0.01, "speakers facing the wall find the seats");
+    bool wrapped = true;
+    for (double az : { 175.0, 179.0, -179.0 }) for (const PaSpeaker &s : aimed(az, -az, 0)) wrapped &= std::fabs(s.az) <= 180;
+    check(wrapped, "angles stay within half a turn");
+    const auto uneven = aimed(20, -20, -6);
+    check(backwards[0].az == -backwards[1].az && (uneven[0].az != -uneven[1].az || uneven[0].el != uneven[1].el),
+          "only speakers with the same level are mirrored");
+
     what->setCurrentIndex(1);
     check(shown(mean(-1)), "the direct sound level can be shown instead");
     // 別のプロジェクトを開いたとき

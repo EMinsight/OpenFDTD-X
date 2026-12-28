@@ -47,6 +47,8 @@ const bool s_i18n = [] {
     ofd::I18n::reg("ds_add", "追加", "Add");
     ofd::I18n::reg("ds_export", "エクスポート", "Export");
     ofd::I18n::reg("ds_exp_h5", "💾 HDF5 (一括)", "💾 HDF5 (bulk)");
+    ofd::I18n::reg("ds_exp_report", "📑 自動レポート (HTML)",
+              "📑 Auto-report (HTML)");
     return true;
 }();
 
@@ -139,10 +141,10 @@ DatasetsTab::DatasetsTab(Project *project, QWidget *parent)
     auto *se = new SectionBox(I18n::tr("ds_export"), body);
     auto *erow = new QHBoxLayout();
     const char *kExpLabels[] = { "📊 PNG/SVG", "📄 CSV", nullptr,
-                                 "📑 Auto-report (HTML)", "📑 PDF" };
+                                 "ds_exp_report", "📑 PDF" };
     for (const char *label : kExpLabels) {
         auto *b = new QPushButton(
-            label ? QString::fromUtf8(label) : I18n::tr("ds_exp_h5"), se);
+            label ? I18n::tr(QString::fromUtf8(label)) : I18n::tr("ds_exp_h5"), se);
         b->setEnabled(false);
         b->setToolTip(I18n::tr("ds_notimpl"));
         erow->addWidget(b);

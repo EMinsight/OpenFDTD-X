@@ -348,6 +348,11 @@ const bool s_i18n = [] {
               "(approximation based on WOA climatology) and the Mackenzie "
               "sound-speed formula. Querying the local dataset files is not "
               "implemented yet.");
+    I18n::reg("oe_bty_axis", "%1 km  /  最大水深 %2 m", "%1 km  /  max %2 m");
+    I18n::reg("oe_track_out", "%1: 測線の大半が陸か、格子の外です",
+              "%1: the track is mostly land or outside the grid");
+    I18n::reg("oe_flt_data", "海洋データ (*.nc *.grd *.xyz *.zip *.csv *.tif *.asc);;すべてのファイル (*)",
+              "Dataset files (*.nc *.grd *.xyz *.zip *.csv *.tif *.asc);;All files (*)");
     return true;
 }();
 
@@ -675,7 +680,7 @@ void OeBathyView::paintEvent(QPaintEvent *)
     p.drawText(QPointF(vx(12), vy(118)), QStringLiteral("0 km"));
     p.drawText(QRectF(vx(150), vy(112), vx(180), vy(10)),
                Qt::AlignRight | Qt::AlignVCenter,
-               QStringLiteral("%1 km  /  max %2 m")
+               I18n::tr("oe_bty_axis")
                    .arg(rMax, 0, 'f', rMax < 10 ? 1 : 0)
                    .arg(dMax, 0, 'f', 0));
     // 出所 — 実データか合成かを図の中で必ず区別する
@@ -1075,8 +1080,7 @@ void OeDownloadManager::importFiles()
 {
     const QStringList files = QFileDialog::getOpenFileNames(
         this, I18n::tr("oe_dl_browse"), QString(),
-        "Dataset files (*.nc *.grd *.xyz *.zip *.csv *.tif *.asc);;"
-        "All files (*)");
+        I18n::tr("oe_flt_data"));
     if (files.isEmpty()) return;
     const QString dir = oeDataDir();
     QDir().mkpath(dir);
@@ -1509,8 +1513,7 @@ void OceanEnvironmentTab::computeSection()
             // 経路の大半が陸・欠測なら断面として使わない (次の候補へ)
             if (pts.size() < 50) {
                 if (firstErr.isEmpty())
-                    firstErr = QStringLiteral("%1: the track is mostly land or "
-                                              "outside the grid").arg(grid.source);
+                    firstErr = I18n::tr("oe_track_out").arg(grid.source);
                 continue;
             }
             m_section = pts;

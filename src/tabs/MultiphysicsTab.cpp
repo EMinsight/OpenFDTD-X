@@ -204,23 +204,23 @@ struct ModuleDef {
     const char *labelKey;
 };
 const ModuleDef kModules[9] = {
-    { true,  "CHARGE",  "半導体電子輸送", "FDTD ↔ CHARGE",
+    { true,  "電荷",  "半導体電子輸送", "FDTD ↔ 電荷",
       "電流→屈折率変調 (プラズマ効果)", OPT,      "mp_charge"  },
-    { true,  "HEAT",    "熱伝導",         "FDTD → HEAT",
+    { true,  "熱",    "熱伝導",         "FDTD → 熱",
       "光吸収→温度上昇→熱光学",         OPT | EM, "mp_heat"    },
-    { false, "STRESS",  "応力解析",       "STRESS → FDTD",
+    { false, "応力",  "応力解析",       "応力 → FDTD",
       "応力光学効果",                   OPT,      "mp_stress"  },
-    { false, "RF",      "回路",           "FDTD ↔ Circuit",
+    { false, "回路",      "回路",           "FDTD ↔ 回路",
       "SPICE/INTERCONNECT 連携",        EM | OPT, "mp_circuit" },
-    { false, "CFD",     "流体",           "CFD → 音響",
+    { false, "流体",     "流体",           "流体 → 音響",
       "流体騒音 (Aeroacoustics)",       AC,       nullptr      },
-    { false, "BIOHEAT", "生体熱輸送",     "FDTD → BioHeat",
+    { false, "生体熱", "生体熱輸送",     "FDTD → 生体熱",
       "SAR→温度上昇 (Pennes方程式)",    EM,       nullptr      },
-    { false, "VIBRO",   "構造振動",       "VIBRO ↔ Acoustic",
+    { false, "振動",   "構造振動",       "振動 ↔ 音響",
       "振動音響 (車体/楽器)",           AC | UW,  nullptr      },
-    { false, "FSI",     "流体構造連成",   "FSI ↔ Acoustic",
+    { false, "流体構造",     "流体構造連成",   "流体構造 ↔ 音響",
       "波浪・水中構造振動",             UW,       nullptr      },
-    { false, "OCEAN",   "海洋環境",       "OCEAN → Acoustic",
+    { false, "海洋",   "海洋環境",       "海洋環境 → 音響",
       "水温/塩分/流れ→音速分布",        UW,       nullptr      },
 };
 
@@ -562,7 +562,7 @@ void MultiphysicsTab::rebuildDomain()
 {
     const Domain d = m_p->activeDomain();
     const unsigned bit = domainBit(d);
-    m_hint->setText(I18n::tr("mph_hint").arg(domainKey(d).toUpper()));
+    m_hint->setText(I18n::tr("mph_hint").arg(I18n::tr("d_" + domainKey(d))));
 
     // ── モジュール一覧 (ドメインフィルタ) ──────────────────────────────────
     m_modules->clearSpans();

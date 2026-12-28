@@ -49,9 +49,9 @@ const bool s_i18nGlassX = [] {
               "(CSV / Zemax AGF 取込をご利用ください)。",
               "Maker-DB update: online update is not available yet (use the CSV / "
               "Zemax AGF import).");
-    I18n::reg("gcx_use_lens", "Lens Editorで使用", "Use in Lens Editor");
+    I18n::reg("gcx_use_lens", "レンズ設計で使用", "Use in Lens Editor");
     I18n::reg("gcx_use_lens_msg",
-              "%1 をクリップボードにコピーしました — Lens Editor のガラス欄に"
+              "%1 をクリップボードにコピーしました — レンズ設計タブのガラス欄に"
               "貼り付けてください。",
               "Copied %1 to the clipboard — paste it into the Lens Editor glass "
               "column.");
@@ -85,6 +85,9 @@ const bool s_i18nGlassX = [] {
               "代用します。",
               "▸ Without Sellmeier coefficients, nd and vd drive a simplified "
               "first-order dispersion.");
+    I18n::reg("gc_sell_b", "セルマイヤー係数 B", "Sellmeier B");
+    I18n::reg("gc_sell_c", "セルマイヤー係数 C", "Sellmeier C");
+    I18n::reg("gc_dispersive", "%1 (分散)", "%1 (dispersive)");
     return true;
 }();
 
@@ -272,8 +275,8 @@ GlassCatalogTab::GlassCatalogTab(Project *project, QWidget *parent)
     sDet->form()->addRow("nd / vd", m_detNd);
     sDet->form()->addRow("n @ 1550nm", m_detN1550);
     sDet->form()->addRow("n @ 633nm", m_detN633);
-    sDet->form()->addRow("Sellmeier B", m_detB);
-    sDet->form()->addRow("Sellmeier C", m_detC);
+    sDet->form()->addRow(I18n::tr("gc_sell_b"), m_detB);
+    sDet->form()->addRow(I18n::tr("gc_sell_c"), m_detC);
 
     m_dispersion = new MiniPlot(sDet);
     m_dispersion->setLabels(QString::fromUtf8("λ [nm]"), "n");
@@ -469,14 +472,14 @@ void GlassCatalogTab::importCatalog(bool agf)
 {
     const QString path = QFileDialog::getOpenFileName(this,
         agf ? I18n::tr("gc_import_agf") : I18n::tr("gc_import_csv"), {},
-        agf ? "Zemax AGF (*.agf);;All files (*)"
-            : "CSV (*.csv);;All files (*)");
+        agf ? QStringLiteral("Zemax AGF (*.agf);;") + I18n::tr("flt_all")
+            : QStringLiteral("CSV (*.csv);;") + I18n::tr("flt_all"));
     if (path.isEmpty()) return;
 
     const GlassImportResult r = agf ? GlassCatalog::importAgf(path)
                                     : GlassCatalog::importCsv(path);
     if (!r.ok) {
-        m_status->setText("error: " + r.error);
+        m_status->setText(I18n::tr("err_prefix").arg(r.error));
         return;
     }
     m_status->setText(I18n::tr("gc_imported")

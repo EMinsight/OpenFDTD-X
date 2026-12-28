@@ -1,5 +1,6 @@
 // H5Reader.cpp
 #include "H5Reader.h"
+#include "H5Lock.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -147,6 +148,7 @@ struct Ids {
 bool H5Reader::listDatasets(const QString &path, QVector<H5DatasetInfo> &out,
                             QString *err)
 {
+    const H5Lock lock(h5Mutex());
     out.clear();
     const hid_t file = openRead(path, err);
     if (file < 0) return false;
@@ -163,6 +165,7 @@ bool H5Reader::listDatasets(const QString &path, QVector<H5DatasetInfo> &out,
 bool H5Reader::read2D(const QString &path, const QString &dset,
                       QVector<double> &out, int &rows, int &cols, QString *err)
 {
+    const H5Lock lock(h5Mutex());
     Ids id;
     id.file = openRead(path, err);
     if (id.file < 0) return false;
@@ -192,6 +195,7 @@ bool H5Reader::read2DWindow(const QString &path, const QString &dset,
                             int &rows, int &cols, QVector<double> &out,
                             QString *err)
 {
+    const H5Lock lock(h5Mutex());
     Ids id;
     id.file = openRead(path, err);
     if (id.file < 0) return false;
@@ -232,6 +236,7 @@ bool H5Reader::read1DWindow(const QString &path, const QString &dset,
                             qlonglong i0, int &count, QVector<double> &out,
                             QString *err)
 {
+    const H5Lock lock(h5Mutex());
     Ids id;
     id.file = openRead(path, err);
     if (id.file < 0) return false;
@@ -267,6 +272,7 @@ bool H5Reader::readFrame(const QString &path, const QString &dset, int frame,
                          QVector<double> &out, int &rows, int &cols,
                          QString *err)
 {
+    const H5Lock lock(h5Mutex());
     Ids id;
     id.file = openRead(path, err);
     if (id.file < 0) return false;
@@ -305,6 +311,7 @@ bool H5Reader::readOuter(const QString &path, const QString &dset, int index,
                          std::vector<float> &out, QVector<qlonglong> &dims,
                          QString *err)
 {
+    const H5Lock lock(h5Mutex());
     out.clear();
     dims.clear();
     Ids id;
@@ -344,6 +351,7 @@ bool H5Reader::readAll(const QString &path, const QString &dset,
                        QVector<double> &out, QVector<qlonglong> &dims,
                        QString *err)
 {
+    const H5Lock lock(h5Mutex());
     out.clear();
     dims.clear();
     Ids id;
@@ -482,6 +490,7 @@ bool H5Reader::readOfdMidSlice(const QString &path, QVector<double> &cells,
                                int &rows, int &cols, QString *groupName,
                                QString *err)
 {
+    const H5Lock lock(h5Mutex());
     cells.clear();
     rows = cols = 0;
 
@@ -563,6 +572,7 @@ bool H5Reader::readOfdMidSlice(const QString &path, QVector<double> &cells,
 bool H5Reader::readOfdSeriesTimes(const QString &path, const QString &comp,
                                   QVector<double> &out, QString *err)
 {
+    const H5Lock lock(h5Mutex());
     out.clear();
     Ids id;
     id.file = openRead(path, err);
@@ -600,6 +610,7 @@ bool H5Reader::readOfdSeriesTimes(const QString &path, const QString &comp,
 bool H5Reader::ofdSeriesInfo(const QString &path, const QString &comp,
                              H5OfdSeriesInfo &out, QString *err)
 {
+    const H5Lock lock(h5Mutex());
     out = H5OfdSeriesInfo();
 
     // ── 新: /timeseries/<comp> {Nt, Nx+1, Ny+1, Nz+1, 3} ───────────────────
@@ -657,6 +668,7 @@ bool H5Reader::readOfdSeriesFrame(const QString &path, const QString &comp,
                                   int &rows, int &cols, QString *label,
                                   QString *err)
 {
+    const H5Lock lock(h5Mutex());
     cells.clear();
     rows = cols = 0;
     axis = qBound(0, axis, 2);
@@ -774,6 +786,7 @@ bool H5Reader::ofdGridCoords(const QString &path, QVector<double> &xs,
                              QVector<double> &ys, QVector<double> &zs,
                              QString *err)
 {
+    const H5Lock lock(h5Mutex());
     xs.clear();
     ys.clear();
     zs.clear();

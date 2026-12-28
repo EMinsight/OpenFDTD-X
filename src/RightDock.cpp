@@ -1,5 +1,6 @@
 // RightDock.cpp
 #include "RightDock.h"
+#include "widgets/Viewport3D.h"   // ComponentDrop::displayName
 #include "I18n.h"
 #include "core/Project.h"
 #include "widgets/LogConsole.h"
@@ -20,16 +21,26 @@ using namespace ofd;
 
 namespace {
 const bool s_i18n = [] {
-    ofd::I18n::reg("rd_seg_tree",  "Tree",  "Tree");
-    ofd::I18n::reg("rd_seg_log",   "Log",   "Log");
-    ofd::I18n::reg("rd_seg_props", "Props", "Props");
-    ofd::I18n::reg("rd_selected",  "選択中 / Selected", "Selected");
+    ofd::I18n::reg("rd_seg_tree",  "ツリー",  "Tree");
+    ofd::I18n::reg("rd_seg_log",   "ログ",   "Log");
+    ofd::I18n::reg("rd_seg_props", "属性", "Props");
+    ofd::I18n::reg("rd_selected",  "選択中", "Selected");
     ofd::I18n::reg("rd_no_sel",
         "ツリーで要素を選択してください。", "Select an item in the tree.");
     // 音響/水中ドメイン用の表記 (EM の feed/point は波源・観測点として
     // 意味を持たないため、ツリー上の見せ方だけ切り替える)
     ofd::I18n::reg("rd_src_point",  "点音源", "Point source");
     ofd::I18n::reg("rd_probe_recv", "受音点", "Receiver");
+    ofd::I18n::reg("rd_cells", "%L1 セル", "%L1 cells");
+    ofd::I18n::reg("rd_axis_cells", "%1 セル [%2, %3]", "%1 cells [%2, %3]");
+    ofd::I18n::reg("rd_mat", "材料 %1", "mat %1");
+    ofd::I18n::reg("rd_feed", "給電点 %1", "feed %1");
+    ofd::I18n::reg("rd_point", "観測点 %1", "point %1");
+    ofd::I18n::reg("rd_planewave", "平面波", "planewave");
+    ofd::I18n::reg("rd_disp", "分散 ε∞=%1", "disp ε∞=%1");
+    ofd::I18n::reg("rd_value", "値", "Value");
+    ofd::I18n::reg("rd_group", "分類", "Group");
+    ofd::I18n::reg("rd_children", "子要素", "Children");
     return true;
 }();
 } // namespace
@@ -125,12 +136,12 @@ void RightDock::showProperties(QTreeWidgetItem *item)
 
     m_propForm->addRow(I18n::tr("rd_selected"), mono(item->text(0)));
     if (!item->text(1).isEmpty())
-        m_propForm->addRow(QStringLiteral("値 / Value"), mono(item->text(1)));
+        m_propForm->addRow(I18n::tr("rd_value"), mono(item->text(1)));
     if (item->parent())
-        m_propForm->addRow(QStringLiteral("分類 / Group"),
+        m_propForm->addRow(I18n::tr("rd_group"),
                            mono(item->parent()->text(0)));
     if (item->childCount() > 0)
-        m_propForm->addRow(QStringLiteral("子要素 / Children"),
+        m_propForm->addRow(I18n::tr("rd_children"),
                            mono(QString::number(item->childCount())));
 }
 
@@ -155,12 +166,12 @@ void RightDock::rebuildTree()
     root->setExpanded(true);
 
     auto *mesh = new QTreeWidgetItem(root, { I18n::tr("rd_tree_mesh"),
-        QStringLiteral("%L1 cells").arg(m_project->totalCells()) });
+        I18n::tr("rd_cells").arg(m_project->totalCells()) });
     static const char *axisName[3] = { "X", "Y", "Z" };
     for (int a = 0; a < 3; ++a) {
         const MeshAxis &ax = m_project->mesh(a);
         new QTreeWidgetItem(mesh, { axisName[a],
-            QStringLiteral("%1 cells [%2, %3]")
+            I18n::tr("rd_axis_cells")
                 .arg(ax.totalCells())
                 .arg(QString::number(ax.min(), 'g', 4),
                      QString::number(ax.max(), 'g', 4)) });
@@ -175,7 +186,7 @@ void RightDock::rebuildTree()
             ? QStringLiteral("ρ=%1 c=%2 α=%3")
                   .arg(m.rho).arg(m.soundSpeed).arg(m.absorption)
             : (m.type == 2)
-            ? QStringLiteral("disp ε∞=%1").arg(m.einf)
+            ? I18n::tr("rd_disp").arg(m.einf)
             : QStringLiteral("εr=%1 σ=%2").arg(m.epsr).arg(m.esgm);
         new QTreeWidgetItem(mats, {
             QStringLiteral("#%1 %2").arg(id++).arg(m.name), desc });
@@ -188,8 +199,8 @@ void RightDock::rebuildTree()
         new QTreeWidgetItem(geom, {
             QStringLiteral("#%1 %2").arg(unit++).arg(
                 g.name.isEmpty() ? I18n::tr("ge_shape_" + QString::number(g.shape))
-                                 : g.name),
-            QStringLiteral("mat %1").arg(g.materialId) });
+                                 : ComponentDrop::displayName(g.name)),
+            I18n::tr("rd_mat").arg(g.materialId) });
 
     // planewave は音響/水中では意味を持たないため表示しない
     // (モデル上の enabled はそのまま — 表示だけ抑制し、件数も表示に合わせる)
@@ -200,10 +211,10 @@ void RightDock::rebuildTree()
         // 音響/水中は点音源 (dir 成分 Ex 等は無意味なので出さない)
         new QTreeWidgetItem(srcs, { acoustic
                 ? I18n::tr("rd_src_point")
-                : QStringLiteral("feed %1").arg(f.dir),
+                : I18n::tr("rd_feed").arg(f.dir),
             QStringLiteral("(%1, %2, %3)").arg(f.x).arg(f.y).arg(f.z) });
     if (showPw)
-        new QTreeWidgetItem(srcs, { "planewave",
+        new QTreeWidgetItem(srcs, { I18n::tr("rd_planewave"),
             QStringLiteral("θ=%1 φ=%2").arg(m_project->planewave().theta)
                                        .arg(m_project->planewave().phi) });
 
@@ -213,7 +224,7 @@ void RightDock::rebuildTree()
         // 音響/水中は受音点 (dir 成分表示は抑制)
         new QTreeWidgetItem(pts, { acoustic
                 ? I18n::tr("rd_probe_recv")
-                : QStringLiteral("point %1").arg(pr.dir),
+                : I18n::tr("rd_point").arg(pr.dir),
             QStringLiteral("(%1, %2, %3)").arg(pr.x).arg(pr.y).arg(pr.z) });
 
     // 集中定数負荷 (R/L/C) は EM 専用 — 他ドメインではデータが

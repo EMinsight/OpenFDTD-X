@@ -44,7 +44,7 @@ const bool s_i18n = [] {
     I18n::reg("psol_title", "光学ソルバ選択", "Photonics solver");
     I18n::reg("psol_hint",
         "光解析は4種のソルバを問題に応じて使い分けます。\n"
-        "同じプロジェクト形状を異なるソルバで検証可能 (Cross-validation)。",
+        "同じプロジェクト形状を異なるソルバで検証可能。",
         "Photonic analysis uses four solvers depending on the problem.\n"
         "The same project geometry can be verified with different solvers "
         "(cross-validation).");
@@ -55,7 +55,7 @@ const bool s_i18n = [] {
     I18n::reg("psol_examples", "適用例", "Examples");
 
     // カード本文 (mock の methods[] をそのまま)
-    I18n::reg("psol_fdtd_full", "Finite-Difference Time-Domain",
+    I18n::reg("psol_fdtd_full", "時間領域差分法",
                                 "Finite-Difference Time-Domain");
     I18n::reg("psol_fdtd_best", "広帯域・任意形状・分散材料・パルス応答",
         "broadband, arbitrary shapes, dispersive materials, pulse response");
@@ -65,7 +65,7 @@ const bool s_i18n = [] {
     I18n::reg("psol_fdtd_ex", "BPF, リング共振器, メタサーフェス, 光導波路, PhC",
         "BPF, ring resonators, metasurfaces, waveguides, PhC");
 
-    I18n::reg("psol_rcwa_full", "Rigorous Coupled-Wave Analysis",
+    I18n::reg("psol_rcwa_full", "厳密結合波解析",
                                 "Rigorous Coupled-Wave Analysis");
     I18n::reg("psol_rcwa_best", "周期格子の効率計算・薄膜・回折次数",
         "efficiency of periodic gratings, thin films, diffraction orders");
@@ -76,7 +76,7 @@ const bool s_i18n = [] {
     I18n::reg("psol_rcwa_ex", "DBR, 透過/反射格子, 1D/2D メタサーフェス, 太陽電池薄膜",
         "DBR, transmission/reflection gratings, 1D/2D metasurfaces, PV thin films");
 
-    I18n::reg("psol_bpm_full", "Beam Propagation Method", "Beam Propagation Method");
+    I18n::reg("psol_bpm_full", "ビーム伝搬法", "Beam Propagation Method");
     I18n::reg("psol_bpm_best", "パラメシ近似で導波路を秒単位で解く",
         "solves waveguides in seconds with the paraxial approximation");
     I18n::reg("psol_bpm_weak", "大角度散乱・後方反射不可",
@@ -86,7 +86,7 @@ const bool s_i18n = [] {
     I18n::reg("psol_bpm_ex", "スプリッタ, 長距離導波路, MZI 設計, AWG",
         "splitters, long waveguides, MZI design, AWG");
 
-    I18n::reg("psol_fmm_full", "Fourier Modal Method (S-Matrix)",
+    I18n::reg("psol_fmm_full", "フーリエモーダル法 (S 行列)",
                                "Fourier Modal Method (S-Matrix)");
     I18n::reg("psol_fmm_best", "層状周期構造、安定なS行列カスケード",
         "layered periodic structures, stable S-matrix cascade");
@@ -121,7 +121,7 @@ const bool s_i18n = [] {
     I18n::reg("psol_orders", "Fourier 次数 (Nx, Ny)", "Fourier orders (Nx, Ny)");
     I18n::reg("psol_harm_fmt", "(計 %1×%2 = %3 ハーモニクス)",
                                "(%1×%2 = %3 harmonics total)");
-    I18n::reg("psol_trunc", "Truncation 法", "Truncation");
+    I18n::reg("psol_trunc", "次数の打ち切り方", "Truncation");
     I18n::reg("psol_trunc_rect", "矩形 (Nx×Ny)", "Rectangular (Nx×Ny)");
     I18n::reg("psol_trunc_circ", "円形 (推奨)", "Circular (recommended)");
     I18n::reg("psol_trunc_para", "放物線", "Parabolic");
@@ -160,7 +160,7 @@ const bool s_i18n = [] {
     I18n::reg("psol_dz_hint", "(自動推定: λ/(4n_eff))", "(auto estimate: λ/(4n_eff))");
     I18n::reg("psol_prop_len", "伝搬距離", "Propagation length");
     I18n::reg("psol_nref", "参照屈折率 n_ref", "Reference index n_ref");
-    I18n::reg("psol_bpm_tbc", "TBC (Transparent)", "TBC (Transparent)");
+    I18n::reg("psol_bpm_tbc", "TBC (透明境界)", "TBC (Transparent)");
     I18n::reg("psol_in_mode", "入射モード", "Input mode");
     I18n::reg("psol_gauss", "ガウシアン", "Gaussian");
     I18n::reg("psol_bidir", "双方向BPM (後方散乱含む)",
@@ -235,7 +235,7 @@ const bool s_i18n = [] {
     // ── クロスバリデーション / ハイブリッド ──
     I18n::reg("psol_cross_sec", "クロスバリデーション", "Cross-validation");
     I18n::reg("psol_cross_hint",
-        "同じ問題を複数ソルバで解いて結果を相互検証 (Lumerical style)",
+        "同じ問題を複数ソルバで解いて結果を相互検証",
         "Solve the same problem with several solvers and cross-check the results "
         "(Lumerical style)");
     I18n::reg("psol_run_fdtd", "FDTD で実行", "Run with FDTD");
@@ -342,7 +342,7 @@ const bool s_i18n = [] {
               "the re-run check boxes");
     I18n::reg("psol_uw_fdtd", "FDTD ページの入力 (シミュレーション時間・シャットオフ・サブピクセル・共形メッシュ等)",
               "the FDTD page inputs (simulation time, shutoff, subpixel averaging, conformal mesh, …)");
-    I18n::reg("psol_uw_rcwa", "Truncation 法・偏光角 ψ・TE/TM・出力のチェック",
+    I18n::reg("psol_uw_rcwa", "次数の打ち切り方・偏光角 ψ・TE/TM・出力のチェック",
               "the truncation scheme, the polarisation angle psi, TE/TM and the output check boxes");
     I18n::reg("psol_uw_rcwa_ok", "周期・次数・層分割・波長範囲 (.ofdx へ保存されます)・入射角 θ, φ (orcwa へ渡します)",
               "the period, orders, layer slicing and wavelength range (saved to .ofdx) and the incidence angles theta, phi (passed to orcwa)");
@@ -361,6 +361,11 @@ const bool s_i18n = [] {
               "the propagation direction and distance, the boundary condition and the bidirectional / vector / output check boxes");
     I18n::reg("psol_uw_bpm_ok", "アルゴリズム・Δz・n_ref・入射モード",
               "the algorithm, dz, n_ref and the launch mode");
+    I18n::reg("psol_hy_ray", "光線追跡", "Ray tracing");
+    I18n::reg("psol_conformal", "形状適合 (Conformal)", "Conformal");
+    I18n::reg("psol_cn", "FDM-BPM (クランク・ニコルソン)", "FDM-BPM (Crank-Nicolson)");
+    I18n::reg("psol_wide", "広角 BPM (パデ)", "Wide-Angle BPM (Padé)");
+    I18n::reg("psol_abc", "ABC (吸収境界)", "ABC");
     return true;
 }();
 
@@ -603,7 +608,7 @@ PhotonicsSolversTab::PhotonicsSolversTab(Project *project, QWidget *parent)
     hy->setMinimumHeight(150);
     const struct { QString region, solver, role; bool acc; } kHybrid[4] = {
         { I18n::tr("psol_hy_cell"), "RCWA/FMM",     I18n::tr("psol_hy_cell_role"), true  },
-        { I18n::tr("psol_hy_lens"), "Ray tracing",  I18n::tr("psol_hy_lens_role"), false },
+        { I18n::tr("psol_hy_lens"), I18n::tr("psol_hy_ray"),  I18n::tr("psol_hy_lens_role"), false },
         { I18n::tr("psol_hy_wg"),   "BPM",          I18n::tr("psol_hy_wg_role"),   false },
         { I18n::tr("psol_hy_res"),  "FDTD",         I18n::tr("psol_hy_res_role"),  true  },
     };
@@ -709,7 +714,7 @@ QWidget *PhotonicsSolversTab::buildFdtdPage()
     m_subpixel->setChecked(true);
     s->form()->addRow(I18n::tr("psol_subpixel"), m_subpixel);
 
-    m_confMesh = makeSeg({ I18n::tr("psol_stair"), "Conformal", "Yu-Mittra" }, 1, s);
+    m_confMesh = makeSeg({ I18n::tr("psol_stair"), I18n::tr("psol_conformal"), "Yu-Mittra" }, 1, s);
     s->form()->addRow(I18n::tr("psol_conf_mesh"), m_confMesh);
 
     auto *bcRow = new QHBoxLayout();
@@ -827,8 +832,8 @@ QWidget *PhotonicsSolversTab::buildBpmPage()
     hint->setWordWrap(true);
     s->form()->addRow(hint);
 
-    m_bpmAlgo = makeSeg({ "FFT-BPM", "FDM-BPM (Crank-Nicolson)",
-                          QString::fromUtf8("Wide-Angle BPM (Padé)") }, 0, s);
+    m_bpmAlgo = makeSeg({ "FFT-BPM", I18n::tr("psol_cn"),
+                          I18n::tr("psol_wide") }, 0, s);
     s->form()->addRow(I18n::tr("psol_algo"), m_bpmAlgo);
 
     m_bpmDir = makeSeg({ "+X", "+Y", "+Z" }, 2, s);

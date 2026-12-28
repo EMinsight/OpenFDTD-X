@@ -49,7 +49,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_tab_signal", "入力信号 (WAV)", "Input signal (WAV)");
     I18n::reg("asrc_tab_directivity", "指向性", "Directivity");
     I18n::reg("asrc_tab_array", "アレイ・ライン音源", "Array / line sources");
-    I18n::reg("asrc_tab_aural", "可聴化 / Auralization", "Auralization");
+    I18n::reg("asrc_tab_aural", "可聴化", "Auralization");
     // sources
     I18n::reg("asrc_sources_section", "音源一覧", "Sources");
     I18n::reg("asrc_src_hint_uw",
@@ -129,7 +129,7 @@ const bool s_i18n = [] {
               "選択した行の「信号」列を空にします。",
               "Clears the “Signal” cell of the selected row.");
     I18n::reg("asrc_btn_preset", "プリセット", "Presets");
-    I18n::reg("asrc_col_spl_room", "SPL@1m [dB]", "SPL@1m [dB]");
+    I18n::reg("asrc_col_spl_room", "1 m の SPL [dB]", "SPL@1m [dB]");
     I18n::reg("asrc_col_spl_uw", "SL [dB re μPa·m]", "SL [dB re μPa·m]");
     I18n::reg("asrc_new_src", "新規音源", "New source");
     // 音源一覧はモデル (.ofdx) に保存されるが、まだソルバー入力には
@@ -333,7 +333,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_hpf_chk", "DC除去 20Hz", "DC removal 20 Hz");
     I18n::reg("asrc_lib_section", "ライブラリ", "Library");
     I18n::reg("asrc_lib_hint",
-              "可聴化・明瞭度評価に使う無響録音 (anechoic recordings) の"
+              "可聴化・明瞭度評価に使う無響録音の"
               "推奨素材一覧 (用途の指針)。",
               "Recommended anechoic recording material for auralization and "
               "intelligibility work (guidance, not files).");
@@ -379,7 +379,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_preview_fail", "読み込み失敗: %1", "Load failed: %1");
     // 未読込時は数値を出さない ("—")
     I18n::reg("asrc_preview_none",
-              "RMS: — · Peak: — · Crest factor: —",
+              "RMS: — · ピーク: — · 波高率: —",
               "RMS: — · Peak: — · Crest factor: —");
     I18n::reg("asrc_preview_placeholder",
               "▸ ファイル未選択 — 波形は形状のプレースホルダで、実測値では"
@@ -390,7 +390,7 @@ const bool s_i18n = [] {
               "RMS / Peak / crest factor.");
     // 書式は日英共通 (数値と単位のみ)
     I18n::reg("asrc_preview_stats",
-              "RMS: %1 dBFS · Peak: %2 dBFS · Crest factor: %3 dB",
+              "RMS: %1 dBFS · ピーク: %2 dBFS · 波高率: %3 dB",
               "RMS: %1 dBFS · Peak: %2 dBFS · Crest factor: %3 dB");
     // WAV 試聴 (外部 CLI プレイヤ — QtMultimedia は使わない)
     I18n::reg("asrc_listen_title", "WAV 試聴", "WAV preview");
@@ -408,7 +408,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_dir_section", "指向性パターン", "Directivity");
     I18n::reg("asrc_dir_hint",
               "音源の放射特性。CLF (Common Loudspeaker Format) / GLL (Generic "
-              "Loudspeaker Library) / 測定 polar データ / 解析モデルから選択 "
+              "Loudspeaker Library) / 測定した指向性 / 解析モデルから選択 "
               "(CLF/GLL はパーサ未実装 — ファイル名の記録のみ)。",
               "Radiation characteristics of the source. Choose from CLF (Common "
               "Loudspeaker Format) / GLL (Generic Loudspeaker Library) / "
@@ -424,9 +424,9 @@ const bool s_i18n = [] {
     I18n::reg("asrc_s_horn", "ホーン (CD型)", "Horn (CD type)");
     I18n::reg("asrc_s_line", "ラインアレイ要素", "Line array element");
     I18n::reg("asrc_s_clf", "CLF/GLL ファイル", "CLF/GLL file");
-    I18n::reg("asrc_s_measured", "測定 polar (.txt)", "Measured polar (.txt)");
+    I18n::reg("asrc_s_measured", "測定した指向性 (.txt)", "Measured polar (.txt)");
     I18n::reg("asrc_gll_section", "CLF/GLL ファイル", "Loudspeaker file");
-    I18n::reg("asrc_origin", "参照点 (origin)", "Reference point (origin)");
+    I18n::reg("asrc_origin", "参照点", "Reference point (origin)");
     I18n::reg("asrc_o_acoustic", "音響中心", "Acoustic centre");
     I18n::reg("asrc_o_physical", "物理中心", "Physical centre");
     I18n::reg("asrc_o_custom", "カスタム", "Custom");
@@ -444,7 +444,7 @@ const bool s_i18n = [] {
               "全帯域で同じ値になります (表の値は閉形式の実計算: "
               "-6dB 全角 = 2·acos((10^(-6/20)(a+b)−a)/b)、"
               "Q = (a+b)²/(a²+b²/3)、DI = 10·log10 Q)。"
-              "実機の帯域別指向性には CLF/GLL または測定 polar が必要です"
+              "実機の帯域別指向性には CLF/GLL または測定した指向性 が必要です"
               " (パーサ未実装)。",
               "The first-order model r(θ) = a + b·cosθ is frequency "
               "independent, so every band shares the same value (computed in "
@@ -453,7 +453,7 @@ const bool s_i18n = [] {
               "loudspeaker needs CLF/GLL or measured polar data (parser not "
               "implemented).");
     I18n::reg("asrc_band_note_file",
-              "CLF/GLL・測定 polar はパーサ未実装のため、帯域別の値を算出"
+              "CLF/GLL・測定した指向性 はパーサ未実装のため、帯域別の値を算出"
               "できません (「—」)。解析モデル (円形ピストン / ホーン / "
               "ラインアレイ要素) を選ぶと、選択中の一次指向性モデルの理論値を"
               "表示します。",
@@ -467,12 +467,12 @@ const bool s_i18n = [] {
     I18n::reg("asrc_col_q", "Q値", "Q");
     I18n::reg("asrc_polar_section", "可視化", "Polar plot preview");
     I18n::reg("asrc_polar_hint",
-              "水平面 (azimuth) ポーラパターン — 一次指向性モデル "
+              "水平面のポーラパターン — 一次指向性モデル "
               "r = a + b·cosθ (周波数非依存)",
               "Horizontal (azimuth) polar pattern — first-order model "
               "r = a + b·cosθ (frequency-independent)");
     I18n::reg("asrc_polar_note_clf",
-              "CLF/GLL・測定 polar のパーサは未実装 — 表示は選択中の解析モデル"
+              "CLF/GLL・測定した指向性 のパーサは未実装 — 表示は選択中の解析モデル"
               " (一次指向性) の理論パターンです。",
               "CLF/GLL and measured-polar parsers are not implemented — the "
               "plot shows the theoretical pattern of the selected analytic "
@@ -488,7 +488,7 @@ const bool s_i18n = [] {
               "Showing a real device response needs CLF/GLL or measured data "
               "(parser not implemented).");
     I18n::reg("asrc_fr_note_file",
-              "CLF/GLL・測定 polar は未解析のため、軸上周波数特性を表示"
+              "CLF/GLL・測定した指向性 は未解析のため、軸上周波数特性を表示"
               "できません (グラフは空)。",
               "CLF/GLL and measured polar data are not parsed, so the on-axis "
               "frequency response cannot be shown (empty plot).");
@@ -517,7 +517,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_uniform", "均一性目標", "Uniformity target");
     I18n::reg("asrc_grating", "蜂巣構造防止 (グレーティングローブ抑制)",
               "Grating lobe suppression");
-    I18n::reg("asrc_airabs", "Air absorption 補償",
+    I18n::reg("asrc_airabs", "空気吸収の補償",
               "Air absorption compensation");
     I18n::reg("asrc_steer_unit", "° (下向き正)", "° (down positive)");
     // 「未実装」ではなく「この画面の量には効かない」— 理由を取り違えると
@@ -591,10 +591,10 @@ const bool s_i18n = [] {
     I18n::reg("asrc_l_endfire", "エンドファイア", "End-fire");
     I18n::reg("asrc_l_cardioid", "カーディオイド", "Cardioid");
     I18n::reg("asrc_l_gradient", "勾配", "Gradient");
-    I18n::reg("asrc_rev_rear", "位相反転 (rear)", "Polarity invert (rear)");
+    I18n::reg("asrc_rev_rear", "後方の位相反転", "Polarity invert (rear)");
     I18n::reg("asrc_rev_chk", "ON (前方放射重視)",
               "ON (front radiation priority)");
-    I18n::reg("asrc_delay_rear", "遅延 (rear)", "Delay (rear)");
+    I18n::reg("asrc_delay_rear", "後方の遅延", "Delay (rear)");
     // aural
     I18n::reg("asrc_aural_section", "可聴化", "Auralization");
     I18n::reg("asrc_aural_hint",
@@ -745,7 +745,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_q_title", "可聴化品質指標", "Auralization quality metrics");
     I18n::reg("asrc_q_refl_n", "%1 個", "%1 events");
     I18n::reg("asrc_q_lf_need",
-              "音響タブの Image-Source で計算できます (直方体の室)",
+              "音響タブの鏡像法で計算できます (直方体の室)",
               "use Image-Source on the Acoustics tab (box-shaped rooms)");
     I18n::reg("asrc_uw_norm",
               "正規化・遅延・位相のチェックの、ソルバ入力への反映 "
@@ -765,6 +765,15 @@ const bool s_i18n = [] {
               "computed by the GUI from these very settings");
     I18n::reg("asrc_uw_conv", "畳み込み設定 (レンダリング品質・HRTF・出力形式)",
               "the convolution settings (render quality, HRTF, output format)");
+    I18n::reg("asrc_ax_rel", "相対レベル [dB]", "rel. level [dB]");
+    I18n::reg("asrc_beam_steer", "ビームの向き", "Beam steering");
+    I18n::reg("asrc_q_itdg", "ITDG (初期時間遅延)",
+              "ITDG (Initial Time Delay Gap)");
+    I18n::reg("asrc_ch_ambi", "アンビソニックス (B フォーマット)", "Ambisonics (B-format)");
+    I18n::reg("asrc_polar_info", "<b>種類:</b> %1<br><b>-3 dB の幅:</b> %2<br><b>-6 dB の幅:</b> %3<br><b>前後比:</b> %4<br><b>Q:</b> %5 (DI %6 dB)",
+              "<b>Type:</b> %1<br><b>-3 dB beam:</b> %2<br><b>-6 dB beam:</b> %3<br><b>F/B ratio:</b> %4<br><b>Q:</b> %5 (DI %6 dB)");
+    I18n::reg("asrc_flt_spk", "スピーカーのデータ (*.clf *.gll *.xglc *.spk *.so8);;すべてのファイル (*)",
+              "Loudspeaker (*.clf *.gll *.xglc *.spk *.so8);;All files (*)");
     return true;
 }();
 
@@ -846,7 +855,7 @@ void decorateSignalCell(QTableWidgetItem *it, const QString &signal,
                         const QBrush &missingBrush, const QBrush &normalBrush)
 {
     if (!looksLikeAudioPath(signal)) {
-        it->setText(signal);
+        it->setText(tabhelp::shownDefault(signal));
         it->setToolTip(QString());
         it->setForeground(normalBrush);
         return;
@@ -1154,7 +1163,7 @@ QWidget *AcousticSourceTab::buildSourcesPage()
     connect(addBtn, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("asrc_btn_addfile"), QString(),
-            "Audio (*.wav *.flac *.aiff *.ogg);;All files (*)");
+            I18n::tr("asrc_sig_filter"));
         if (path.isEmpty()) return;
         AcousticSourceRow n;
         n.name = QFileInfo(path).completeBaseName();
@@ -1376,7 +1385,7 @@ void AcousticSourceTab::applySourceCell(int row, int col)
         const QString t = it->text();
         const bool unchangedDisplay =
             looksLikeAudioPath(r.signal) && t == QFileInfo(r.signal).fileName();
-        if (!unchangedDisplay) r.signal = t;
+        if (!unchangedDisplay) r.signal = tabhelp::storedDefault(t);
         // 実在チェックとツールチップを新しい値に合わせる (グレー表示のまま
         // 別のファイルに書き換えられた、等の食い違いを残さない)。
         m_updating = true;   // 再入 (cellChanged) を止める
@@ -1553,7 +1562,7 @@ QWidget *AcousticSourceTab::buildSignalPage()
     ch->addItem(I18n::tr("asrc_ch_mono"));
     ch->addItem(I18n::tr("asrc_ch_stereo"));
     ch->addItem(I18n::tr("asrc_ch_51"));
-    ch->addItem("Ambisonics (B-format)");
+    ch->addItem(I18n::tr("asrc_ch_ambi"));
     sw->form()->addRow(I18n::tr("asrc_channels"), ch);
 
     auto *srRow = new QHBoxLayout();
@@ -1673,7 +1682,7 @@ QWidget *AcousticSourceTab::buildSignalPage()
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("asrc_wav_section"), QString(),
-            "Audio (*.wav *.flac *.aiff *.ogg);;All files (*)");
+            I18n::tr("asrc_sig_filter"));
         if (path.isEmpty()) return;
         m_wavFile->setText(path);
         loadWavPreview(path);
@@ -1693,7 +1702,7 @@ QWidget *AcousticSourceTab::buildSignalPage()
     connect(libReg, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("asrc_lib_register"), QString(),
-            "Audio (*.wav *.flac *.aiff *.ogg);;All files (*)");
+            I18n::tr("asrc_sig_filter"));
         if (path.isEmpty()) return;
         m_sigKind->setCurrentIndex(5);   // 信号種別 = WAV ファイル
         m_wavFile->setText(path);
@@ -1927,7 +1936,7 @@ QWidget *AcousticSourceTab::buildDirectivityPage()
     // どの音源にも対応しない作り物なので描かない (絶対規則 5)。
     auto *sr = new SectionBox(I18n::tr("asrc_fr_section"), page);
     m_freqResp = new MiniPlot(sr);
-    m_freqResp->setLabels("f [Hz] (log)", "rel. level [dB]");
+    m_freqResp->setLabels(I18n::tr("ax_freq_log"), I18n::tr("asrc_ax_rel"));
     m_freqResp->setXTickPow10(true);
     m_freqResp->setYRange(-12.0, 12.0);
     m_freqResp->setMinimumHeight(110);
@@ -1942,7 +1951,7 @@ QWidget *AcousticSourceTab::buildDirectivityPage()
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("asrc_gll_section"), QString(),
-            "Loudspeaker (*.clf *.gll *.xglc *.spk *.so8);;All files (*)");
+            I18n::tr("asrc_flt_spk"));
         if (!path.isEmpty()) m_gllFile->setText(path);
     });
     connect(m_dirModel, &QComboBox::currentIndexChanged, this,
@@ -2248,12 +2257,7 @@ void AcousticSourceTab::updateDirectivity()
               20.0 * std::log10((a + b) / back), 'f', 1));
     const double q = directivityFactor(a, b);
     const double di = 10.0 * std::log10(q);
-    m_polarInfo->setText(QStringLiteral(
-        "<b>Type:</b> %1<br>"
-        "<b>-3 dB beam:</b> %2<br>"
-        "<b>-6 dB beam:</b> %3<br>"
-        "<b>F/B ratio:</b> %4<br>"
-        "<b>Q:</b> %5 (DI %6 dB)")
+    m_polarInfo->setText(I18n::tr("asrc_polar_info")
         .arg(m_dirModel->currentText(), beamText(beamWidthDeg(a, b, 3.0)),
              beamText(beamWidthDeg(a, b, 6.0)), fb, QString::number(q, 'f', 1),
              QString::number(di, 'f', 1)));
@@ -2332,7 +2336,7 @@ QWidget *AcousticSourceTab::buildArrayPage()
     steerRow->addWidget(m_arrSteerDeg);
     steerRow->addWidget(new QLabel(I18n::tr("asrc_steer_unit"), sd));
     steerRow->addStretch(1);
-    sd->form()->addRow("Beam steering", steerRow);
+    sd->form()->addRow(I18n::tr("asrc_beam_steer"), steerRow);
     auto *covRow = new QHBoxLayout();
     auto *cov0 = new QLineEdit("5", sd);  cov0->setMaximumWidth(60);
     auto *cov1 = new QLineEdit("30", sd); cov1->setMaximumWidth(60);
@@ -2608,7 +2612,7 @@ QWidget *AcousticSourceTab::buildAuralPage()
     connect(inBtn, &QPushButton::clicked, this, [this, inWav] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("asrc_input_wav"), QString(),
-            "Audio (*.wav *.flac *.aiff *.ogg);;All files (*)");
+            I18n::tr("asrc_sig_filter"));
         if (!path.isEmpty()) inWav->setText(path);
     });
     connect(m_renderRate, &QComboBox::currentIndexChanged, this,
@@ -2752,7 +2756,7 @@ void AcousticSourceTab::clearAuralQuality()
 {
     const QString items[5] = {
         I18n::tr("asrc_q_irflen"), I18n::tr("asrc_q_density"),
-        QStringLiteral("ITDG (Initial Time Delay Gap)"),
+        I18n::tr("asrc_q_itdg"),
         I18n::tr("asrc_q_lf"), I18n::tr("asrc_q_phase"),
     };
     const QString verdicts[5] = {

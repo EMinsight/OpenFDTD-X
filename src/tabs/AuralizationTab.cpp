@@ -60,7 +60,7 @@ const bool s_i18nBatch = [] {
         "sample rate are resampled to the dry file's rate automatically, and "
         "the conversion is reported in the row result.");
     ofd::I18n::reg("aurb_col_receiver", "受音点", "Receiver");
-    ofd::I18n::reg("aurb_col_rir", "RIR WAV", "RIR WAV");
+    ofd::I18n::reg("aurb_col_rir", "RIR の WAV", "RIR WAV");
     ofd::I18n::reg("aurb_col_status", "状態", "Status");
     ofd::I18n::reg("aurb_name_disabled", "(無効)", "(disabled)");
     ofd::I18n::reg("aurb_listen", "▶ 試聴", "▶ Play");

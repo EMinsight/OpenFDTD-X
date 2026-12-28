@@ -32,7 +32,7 @@ using namespace ofd::tabhelp;
 // ── タブ固有語彙 (mds_) — file-local 登録 ───────────────────────────────────
 namespace {
 const bool s_i18n = [] {
-    I18n::reg("mds_sec_solver", "導波路モードソルバ FDE / Waveguide mode solver",
+    I18n::reg("mds_sec_solver", "導波路モードソルバ FDE",
               "Waveguide mode solver (FDE)");
     I18n::reg("mds_hint",
         "断面2Dの固有モード解析。neff / ng / 閉込め係数 Γ / 実効断面積・分散指標・"
@@ -93,7 +93,7 @@ const bool s_i18n = [] {
     I18n::reg("mds_status_sweep", "掃引完了 (%1 秒)", "Sweep finished (%1 s)");
     I18n::reg("mds_status_corner", "コーナー計算完了 (%1 秒)",
               "Corner analysis finished (%1 s)");
-    I18n::reg("mds_sec_modes", "固有モード / Eigenmodes", "Eigenmodes");
+    I18n::reg("mds_sec_modes", "固有モード", "Eigenmodes");
     I18n::reg("mds_col_mode", "モード", "Mode");
     I18n::reg("mds_col_ng", "ng (群)", "ng (group)");
     I18n::reg("mds_col_guided", "導波", "Guided");
@@ -138,20 +138,20 @@ const bool s_i18n = [] {
     I18n::reg("mds_to_source", "→ モード波源に設定", "→ Set as mode source");
     I18n::reg("mds_to_monitor", "→ モード展開モニターに登録",
               "→ Register as expansion monitor");
-    I18n::reg("mds_to_schematic", "→ Schematic コンパクトモデル生成",
+    I18n::reg("mds_to_schematic", "→ 光回路図のコンパクトモデルを生成",
               "→ Generate Schematic compact model");
     I18n::reg("mds_why_handoff",
-              "渡す先がありません — モード波源・モード展開モニター・Schematic "
+              "渡す先がありません — モード波源・モード展開モニター・光回路図 "
               "コンパクトモデルのいずれもまだ無く、計算したモードを受け取れません",
               "there is nothing to hand it to — the mode source, the mode "
               "expansion monitor and the Schematic compact model do not exist "
               "yet, so the computed mode cannot be received");
     I18n::reg("mds_handoff_note",
         "▸ 上の 3 つの受け渡しは受け側モデル (モード波源・モード展開モニター・"
-        "Schematic) が未実装のため無効です。",
+        "光回路図) が未実装のため無効です。",
         "▸ The three hand-off buttons are disabled: the receiving models (mode "
         "source, expansion monitor, schematic) are not implemented yet.");
-    I18n::reg("mds_sec_disp", "分散解析 / Dispersion", "Dispersion");
+    I18n::reg("mds_sec_disp", "分散解析", "Dispersion");
     I18n::reg("mds_sweep", "掃引", "Sweep");
     I18n::reg("mds_sweep_lambda", "波長 λ₀±3%", "Wavelength λ₀±3%");
     I18n::reg("mds_sweep_width", "幅 w₀±100nm", "Width w₀±100 nm");
@@ -171,7 +171,7 @@ const bool s_i18n = [] {
               "Waveform distortion at high modulation rates");
     I18n::reg("mds_d2", "複屈折 Δn (TE-TM)", "Birefringence Δn (TE-TM)");
     I18n::reg("mds_d2_use", "偏波依存性", "Polarization dependence");
-    I18n::reg("mds_d3", "dneff/dT", "dneff/dT");
+    I18n::reg("mds_d3", "dneff/dT (温度依存)", "dneff/dT");
     I18n::reg("mds_d3_use", "熱チューニング設計 (ヒーター)",
               "Thermal tuning design (heaters)");
     I18n::reg("mds_d4", "dneff/dw (感度)", "dneff/dw (sensitivity)");
@@ -187,7 +187,7 @@ const bool s_i18n = [] {
               "▸ 掃引点のうち %1 点は材料の λ 有効範囲外または非導波のため除外。",
               "▸ %1 sweep point(s) were dropped (outside the material λ range "
               "or not guided).");
-    I18n::reg("mds_sec_bend", "曲げ導波路 / Bent waveguide", "Bent waveguide");
+    I18n::reg("mds_sec_bend", "曲げ導波路", "Bent waveguide");
     I18n::reg("mds_col_radius", "曲げ半径", "Bend radius");
     I18n::reg("mds_col_rad_loss", "放射損失 [dB/90°]", "Radiation loss [dB/90°]");
     I18n::reg("mds_col_mismatch", "モード不整合 [dB/接続]",
@@ -246,7 +246,7 @@ const bool s_i18n = [] {
         "▸ Only constant-curvature bends are handled. Euler (clothoid) bends "
         "have continuous curvature and lower junction mismatch loss, but that "
         "shape is not solved in this tab.");
-    I18n::reg("mds_sec_corner", "プロセスコーナー / Corner analysis",
+    I18n::reg("mds_sec_corner", "プロセスコーナー",
               "Corner analysis");
     I18n::reg("mds_corner_hint",
         "幅±10nm・高さ±5nm の4コーナーを実際に解いて neff/ng を比較し、"
@@ -706,7 +706,7 @@ ModeSolverTab::ModeSolverTab(Project *project, QWidget *parent)
     m_matSub  = new QComboBox(s1);
     for (QComboBox *c : { m_matCore, m_matClad, m_matSub })
         for (const opt::MaterialInfo &mi : mats)
-            c->addItem(QString::fromUtf8(mi.label), QString::fromUtf8(mi.id));
+            c->addItem(tabhelp::materialLabel(mi.label), QString::fromUtf8(mi.id));
     const auto selectId = [](QComboBox *c, const char *id) {
         const int i = c->findData(QString::fromUtf8(id));
         if (i >= 0) c->setCurrentIndex(i);
@@ -973,7 +973,7 @@ bool ModeSolverTab::buildSetup(mds::Setup &s, QString &err) const
         const opt::MaterialInfo *mi = opt::findMaterial(id->c_str());
         err = I18n::tr("mds_err_range")
                   .arg(m_lambda->value(), 0, 'f', 0)
-                  .arg(mi ? QString::fromUtf8(mi->label)
+                  .arg(mi ? tabhelp::materialLabel(mi->label)
                           : QString::fromStdString(*id))
                   .arg(mi ? mi->lmin_um : 0.0, 0, 'f', 2)
                   .arg(mi ? mi->lmax_um : 0.0, 0, 'f', 2);

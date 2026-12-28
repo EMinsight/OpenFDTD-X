@@ -157,9 +157,9 @@ const bool s_i18n = [] {
     I18n::reg("cab_h_order", "次数 (nx,ny,nz)", "Order (nx,ny,nz)");
     I18n::reg("cab_h_freq", "周波数 [Hz]", "Frequency [Hz]");
     I18n::reg("cab_h_kind", "種別", "Type");
-    I18n::reg("cab_kind_axial", "軸 (axial)", "Axial");
-    I18n::reg("cab_kind_tang", "接線 (tangential)", "Tangential");
-    I18n::reg("cab_kind_obl", "斜め (oblique)", "Oblique");
+    I18n::reg("cab_kind_axial", "軸", "Axial");
+    I18n::reg("cab_kind_tang", "接線", "Tangential");
+    I18n::reg("cab_kind_obl", "斜め", "Oblique");
     I18n::reg("cab_mode_summary",
               "音速 c = %1 m/s (%2 ℃) / 容積 V = %3 m³ / "
               "%4 Hz 以下のモード数 %5 (表示 %6) / 最低次モード %7 Hz",
@@ -186,8 +186,8 @@ const bool s_i18n = [] {
               "Driver ear-position SPL (dB(A))");
     I18n::reg("cab_m_ai", "AI (会話明瞭度指数)",
               "AI (articulation index)");
-    I18n::reg("cab_m_loud", "Loudness (ISO 532-1)", "Loudness (ISO 532-1)");
-    I18n::reg("cab_m_sharp", "Sharpness / Roughness (音質評価)",
+    I18n::reg("cab_m_loud", "ラウドネス (ISO 532-1)", "Loudness (ISO 532-1)");
+    I18n::reg("cab_m_sharp", "シャープネス・ラフネス (音質評価)",
               "Sharpness / Roughness (sound quality)");
     I18n::reg("cab_h_metric", "指標", "Metric");
     I18n::reg("cab_h_value", "値", "Value");
@@ -204,7 +204,7 @@ const bool s_i18n = [] {
               "1/3 オクターブ帯域スペクトル (ISO 532-1 の実装は未着手)",
               "Third-octave spectrum (ISO 532-1 not implemented)");
     I18n::reg("cab_need_sharp",
-              "同スペクトル (Sharpness / Roughness の実装は未着手)",
+              "同スペクトル (シャープネス・ラフネスの実装は未着手)",
               "The same spectrum (sharpness / roughness not implemented)");
     I18n::reg("cab_metrics_note",
               "▸ いずれも未計算です — 車室の構造振動+音響連成解析が未実装のため、"

@@ -44,7 +44,7 @@ const bool s_i18n = [] {
     I18n::reg("t_emc", "📻 EMC/EMI", "📻 EMC/EMI");
 
     // 概要
-    I18n::reg("emc_title", "EMC / EMI 解析 / Compliance analysis",
+    I18n::reg("emc_title", "EMC / EMI 解析",
               "EMC / EMI compliance analysis");
     I18n::reg("emc_hint",
               "放射エミッション・イミュニティを規格の試験配置そのままで再現。"
@@ -67,7 +67,7 @@ const bool s_i18n = [] {
     I18n::reg("emc_std_mil461", "MIL-STD-461G (軍用)", "MIL-STD-461G (military)");
 
     // 試験配置
-    I18n::reg("emc_setup_section", "試験配置 / Test setup", "Test setup");
+    I18n::reg("emc_setup_section", "試験配置", "Test setup");
     I18n::reg("emc_site", "サイト", "Site");
     I18n::reg("emc_site_oats", "OATS (オープンサイト)",
               "OATS (open area test site)");
@@ -92,7 +92,7 @@ const bool s_i18n = [] {
     I18n::reg("emc_gnd_cable", "ケーブル配線を含む", "Include the cable routing");
 
     // 放射源
-    I18n::reg("emc_src_section", "放射源 / Emission sources", "Emission sources");
+    I18n::reg("emc_src_section", "放射源", "Emission sources");
     I18n::reg("emc_src_switching", "基板の線路 (信号と戻り電流のループ)",
               "Board trace (signal and return current loop)");
     I18n::reg("emc_src_cm", "ケーブル・コモンモード電流",
@@ -165,7 +165,7 @@ const bool s_i18n = [] {
               "Goes to the breakdown in the emission source section");
 
     // 判定結果
-    I18n::reg("emc_check_section", "判定結果 / Compliance check",
+    I18n::reg("emc_check_section", "判定結果",
               "Compliance check");
     I18n::reg("emc_class", "クラス", "Class");
     I18n::reg("emc_class_a", "Class A (工業環境)", "Class A (industrial)");
@@ -190,7 +190,7 @@ const bool s_i18n = [] {
               "from the FDTD result” above (importing measured levels is not "
               "implemented).");
     // ── FDTD 結果からの予測 (em/RadiatedEmission) ──────────────────────────
-    I18n::reg("emc_pred_section", "FDTD 結果からの予測 / Prediction from FDTD",
+    I18n::reg("emc_pred_section", "FDTD 結果からの予測",
               "Prediction from the FDTD result");
     I18n::reg("emc_pred_hint",
               "ポスト処理で `plotfar1d` を有効にすると出る far1d.log を読み、"
@@ -341,7 +341,7 @@ const bool s_i18n = [] {
               "📄 EMC pre-compliance sheet");
 
     // 対策検討
-    I18n::reg("emc_mit_section", "対策検討 / Mitigation", "Mitigation");
+    I18n::reg("emc_mit_section", "対策検討", "Mitigation");
     I18n::reg("emc_mit_note",
               "▸ 改善量は下の古典式で計算した値です "
               "(挿入損失 IL = 20log10(1+Z/Zc) : CISPR 17 の挿入損失の定義、"
@@ -426,7 +426,7 @@ const bool s_i18n = [] {
               "Enter a positive thickness and frequency to compute SE.");
 
     // 伝導エミッション
-    I18n::reg("emc_cond_section", "伝導エミッション / Conducted emission",
+    I18n::reg("emc_cond_section", "伝導エミッション",
               "Conducted emission");
     I18n::reg("emc_cond_setup", "測定系", "Measurement setup");
     I18n::reg("emc_cond_lisn", "LISN (AMN) 50Ω/50μH", "LISN (AMN) 50 Ω / 50 μH");
@@ -488,7 +488,7 @@ const bool s_i18n = [] {
     I18n::reg("emc_cn_limit", "限度値", "limit");
 
     // イミュニティ
-    I18n::reg("emc_imm_section", "イミュニティ / Immunity", "Immunity");
+    I18n::reg("emc_imm_section", "イミュニティ", "Immunity");
     I18n::reg("emc_imm_test", "試験", "Test");
     I18n::reg("emc_imm_rs", "放射イミュニティ (RS)",
               "Radiated susceptibility (RS)");
@@ -1075,7 +1075,7 @@ void EmcTab::browseFar1d()
                               : QFileInfo(m_p->filePath()).path();
     const QString path = QFileDialog::getOpenFileName(
         this, I18n::tr("emc_pred_file"), start,
-        QStringLiteral("far1d.log (far1d.log);;Log (*.log);;All files (*)"));
+        QStringLiteral("far1d.log (far1d.log);;Log (*.log);;") + I18n::tr("flt_all"));
     if (!path.isEmpty()) m_predFile->setText(path);   // → reloadFar1d
 }
 

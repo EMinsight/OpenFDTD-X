@@ -333,18 +333,17 @@ void MainWindow::buildMenu()
 
     mHelp->addAction(I18n::tr("tb_gettingstarted"),
                      this, &MainWindow::showGettingStarted);
-    mHelp->addAction("About OpenFDTD-X…", this, [this] {
+    mHelp->addAction(I18n::tr("m_about"), this, [this] {
         QMessageBox::about(this, "OpenFDTD-X",
-            QStringLiteral("<b>OpenFDTD-X</b><br>%1<br><br>"
-                           "OpenFDTD / OpenRCWA / OpenBPM GUI front-end")
-                .arg(I18n::tr("app_subtitle")));
+            QStringLiteral("<b>OpenFDTD-X</b><br>%1<br><br>%2")
+                .arg(I18n::tr("app_subtitle"), I18n::tr("about_kernels")));
     });
 }
 
 // ── Toolbar ─────────────────────────────────────────────────────────────────
 void MainWindow::buildToolbar()
 {
-    auto *tb = addToolBar("Main");
+    auto *tb = addToolBar(I18n::tr("tb_main"));
     tb->setObjectName("MainToolBar");
     tb->setMovable(false);
     tb->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -1101,8 +1100,8 @@ void MainWindow::onProjectChanged()
             updateEngineItems(m_project->activeDomain());
         }
     }
-    m_sbCells->setText(QStringLiteral("cells: %L1").arg(m_project->totalCells()));
-    m_sbMem->setText(QStringLiteral("mem: %1 MB")
+    m_sbCells->setText(I18n::tr("sb_cells").arg(m_project->totalCells()));
+    m_sbMem->setText(I18n::tr("sb_mem")
         .arg(m_project->estimatedMemoryMB(), 0, 'f', 1));
     const double dtLimit = m_project->courantDt();
     // 実際に使う Δt: 0 なら自動 (= CFL 限界)
@@ -1155,7 +1154,7 @@ void MainWindow::openProject(const QString &path)
     QString p = path;
     if (p.isEmpty()) {
         p = QFileDialog::getOpenFileName(this, I18n::tr("tb_open"), {},
-            "OpenFDTD (*.ofd);;All files (*)");
+            QStringLiteral("OpenFDTD (*.ofd);;") + I18n::tr("flt_all"));
         if (p.isEmpty()) return;
     }
     QString err;
@@ -1663,7 +1662,7 @@ void MainWindow::onRunnerProgress(int step, int total)
 {
     if (total > 0)
         m_sbProgress->setValue(int(100.0 * step / total));
-    m_sbStep->setText(QStringLiteral("step: %1 / %2").arg(step).arg(total));
+    m_sbStep->setText(I18n::tr("sb_step").arg(step).arg(total));
 }
 
 void MainWindow::onRunnerLog(const QString &line)

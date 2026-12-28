@@ -49,6 +49,10 @@ bool canPlace(const QString &cat, const QString &name, QString *why = nullptr);
 bool canPlace(const QString &cat, const QString &name, const QString &domain,
               QString *why = nullptr);
 
+// 部品の表示名。カタログの名前は英語の識別子 (MIME・お気に入り・.ofd の形状名)
+// なので、画面には表示言語に合わせた名前を出す。表に無い名前はそのまま返す。
+QString displayName(const QString &name);
+
 } // namespace ComponentDrop
 
 // モックの TweaksPanel「3D ビュー / Viewport」に対応する描画スタイル。

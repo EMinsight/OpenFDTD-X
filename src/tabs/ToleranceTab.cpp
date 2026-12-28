@@ -141,7 +141,7 @@ const bool s_i18n = [] {
     I18n::reg("tol_samples", "サンプル数", "Samples");
     I18n::reg("tol_method", "サンプリング法", "Sampling method");
     I18n::reg("tol_random", "完全ランダム", "Pure random");
-    I18n::reg("tol_lhs", "Latin Hypercube", "Latin Hypercube");
+    I18n::reg("tol_lhs", "ラテン超方格法", "Latin Hypercube");
     I18n::reg("tol_sobol", "Sobol系列", "Sobol sequence");
 
     I18n::reg("tol_criteria", "合格条件", "Pass criteria");
@@ -176,7 +176,7 @@ const bool s_i18n = [] {
               "shown because Monte Carlo (a solver run per sample) is not "
               "implemented.");
     I18n::reg("tol_report", "📤 統計レポート (PDF)", "📤 Statistics report (PDF)");
-    I18n::reg("tol_sensitivity", "📊 Sensitivity 解析", "📊 Sensitivity analysis");
+    I18n::reg("tol_sensitivity", "📊 感度解析", "📊 Sensitivity analysis");
     I18n::reg("tol_robust", "🎯 ロバスト最適化", "🎯 Robust optimization");
     return true;
 }();
@@ -448,7 +448,7 @@ ToleranceTab::ToleranceTab(Project *project, QWidget *parent)
 void ToleranceTab::rebuildDomain()
 {
     const Domain d = m_p->activeDomain();
-    m_titleSec->setTitle(I18n::tr("tol_title_fmt").arg(domainKey(d).toUpper()));
+    m_titleSec->setTitle(I18n::tr("tol_title_fmt").arg(I18n::tr("d_" + domainKey(d))));
 
     // ── ばらつき要因 (ドメイン別の既定値から作り直す) ──────────────────────
     const SourceDef *defs = kEmSrc;

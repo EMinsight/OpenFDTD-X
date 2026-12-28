@@ -366,7 +366,10 @@ HeatingPanel::HeatingPanel(Project *project, QWidget *parent)
 
 HeatingPanel::~HeatingPanel()
 {
-    if (m_cancel) *m_cancel = true;       // スレッドは自分の写しだけを使うので、待たなくてよい
+    // スレッドは自分の写しだけを使うが、HDF5 を読んでいる間にアプリが終わると
+    // ライブラリの後始末とぶつかるので、終わるまで待つ
+    if (m_cancel) *m_cancel = true;
+    for (const QPointer<QThread> &t : m_threads) if (t) t->wait();
 }
 
 void HeatingPanel::refresh()
@@ -536,6 +539,8 @@ void HeatingPanel::start()
         showResult();
         emit resultChanged();
     });
+    m_threads.removeAll(QPointer<QThread>());
+    m_threads.append(th);
     th->start();
 }
 

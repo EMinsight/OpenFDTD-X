@@ -395,6 +395,7 @@ set(CORE_SOURCES
 
     src/io/H5Reader.cpp
     src/io/H5Reader.h
+    src/io/H5Lock.h
     src/io/KernelResultReader.cpp
     src/io/KernelResultReader.h
     # 3D メッシュ取込 (STL バイナリ/ASCII, OBJ, PLY ascii/binary) — 自前パーサ。
@@ -1187,6 +1188,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.speaker_system COMMAND ofdx_test_speaker_system)
     if(UNIX)
         set_tests_properties(acoustics.speaker_system PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 日本語表示の画面に英語の説明が残っていないこと
+    qt_add_executable(ofdx_test_japanese_ui tests/test_japanese_ui.cpp)
+    target_include_directories(ofdx_test_japanese_ui PRIVATE src)
+    target_link_libraries(ofdx_test_japanese_ui PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_japanese_ui PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.japanese_ui COMMAND ofdx_test_japanese_ui)
+    if(UNIX)
+        set_tests_properties(gui.japanese_ui PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

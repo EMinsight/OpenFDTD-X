@@ -63,7 +63,7 @@ enum LensCol {
 namespace {
 const bool s_i18n = [] {
     using ofd::I18n;
-    I18n::reg("lde_lde_section", "Lens Data Editor (Zemax風)",
+    I18n::reg("lde_lde_section", "レンズデータの表",
               "Lens Data Editor (Zemax style)");
     I18n::reg("lde_table_hint",
               "順次光線追跡用の光学系定義。各行が1つの面 (R=曲率半径、厚さ、ガラス材質、半径)。最上行=物体、最下行=像面。\n"
@@ -93,7 +93,7 @@ const bool s_i18n = [] {
     I18n::reg("lde_type_asp",    "ASP=非球面",  "ASP=asphere");
     I18n::reg("lde_type_fre",    "FRE=自由曲面","FRE=freeform");
     I18n::reg("lde_type_img",    "IMG=像面",    "IMG=image");
-    I18n::reg("lde_sys_section", "システム諸元 / System spec", "System spec");
+    I18n::reg("lde_sys_section", "システム諸元", "System spec");
     I18n::reg("lde_epd",         "入射瞳径",    "Entrance pupil dia.");
     I18n::reg("lde_field",       "視野",        "Field");
     I18n::reg("lde_field_unit",  "° (半角)",    "° (half angle)");
@@ -116,7 +116,7 @@ const bool s_i18n = [] {
               "Non-sequential (LightTools/TracePro) (not implemented)");
     I18n::reg("lde_coord_hybrid","ハイブリッド (未実装)",
               "Hybrid (not implemented)");
-    I18n::reg("lde_merit_section","Merit Function (FoM)", "Merit Function (FoM)");
+    I18n::reg("lde_merit_section","メリット関数 (FoM)", "Merit Function (FoM)");
     I18n::reg("lde_merit_hint",
               "最適化評価関数の定義 (目標・重みは編集可能。最適化そのものは未実装)。"
               "「値」列は面テーブルから計算する — 近軸オペランド "
@@ -156,7 +156,7 @@ const bool s_i18n = [] {
               "Third-order (Seidel) sums from the paraxial trace, in waves at "
               "the d line");
     // ── 3 次収差 (ザイデル) ──────────────────────────────────────────────
-    I18n::reg("lde_sd_section", "3 次収差 (ザイデル) / Seidel aberrations",
+    I18n::reg("lde_sd_section", "3 次収差 (ザイデル)",
               "Seidel (third-order) aberrations");
     I18n::reg("lde_sd_hint",
               "縁光線と主光線の近軸追跡だけで決まる 3 次収差。実光線追跡は要らない "
@@ -185,7 +185,7 @@ const bool s_i18n = [] {
               "aberration vanishes (H = 0). Enter a field angle to get them "
               "all.");
     I18n::reg("lde_dash",        "—",           "—");
-    I18n::reg("lde_parax_section", "近軸諸元 / Paraxial data", "Paraxial data");
+    I18n::reg("lde_parax_section", "近軸諸元", "Paraxial data");
     I18n::reg("lde_parax_hint",
               "面テーブル (有効行) の屈折率・曲率・厚さから y-nu 近軸追跡で計算。"
               "ガラス名がカタログにない場合は n=1.6 と仮定するため注意。",
@@ -286,7 +286,7 @@ const bool s_i18n = [] {
               "to optimise.");
     I18n::reg("lde_opt_applied", "面テーブルへ適用しました。",
               "Applied to the surface table.");
-    I18n::reg("lde_analyses_section", "解析プロット / Analyses", "Analyses");
+    I18n::reg("lde_analyses_section", "解析プロット", "Analyses");
     I18n::reg("lde_an_mtf",      "MTF (変調伝達関数)",
               "MTF (modulation transfer function)");
     I18n::reg("lde_an_result", "解析結果 (実光線追跡)",
@@ -302,7 +302,7 @@ const bool s_i18n = [] {
     I18n::reg("lde_wf_axis",  "軸上", "on axis");
     I18n::reg("lde_wf_field", "視野端 %1°", "field edge %1°");
     I18n::reg("lde_wf_res",
-              "%1: P-V %2 λ / RMS %3 λ (ピストン除去)。Fringe Zernike [λ]: "
+              "%1: P-V %2 λ / RMS %3 λ (ピストン除去)。フリンジ・ゼルニケ係数 [λ]: "
               "Z4 焦点 %4、Z5/Z6 非点 %5 / %6、Z7/Z8 コマ %7 / %8、Z9 球面 %9、"
               "9 項で表せない残り RMS %10 λ。追跡 %11 本",
               "%1: P-V %2 λ / RMS %3 λ (piston removed). Fringe Zernike [λ]: "
@@ -323,7 +323,7 @@ const bool s_i18n = [] {
               "射出瞳中心からの距離 %2 mm) から波面までの光路長で、波面が進んで"
               "いるときに正 (Welford の符号 — W040 = S_I/8)。主光線を基準にしている"
               "ので傾きは入りません。瞳は近軸で、射出瞳は最終面から %3 mm。"
-              "real ray aiming をしないので、瞳収差の強い系の視野端では瞳の"
+              "実光線による絞りへの照準合わせをしないので、瞳収差の強い系の視野端では瞳の"
               "標本位置がわずかに歪みます。",
               "▸ λ = %1 nm. W is the optical path from the reference sphere at "
               "the exit pupil (centre = image point of the chief ray, radius = "
@@ -526,7 +526,7 @@ const bool s_i18n = [] {
     I18n::reg("lde_an_sag_ax", "球欠 (軸上)", "Sagittal (axis)");
     I18n::reg("lde_an_tan_fld", "子午 (視野端)", "Tangential (field)");
     I18n::reg("lde_an_sag_fld", "球欠 (視野端)", "Sagittal (field)");
-    I18n::reg("lde_preview_section", "レイトレース プレビュー / Raytrace preview",
+    I18n::reg("lde_preview_section", "レイトレース プレビュー",
               "Raytrace preview");
     I18n::reg("lde_preview_hint",
               "面テーブルから子午面 2D 光線追跡 (軸上=マゼンタ、±視野=赤/青、瞳内5本)。テーブル編集で自動更新。"
@@ -534,6 +534,18 @@ const bool s_i18n = [] {
               "2D meridional ray trace from the surface table (on-axis = magenta, ±field = red/blue, 5 pupil rays). Updates as you edit the table. "
               "Glasses not in the catalog are assumed to have n = 1.6.");
     I18n::reg("lde_air",         "空気",        "Air");
+    I18n::reg("lde_anb_spot", "スポットダイアグラム", "Spot Diagram");
+    I18n::reg("lde_anb_fan", "光線収差図", "Ray Fan");
+    I18n::reg("lde_anb_ee", "包絡エネルギー", "Encircled Energy");
+    I18n::reg("lde_anb_fc", "像面湾曲", "Field Curvature");
+    I18n::reg("lde_anb_dist", "歪曲の格子", "Distortion grid");
+    I18n::reg("lde_anb_cfs", "色による焦点移動", "Chromatic Focal Shift");
+    I18n::reg("lde_anb_wf", "波面 (ゼルニケ)", "Wavefront map (Zernike)");
+    I18n::reg("lde_opt_dls", "減衰最小二乗法 (DLS)", "Damped Least-Squares");
+    I18n::reg("lde_lg_diff", "回折限界", "diffraction limit");
+    I18n::reg("lde_lg_geo", "幾何光学 (x)", "geometric (x)");
+    I18n::reg("lde_lg_diffr", "回折", "diffraction");
+    I18n::reg("lde_lg_diffr_d", "回折 (%1)", "diffraction (%1)");
     return true;
 }();
 
@@ -971,7 +983,7 @@ LensEditorTab::LensEditorTab(Project *project, QWidget *parent)
     optRow->addWidget(m_optSpot);
     optRow->addWidget(new QLabel(I18n::tr("lde_opt_weight"), sMerit));
     optRow->addWidget(m_optWeight);
-    optRow->addWidget(mutedLabel("Damped Least-Squares", sMerit));
+    optRow->addWidget(mutedLabel(I18n::tr("lde_opt_dls"), sMerit));
     optRow->addStretch(1);
     sMerit->vbox()->addLayout(optRow);
     m_optInfo = mutedLabel(QString(), sMerit);
@@ -984,14 +996,14 @@ LensEditorTab::LensEditorTab(Project *project, QWidget *parent)
     auto *grid = new QGridLayout();
     grid->setSpacing(6);
     const QString analyses[8] = {
-        QString::fromUtf8("⊙ Spot Diagram"),
-        QString::fromUtf8("📐 Ray Fan"),
+        QString::fromUtf8("⊙ ") + I18n::tr("lde_anb_spot"),
+        QString::fromUtf8("📐 ") + I18n::tr("lde_anb_fan"),
         QString::fromUtf8("📊 ") + I18n::tr("lde_an_mtf"),
-        QString::fromUtf8("⬡ Encircled Energy"),
-        QString::fromUtf8("⌖ Field Curvature"),
-        QString::fromUtf8("▦ Distortion grid"),
-        QString::fromUtf8("🌈 Chromatic Focal Shift"),
-        QString::fromUtf8("⊕ Wavefront map (Zernike)"),
+        QString::fromUtf8("⬡ ") + I18n::tr("lde_anb_ee"),
+        QString::fromUtf8("⌖ ") + I18n::tr("lde_anb_fc"),
+        QString::fromUtf8("▦ ") + I18n::tr("lde_anb_dist"),
+        QString::fromUtf8("🌈 ") + I18n::tr("lde_anb_cfs"),
+        QString::fromUtf8("⊕ ") + I18n::tr("lde_anb_wf"),
     };
     for (int i = 0; i < 8; ++i) {
         auto *b = new QPushButton(analyses[i], sAn);
@@ -1187,7 +1199,7 @@ void LensEditorTab::rebuildTable()
 
         m_table->setItem(i, ColSemiD, num(r.semiD));
         m_table->setItem(i, ColConic, num(r.conic));
-        m_table->setItem(i, ColComment, new QTableWidgetItem(r.comment));
+        m_table->setItem(i, ColComment, new QTableWidgetItem(tabhelp::shownDefault(r.comment)));
 
         // 挿入/削除ボタン (再構築はシグナル脱出後に遅延実行)
         auto *ops = new QWidget(m_table);
@@ -1241,7 +1253,7 @@ void LensEditorTab::syncRowFromTable(int row)
     r.thick   = cell(ColThick);
     r.semiD   = cell(ColSemiD);
     r.conic   = cell(ColConic);
-    r.comment = cell(ColComment);
+    r.comment = tabhelp::storedDefault(cell(ColComment));
 }
 
 // mock の tr className="sel" 相当: STO 行をアクセント色でハイライト
@@ -2390,7 +2402,7 @@ void LensEditorTab::runEncircled()
     if (airyOk) {
         MiniSeries a;
         a.color = QColor("#8899AA");
-        a.label = "diffraction limit";
+        a.label = I18n::tr("lde_lg_diff");
         for (int i = 0; i <= 256; ++i) {
             const double r = rmax * i / 256.0;
             a.pts.push_back(QPointF(r, optics::airyEncircledEnergy(r, primary, d.fnumber)));
@@ -2470,10 +2482,10 @@ void LensEditorTab::runMtf()
 
     MiniSeries diff;
     diff.color = QColor("#8899AA");
-    diff.label = "diffraction limit";
+    diff.label = I18n::tr("lde_lg_diff");
     MiniSeries geo;
     geo.color = QColor("#0078D4");
-    geo.label = "geometric (x)";
+    geo.label = I18n::tr("lde_lg_geo");
     for (std::size_t i = 0; i < mc.nu.size(); ++i) {
         diff.pts.push_back(QPointF(mc.nu[i], mc.diffraction[i]));
         if (i < mc.geometric.size())
@@ -2508,8 +2520,8 @@ void LensEditorTab::runMtf()
             MiniSeries s;
             s.color = QColor(axis ? "#D83B01" : "#107C10");
             const QString dir = axis ? QStringLiteral("y") : QStringLiteral("x");
-            s.label = field > 0.0 ? QStringLiteral("diffraction (%1)").arg(dir)
-                                  : QStringLiteral("diffraction");
+            s.label = field > 0.0 ? I18n::tr("lde_lg_diffr_d").arg(dir)
+                                  : I18n::tr("lde_lg_diffr");
             for (std::size_t i = 0; i < am.nu.size(); ++i)
                 s.pts.push_back(QPointF(am.nu[i], am.mtf[i]));
             if (am.valid()) series.push_back(s);

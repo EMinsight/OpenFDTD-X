@@ -61,14 +61,14 @@ struct Tr { const char *key; const char *ja; const char *en; };
 
 const Tr kTr[] = {
     // ── 3Dモデル取込 / Import 3D CAD model ─────────────────────────────────
-    { "geoc_import_section", "3Dモデル取込 / Import 3D CAD model",
+    { "geoc_import_section", "3Dモデル取込",
       "Import 3D CAD model" },
     { "geoc_file", "ファイル", "File" },
     { "geoc_browse", "📁 参照…", "📁 Browse…" },
     { "geoc_fmt_class", "形式分類", "Format class" },
     { "geoc_fmt_cad", "CAD (B-rep):", "CAD (B-rep):" },
     { "geoc_fmt_mesh", "メッシュ:", "Mesh:" },
-    { "geoc_fmt_eda", "2D/EDA:", "2D/EDA:" },
+    { "geoc_fmt_eda", "基板・2D:", "2D/EDA:" },
     { "geoc_cad_hint_ok",
       "▸ STEP / IGES / BREP は変換ツール ofdx_step2mesh で三角形にしてから"
       "取り込みます。部品名とアセンブリの経路を残し、長さはファイルの単位から"
@@ -126,7 +126,7 @@ const Tr kTr[] = {
     // ── マウス操作 / Mouse shortcuts ────────────────────────────────────────
     // 実装済みの操作のみ掲載する (Viewport3D::mouse*Event / wheelEvent 準拠)。
     // モック由来の選択/ギズモ/スナップ等は未実装のため表から除外し注記に集約。
-    { "geoc_mouse_section", "マウス操作 / Mouse shortcuts", "Mouse shortcuts" },
+    { "geoc_mouse_section", "マウス操作", "Mouse shortcuts" },
     { "geoc_col_op", "操作", "Action" },
     { "geoc_col_key", "キー / マウス", "Key / mouse" },
     { "geoc_col_effect", "動作", "Effect" },
@@ -149,7 +149,7 @@ const Tr kTr[] = {
       "Use the Unit transform section above to edit units." },
 
     // ── STEP テセレーション / Tessellation (OCCT) ───────────────────────────
-    { "geoc_tess_section", "STEP テセレーション / Tessellation (OCCT)",
+    { "geoc_tess_section", "STEP テセレーション (OCCT)",
       "Tessellation (OCCT)" },
     { "geoc_tess_hint",
       "B-rep の滑らかな曲面を三角形メッシュに変換。FDTDのボクセル化に必要。",
@@ -169,7 +169,7 @@ const Tr kTr[] = {
 
     // ── アセンブリツリー / Assembly tree ────────────────────────────────────
     // 取込済みモデルの実測値と部品の階層
-    { "geoc_asm_section", "アセンブリツリー / Assembly tree", "Assembly tree" },
+    { "geoc_asm_section", "アセンブリツリー", "Assembly tree" },
     { "geoc_asm_hint",
       "取込済みメッシュの構成を表示します (実測値)。",
       "Shows the structure of the imported mesh (measured values)." },
@@ -185,7 +185,7 @@ const Tr kTr[] = {
       "▸ STEP / IGES files show their part names and assembly hierarchy. OBJ "
       "groups (g / o / usemtl) count as parts; STL / PLY are single meshes, "
       "so they show as one part." },
-    { "geoc_asm_root_fmt", "1 mesh · %1 三角形 · 単位=m",
+    { "geoc_asm_root_fmt", "1 メッシュ · %1 三角形 · 単位=m",
       "1 mesh · %1 triangles · unit=m" },
     { "geoc_asm_tri", "三角形数", "Triangles" },
     { "geoc_asm_vert", "頂点数 (溶接後)", "Vertices (welded)" },
@@ -247,12 +247,12 @@ const Tr kTr[] = {
       "number in the parts table." },
 
     // ── 配置・変換 / Placement ──────────────────────────────────────────────
-    { "geoc_place_section", "配置・変換 / Placement", "Placement" },
+    { "geoc_place_section", "配置・変換", "Placement" },
     { "geoc_place_unit", "単位", "Unit" },
     { "geoc_place_scale", "× スケール", "× scale" },
     { "geoc_place_offset", "オフセット (x,y,z)", "Offset (x,y,z)" },
     { "geoc_place_rot", "回転 (XYZ)", "Rotation (XYZ)" },
-    { "geoc_place_center", "モデル bbox 中心を原点に整列",
+    { "geoc_place_center", "モデルの外接箱の中心を原点に整列",
       "Align the model bbox centre with the origin" },
     { "geoc_place_autoaxis", "主軸を自動検出", "Auto-detect principal axes" },
     { "geoc_place_hint",
@@ -266,7 +266,7 @@ const Tr kTr[] = {
     // ── ジオメトリ修復 / Healing ────────────────────────────────────────────
     // 「検出」は io/MeshDiagnostics が取込メッシュから実計算した値。
     // 「修復」(縫合・法線統一・デシメーション) は未実装 — 検出のみ。
-    { "geoc_heal_section", "ジオメトリ検査 / Mesh check",
+    { "geoc_heal_section", "ジオメトリ検査",
       "Mesh check" },
     { "geoc_heal_hint",
       "取込メッシュの位相・幾何を実際に検査します。ボクセル化 (内外判定) は"
@@ -388,7 +388,7 @@ const Tr kTr[] = {
     { "geoc_heal_next", "後処理: ボクセル化へ", "Next: voxelization" },
 
     // ── 物性値割当 / Material mapping ───────────────────────────────────────
-    { "geoc_map_section", "物性値割当 / Material mapping",
+    { "geoc_map_section", "物性値割当",
       "Material mapping" },
     { "geoc_map_method", "割当方法", "Method" },
     { "geoc_map_single", "単一材質", "Single material" },
@@ -410,7 +410,7 @@ const Tr kTr[] = {
 
     // ── 取込プレビュー / Preview ────────────────────────────────────────────
     // 取込前は実測値が無いので「—」を出す (固定サンプル値は出さない)。
-    { "geoc_prev_section", "取込プレビュー / Preview", "Import preview" },
+    { "geoc_prev_section", "取込プレビュー", "Import preview" },
     { "geoc_prev_dash", "—", "—" },
     { "geoc_prev_tri_fmt", "%1 三角形", "%1 triangles" },
     { "geoc_prev_solid_fmt", "1 ソリッド · 表面積 %1 m²",
@@ -448,7 +448,7 @@ const Tr kTr[] = {
       "not implemented)." },
 
     // ── 取込済みモデル / Imported models ────────────────────────────────────
-    { "geoc_models_section", "取込済みモデル / Imported models",
+    { "geoc_models_section", "取込済みモデル",
       "Imported models" },
     { "geoc_col_name", "名前", "Name" },
     { "geoc_col_format", "形式", "Format" },
@@ -466,7 +466,7 @@ const Tr kTr[] = {
       "(only one model is held at a time)." },
 
     // ── ボクセル化 / Voxelization ───────────────────────────────────────────
-    { "geoc_vox_section", "ボクセル化 / Voxelization", "Voxelization" },
+    { "geoc_vox_section", "ボクセル化", "Voxelization" },
     { "geoc_vox_hint",
       "取込3Dモデルを Yee グリッドに分解します。FDTDで扱える形状 "
       "(直方体ボクセル列) に変換。",
@@ -480,7 +480,7 @@ const Tr kTr[] = {
     { "geoc_vox_delta_hint_uw",  "→ λ/22 @ 3.5 kHz", "→ λ/22 @ 3.5 kHz" },
     { "geoc_vox_inout", "内外判定", "Inside/outside test" },
     { "geoc_vox_ray", "レイキャスト", "Ray cast" },
-    { "geoc_vox_winding", "巻数 (Winding)", "Winding number" },
+    { "geoc_vox_winding", "巻き数", "Winding number" },
     { "geoc_vox_sdf", "SDF (符号付距離)", "SDF (signed distance)" },
     { "geoc_vox_surface", "表面処理", "Surface treatment" },
     { "geoc_vox_stair", "階段近似", "Staircase" },
@@ -500,7 +500,7 @@ const Tr kTr[] = {
       "boundary, more accurate (recommended)　▸ Sub-cell: best for zero-"
       "thickness rigid plates and thin partitions" },
     { "geoc_vox_pvf_label", "部分容積判定", "Partial volume" },
-    { "geoc_vox_pvf", "PVF (Partial Volume Fraction)",
+    { "geoc_vox_pvf", "PVF (部分体積率)",
       "PVF (partial volume fraction)" },
     // 実装は「材質の内挿」ではなく「占有判定を体積率で行う」。
     // .ofd の geometry は直方体単位なので、セルを部分的に埋める表現は持てない。
@@ -574,8 +574,9 @@ const Tr kTr[] = {
       "%2 of %1 cells occupied" },
 
     // ── ボクセル統計 / Voxel statistics ─────────────────────────────────────
-    { "geoc_stat_section", "ボクセル統計 / Voxel statistics",
+    { "geoc_stat_section", "ボクセル統計",
       "Voxel statistics" },
+    { "geoc_unit_cells", "セル", "cells" },
     { "geoc_stat_occ", "占有セル数", "Occupied cells" },
     { "geoc_stat_occ_val", "4,221 / 27,900 (15.1%)", "4,221 / 27,900 (15.1%)" },
     { "geoc_stat_occ_fmt", "%1 / %2 (%3%)", "%1 / %2 (%3%)" },
@@ -597,7 +598,7 @@ const Tr kTr[] = {
     { "geoc_stat_notrun", "— (未実行)", "— (not run yet)" },
 
     // ── メッシュ細分化 / Mesh refinement ────────────────────────────────────
-    { "geoc_ref_section", "メッシュ細分化 / Mesh refinement",
+    { "geoc_ref_section", "メッシュ細分化",
       "Mesh refinement" },
     { "geoc_ref_hint",
       "障害物・微細構造の周辺で局所的にメッシュを細かくします。"
@@ -715,7 +716,7 @@ const Tr kTr[] = {
       "Estimated cell growth: — (no mesh defined)" },
 
     // ── 細分化領域 / Refined regions ────────────────────────────────────────
-    { "geoc_regions_section", "細分化領域 / Refined regions",
+    { "geoc_regions_section", "細分化領域",
       "Refined regions" },
     { "geoc_col_region", "領域", "Region" },
     { "geoc_col_ratio", "比率 r", "Ratio r" },
@@ -734,7 +735,7 @@ const Tr kTr[] = {
       "refines, r < 1 coarsens." },
 
     // ── ユニット編集 / Unit transform (tabs.jsx:409-494) ────────────────────
-    { "geoc_rs_section", "室の形 (音響) / Room shape", "Room shape (acoustics)" },
+    { "geoc_rs_section", "室の形 (音響)", "Room shape (acoustics)" },
     { "geoc_rs_hint",
       "直方体でない室を作る。ソルバ領域 (直方体) の余りを三角柱で埋め、「室の"
       "一部」に指定する (ADR-0017)。作った geometry は普通の行なので後から直せる。"
@@ -769,7 +770,7 @@ const Tr kTr[] = {
       "⚠ The size is out of range (above 0, below %1 m). Nothing was changed" },
     { "geoc_rs_cleared", "✓ ここで作った室の一部を %1 個消しました",
       "✓ Removed %1 room part(s) made here" },
-    { "geoc_xf_section", "ユニット編集 / Unit transform", "Unit transform" },
+    { "geoc_xf_section", "ユニット編集", "Unit transform" },
     { "geoc_xf_hint",
       "スライダーはドラッグ中の増分を選択ユニットへ適用し、離すと 0 に戻る "
       "(変更は確定)。回転: 6パラメータ形状は AABB 近似 (90°倍数で厳密)、"
@@ -1677,7 +1678,7 @@ static QString modelFilter()
     QStringList globs;
     for (const QString &e : MeshImporter::supportedExtensions() + CadConverter::extensions())
         globs << QStringLiteral("*.") + e;
-    return QStringLiteral("CAD/mesh (%1);;All files (*)").arg(globs.join(QLatin1Char(' ')));
+    return I18n::tr("flt_cad_mesh").arg(globs.join(QLatin1Char(' '))) + ";;" + I18n::tr("flt_all");
 }
 
 // ── 3Dモデル取込: ファイル行 + 対応形式バッジ + 解説 ────────────────────────
@@ -2204,7 +2205,7 @@ QWidget *GeometryTab::buildRefineSection()
                                I18n::tr("geoc_ref_ratio_hint")));
     m_refTransition = makeIntSpin(s, 0, 50, 5);
     s->form()->addRow(I18n::tr("geoc_ref_trans"),
-                      valueRow(s, m_refTransition, "cells",
+                      valueRow(s, m_refTransition, I18n::tr("geoc_unit_cells"),
                                I18n::tr("geoc_ref_trans_hint")));
     m_refLambdaN = makeIntSpin(s, 5, 200, 20);
     s->form()->addRow(I18n::tr("geoc_ref_lambda"),
@@ -2714,7 +2715,7 @@ bool GeometryTab::loadMeshFile(const QString &file, const QString &source,
     ImportedMesh mesh;
     QString err;
     if (!MeshImporter::load(file, mesh, &err)) {
-        m_importInfo->setText("error: " + err);
+        m_importInfo->setText(I18n::tr("err_prefix").arg(err));
         return false;
     }
     if (file != source) {

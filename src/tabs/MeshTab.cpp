@@ -40,7 +40,7 @@ const bool s_i18n = [] {
     I18n::reg("mst_ok", "OK", "OK");
     I18n::reg("mst_coarse", "粗い", "Coarse");
     I18n::reg("mst_ng", "分割不足", "Too coarse");
-    I18n::reg("mst_cfl", "CFL Δt", "CFL Δt");
+    I18n::reg("mst_cfl", "時間刻み Δt (CFL)", "CFL Δt");
     I18n::reg("mst_memory", "推定メモリ", "Est. memory");
     return true;
 }();

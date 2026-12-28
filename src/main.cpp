@@ -153,6 +153,7 @@ int main(int argc, char *argv[])
         ? cli.value(langOpt)
         : QSettings().value("ui/language", "ja").toString();
     ofd::I18n::instance().setLanguage(lang);
+    ofd::I18n::instance().installQtTranslation();
 
     // テーマ (スタイル×テーマ×密度) を解決して QSS を生成・適用する。
     // ウィンドウ生成より先に貼ることで最初の描画から正しい配色になる。

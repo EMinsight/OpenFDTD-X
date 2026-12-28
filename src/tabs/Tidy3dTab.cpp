@@ -65,7 +65,7 @@ const bool s_i18n = [] {
               "underwater.");
     // 接続 — API との実疎通確認は未実装なので「検証/接続中」を名乗らない
     // (CLAUDE.md 絶対規則 5)。ボタンは保存のみ、バッジはキー設定の有無のみ。
-    I18n::reg("t3x_conn_section", "接続 / Connection", "Connection");
+    I18n::reg("t3x_conn_section", "接続", "Connection");
     I18n::reg("t3x_verify", "保存", "Save");
     I18n::reg("t3x_verify_tip",
               "APIキーを保存するだけです (tidy3d への実疎通確認は未実装)",
@@ -602,7 +602,7 @@ void Tidy3dTab::loadCloudResult()
 {
     const QString path = QFileDialog::getOpenFileName(
         this, I18n::tr("t3x_cmp_load"), QString(),
-        QStringLiteral("CSV (*.csv *.txt);;All files (*)"));
+        QStringLiteral("CSV (*.csv *.txt);;") + I18n::tr("flt_all"));
     if (path.isEmpty()) return;
     const cmp::Series s = ofd::io::readSeriesCsv(path);
     if (!s.valid()) {
@@ -703,7 +703,7 @@ void Tidy3dTab::exportScript()
         QSettings().setValue(QString::fromLatin1(kHistoryKey), hist);
         rebuildJobs();
     } else {
-        m_status->setText("error: " + err);
+        m_status->setText(I18n::tr("err_prefix").arg(err));
     }
 }
 

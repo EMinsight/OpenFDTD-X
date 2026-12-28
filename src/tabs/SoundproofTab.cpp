@@ -51,19 +51,19 @@ const bool s_i18n = [] {
               "評価したい防音シナリオを選択 — 下に表示される設定ページが切り替わります。",
               "Choose the soundproofing scenario — this switches the settings "
               "page shown below.");
-    I18n::reg("sp_sc_partition", "間仕切壁 (Airborne)", "Partition (airborne)");
+    I18n::reg("sp_sc_partition", "間仕切壁", "Partition (airborne)");
     I18n::reg("sp_sc_partition_d",
               "オフィス・住居の隣室間の遮音。STC / Rw を評価。",
               "Room-to-room insulation in offices and dwellings. Rates STC / Rw.");
-    I18n::reg("sp_sc_facade", "外壁・窓 (Facade)", "Facade wall && window");
+    I18n::reg("sp_sc_facade", "外壁・窓", "Facade wall && window");
     I18n::reg("sp_sc_facade_d",
               "道路・鉄道騒音の屋内侵入。交通騒音スペクトル C_tr 加算。",
               "Road/rail noise intrusion. Adds traffic spectrum C_tr.");
-    I18n::reg("sp_sc_floor", "床衝撃音 (Impact)", "Floor impact");
+    I18n::reg("sp_sc_floor", "床衝撃音", "Floor impact");
     I18n::reg("sp_sc_floor_d",
               "上階の足音・物落下。タッピングマシンで Ln,w / IIC を測定。",
               "Footsteps and drops from above. Tapping machine gives Ln,w / IIC.");
-    I18n::reg("sp_sc_flank", "側路伝搬 (Flanking)", "Flanking transmission");
+    I18n::reg("sp_sc_flank", "側路伝搬", "Flanking transmission");
     I18n::reg("sp_sc_flank_d",
               "壁を回り込む音 (柱・床スラブ・天井裏)。実測値は直接透過のみより悪化。",
               "Sound bypassing the wall (columns, slabs, plenum). Field values "
@@ -82,7 +82,7 @@ const bool s_i18n = [] {
               "Absorption treatment for offices and gyms. Brings RT60 to target.");
     I18n::reg("sp_sc_speech", "会話プライバシー", "Speech privacy");
     I18n::reg("sp_sc_speech_d",
-              "執務空間の話し声漏れ。STI / Speech Privacy Class。",
+              "執務空間の話し声漏れ。STI とスピーチプライバシーの等級。",
               "Speech leakage in workspaces. STI / Speech Privacy Class.");
     // 共通
     I18n::reg("sp_vol_fmt", "体積 %1 m³", "volume %1 m³");
@@ -183,7 +183,7 @@ const bool s_i18n = [] {
     I18n::reg("sp_det_double", "二重壁構造 (空気層で葉が分離 = 構造的結合なし)",
               "Double-leaf (leaves separated by the cavity, no rigid ties)");
     I18n::reg("sp_det_damp", "制振材塗布 (内側)", "Damping compound (inner side)");
-    I18n::reg("sp_det_resil", "弾性支持 (resilient channel)",
+    I18n::reg("sp_det_resil", "弾性支持 (防振金具)",
               "Resilient channel mounting");
     I18n::reg("sp_det_seal", "気密処理 (シーリング・隙間ゼロ)",
               "Airtight sealing (zero gaps)");
@@ -301,7 +301,7 @@ const bool s_i18n = [] {
               "for the product).");
     I18n::reg("sp_ext_angle", "入射角", "Incidence angle");
     I18n::reg("sp_ext_angle_u", "° (壁面法線から)", "° (from facade normal)");
-    I18n::reg("sp_ext_diffuse", "拡散入射 (diffuse field)",
+    I18n::reg("sp_ext_diffuse", "拡散入射",
               "Diffuse-field incidence");
     I18n::reg("sp_ext_unused",
               "入射角・「拡散入射」チェックは計算に使用しません — Rw は"
@@ -451,7 +451,7 @@ const bool s_i18n = [] {
               "prediction to EN 12354-1 (Kij) is not implemented; only the "
               "combined R'w is computed from the inputs.");
     I18n::reg("sp_improve_section", "改善案", "Improvements");
-    I18n::reg("sp_impr_float", "床:浮き床 (vibration break) で Ff 改善 (+8 dB)",
+    I18n::reg("sp_impr_float", "床: 浮き床で Ff 改善 (+8 dB)",
               "Floor: floating floor (vibration break), Ff +8 dB");
     I18n::reg("sp_impr_hanger", "天井:防振吊金具で Fd 改善 (+6 dB)",
               "Ceiling: isolation hangers, Fd +6 dB");
@@ -1177,7 +1177,7 @@ void SoundproofTab::exportSpectrumCsv()
     }
     const QString path = tabhelp::saveTextFile(
         this, I18n::tr("sp_exp_csv_title"), QStringLiteral("spectrum.csv"),
-        QStringLiteral("CSV (*.csv);;All files (*)"), csv);
+        QStringLiteral("CSV (*.csv);;") + I18n::tr("flt_all"), csv);
     if (path.isEmpty()) return;      // 取り消し / 失敗 — 成功を名乗らない
     QMessageBox::information(
         this, I18n::tr("sp_exp_csv_title"),
@@ -1359,7 +1359,7 @@ QWidget *SoundproofTab::buildPartitionPage()
     // 音響透過損失 R(f) — 層構成からの計算結果
     auto *st = new SectionBox(I18n::tr("sp_tl_section"), page);
     auto *plot = new MiniPlot(st);
-    plot->setLabels("f [Hz] (log)", "R [dB]");
+    plot->setLabels(I18n::tr("ax_freq_log"), "R [dB]");
     plot->setXTickPow10(true);
     plot->setYRange(0, 90);
     plot->setMinimumHeight(120);
@@ -2147,7 +2147,7 @@ QWidget *SoundproofTab::buildMachinePage()
 
     auto *si = new SectionBox(I18n::tr("sp_il_section"), page);
     auto *plot = new MiniPlot(si);
-    plot->setLabels("f [Hz] (log)", "IL [dB]");
+    plot->setLabels(I18n::tr("ax_freq_log"), "IL [dB]");
     plot->setXTickPow10(true);
     plot->setYRange(0, 60);
     plot->setMinimumHeight(110);
