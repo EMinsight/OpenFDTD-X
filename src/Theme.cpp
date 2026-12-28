@@ -961,9 +961,17 @@ void Theme::apply(UiStyle style, UiTheme theme, Density density, Domain domain)
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     // Qt 6.8+ はスタイルが自前で描く部分に OS のカラースキームを使う。
     // 明示しないと「暗色テーマなのに OS がライト」で配色が混ざる。
-    if (auto *hints = QGuiApplication::styleHints())
-        hints->setColorScheme(dark ? Qt::ColorScheme::Dark
-                                   : Qt::ColorScheme::Light);
+    // 頼むのは前に頼んだ値と違うときだけ。Windows の Qt は同じ値でもテーマの
+    // 変更として扱い、アイコンのキャッシュを捨てて全部の窓を塗り直す
+    // (QWindowsTheme::handleSettingsChanged)。
+    static Qt::ColorScheme requested = Qt::ColorScheme::Unknown;
+    const Qt::ColorScheme scheme = dark ? Qt::ColorScheme::Dark
+                                        : Qt::ColorScheme::Light;
+    auto *hints = QGuiApplication::styleHints();
+    if (hints && scheme != requested) {
+        requested = scheme;
+        hints->setColorScheme(scheme);
+    }
 #endif
     Q_UNUSED(dark);
     // パレット → QSS の順 (QSS が最終的に上書きする)

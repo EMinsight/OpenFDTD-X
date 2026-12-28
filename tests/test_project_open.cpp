@@ -16,6 +16,7 @@
 #include <QImage>
 #include <QSettings>
 #include <QStyleFactory>
+#include <QStyleHints>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -47,7 +48,8 @@ void check(bool cond, const char *step, const char *what)
     }
 }
 
-// 届いた StyleChange を、全ウィジェット分と本体の窓の分とに分けて数える
+// 届いた StyleChange を、全ウィジェット分・本体の窓の分・窓の中のボタン 1 つの分に
+// 分けて数える
 class CountingApp : public QApplication
 {
 public:
@@ -57,17 +59,20 @@ public:
         if (e->type() == QEvent::StyleChange) {
             ++all;
             if (qobject_cast<MainWindow *>(o)) ++onWindow;
+            if (o == button) ++onButton;
         }
         return QApplication::notify(o, e);
     }
-    void reset() { all = onWindow = 0; }
+    void reset() { all = onWindow = onButton = 0; }
     double perWidget() const
     {
         return double(all) / double(qMax(1, int(allWidgets().size())));
     }
 
+    const QObject *button = nullptr;
     long all = 0;
     int onWindow = 0;
+    int onButton = 0;
 };
 
 // 配色の当て直し 1 回は「外す → 当てる」の 2 段なので、窓には 2 つ届く
@@ -76,6 +81,15 @@ constexpr int kOneApply = 2;
 // 差し替え (QApplication::setStyleSheet だけ) だと、階層の深さの分だけ重なって
 // 10 を超える
 constexpr double kOneApplyPerWidget = 4.0;
+
+// 塗り直しの回数の判定。外れたときは数も出す (OS と Qt の版で事情が違うため)
+void checkApplies(const CountingApp &app, bool cond, const char *step, const char *what)
+{
+    check(cond, step, what);
+    if (!cond)
+        std::fprintf(stderr, "      StyleChange: window %d, button %d, %.2f per widget\n",
+                     app.onWindow, app.onButton, app.perWidget());
+}
 
 void settle()
 {
@@ -169,9 +183,10 @@ int main(int argc, char **argv)
     w.show();
     settle();
     check(app.allWidgets().size() > 5000, "start", "the window has its tabs");
-    check(app.onWindow == 0, "start",
-          "the style sheet set before the window is not applied again");
+    checkApplies(app, app.onWindow == 0, "start",
+                 "the style sheet set before the window is not applied again");
     checkAccent(w, Domain::EM, UiTheme::Light, "start");
+    app.button = w.findChild<QToolButton *>(QStringLiteral("primaryAction"));
 
     auto *project = w.findChild<Project *>();
     check(project != nullptr, "start", "the window owns the project");
@@ -199,8 +214,8 @@ int main(int argc, char **argv)
     // ── 同じドメインのファイル : 配色は変わらないので当て直さない ──────────
     open(em);
     check(project->filePath() == em, "open em", "the file is open");
-    check(app.onWindow == 0 && app.perWidget() < 1.0, "open em",
-          "the same style sheet is not applied again");
+    checkApplies(app, app.onWindow == 0 && app.perWidget() < 1.0, "open em",
+                 "the same style sheet is not applied again");
     check(order == "LDC", "open em", "each notification is sent once, in order");
     checkAccent(w, Domain::EM, UiTheme::Light, "open em");
 
@@ -208,9 +223,10 @@ int main(int argc, char **argv)
     open(hall);
     check(project->activeDomain() == Domain::Acoustic, "open hall",
           "the domain follows the file");
-    check(app.onWindow <= kOneApply, "open hall", "the style sheet is applied once");
-    check(app.perWidget() < kOneApplyPerWidget, "open hall",
-          "no widget is restyled once per level above it");
+    checkApplies(app, app.onWindow == kOneApply, "open hall",
+                 "the style sheet is applied once");
+    checkApplies(app, app.perWidget() < kOneApplyPerWidget, "open hall",
+                 "no widget is restyled once per level above it");
     check(order == "LDC", "open hall", "each notification is sent once, in order");
     check(pathAtDomain == hall && volumeAtDomain == 7200.0, "open hall",
           "the domain is announced after the whole file is read");
@@ -219,8 +235,8 @@ int main(int argc, char **argv)
     // ── 開き直し : 当て直しは無く、ウィジェットも増えない ───────────────────
     open(hall);
     const int widgets = int(app.allWidgets().size());
-    check(app.onWindow == 0 && app.perWidget() < 1.0, "reopen",
-          "the same style sheet is not applied again");
+    checkApplies(app, app.onWindow == 0 && app.perWidget() < 1.0, "reopen",
+                 "the same style sheet is not applied again");
     open(hall);
     check(int(app.allWidgets().size()) == widgets, "reopen",
           "no widget is left behind by each open");
@@ -250,7 +266,8 @@ int main(int argc, char **argv)
         if (c) before = qMax(before, qMax(c->sizeHint().width(),
                                           c->minimumSizeHint().width()));
     open(hallLong);
-    check(app.onWindow == 0, "long names", "the same style sheet is not applied again");
+    checkApplies(app, app.onWindow == 0, "long names",
+                 "the same style sheet is not applied again");
     const auto fits = [&](const QComboBox *c) {
         const int need = c ? QFontMetrics(c->font()).horizontalAdvance(longName) : 0;
         return c && need > before && c->findText(longName, Qt::MatchContains) >= 0
@@ -263,16 +280,22 @@ int main(int argc, char **argv)
     app.reset();
     w.setDomain(Domain::Optical);
     settle();
-    check(app.onWindow == kOneApply && app.perWidget() < kOneApplyPerWidget,
-          "switch domain", "the style sheet is applied once");
+    checkApplies(app, app.onWindow == kOneApply && app.perWidget() < kOneApplyPerWidget,
+                 "switch domain", "the style sheet is applied once");
     checkAccent(w, Domain::Optical, UiTheme::Light, "switch domain");
 
     app.reset();
     w.setThemeOverride(UiStyle::Classic, UiTheme::Dark, Density::Normal);
     settle();
-    check(app.onWindow == kOneApply && app.perWidget() < kOneApplyPerWidget,
-          "switch theme", "the style sheet is applied once");
+    // 明暗が変わると、Windows と macOS では Qt が窓だけをもう 1 回塗り直す (OS の
+    // カラースキームの変更)。スタイルシートの分は、窓の中のボタンで数える
+    checkApplies(app, app.onButton == kOneApply && app.perWidget() < kOneApplyPerWidget,
+                 "switch theme", "the style sheet is applied once");
     checkAccent(w, Domain::Optical, UiTheme::Dark, "switch theme");
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    check(QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark,
+          "switch theme", "the colour scheme of the system follows the theme");
+#endif
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
