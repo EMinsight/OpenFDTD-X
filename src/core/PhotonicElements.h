@@ -19,6 +19,10 @@ namespace pelem {
 QString          kindKey(optics::PartKind k);
 optics::PartKind kindOf(const QString &key);      // 知らない名前は Unknown
 
+// S パラメータのファイル (Touchstone) を読む。使えなければ空と理由
+std::shared_ptr<const optics::SParamTable> sparam(const QString &path,
+                                                  QString *err = nullptr);
+
 // 素子名や部品名 (gdsfactory の component、SPICE のモデル名) から種類を推測する。
 // 分からなければ Unknown。過剰損失・位相は 0、ほかの寸法は未入力
 PhotonicElementRow guess(const QString &name, const QString &component = QString());

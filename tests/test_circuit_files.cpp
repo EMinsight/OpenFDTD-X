@@ -16,6 +16,7 @@
 #include "io/PcbBoard.h"
 #include "io/PhotonicNetlistIO.h"
 #include "io/StrokePath.h"
+#include "io/Touchstone.h"
 #include "optics/PhotonicCircuit.h"
 #include "tabs/CircuitSolversTab.h"
 #include "tabs/LayoutGDSTab.h"
@@ -768,6 +769,97 @@ static void testNetwork()
             if (b.empty()) worst = 1;
         }
         check(worst < 1e-10, QStringLiteral("network: coupled rings agree with SAX (%1)").arg(worst));
+    }
+
+    // S パラメータの表: 部品から作った表を当てると、部品のときと同じ
+    {
+        const NetPart coupler = part(K::Coupler, 0, 0.3), arm = part(K::Waveguide, 40);
+        const auto table = [&](const NetPart &from, int points, bool flip) {
+            auto t = std::make_shared<SParamTable>();
+            t->ports = from.ports();
+            for (int i = 0; i < points; ++i) {
+                const double f = 299792458e9 * (1 / 1565.0
+                                 + (1 / 1535.0 - 1 / 1565.0) * i / (points - 1));
+                t->freq_Hz.push_back(f);
+                t->s.push_back(partMatrix(from, wg, 299792458e9 / f));
+                if (flip) for (cplx &v : t->s.back()) v = std::conj(v);
+            }
+            return t;
+        };
+        NetPart d1 = part(K::Data), d2 = part(K::Data);
+        d1.data = table(coupler, 5, false);
+        d2.data = table(arm, 301, false);
+        const std::vector<NetJoint> j = { { 0, 0, 2, 0 }, { 2, 2, 1, 0 }, { 2, 3, 3, 0 },
+                                          { 3, 1, 2, 1 } };
+        PhotonicNetwork a, b;
+        a.build({ part(K::Terminal), part(K::Terminal), coupler, arm }, j);
+        check(b.build({ part(K::Terminal), part(K::Terminal), d1, d2 }, j),
+              "network: S-parameter tables build");
+        double worst = 0;
+        for (double l : lams) {
+            const auto x = a.solve(wg, l, 0), y = b.solve(wg, l, 0);
+            worst = std::max(worst, y.empty() ? 1.0 : std::abs(x[1] - y[1]));
+        }
+        check(worst < 1e-5, QStringLiteral("network: tables equal the parts (%1)").arg(worst));
+        check(b.solve(wg, 1534.9, 0).empty() && b.solve(wg, 1565.1, 0).empty()
+                  && !b.solve(wg, 1535.0, 0).empty() && !b.solve(wg, 1565.0, 0).empty()
+                  && near(d2.data->lambdaMin_nm(), 1535, 1e-9),
+              "network: no extrapolation beyond the table");
+        double mean = 0, big = 0;
+        d2.data->phaseStep(&mean, &big);
+        const bool forward = mean < 0 && big < 0.2;
+        table(arm, 301, true)->phaseStep(&mean, &big);
+        check(forward && mean > 0, "network: the sign convention can be told apart");
+        SParamTable bad = *d2.data;
+        std::swap(bad.freq_Hz[0], bad.freq_Hz[1]);
+        check(!bad.valid(), "network: a table must be ascending");
+
+        // ファイルから: 向きのある 2 端子 (1 → 2 だけ通す) と番号の割り当て
+        QTemporaryDir dir;
+        TouchstoneData t;
+        t.ports = 2;
+        for (double l : { 1570.0, 1550.0, 1530.0 }) {
+            t.freqHz << 299792458e9 / l;
+            t.s << QVector<cplx>{ 0.1, 0.0, 0.8, 0.2 };      // S21 = 0.8
+        }
+        const QString file = dir.filePath("iso.s2p");
+        check(Touchstone::writeSnp(file, t), "network: writes the table");
+        Project p;
+        p.photonicNetlist().clear();
+        for (const auto &w : { qMakePair(QString("LASER"), QString("X.in")),
+                               qMakePair(QString("X.out"), QString("PD")) }) {
+            PhotonicNetRow r;
+            r.from = w.first;
+            r.to = w.second;
+            p.photonicNetlist() << r;
+        }
+        SchematicTab tab(&p);
+        tab.assignSParameters("X", file);
+        auto *run = tab.findChild<QPushButton *>("sch_nw_run");
+        auto *result = tab.findChild<QLabel *>("sch_nw_result");
+        check(run->isEnabled(), "schematic tab: an S-parameter file fills an element");
+        run->click();
+        check(result->text().contains("PD -1.94 dB") && result->text().contains("-20.00 dB"),
+              "schematic tab: S21 and S11 are used: " + result->text());
+        p.photonicElements()[0].ports = "1=out, 2=in";       // 逆向きに置く
+        const pelem::Circuit c = pelem::circuit(p);
+        PhotonicNetwork n;
+        n.build(c.parts, c.joints);
+        const auto back = n.solve(wg, 1550, 0);
+        check(back.size() == 3 && std::abs(back[2]) == 0 && near(std::abs(back[0]), 0.2, 1e-12),
+              "schematic tab: the file ports can be swapped");
+        const QString saved = dir.filePath("a.ofdx");
+        Project q;
+        check(OfdxIO::save(saved, p) && OfdxIO::load(saved, q)
+                  && q.photonicElements().value(0).file == file, "schematic tab: the file is saved");
+        QFile f(dir.filePath("col.s2p"));
+        f.open(QIODevice::WriteOnly);
+        f.write("# Hz S MA R 50\n1.9e14 0.1 0 0.8 0\n1.95e14 0.1 0 0.8 0\n");
+        f.close();
+        QString why;
+        check(!pelem::sparam(f.fileName(), &why) && !why.isEmpty()
+                  && !pelem::sparam(dir.filePath("none.s2p"), &why),
+              "network: a file with one column is refused");
     }
 
     // 名前からの推測と、ファイルの寸法

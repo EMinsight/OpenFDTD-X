@@ -1493,6 +1493,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             num("loss_db", r.loss_dB);
             num("phase_rad", r.phase_rad);
             if (!r.ports.isEmpty()) o["ports"] = r.ports;
+            if (!r.file.isEmpty()) o["file"] = r.file;
             el.append(o);
         }
         if (!el.isEmpty()) sj["elements"] = el;
@@ -2509,6 +2510,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             r.loss_dB = o.value("loss_db").toDouble(none);
             r.phase_rad = o.value("phase_rad").toDouble(none);
             r.ports = o.value("ports").toString();
+            r.file = o.value("file").toString();
             if (!r.name.isEmpty()) p.photonicElements().push_back(r);
         }
     }

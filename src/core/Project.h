@@ -1238,6 +1238,7 @@ struct PhotonicElementRow {
     double  loss_dB = 0.0;
     double  phase_rad = 0.0;
     QString ports;                // 端子の割り当て "in=o1, out1=o2" (空 = 自動)
+    QString file;                 // S パラメータのファイル (type "sparam")
 };
 
 // 新規プロジェクト / .ofdx 欠落時の既定 5 行 (初期値)。

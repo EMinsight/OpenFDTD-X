@@ -12,6 +12,7 @@
 #pragma once
 #include "PhotonicCircuit.h"
 
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,16 +31,36 @@ enum class PartKind {
     Coupler,      // 2×2 結合器 ratio = 渡る割合              in1, in2, out1, out2
     Mzi,          // 等分の結合器 2 個、length = アーム長差   in1, in2, out1, out2
     RingAllPass,  // リング 1 結合器 length = 周長            in, thru
-    RingAddDrop   // リング 2 結合器 (同じ結合率)             in, add, thru, drop
+    RingAddDrop,  // リング 2 結合器 (同じ結合率)             in, add, thru, drop
+    Data          // S パラメータの表 (ファイル)              1, 2, …
 };
 
-// 端子の数と、その並び (上の表の順) での名前
+// 端子の数と、その並び (上の表の順) での名前。Data の端子数は表で決まるので 0、
+// 名前は番号 (8 端子まで)
+const int   kMaxDataPorts = 8;
 int         partPortCount(PartKind k);
 const char *partPortName(PartKind k, int slot);
 // どの値を使う素子か
 bool partUsesLength(PartKind k);
 bool partUsesRatio(PartKind k);
 bool partUsesPhase(PartKind k);
+
+// 測定や FDTD で求めた S パラメータ。周波数は昇順、行列は行優先 ports×ports。
+// 位相は exp(+jωt) の規約 (進んだ距離だけ遅れる)
+struct SParamTable {
+    int ports = 0;
+    std::vector<double> freq_Hz;
+    std::vector<std::vector<cplx>> s;
+    bool   valid() const;
+    double lambdaMin_nm() const;
+    double lambdaMax_nm() const;
+    // 標本の間の値。隣り合う標本の大きさと位相差 (±π 以内) を直線で補間する。
+    // 範囲の外は空 (外挿しない)
+    std::vector<cplx> at(double lambda_nm) const;
+    // 最も強い透過の、隣り合う標本の位相差の平均と最大の絶対値 [rad]。
+    // 平均が正 = 遅延が負 (位相の規約が逆のファイル)、最大が π に近い = 標本が粗い
+    void phaseStep(double *mean, double *largest) const;
+};
 
 struct NetPart {
     std::string name;
@@ -48,9 +69,11 @@ struct NetPart {
     double ratio = 0.5;       // パワーの割合 0〜1
     double loss_dB = 0.0;     // 過剰損失 (伝搬損失とは別)
     double phase_rad = 0.0;
+    std::shared_ptr<const SParamTable> data;      // Data のときだけ
+    int ports() const;
 };
 
-// 素子 1 個の S 行列 (行優先 n×n、相反)
+// 素子 1 個の S 行列 (行優先 n×n、Data のほかは相反)。Data で範囲外なら空
 std::vector<cplx> partMatrix(const NetPart &p, const Waveguide &wg, double lambda_nm);
 
 // ファイルや手入力の端子名を、上の並びへ割り当てる。
@@ -59,7 +82,8 @@ std::vector<cplx> partMatrix(const NetPart &p, const Waveguide &wg, double lambd
 //   - 1, 2, … (並び順。リングのアド・ドロップは決まった順が無いので割り当てない)
 // 2 端子の素子は左右対称なので、名前に依らず現れた順に割り当てる。
 // 決められない端子は −1。
-std::vector<int> assignPorts(PartKind k, const std::vector<std::string> &names);
+std::vector<int> assignPorts(PartKind k, const std::vector<std::string> &names,
+                             int dataPorts = 0);
 
 // 接続: (素子, 端子) と (素子, 端子)
 struct NetJoint { int partA = 0, portA = 0, partB = 0, portB = 0; };
@@ -74,7 +98,8 @@ public:
     int openPorts() const { return m_open; }
 
     // 素子 input (Terminal) から振幅 1 で入れたときに、各素子 (Terminal) が
-    // 受け取る波。Terminal 以外は 0。input 自身の値は反射。解けなければ空
+    // 受け取る波。Terminal 以外は 0。input 自身の値は反射。解けないとき、
+    // 表の範囲の外のときは空
     std::vector<cplx> solve(const Waveguide &wg, double lambda_nm, int input) const;
 
 private:

@@ -11,6 +11,7 @@ namespace optics {
 namespace {
 
 const double kPi = 3.14159265358979323846;
+const double kC_nmHz = 299792458.0e9;      // 光速 [nm·Hz]
 const cplx kJ(0.0, 1.0);
 
 } // namespace
@@ -18,7 +19,8 @@ const cplx kJ(0.0, 1.0);
 int partPortCount(PartKind k)
 {
     switch (k) {
-    case PartKind::Unknown:     return 0;
+    case PartKind::Unknown:
+    case PartKind::Data:        return 0;
     case PartKind::Terminal:    return 1;
     case PartKind::Splitter:    return 3;
     case PartKind::Coupler:
@@ -35,6 +37,10 @@ const char *partPortName(PartKind k, int slot)
     static const char *const split[] = { "in", "out1", "out2" };
     static const char *const four[] = { "in1", "in2", "out1", "out2" };
     static const char *const ring4[] = { "in", "add", "thru", "drop" };
+    static const char *const number[kMaxDataPorts] = { "1", "2", "3", "4",
+                                                       "5", "6", "7", "8" };
+    if (k == PartKind::Data)
+        return slot >= 0 && slot < kMaxDataPorts ? number[slot] : "";
     if (slot < 0 || slot >= partPortCount(k)) return "";
     switch (k) {
     case PartKind::Terminal:    return "";
@@ -65,8 +71,80 @@ bool partUsesPhase(PartKind k)
     return k == PartKind::Phase || k == PartKind::Mzi;
 }
 
+int NetPart::ports() const
+{
+    return kind == PartKind::Data ? (data ? data->ports : 0) : partPortCount(kind);
+}
+
+bool SParamTable::valid() const
+{
+    if (ports < 1 || ports > kMaxDataPorts || freq_Hz.size() < 2
+        || s.size() != freq_Hz.size())
+        return false;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i].size() != size_t(ports * ports) || !(freq_Hz[i] > 0.0)
+            || (i > 0 && !(freq_Hz[i] > freq_Hz[i - 1])))
+            return false;
+        for (const cplx &v : s[i])
+            if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) return false;
+    }
+    return true;
+}
+
+double SParamTable::lambdaMin_nm() const { return kC_nmHz / freq_Hz.back(); }
+double SParamTable::lambdaMax_nm() const { return kC_nmHz / freq_Hz.front(); }
+
+std::vector<cplx> SParamTable::at(double lambda_nm) const
+{
+    double f = kC_nmHz / lambda_nm;
+    // 端の波長をそのまま指定したときに、丸めで外れないようにする
+    const double slack = 1e-9 * f;
+    if (!(f >= freq_Hz.front() - slack) || !(f <= freq_Hz.back() + slack)) return {};
+    f = std::min(std::max(f, freq_Hz.front()), freq_Hz.back());
+    const size_t hi = std::min(freq_Hz.size() - 1, std::max(size_t(1),
+        size_t(std::lower_bound(freq_Hz.begin(), freq_Hz.end(), f) - freq_Hz.begin())));
+    const double w = (f - freq_Hz[hi - 1]) / (freq_Hz[hi] - freq_Hz[hi - 1]);
+    std::vector<cplx> out(s[hi].size());
+    for (size_t k = 0; k < out.size(); ++k) {
+        const cplx a = s[hi - 1][k], b = s[hi][k];
+        const double ma = std::abs(a), mb = std::abs(b);
+        if (ma == 0.0 || mb == 0.0) { out[k] = a * (1.0 - w) + b * w; continue; }
+        out[k] = std::polar(ma * (1.0 - w) + mb * w, std::arg(a) + w * std::arg(b / a));
+    }
+    return out;
+}
+
+void SParamTable::phaseStep(double *mean, double *largest) const
+{
+    size_t best = 0;
+    double power = -1.0;
+    for (int r = 0; r < ports; ++r)
+        for (int c = 0; c < ports; ++c) {
+            if (r == c) continue;
+            const size_t k = size_t(r * ports + c);
+            double sum = 0.0;
+            for (const auto &m : s) sum += std::norm(m[k]);
+            if (sum > power) { power = sum; best = k; }
+        }
+    double sum = 0.0, big = 0.0;
+    if (power > 0.0)
+        for (size_t i = 1; i < s.size(); ++i) {
+            const double d = std::arg(s[i][best] * std::conj(s[i - 1][best]));
+            sum += d;
+            big = std::max(big, std::fabs(d));
+        }
+    if (mean) *mean = sum / double(s.size() - 1);
+    if (largest) *largest = big;
+}
+
 std::vector<cplx> partMatrix(const NetPart &p, const Waveguide &wg, double lambda_nm)
 {
+    if (p.kind == PartKind::Data) {
+        std::vector<cplx> d = p.data ? p.data->at(lambda_nm) : std::vector<cplx>();
+        const double keep = std::pow(10.0, -p.loss_dB / 20.0);
+        for (cplx &v : d) v *= keep;
+        return d;
+    }
     const int n = partPortCount(p.kind);
     std::vector<cplx> s(static_cast<size_t>(n * n));
     const auto put = [&](int a, int b, cplx v) {      // 相反: 両向きに同じ値
@@ -77,6 +155,7 @@ std::vector<cplx> partMatrix(const NetPart &p, const Waveguide &wg, double lambd
     switch (p.kind) {
     case PartKind::Unknown:
     case PartKind::Terminal:
+    case PartKind::Data:
         break;
     case PartKind::Waveguide:
         put(0, 1, wg.transfer(lambda_nm, p.length_um));
@@ -135,10 +214,23 @@ std::vector<cplx> partMatrix(const NetPart &p, const Waveguide &wg, double lambd
     return s;
 }
 
-std::vector<int> assignPorts(PartKind kind, const std::vector<std::string> &names)
+std::vector<int> assignPorts(PartKind kind, const std::vector<std::string> &names,
+                             int dataPorts)
 {
-    const int n = partPortCount(kind);
+    const int n = kind == PartKind::Data ? dataPorts : partPortCount(kind);
     std::vector<int> out(names.size(), -1);
+    if (kind == PartKind::Data) {
+        // 表の番号は、番号の付いた名前とだけ結び付ける。2 端子の in / out は別
+        for (size_t i = 0; i < names.size(); ++i) {
+            std::string s = names[i];
+            if (n == 2 && s == "in") out[i] = 0;
+            if (n == 2 && s == "out") out[i] = 1;
+            if (s.size() == 2 && s[0] == 'o') s = s.substr(1);
+            for (int k = 0; k < n; ++k)
+                if (s == partPortName(kind, k)) out[i] = k;
+        }
+        return out;
+    }
     if (n <= 2) {
         for (size_t i = 0; i < names.size() && int(i) < n; ++i) out[i] = int(i);
         // out と書いてある方を後ろに置く (結果は同じだが表示が自然になる)
@@ -204,9 +296,10 @@ bool PhotonicNetwork::build(const std::vector<NetPart> &parts,
                         // 周長 0 のリングは素子として意味を持たない
                         && (p.length_um > 0.0 || (p.kind != PartKind::RingAllPass
                                                   && p.kind != PartKind::RingAddDrop));
-        if (!ok) return fail(p.name);
+        if (!ok || (p.kind == PartKind::Data && !(p.data && p.data->valid())))
+            return fail(p.name);
         m_first[i] = total;
-        total += partPortCount(p.kind);
+        total += p.ports();
     }
     m_peer.assign(size_t(total), -1);
     for (const NetJoint &j : joints) {
@@ -214,7 +307,7 @@ bool PhotonicNetwork::build(const std::vector<NetPart> &parts,
         if (j.partA < 0 || j.partA >= np || j.partB < 0 || j.partB >= np)
             return fail("?");
         const auto bad = [&](int part, int port) {
-            return port < 0 || port >= partPortCount(parts[size_t(part)].kind)
+            return port < 0 || port >= parts[size_t(part)].ports()
                    || m_peer[size_t(m_first[size_t(part)] + port)] >= 0;
         };
         if (bad(j.partA, j.portA)) return fail(parts[size_t(j.partA)].name);
@@ -227,7 +320,7 @@ bool PhotonicNetwork::build(const std::vector<NetPart> &parts,
     m_open = 0;
     for (size_t i = 0; i < parts.size(); ++i)
         if (parts[i].kind != PartKind::Terminal)
-            for (int k = 0; k < partPortCount(parts[i].kind); ++k)
+            for (int k = 0; k < parts[i].ports(); ++k)
                 m_open += m_peer[size_t(m_first[i] + k)] < 0;
     return true;
 }
@@ -245,8 +338,9 @@ std::vector<cplx> PhotonicNetwork::solve(const Waveguide &wg, double lambda_nm,
     std::vector<int> last(static_cast<size_t>(n), n);     // 行ごとの最後の非零の列 (s を除く)
     for (int i = 0; i < n; ++i) m[size_t(i) * size_t(w) + size_t(i)] = 1.0;
     for (size_t e = 0; e < m_parts.size(); ++e) {
-        const int np = partPortCount(m_parts[e].kind), f = m_first[e];
+        const int np = m_parts[e].ports(), f = m_first[e];
         const std::vector<cplx> s = partMatrix(m_parts[e], wg, lambda_nm);
+        if (int(s.size()) != np * np) return {};
         for (int r = 0; r < np; ++r)
             for (int c = 0; c < np; ++c) {
                 const int peer = m_peer[size_t(f + c)];

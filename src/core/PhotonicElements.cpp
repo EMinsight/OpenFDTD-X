@@ -1,6 +1,9 @@
 // PhotonicElements.cpp
 #include "PhotonicElements.h"
 
+#include <QDateTime>
+#include <QFileInfo>
+#include <QHash>
 #include <QRegularExpression>
 
 #include <algorithm>
@@ -8,6 +11,7 @@
 #include <limits>
 
 #include "../I18n.h"
+#include "../io/Touchstone.h"
 
 namespace ofd {
 namespace pelem {
@@ -28,6 +32,15 @@ const bool kReg = [] {
     I18n::reg("pel_phase", "%1: 位相を入れてください", "%1: enter the phase");
     I18n::reg("pel_port", "%1: 端子 %2 がどれに当たるか分かりません (%3)",
               "%1: cannot tell which port %2 is (%3)");
+    I18n::reg("pel_file", "%1: S パラメータのファイルを選んでください",
+              "%1: choose the S-parameter file");
+    I18n::reg("pel_badfile", "%1: S パラメータのファイルを使えません (%2)",
+              "%1: the S-parameter file cannot be used (%2)");
+    I18n::reg("pel_col1", "第 1 列しか入っていないファイルです。全部の端子から"
+              "励振した結果が要ります",
+              "the file holds the first column only; every port has to be excited");
+    I18n::reg("pel_table", "端子は 1〜8 個、周波数は 2 点以上で昇順のものだけ使えます",
+              "it needs 1 to 8 ports and at least 2 ascending frequencies");
     I18n::reg("pel_joint",
               "%1: 1 つの端子に 2 本以上つながっているか、端子が足りません",
               "%1: more than one connection on a port, or too many ports");
@@ -50,9 +63,18 @@ const Key kKeys[] = {
     { PartKind::Mzi, "mzi" },
     { PartKind::RingAllPass, "ring_allpass" },
     { PartKind::RingAddDrop, "ring_adddrop" },
+    { PartKind::Data, "sparam" },
 };
 
 struct End { QString node, port; };
+
+// 端子の数。ファイルの素子は表で決まる (読めなければ 0)
+int portCount(const PhotonicElementRow &row, PartKind kind)
+{
+    if (kind != PartKind::Data) return optics::partPortCount(kind);
+    const auto t = sparam(row.file);
+    return t ? t->ports : 0;
+}
 
 // 有効な接続の両端。端子名が無ければ From 側は out、To 側は in とみなす
 QVector<QPair<End, End>> links(const Project &p)
@@ -84,7 +106,7 @@ QVector<QPair<QString, int>> slotsOf(const QVector<QPair<End, End>> &net,
             if (e->node == row.name && !names.contains(e->port)) names << e->port;
     std::vector<std::string> plain;
     for (const QString &n : names) plain.push_back(n.toStdString());
-    const std::vector<int> found = optics::assignPorts(kind, plain);
+    const std::vector<int> found = optics::assignPorts(kind, plain, portCount(row, kind));
     QVector<QPair<QString, int>> out;
     for (int i = 0; i < names.size(); ++i) out << qMakePair(names[i], found[size_t(i)]);
     // 利用者の指定「in=o1, out1=o2」で上書きする
@@ -92,7 +114,7 @@ QVector<QPair<QString, int>> slotsOf(const QVector<QPair<End, End>> &net,
     for (const QString &w : row.ports.split(sep, Qt::SkipEmptyParts)) {
         const int eq = w.indexOf('=');
         if (eq < 1) continue;
-        for (int k = 0; k < optics::partPortCount(kind); ++k)
+        for (int k = 0; k < portCount(row, kind); ++k)
             if (w.left(eq) == QLatin1String(optics::partPortName(kind, k)))
                 for (auto &o : out) {
                     if (o.first == w.mid(eq + 1)) o.second = k;
@@ -116,6 +138,38 @@ PartKind kindOf(const QString &key)
     for (const Key &e : kKeys)
         if (key == QLatin1String(e.key)) return e.kind;
     return PartKind::Unknown;
+}
+
+std::shared_ptr<const optics::SParamTable> sparam(const QString &path, QString *err)
+{
+    // 表を描くたびに呼ばれるので、最後に読んだものを持っておく
+    struct Entry {
+        QDateTime when;
+        qint64 size = -1;
+        QString err;
+        std::shared_ptr<const optics::SParamTable> table;
+    };
+    static QHash<QString, Entry> cache;
+    if (path.isEmpty()) return nullptr;
+    const QFileInfo info(path);
+    Entry &e = cache[info.absoluteFilePath()];
+    if (e.size != info.size() || e.when != info.lastModified()) {
+        e = Entry();
+        e.size = info.size();
+        e.when = info.lastModified();
+        TouchstoneData d;
+        if (Touchstone::read(path, &d, &e.err)) {
+            auto t = std::make_shared<optics::SParamTable>();
+            t->ports = d.ports;
+            t->freq_Hz.assign(d.freqHz.begin(), d.freqHz.end());
+            for (const auto &m : d.s) t->s.emplace_back(m.begin(), m.end());
+            if (d.column1Only) e.err = I18n::tr("pel_col1");
+            else if (!t->valid()) e.err = I18n::tr("pel_table");
+            else e.table = t;
+        }
+    }
+    if (err) *err = e.err;
+    return e.table;
 }
 
 PhotonicElementRow guess(const QString &name, const QString &component)
@@ -190,7 +244,7 @@ QVector<PhotonicElementRow> elements(const Project &p)
 QString portText(const Project &p, const PhotonicElementRow &row)
 {
     const PartKind kind = kindOf(row.type);
-    if (optics::partPortCount(kind) < 3) return QString();
+    if (portCount(row, kind) < (kind == PartKind::Data ? 1 : 3)) return QString();
     QVector<QPair<QString, int>> slots_ = slotsOf(links(p), row, kind);
     std::stable_sort(slots_.begin(), slots_.end(), [](const auto &a, const auto &b) {
         return (a.second < 0 ? 99 : a.second) < (b.second < 0 ? 99 : b.second);
@@ -223,8 +277,13 @@ Circuit circuit(const Project &p)
         };
         names << r.name;
         ports << QVector<QPair<QString, int>>();
+        QString err;
+        if (part.kind == PartKind::Data) part.data = sparam(r.file, &err);
         if (part.kind == PartKind::Unknown) {
             c.problems << I18n::tr("pel_kind").arg(r.name);
+        } else if (part.kind == PartKind::Data && !part.data) {
+            c.problems << (r.file.isEmpty() ? I18n::tr("pel_file").arg(r.name)
+                                            : I18n::tr("pel_badfile").arg(r.name, err));
         } else {
             const bool ring = part.kind == PartKind::RingAllPass
                               || part.kind == PartKind::RingAddDrop;
@@ -238,11 +297,11 @@ Circuit circuit(const Project &p)
                  part.loss_dB);
             ports.last() = slotsOf(net, r, part.kind);
             QStringList known;
-            for (int k = 0; k < optics::partPortCount(part.kind); ++k)
+            for (int k = 0; k < part.ports(); ++k)
                 known << QString::fromLatin1(optics::partPortName(part.kind, k));
             for (const auto &s : ports.last())
                 if (s.second < 0)
-                    c.problems << (known.size() > 2
+                    c.problems << (known.size() > 2 || part.kind == PartKind::Data
                         ? I18n::tr("pel_port").arg(r.name, s.first, known.join(QStringLiteral(" / ")))
                         : I18n::tr("pel_joint").arg(r.name));
         }

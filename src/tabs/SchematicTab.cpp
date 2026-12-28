@@ -218,6 +218,32 @@ const bool s_i18n = [] {
     I18n::reg("sch_nw_k_mzi", "MZI (等分の結合器)", "MZI (50:50 couplers)");
     I18n::reg("sch_nw_k_ring_allpass", "リング (結合器 1 個)", "Ring, all-pass");
     I18n::reg("sch_nw_k_ring_adddrop", "リング (アド・ドロップ)", "Ring, add-drop");
+    I18n::reg("sch_nw_k_sparam", "S パラメータ (ファイル)", "S-parameters (file)");
+    I18n::reg("sch_nw_file", "ファイル", "File");
+    I18n::reg("sch_nw_pick", "選んだ素子に S パラメータを割り当てる…",
+              "Assign S-parameters to the selected element…");
+    I18n::reg("sch_nw_pick_tip",
+              "測定や FDTD で求めた Touchstone (.sNp) を、表で選んだ素子に使います。"
+              "全部の端子から励振した結果と、計算する波長の範囲が要ります",
+              "Uses a measured or simulated Touchstone file (.sNp) for the element "
+              "selected in the table. It must cover every excitation and the whole "
+              "wavelength range");
+    I18n::reg("sch_nw_range",
+              "%1 のファイルは %2〜%3 nm の値しかありません。範囲の外は推測しないので、"
+              "波長範囲をこの中にしてください",
+              "The file of %1 covers %2 to %3 nm only. Values outside are not "
+              "guessed: keep the wavelength range within it");
+    I18n::reg("sch_nw_conj",
+              "⚠ %1: 位相が周波数とともに進んでいて、遅延が負です。位相の符号の"
+              "約束が逆のファイルだと、干渉する回路の結果が誤ります。",
+              "⚠ %1: the phase advances with frequency (negative delay). If the file "
+              "uses the opposite sign convention, interfering circuits come out "
+              "wrong.");
+    I18n::reg("sch_nw_coarse",
+              "⚠ %1: 隣り合う周波数で位相が最大 %2° 変わります。標本が粗く、間の値は"
+              "確かではありません。",
+              "⚠ %1: the phase changes by up to %2 deg between samples, so the "
+              "values in between are uncertain.");
     I18n::reg("sch_nw_unset", "未入力", "not set");
     I18n::reg("sch_nw_input", "光を入れる端子", "Launch into");
     I18n::reg("sch_nw_run", "回路全体を計算", "Compute the circuit");
@@ -240,11 +266,13 @@ const bool s_i18n = [] {
               "The circuit has %1 ports, more than the limit of %2");
     I18n::reg("sch_nw_note",
               "▸ neff・ng・伝搬損失・波長範囲・点数・熱光学シフトは「素子応答」の値を"
-              "全部の導波路に使います。割合と損失は波長に依らず一定です。1 つの偏波・"
+              "全部の導波路に使います。割合と損失は波長に依らず一定です。S パラメータの"
+              "ファイルを当てた素子は、ファイルの値をそのまま使います。1 つの偏波・"
               "1 つのモードの計算です。",
               "▸ neff, ng, propagation loss, wavelength range, points and the "
               "thermo-optic shift come from the element response section and apply to "
-              "every waveguide. Ratios and losses do not depend on wavelength. One "
+              "every waveguide. Ratios and losses do not depend on wavelength. Elements "
+              "with an S-parameter file use the values of the file. One "
               "polarisation and one mode are modelled.");
     I18n::reg("sch_net_add",   "＋ 接続を追加", "+ Add connection");
     I18n::reg("sch_net_load", "ファイルから読み込む…", "Load from file…");
@@ -566,12 +594,12 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
     {
         auto *sNw = new SectionBox(I18n::tr("sch_nw_section"), body);
         sNw->vbox()->addWidget(mutedLabel(I18n::tr("sch_nw_hint"), sNw));
-        m_elems = new QTableWidget(0, 7, sNw);
+        m_elems = new QTableWidget(0, 8, sNw);
         m_elems->setObjectName(QStringLiteral("sch_nw_elems"));
         const char *const head[] = { "sch_nw_name", "sch_nw_type", "sch_nw_len",
                                      "sch_nw_ratio", "sch_nw_loss", "sch_nw_phase",
-                                     "sch_nw_ports" };
-        for (int c = 0; c < 7; ++c)
+                                     "sch_nw_ports", "sch_nw_file" };
+        for (int c = 0; c < 8; ++c)
             m_elems->setHorizontalHeaderItem(c, new QTableWidgetItem(I18n::tr(head[c])));
         m_elems->horizontalHeaderItem(2)->setToolTip(I18n::tr("sch_nw_len_tip"));
         m_elems->horizontalHeaderItem(3)->setToolTip(I18n::tr("sch_nw_ratio_tip"));
@@ -580,6 +608,7 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
         m_elems->verticalHeader()->setVisible(false);
         m_elems->setColumnWidth(1, 170);
         for (int c = 2; c < 6; ++c) m_elems->setColumnWidth(c, 80);
+        m_elems->setColumnWidth(6, 220);
         m_elems->horizontalHeader()->setStretchLastSection(true);
         m_elems->setMinimumHeight(230);
         sNw->vbox()->addWidget(m_elems);
@@ -599,6 +628,21 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
         m_netRun = new QPushButton(I18n::tr("sch_nw_run"), sNw);
         m_netRun->setObjectName(QStringLiteral("sch_nw_run"));
         run->addWidget(m_netRun);
+        auto *pick = new QPushButton(I18n::tr("sch_nw_pick"), sNw);
+        pick->setToolTip(I18n::tr("sch_nw_pick_tip"));
+        pick->setEnabled(false);
+        run->addWidget(pick);
+        connect(m_elems, &QTableWidget::currentCellChanged, this,
+                [pick](int row, int, int, int) { pick->setEnabled(row >= 0); });
+        connect(pick, &QPushButton::clicked, this, [this] {
+            const int row = m_elems->currentRow();
+            if (row < 0) return;
+            const QString path = QFileDialog::getOpenFileName(
+                this, I18n::tr("sch_nw_pick"), QString(),
+                QStringLiteral("Touchstone (*.s1p *.s2p *.s3p *.s4p *.s5p *.s6p *.s7p "
+                               "*.s8p *.snp);;(*)"));
+            if (!path.isEmpty()) assignSParameters(m_elems->item(row, 0)->text(), path);
+        });
         run->addStretch(1);
         sNw->vbox()->addLayout(run);
         connect(m_netRun, &QPushButton::clicked, this, &SchematicTab::runNetwork);
@@ -938,7 +982,7 @@ void SchematicTab::refreshElements()
         const optics::PartKind kind = pelem::kindOf(r.type);
         m_elems->setItem(i, 0, tabhelp::roItem(r.name));
         auto *type = new KindCombo(m_elems);
-        for (int k = 0; k <= int(optics::PartKind::RingAddDrop); ++k) {
+        for (int k = 0; k <= int(optics::PartKind::Data); ++k) {
             const QString key = pelem::kindKey(optics::PartKind(k));
             type->addItem(I18n::tr(("sch_nw_k_" + (key.isEmpty() ? QStringLiteral("unknown")
                                                                  : key)).toUtf8()), key);
@@ -962,9 +1006,16 @@ void SchematicTab::refreshElements()
         cell(4, body, r.loss_dB);
         cell(5, optics::partUsesPhase(kind), r.phase_rad);
         const QString ports = pelem::portText(*m_p, r);
-        m_elems->setItem(i, 6, optics::partPortCount(kind) > 2
+        const bool file = kind == optics::PartKind::Data;
+        m_elems->setItem(i, 6, optics::partPortCount(kind) > 2 || !ports.isEmpty()
                                    ? new QTableWidgetItem(ports)
                                    : tabhelp::roItem(QStringLiteral("—")));
+        auto *path = tabhelp::roItem(!file ? QStringLiteral("—")
+                                     : r.file.isEmpty() ? I18n::tr("sch_nw_unset")
+                                                        : QFileInfo(r.file).fileName());
+        path->setToolTip(r.file);
+        if (file && r.file.isEmpty()) path->setForeground(QColor("#D13438"));
+        m_elems->setItem(i, 7, path);
     }
 
     const pelem::Circuit c = pelem::circuit(*m_p);
@@ -979,6 +1030,25 @@ void SchematicTab::refreshElements()
     m_netProblems->setVisible(!todo.isEmpty());
     m_netProblems->setText(I18n::tr("sch_nw_todo") + '\n' + todo.join('\n'));
     m_updating = was;
+}
+
+void SchematicTab::assignSParameters(const QString &name, const QString &path)
+{
+    PhotonicElementRow r;
+    r.name = name;
+    r.type = pelem::kindKey(optics::PartKind::Data);
+    r.file = path;
+    storeElement(r);
+    refreshElements();
+}
+
+void SchematicTab::storeElement(const PhotonicElementRow &r)
+{
+    QVector<PhotonicElementRow> &all = m_p->photonicElements();
+    const auto at = std::find_if(all.begin(), all.end(),
+                                 [&](const PhotonicElementRow &e) { return e.name == r.name; });
+    if (at != all.end()) *at = r; else all.push_back(r);
+    m_p->touch();
 }
 
 void SchematicTab::onElementChanged(int row)
@@ -1012,11 +1082,7 @@ void SchematicTab::onElementChanged(int row)
             && ports != pelem::portText(*m_p, shown[row]))
             r.ports = ports;
     }
-    QVector<PhotonicElementRow> &all = m_p->photonicElements();
-    const auto at = std::find_if(all.begin(), all.end(),
-                                 [&](const PhotonicElementRow &e) { return e.name == r.name; });
-    if (at != all.end()) *at = r; else all.push_back(r);
-    m_p->touch();
+    storeElement(r);
     // 編集中のセルを作り直さないよう、イベントの処理が終わってから更新する
     QMetaObject::invokeMethod(this, [this] { refreshElements(); }, Qt::QueuedConnection);
 }
@@ -1036,11 +1102,29 @@ void SchematicTab::runNetwork()
     }
     const double l1 = m_lam1->value(), l2 = m_lam2->value();
     if (!(l2 > l1)) { m_netResult->setText(QStringLiteral("λ1 < λ2")); return; }
+    QStringList warn;
+    for (const NetPart &part : c.parts) {
+        if (part.kind != PartKind::Data) continue;
+        const QString name = QString::fromStdString(part.name);
+        if (part.data->at(l1).empty() || part.data->at(l2).empty()) {
+            m_netResult->setText(I18n::tr("sch_nw_range")
+                .arg(name).arg(part.data->lambdaMin_nm(), 0, 'f', 3)
+                .arg(part.data->lambdaMax_nm(), 0, 'f', 3));
+            return;
+        }
+        double mean = 0.0, largest = 0.0;
+        part.data->phaseStep(&mean, &largest);
+        if (largest > 0.5 * M_PI)
+            warn << I18n::tr("sch_nw_coarse").arg(name)
+                        .arg(largest * 180.0 / M_PI, 0, 'f', 0);
+        else if (mean > 1e-9) warn << I18n::tr("sch_nw_conj").arg(name);
+    }
     int input = -1;
     bool mirror = false;
     QVector<int> outs;
     for (size_t i = 0; i < c.parts.size(); ++i) {
-        mirror = mirror || c.parts[i].kind == PartKind::Reflector;
+        mirror = mirror || c.parts[i].kind == PartKind::Reflector
+                 || c.parts[i].kind == PartKind::Data;
         if (c.parts[i].kind != PartKind::Terminal) continue;
         if (QString::fromStdString(c.parts[i].name) == m_netInput->currentText())
             input = int(i);
@@ -1097,14 +1181,19 @@ void SchematicTab::runNetwork()
     const auto db = [](double v) {
         return v <= -100.0 ? QStringLiteral("< -100") : QString::number(v, 'f', 2);
     };
-    for (int k = 0; k < outs.size(); ++k)
+    // 光が来ない端子は図と内訳から外す (−100 dB の線は縦軸を潰すだけ)
+    QVector<MiniSeries> visible;
+    for (int k = 0; k < outs.size(); ++k) {
+        if (stat[k].max <= -100.0) continue;
+        visible << lines[k];
         text << I18n::tr("sch_nw_res_peak")
                     .arg(names[k], db(stat[k].max), QString::number(stat[k].atMax, 'f', 3),
                          db(stat[k].min), QString::number(stat[k].atMin, 'f', 3));
+    }
     if (net.openPorts() > 0) text << I18n::tr("sch_nw_open").arg(net.openPorts());
-    m_netResult->setText(text.join('\n'));
-    m_netPlot->setSeries(lines);
-    m_netPlot->setVisible(true);
+    m_netResult->setText((text + warn).join('\n'));
+    m_netPlot->setSeries(visible);
+    m_netPlot->setVisible(!visible.isEmpty());
 }
 
 // 素子の S 行列 → 波長掃引 → 指標。数字が読めないときは理由を出す。

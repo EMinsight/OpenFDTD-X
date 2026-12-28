@@ -29,6 +29,7 @@ namespace optics { struct Waveguide; }
 class MiniPlot;
 
 class Project;
+struct PhotonicElementRow;
 
 class SchematicTab : public QScrollArea {
     Q_OBJECT
@@ -37,6 +38,8 @@ public:
 
     // 光回路のネットリスト (gdsfactory / SiEPIC) で表を置き換える
     bool loadNetlistFile(const QString &path);
+    // 素子 name に S パラメータのファイル (Touchstone) を当てる
+    void assignSParameters(const QString &name, const QString &path);
 
 private slots:
     void runCircuitSim();
@@ -52,6 +55,7 @@ private slots:
     void onNetItemChanged(QTableWidgetItem *it);  // widgets → model
 
 private:
+    void storeElement(const PhotonicElementRow &r);
     void clearNetwork();       // 入力が変わったら前の結果を消す
     // 画面の neff / ng / 損失と熱光学シフト (shift_nm に共振のずれを返す)
     optics::Waveguide currentWaveguide(double *shift_nm = nullptr) const;
