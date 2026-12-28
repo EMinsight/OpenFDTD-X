@@ -731,11 +731,15 @@ struct AcousticOpts {
         // 既定 false = 回折なし。OpenAcoustics の検証 (O))
         bool   hasDiffraction = false; bool   diffraction = false;
         // 回折の次数 (acoustic.ga.diffraction_order — 1 = 稜線 1 本、2 = 同じ
-        // 障害物の面でつながる稜線 2 本も)。diffraction が true のときだけ効く
-        bool   hasDiffractionOrder = false; int diffractionOrder = 1; // 1..2
+        // 障害物の面でつながる稜線 2 本も、3・4 = 平行な稜線の鎖も — ADR-0018)。
+        // diffraction が true のときだけ効く
+        bool   hasDiffractionOrder = false; int diffractionOrder = 1; // 1..4
         // 別々の障害物の間の 2 次回折 (acoustic.ga.diffraction_between_obstacles。
-        // 既定 false)。diffraction_order = 2 のときだけ効く
+        // 既定 false)。diffraction_order が 2 以上のときだけ効く
         bool   hasDiffractionGap = false; bool diffractionGap = false;
+        // 3 次・4 次の 1 本の経路に含む鏡面反射の上限
+        // (acoustic.ga.diffraction_reflections)
+        bool   hasDiffractionRefl = false; int diffractionRefl = 2; // 0..5
     };
     GaParams ga;
 

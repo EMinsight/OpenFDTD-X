@@ -170,8 +170,10 @@ constexpr double kMetaParallelLoss = 1.5;
 // 同時に解く計算の残り時間 [s]。ages = 計算中の各点の経過、queued = 未着手の点数、
 // each = 1 点の時間
 double metaSweepRemaining(QVector<double> ages, int queued, double each);
-// 残り時間 [s]。sizes = 解く順の大きさ、at = 計算中の番号、elapsed = その経過 [s]
-double metaCheckRemaining(const QVector<int> &sizes, int at, double rate, double elapsed);
+// 重さの違う計算の残り時間 [s]。running / ages = 計算中の大きさと経過 [s]、queued =
+// 未着手の大きさ (始める順)。空いた所から順に始めるとみなす
+double metaCheckRemaining(const QVector<int> &running, const QVector<double> &ages,
+                          const QVector<int> &queued, double rate);
 int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &sizes_nm);
 
 // レンズの厳密な検証 (grating averaging)。半径 r の付近は角度 atan(r/f) の偏向と

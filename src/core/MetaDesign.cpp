@@ -901,14 +901,16 @@ double metaSweepRemaining(QVector<double> ages, int queued, double each)
     return *std::max_element(ages.begin(), ages.end());
 }
 
-double metaCheckRemaining(const QVector<int> &sizes, int at, double rate, double elapsed)
+double metaCheckRemaining(const QVector<int> &running, const QVector<double> &ages,
+                          const QVector<int> &queued, double rate)
 {
-    double left = 0.0;
-    for (int i = std::max(at, 0); i < sizes.size(); ++i) {
-        const double t = rate * sizes[i] * double(sizes[i]) * sizes[i];
-        left += i == at ? std::max(0.0, t - elapsed) : t;
-    }
-    return left;
+    auto cost = [rate](int n) { return rate * n * double(n) * n; };
+    QVector<double> free;                                  // 各実行が空くまでの時間
+    for (int i = 0; i < running.size(); ++i)
+        free.push_back(std::max(0.0, cost(running[i]) - ages.value(i)));
+    if (free.isEmpty()) free.push_back(0.0);
+    for (const int n : queued) *std::min_element(free.begin(), free.end()) += cost(n);
+    return *std::max_element(free.begin(), free.end());
 }
 
 int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &sizes)
