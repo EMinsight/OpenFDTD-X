@@ -170,17 +170,17 @@ int main()
         const double N = pistonNearField(D, lam);
         CHECK(near(pistonAxial(D, lam, N), 2.0, 1e-6));          // 最後の極大
         // 軸上の音圧と −6 dB の角度を、円板の Rayleigh 積分と比べる
-        const auto field = [&](double x, double z) {
+        const auto wave = [&](double x, double z, int nr, int na) {
             std::complex<double> p(0, 0);
-            const int nr = 200, na = 200;
             for (int i = 0; i < nr; ++i)
                 for (int j = 0; j < na; ++j) {
                     const double r = (i + 0.5) / nr * D / 2, t = (j + 0.5) / na * 2 * kPi;
                     const double d = std::sqrt(std::pow(x - r * std::cos(t), 2) + std::pow(r * std::sin(t), 2) + z * z);
                     p += std::polar(r / d, -2 * kPi * d / lam);
                 }
-            return std::abs(p) * (D / 2 / nr) * (2 * kPi / na) / lam;
+            return p * (D / 2 / nr) * (2 * kPi / na) / lam;
         };
+        const auto field = [&](double x, double z) { return std::abs(wave(x, z, 200, 200)); };
         CHECK(near(field(0, 0.05), pistonAxial(D, lam, 0.05), 1e-3));
         const double th = pistonPulseEchoHalfAngle(D, lam) * kPi / 180, R = 5.0;
         CHECK(std::fabs(std::pow(field(R * std::sin(th), R * std::cos(th)) / field(0, R), 2) - 0.5) < 2e-3);
@@ -189,6 +189,34 @@ int main()
         const double far = std::pow(kPi / 4, 2) * D * D * d * d / std::pow(lam * z, 2);
         CHECK(near(flatBottomHoleEcho(D, d, lam, 0, z), far, 1e-3));
         CHECK(near(flatBottomHoleEcho(D, d, lam, 0.5, z), far * std::exp(-2.0), 1e-3));
+        // 真上からずらした穴: 円板の Rayleigh 積分の音場の 2 乗を、穴の面で足した値と比べる
+        {
+            const double zh = 0.120, dh = 0.004;
+            const auto exact = [&](double off) {
+                std::complex<double> s(0, 0);
+                double area = 0;
+                for (int i = 0; i < 10; ++i)
+                    for (int j = 0; j < 16; ++j) {
+                        const double r = 0.5 * dh * (i + 0.5) / 10, q = 2 * kPi * (j + 0.5) / 16;
+                        const std::complex<double> p = wave(std::hypot(off + r * std::cos(q), r * std::sin(q)), zh, 40, 60);
+                        s += r * p * p;
+                        area += r;
+                    }
+                return std::abs(s) / area;
+            };
+            const double top = exact(0.0), mine = flatBottomHoleScan(D, dh, lam, 0, zh, 0);
+            CHECK(near(mine, top * dh * dh / (D * D), 0.01));
+            for (double off : { 0.003, 0.006, 0.009, 0.013 })
+                CHECK(std::fabs(flatBottomHoleScan(D, dh, lam, 0, zh, off) / mine - exact(off) / top) < 0.012);
+            CHECK(near(flatBottomHoleScan(D, dh, lam, 3.0, zh, 0.009) / flatBottomHoleScan(D, dh, lam, 0, zh, 0.009),
+                       std::exp(-6.0 * std::hypot(zh, 0.009)), 2e-3));
+        }
+        // 広い裏面: 遠方で (穴の式と同じ基準の) π D²/(8 λ z)
+        CHECK(near(backWallEcho(D, lam, 0.5, 2.0), kPi * D * D / (8 * lam * 2.0) * std::exp(-2.0), 1e-3));
+        // 2 MPa、5 MHz、4 cm: 0.3·5·4 = 6 dB 弱めて √5 で割る。50 mW、開口 2 cm のうち 1 cm 分
+        CHECK(near(mechanicalIndex(2.0e6, 5.0e6, 0.04), 2.0 * std::pow(10.0, -0.3) / std::sqrt(5.0), 1e-12));
+        CHECK(near(softTissueThermalIndex(0.050, 0.02, 5.0e6), 25.0 * 5.0 / 210.0, 1e-12));
+        CHECK(near(softTissueThermalIndex(0.050, 0.005, 5.0e6), 50.0 * 5.0 / 210.0, 1e-12));
         CHECK(near(wedgeAngle(60, 2730, 3230), std::asin(std::sin(kPi / 3) * 2730 / 3230) * 180 / kPi, 1e-12));
         CHECK(wedgeAngle(70, 5900, 3230) < 0);
         // 不感帯の深さの先端は、表面波のちょうど 1 パルスぶん後に届く

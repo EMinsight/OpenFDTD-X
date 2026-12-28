@@ -1,5 +1,6 @@
 // SpatialRirPanel.cpp — 鏡像法の多チャネル RIR
 #include "SpatialRirPanel.h"
+#include "Worker.h"
 
 #include "../I18n.h"
 #include "../acoustics/io/WavWriter.h"
@@ -376,7 +377,7 @@ void SpatialRirPanel::start()
     m_status->setText(I18n::tr("srir_running").arg(0));
     const QPointer<SpatialRirPanel> self(this);
     // 例外 (メモリ不足など) をスレッドの外へ漏らさない
-    QThread *th = QThread::create([job, out, cancel, self] {
+    QThread *th = createWorker([job, out, cancel, self] {
         int shown = 0;
         const auto progress = [&](double q) {
             const int pct = int(100.0 * q);

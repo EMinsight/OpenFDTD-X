@@ -1,5 +1,6 @@
 // AcousticSourceTab.cpp
 #include "AcousticSourceTab.h"
+#include "Worker.h"
 #include "../core/Project.h"
 #include "../acoustics/core/ArrayDirectivity.h"
 #include "../core/LevelSum.h"
@@ -1769,7 +1770,7 @@ void AcousticSourceTab::loadWavPreview(const QString &path)
     // プレビューは前処理 (トリム/HPF/ゲイン) を適用した後の信号を出す —
     // 設定を変えたら波形と RMS/Peak/Crest がその場で追従する。
     const audioedit::SourcePrep prep = wavPrep();
-    QThread *th = QThread::create([p, d, prep] {
+    QThread *th = createWorker([p, d, prep] {
         const acoustics::AcousticResult<acoustics::AudioBuffer> res =
             acoustics::readWavFile(p);
         if (!res.success()) {
@@ -2799,7 +2800,7 @@ void AcousticSourceTab::renderAuralWav()
     m_renderBtn->setText(I18n::tr("asrc_r_stop"));
     m_renderStatus->setText(I18n::tr("asrc_r_running").arg(0));
     const QPointer<AcousticSourceTab> self(this);
-    QThread *th = QThread::create([job, out, cancel, self] {
+    QThread *th = createWorker([job, out, cancel, self] {
         int shown = 0;
         const auto progress = [&](double q) {
             const int pct = int(100.0 * q);
@@ -2901,7 +2902,7 @@ void AcousticSourceTab::computeAuralQuality()
     m_qualBusy = true;
     m_qualNote->setText(I18n::tr("asrc_q_busy"));
 
-    QThread *th = QThread::create([settings, d] {
+    QThread *th = createWorker([settings, d] {
         const acoustics::AcousticResult<acoustics::RirAnalysisResult> res =
             QtAcousticAdapter::analyzeFile(settings);
         if (!res.success()) {

@@ -689,6 +689,9 @@ set(GUI_SOURCES
     src/tabs/CabinAcousticsTab.cpp
     src/tabs/CabinAcousticsTab.h
     src/tabs/UltrasoundTab.cpp
+    src/tabs/UltrasoundImagePanel.cpp
+    src/tabs/UltrasoundImagePanel.h
+    src/tabs/Worker.h
     src/tabs/UltrasoundTab.h
     src/tabs/FamilySolverTab.cpp
     src/tabs/FamilySolverTab.h
@@ -930,6 +933,7 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/FocusedField.cpp
     # 超音波アレイの送受信ビームと、探触子・パラメトリックアレイの閉形式
     src/acoustics/core/ArrayBeam.cpp
+    src/acoustics/core/UltrasoundImage.cpp
     src/acoustics/core/UltrasoundProbe.cpp
     src/acoustics/core/ParabolicEquation.cpp
     # 直方体の室の鏡像法と、来る向きを保った多チャネル (両耳・Ambisonics・5.1/22.2) の RIR
@@ -1045,6 +1049,7 @@ if(BUILD_TESTS)
         wav
         statrir
         ultrasound
+        ultrasound_image
         spatial
         speaker_polar
         arrival_channel
@@ -1300,6 +1305,14 @@ if(BUILD_TESTS)
         MACOSX_BUNDLE    OFF
     )
     add_test(NAME acoustics.ultrasound_tab COMMAND ofdx_test_ultrasound_tab)
+    qt_add_executable(ofdx_test_worker tests/test_worker.cpp)
+    target_include_directories(ofdx_test_worker PRIVATE src)
+    target_link_libraries(ofdx_test_worker PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_worker PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.worker COMMAND ofdx_test_worker)
     if(UNIX)
         set_tests_properties(acoustics.ultrasound_tab PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

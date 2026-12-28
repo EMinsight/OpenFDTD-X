@@ -1,5 +1,6 @@
 // UltrasoundTab.cpp
 #include "UltrasoundTab.h"
+#include "UltrasoundImagePanel.h"
 #include "TabHelpers.h"
 #include "../acoustics/core/ArrayBeam.h"
 #include "../acoustics/core/EnvironmentalNoise.h"
@@ -44,11 +45,11 @@ const bool s_i18n = [] {
     // 誇大ヒントの是正 (CLAUDE.md 絶対規則 5): 未実装であることを明記する
     I18n::reg("us_main_hint",
               "MHz帯の超音波伝搬。医療イメージング・HIFU治療・非破壊検査 (NDT)。\n"
-              "アレイの送受信ビーム、HIFU の焦点音場、探触子の近距離音場・DAC・TOFD、パラメトリックアレイの"
+              "アレイの送受信ビームと画像、HIFU の焦点音場、探触子の近距離音場・DAC・TOFD、パラメトリックアレイの"
               "差音を、線形の音場の式から計算します。時間領域の波動計算 (非線形の伝搬、不均質な媒質) は"
               "ありません。",
               "MHz-band ultrasound propagation: medical imaging, HIFU therapy and "
-              "NDT.\nPulse-echo array beams, the HIFU focal field, probe near field, DAC and TOFD, and "
+              "NDT.\nPulse-echo array beams and images, the HIFU focal field, probe near field, DAC and TOFD, and "
               "the parametric-array difference tone are calculated from linear field formulas. There "
               "is no time-domain wave solver (nonlinear propagation, heterogeneous media).");
     I18n::reg("us_app", "用途", "Application");
@@ -222,15 +223,23 @@ const bool s_i18n = [] {
     I18n::reg("us_so_r", "聴く位置の距離", "Listening distance");
     I18n::reg("us_so_air", "媒質は 20 ℃・50 %・1 気圧の空気 (下の媒質表は使いません)",
               "The medium is air at 20 °C, 50 %, 1 atm (the medium table below is not used)");
-    I18n::reg("us_no_bmode", "散乱体を並べた画像の合成が未実装です",
-              "imaging a cloud of scatterers is not implemented");
-    I18n::reg("us_no_miti", "素子の出力音圧の入力がありません",
-              "there is no input for the element output pressure");
+    I18n::reg("us_img_section", "画像の合成", "Image formation");
+    I18n::reg("us_pressure", "負の最大音圧 (焦点、水中)", "Peak negative pressure (focus, in water)");
+    I18n::reg("us_tx_power", "送信の出力 (時間平均)", "Transmitted power (time average)");
+    I18n::reg("us_r_miti",
+              "\n安全指標: MI = %1 (焦点の深さで 0.3 dB/cm/MHz 弱めた値)、軟部組織の TI (TIS、走査) = %2。"
+              "骨の TI (TIB / TIC) は計算していません。",
+              "\nSafety indices: MI = %1 (derated by 0.3 dB/cm/MHz to the focus), soft-tissue TI (TIS, "
+              "scanned) = %2. The bone indices (TIB / TIC) are not calculated.");
+    I18n::reg("us_ndt_hole", "平底穴の深さ", "Flat-bottom hole depth");
+    I18n::reg("us_a_title", "時間を深さに直した受信波形 (A スキャン、穴の真上)",
+              "Received waveform over depth (A-scan, above the hole)");
+    I18n::reg("us_b_title", "B スキャン (横 ±%1 mm、深さ 0〜%2 mm)", "B-scan (lateral ±%1 mm, depth 0 to %2 mm)");
+    I18n::reg("us_c_title", "C スキャン (穴の深さのエコー、縦横 ±%1 mm)",
+              "C-scan (echo at the hole depth, ±%1 mm both ways)");
     I18n::reg("us_no_heat", "生体の熱伝導の計算が未実装です",
               "the bio-heat calculation is not implemented");
     I18n::reg("us_no_cav", "しきい値のモデルがありません", "there is no threshold model");
-    I18n::reg("us_no_scan", "欠陥からのエコーを走査して並べる計算が未実装です",
-              "scanning the echoes of a flaw is not implemented");
     I18n::reg("us_stale", "「📊 ビームプロファイル」を押すと、いまの設定で計算します。設定はプロジェクトに"
               "保存されません。",
               "Press “📊 Beam profile” to calculate with the current settings. The settings are "
@@ -272,20 +281,22 @@ const bool s_i18n = [] {
               " The wedge is not included: the elements are taken to touch the material directly.");
     I18n::reg("us_r_normal",
               "媒質 %1、波長 %2 mm、近距離音場長 N = %3 mm、送受信で −6 dB になる指向角 ±%4°。\n"
-              "板厚 %5 mm での平底穴 φ%6 mm のエコー: 送信に対して %7 dB。",
+              "深さ %5 mm の平底穴 φ%6 mm のエコー: 送信に対して %7 dB。裏面 (%8 mm) のエコーは %9 dB。",
               "Medium %1, wavelength %2 mm, near-field length N = %3 mm, pulse-echo −6 dB half-angle "
               "±%4°.\nEcho of a φ%6 mm flat-bottom hole at %5 mm: %7 dB relative to the transmitted "
-              "level.");
+              "level; back wall (%8 mm): %9 dB.");
     I18n::reg("us_r_normal_near",
               "媒質 %1、波長 %2 mm、近距離音場長 N = %3 mm、送受信で −6 dB になる指向角 ±%4°。\n"
-              "板厚 %5 mm は近距離音場の中なので、平底穴のエコーは式で決まりません。",
+              "深さ %5 mm は近距離音場の中なので、平底穴のエコーは式で決まりません。",
               "Medium %1, wavelength %2 mm, near-field length N = %3 mm, pulse-echo −6 dB half-angle "
-              "±%4°.\nThe plate thickness of %5 mm is inside the near field, where the formula does "
+              "±%4°.\nThe depth of %5 mm is inside the near field, where the formula does "
               "not give the hole echo.");
     I18n::reg("us_r_normal_note",
-              "\n▸ 円形平板の振動子と、音束より十分小さい平底穴の閉形式 (DGS)。N より深い所だけを描きます。",
+              "\n▸ 円形平板の振動子と、音束より十分小さい平底穴の閉形式 (DGS)。N より深い所だけを描きます。"
+              "走査の図は穴と裏面のエコーを重ねたもので、穴が裏面を隠す分と多重反射は含みません。",
               "\n▸ Closed form for a circular plane element and a flat-bottom hole much smaller than "
-              "the beam (DGS). Only depths beyond N are drawn.");
+              "the beam (DGS). Only depths beyond N are drawn. The scans add the hole and back-wall echoes; "
+              "shadowing of the back wall and multiple echoes are not included.");
     I18n::reg("us_r_angle", "媒質 %1 (c = %2 m/s)、板厚 %3 mm、くさび c = %4 m/s。",
               "Medium %1 (c = %2 m/s), plate %3 mm, wedge c = %4 m/s.");
     I18n::reg("us_r_angle_row",
@@ -570,13 +581,24 @@ UltrasoundTab::UltrasoundTab(Project *project, QWidget *parent)
     m_plot = new MiniPlot(so);
     m_plot2 = new MiniPlot(so);
     m_psf = new FieldHeatmap(so);
+    m_cscan = new FieldHeatmap(so);
+    m_cscan->setSquare(true);
+    m_cscan->setMinimumHeight(260);
     for (QWidget *w : { static_cast<QWidget *>(m_plot), static_cast<QWidget *>(m_plot2) })
         w->setMinimumHeight(200);
     m_psf->setMinimumHeight(260);
     for (QWidget *w : { static_cast<QWidget *>(m_plot), static_cast<QWidget *>(m_plot2),
-                        static_cast<QWidget *>(m_psf) })
+                        static_cast<QWidget *>(m_psf), static_cast<QWidget *>(m_cscan) })
         so->vbox()->addWidget(w);
     v->addWidget(so);
+
+    // ── 画像の合成 (医療のアレイと NDT の PAUT) ────────────────────────────
+    auto *si = new SectionBox(I18n::tr("us_img_section"), body);
+    m_imageSection = si;
+    m_imagePanel = new UltrasoundImagePanel(
+        [this](acoustics::ultrasound::ArrayBeamInput *in) { return arrayInput(in); }, si);
+    si->vbox()->addWidget(m_imagePanel);
+    v->addWidget(si);
 
     v->addStretch(1);
     setWidget(body);
@@ -599,9 +621,10 @@ UltrasoundTab::UltrasoundTab(Project *project, QWidget *parent)
             &UltrasoundTab::refreshMaterials);
     // どの設定を変えても、古い結果は消す
     for (QLineEdit *e : body->findChildren<QLineEdit *>())
-        connect(e, &QLineEdit::textChanged, this, &UltrasoundTab::clearResult);
+        if (!m_imagePanel->isAncestorOf(e)) connect(e, &QLineEdit::textChanged, this, &UltrasoundTab::clearResult);
     for (QCheckBox *c : body->findChildren<QCheckBox *>())
-        connect(c, &QCheckBox::toggled, this, &UltrasoundTab::clearResult);
+        if (!m_imagePanel->isAncestorOf(c)) connect(c, &QCheckBox::toggled, this, &UltrasoundTab::clearResult);
+    for (QCheckBox *c : { m_oBmode, m_oSaft }) connect(c, &QCheckBox::toggled, this, &UltrasoundTab::syncImage);
     for (QComboBox *c : { m_arrayType, m_hifuType, m_probeType, m_ndtTarget })
         connect(c, &QComboBox::currentIndexChanged, this, &UltrasoundTab::syncInputs);
     connect(m_medTable, &QTableWidget::itemSelectionChanged, this, &UltrasoundTab::clearResult);
@@ -727,6 +750,10 @@ QWidget *UltrasoundTab::buildMedicalTrans()
     fl->addRow(I18n::tr("us_array_type"), m_arrayType);
     m_centerFreq = numEdit("5.0", page);
     fl->addRow(I18n::tr("us_center_freq"), unitRow(m_centerFreq, "MHz", page));
+    m_pressure = numEdit("2.0", page);
+    fl->addRow(I18n::tr("us_pressure"), unitRow(m_pressure, "MPa", page));
+    m_txPower = numEdit("50", page);
+    fl->addRow(I18n::tr("us_tx_power"), unitRow(m_txPower, "mW", page));
     return page;
 }
 
@@ -923,6 +950,7 @@ QWidget *UltrasoundTab::buildNdtTrans()
     };
     row(m_ndtD, "10", "us_ndt_d", "mm");
     row(m_ndtFbh, "3", "us_ndt_fbh", "mm");
+    row(m_ndtDepth, "25", "us_ndt_hole", "mm");
     row(m_ndtT, "30", "us_ndt_t", "mm");
     row(m_ndtCw, "2730", "us_ndt_cw", "m/s");
     row(m_ndtPcs, "50", "us_ndt_pcs", "mm");
@@ -960,10 +988,8 @@ QWidget *UltrasoundTab::buildMedicalOut()
     v->setContentsMargins(0, 0, 0, 0);
     m_oBeam  = makeCheck(I18n::tr("us_o_beam"),  true,  page);
     m_oPsf   = makeCheck(I18n::tr("us_o_psf"),   true,  page);
-    m_oBmode = makeCheck(I18n::tr("us_o_bmode"), false, page);
-    tabhelp::markNotImplemented(m_oBmode, I18n::tr("us_no_bmode"));
-    m_oMiTi  = makeCheck(I18n::tr("us_o_miti"),  false, page);
-    tabhelp::markNotImplemented(m_oMiTi, I18n::tr("us_no_miti"));
+    m_oBmode = makeCheck(I18n::tr("us_o_bmode"), true,  page);
+    m_oMiTi  = makeCheck(I18n::tr("us_o_miti"),  true,  page);
     v->addLayout(checkRow({ m_oBeam, m_oPsf }));
     v->addLayout(checkRow({ m_oBmode, m_oMiTi }));
     return page;
@@ -989,11 +1015,9 @@ QWidget *UltrasoundTab::buildNdtOut()
     auto *page = new QWidget;
     auto *v = new QVBoxLayout(page);
     v->setContentsMargins(0, 0, 0, 0);
-    m_oScan = makeCheck(I18n::tr("us_o_scan"), false, page);
-    tabhelp::markNotImplemented(m_oScan, I18n::tr("us_no_scan"));
+    m_oScan = makeCheck(I18n::tr("us_o_scan"), true,  page);
     m_oDac  = makeCheck(I18n::tr("us_o_dac"),  true,  page);
-    m_oSaft = makeCheck(I18n::tr("us_o_saft"), false, page);
-    tabhelp::markNotImplemented(m_oSaft, I18n::tr("us_no_scan"));
+    m_oSaft = makeCheck(I18n::tr("us_o_saft"), true,  page);
     v->addLayout(checkRow({ m_oScan, m_oDac }));
     v->addLayout(checkRow({ m_oSaft }));
     return page;
@@ -1014,10 +1038,24 @@ QWidget *UltrasoundTab::buildSonarOut()
 
 void UltrasoundTab::clearResult()
 {
-    if (!m_result) return;
+    if (!m_result || !m_imagePanel) return;
+    clearBeam();
+    m_imagePanel->clear();
+}
+
+// 画像の欄は、医療のアレイ (B モード) と NDT の PAUT (SAFT / TFM) で使う
+void UltrasoundTab::syncImage()
+{
+    const bool paut = m_appIdx == 2 && m_probeType->currentIndex() == 2;
+    m_imageSection->setVisible((m_appIdx == 0 && m_oBmode->isChecked()) || (paut && m_oSaft->isChecked()));
+    m_imagePanel->setUse(paut, paut || m_arrayType->currentIndex() == 2);
+}
+
+void UltrasoundTab::clearBeam()
+{
     m_result->setText(QStringLiteral("▸ ") + I18n::tr("us_stale"));
     for (QWidget *w : { static_cast<QWidget *>(m_plot), static_cast<QWidget *>(m_plot2),
-                        static_cast<QWidget *>(m_psf) })
+                        static_cast<QWidget *>(m_psf), static_cast<QWidget *>(m_cscan) })
         w->hide();
 }
 
@@ -1037,12 +1075,15 @@ void UltrasoundTab::syncInputs()
     auto *nf = static_cast<QFormLayout *>(m_ndtD->parentWidget()->parentWidget()->layout());
     const auto show = [nf](QLineEdit *e, bool on) { nf->setRowVisible(e->parentWidget(), on); };
     m_oDac->setEnabled(probe == 0);
+    m_oScan->setEnabled(probe == 0);
+    m_oSaft->setEnabled(probe == 2);
+    show(m_ndtDepth, probe == 0);
     show(m_ndtD, probe == 0);
     show(m_ndtFbh, probe == 0);
     show(m_ndtT, probe != 2);
     show(m_ndtCw, probe == 1);
     show(m_ndtPcs, probe == 3);
-    show(m_ndtCycles, probe == 3);
+    show(m_ndtCycles, probe == 0 || probe == 3);      // A スキャンの波の長さにも使う
     // 検査対象と探触子に合う媒質の行 (並びは FocusedField の ndtMedium)
     if (ndt && (sender() == m_probeType || sender() == m_ndtTarget || sender() == m_app)) {
         const char *id = m_ndtTarget->currentIndex() == 1 ? "cfrp"
@@ -1050,13 +1091,14 @@ void UltrasoundTab::syncInputs()
         for (int i = 0; i < acoustics::ultrasound::ndtMediumCount(); ++i)
             if (qstrcmp(acoustics::ultrasound::ndtMedium(i).id, id) == 0) m_medTable->selectRow(i);
     }
+    syncImage();
     clearResult();
 }
 
 void UltrasoundTab::computeBeam()
 {
     using namespace ofd::acoustics::ultrasound;
-    clearResult();
+    clearBeam();
     const Medium med = currentMedium();
     const QTableWidgetItem *cell = m_medTable->item(std::max(0, m_medTable->currentRow()), 0);
     const QString name = cell ? cell->text() : QString();
@@ -1147,13 +1189,17 @@ void UltrasoundTab::computeBeam()
     if (m_appIdx == 2 && probe != 2) {
         const double f = val(m_ndtFreq, 1e6), T = val(m_ndtT, 1e-3), lam = med.c / f;
         if (probe == 0) {
-            const double D = val(m_ndtD, 1e-3), h = val(m_ndtFbh, 1e-3);
-            if (!ok || !(D > lam) || h > 0.5 * D) { m_result->setText(I18n::tr("us_bad")); return; }
+            const double D = val(m_ndtD, 1e-3), h = val(m_ndtFbh, 1e-3), z = val(m_ndtDepth, 1e-3);
+            if (!ok || !(D > lam) || h > 0.5 * D || z > T) { m_result->setText(I18n::tr("us_bad")); return; }
             const double N = pistonNearField(D, lam), a = attenuation_Np_per_m(med, f);
-            QString t = I18n::tr(T < N ? "us_r_normal_near" : "us_r_normal")
+            QString t = I18n::tr(z < N ? "us_r_normal_near" : "us_r_normal")
                             .arg(name, num(lam * 1e3), num(N * 1e3, 1),
-                                 num(pistonPulseEchoHalfAngle(D, lam), 1), num(T * 1e3, 1));
-            if (T >= N) t = t.arg(num(h * 1e3, 1), num(db(flatBottomHoleEcho(D, h, lam, a, T)), 1));
+                                 num(pistonPulseEchoHalfAngle(D, lam), 1), num(z * 1e3, 1));
+            if (z >= N) {
+                t = t.arg(num(h * 1e3, 1), num(db(flatBottomHoleEcho(D, h, lam, a, z)), 1), num(T * 1e3, 1),
+                          num(db(backWallEcho(D, lam, a, T)), 1));
+                if (m_oScan->isChecked()) drawNormalScan(D, h, z, T, f, a, med.c);
+            }
             m_result->setText(t + I18n::tr("us_r_normal_note"));
             if (m_oDac->isChecked()) {
                 QVector<QPointF> pts;
@@ -1200,30 +1246,12 @@ void UltrasoundTab::computeBeam()
 
     // ── アレイの送受信ビーム (医療 / PAUT) ──────────────────────────────────
     const bool medical = m_appIdx == 0;
-    if (medical && m_arrayType->currentIndex() == 3) {
-        m_result->setText(I18n::tr("us_bad_matrix"));
-        return;
-    }
     ArrayBeamInput in;
-    const double n = val(m_elements, 1.0);
-    in.elements = n >= 2 && n <= 1024 ? int(n) : 0;
-    in.pitch_m = val(m_pitch, 1e-3);
-    if (medical && m_arrayType->currentIndex() == 1) in.radius_m = val(m_radius, 1e-3);
-    in.frequency_Hz = val(medical ? m_centerFreq : m_ndtFreq, 1e6);
-    in.bandwidth = val(m_bandwidth, 0.01);
-    in.focus_m = val(m_focusDepth, 1e-3);
-    in.steer_deg = val(m_steerAngle, 1.0, false);
-    in.txFocus = m_txFocus->isChecked();
-    in.rxDynamic = m_rxFocus->isChecked();
-    in.hanning = m_apod->isChecked();
-    if (m_planeWave->isChecked()) {
-        const double count = val(m_pwCount, 1.0);
-        in.planeWaves = count >= 2 && count <= 201 ? int(count) : -1;
-        in.planeMax_deg = val(m_pwAngle, 1.0);
-    }
-    in.medium = med;
+    const QString error = arrayInput(&in);
+    if (!error.isEmpty()) { m_result->setText(error); return; }
+    const double pressure = medical ? val(m_pressure, 1e6) : 0.0, power = medical ? val(m_txPower, 1e-3) : 0.0;
+    if (!ok && m_oMiTi->isChecked()) { m_result->setText(I18n::tr("us_bad")); return; }
     const ArrayBeam beam(in);
-    if (!ok || !beam.valid()) { m_result->setText(I18n::tr("us_bad_array")); return; }
 
     const double F = in.focus_m, lam = beam.wavelength_m();
     const double lateral = beam.lateralWidth(F), axial = beam.axialWidth(F);
@@ -1246,6 +1274,9 @@ void UltrasoundTab::computeBeam()
                       num(std::floor(1e5 * lam / (1.0 + std::fabs(std::sin(in.steer_deg * 3.14159265358979 / 180.0))))
                           * 1e-2, 2));
     }
+    if (medical && m_oMiTi->isChecked())
+        t += I18n::tr("us_r_miti").arg(num(mechanicalIndex(pressure, in.frequency_Hz, F)),
+                                      num(softTissueThermalIndex(power, beam.aperture_m(), in.frequency_Hz)));
     t += I18n::tr("us_r_array_note");
     if (!medical) t += I18n::tr("us_r_paut");
     m_result->setText(t);
@@ -1282,4 +1313,94 @@ void UltrasoundTab::computeBeam()
         m_psf->setLegend(I18n::tr("us_psf_env"), "dB", "0", QStringLiteral("−60"));
         m_psf->show();
     }
+}
+
+QString UltrasoundTab::arrayInput(ofd::acoustics::ultrasound::ArrayBeamInput *out) const
+{
+    using namespace ofd::acoustics::ultrasound;
+    const bool medical = m_appIdx == 0;
+    if (medical && m_arrayType->currentIndex() == 3) return I18n::tr("us_bad_matrix");
+    if (!medical && m_ndtTarget->currentIndex() == 2) return I18n::tr("us_bad_concrete");
+    bool ok = true;
+    const auto val = [&ok](QLineEdit *e, double scale, bool positive = true) {
+        bool one = false;
+        const double v = e->text().trimmed().toDouble(&one);
+        if (!one || !std::isfinite(v) || (positive && !(v > 0.0))) ok = false;
+        return v * scale;
+    };
+    ArrayBeamInput in;
+    const double n = val(m_elements, 1.0);
+    in.elements = n >= 2 && n <= 1024 ? int(n) : 0;
+    in.pitch_m = val(m_pitch, 1e-3);
+    if (medical && m_arrayType->currentIndex() == 1) in.radius_m = val(m_radius, 1e-3);
+    in.frequency_Hz = val(medical ? m_centerFreq : m_ndtFreq, 1e6);
+    in.bandwidth = val(m_bandwidth, 0.01);
+    in.focus_m = val(m_focusDepth, 1e-3);
+    in.steer_deg = val(m_steerAngle, 1.0, false);
+    in.txFocus = m_txFocus->isChecked();
+    in.rxDynamic = m_rxFocus->isChecked();
+    in.hanning = m_apod->isChecked();
+    if (m_planeWave->isChecked()) {
+        const double count = val(m_pwCount, 1.0);
+        in.planeWaves = count >= 2 && count <= 201 ? int(count) : -1;
+        in.planeMax_deg = val(m_pwAngle, 1.0);
+    }
+    in.medium = currentMedium();
+    if (!ok || !ArrayBeam(in).valid()) return I18n::tr("us_bad_array");
+    *out = in;
+    return QString();
+}
+
+// 垂直探触子の A / B / C スキャン: 平底穴と裏面のエコーを、探触子を動かしながら並べる
+void UltrasoundTab::drawNormalScan(double D, double h, double z, double T, double f, double alpha, double c)
+{
+    using namespace ofd::acoustics::ultrasound;
+    const double lam = c / f, wide = std::max(1.5 * D, 2.0 * z * std::tan(std::asin(std::min(0.9, 1.22 * lam / D))));
+    const double wall = backWallEcho(D, lam, alpha, T), end = 1.15 * T, k = 4.0 * 3.14159265358979 / lam;
+    // ガウス形の包絡線。長さ (−6 dB) は入力の周期の数
+    const double cycles = m_ndtCycles->text().toDouble(), len = (cycles > 0.0 ? cycles : 2.0) * lam / 2.0;
+    const double a = 4.0 * std::log(2.0) / (len * len);
+    const auto echo = [&](double depth, double hole, double at) {
+        const double u = depth - at, v = depth - T;
+        return std::abs(std::polar(hole * std::exp(-a * u * u), k * at) + std::polar(wall * std::exp(-a * v * v), k * T));
+    };
+    const auto db = [](double v) { return 20.0 * std::log10(std::max(v, 1e-10)); };
+    const double top = flatBottomHoleScan(D, h, lam, alpha, z, 0.0), peak = std::max(top, wall);
+
+    MiniSeries s;
+    for (int i = 0; i <= 800; ++i)
+        s.pts.append({ end * i / 800 * 1e3, std::max(-80.0, db(echo(end * i / 800, top, z))) });
+    s.label = I18n::tr("us_a_title");
+    m_plot2->clearYRange();
+    m_plot2->setSeries({ s });
+    m_plot2->setLabels(I18n::tr("us_x_depth"), I18n::tr("us_y_echo"));
+    m_plot2->show();
+
+    const double range = 40.0;
+    const auto shade = [range](double level) { return std::max(0.0, std::min(1.0, 1.0 + level / range)); };
+    const int cols = 121, rows = 240;
+    QVector<double> b(cols * rows);
+    for (int i = 0; i < cols; ++i) {
+        const double x = wide * (2.0 * i / (cols - 1) - 1.0), hole = flatBottomHoleScan(D, h, lam, alpha, z, std::fabs(x));
+        for (int r = 0; r < rows; ++r) b[r * cols + i] = shade(db(echo(end * r / (rows - 1), hole, std::hypot(z, x)) / peak));
+    }
+    m_psf->setData(b, cols, rows);
+    m_psf->setTitle(I18n::tr("us_b_title").arg(QString::number(wide * 1e3, 'f', 0), QString::number(end * 1e3, 'f', 0)));
+    m_psf->setLegend(I18n::tr("us_psf_env"), "dB", "0", QString::fromUtf8("−%1").arg(range));
+    m_psf->show();
+
+    const int n = 81;
+    QVector<double> along(256), map(n * n);
+    for (int i = 0; i < along.size(); ++i)
+        along[i] = flatBottomHoleScan(D, h, lam, alpha, z, 1.5 * wide * i / (along.size() - 1));
+    for (int r = 0; r < n; ++r)
+        for (int i = 0; i < n; ++i) {
+            const double at = std::hypot(2.0 * i / (n - 1) - 1.0, 2.0 * r / (n - 1) - 1.0) / 1.5 * (along.size() - 1);
+            const int j = std::min(int(along.size()) - 2, int(at));
+            map[r * n + i] = shade(db((along[j] + (at - j) * (along[j + 1] - along[j])) / top));
+        }
+    m_cscan->setData(map, n, n);
+    m_cscan->setTitle(I18n::tr("us_c_title").arg(QString::number(wide * 1e3, 'f', 0)));
+    m_cscan->setLegend(I18n::tr("us_psf_env"), "dB", "0", QString::fromUtf8("−%1").arg(range));
+    m_cscan->show();
 }

@@ -1,5 +1,6 @@
 // HeatingPanel.cpp — FDTD の結果から発熱・SAR・温度上昇の分布を出す節。
 #include "HeatingPanel.h"
+#include "Worker.h"
 
 #include "../I18n.h"
 #include "../em/LayeredTissue.h"
@@ -523,7 +524,7 @@ void HeatingPanel::start()
     m_run->setText(I18n::tr("ht_stop"));
     m_status->setText(I18n::tr("ht_running"));
     // 例外 (メモリ不足など) をスレッドの外へ漏らさない
-    QThread *th = QThread::create([job, out, cancel] {
+    QThread *th = createWorker([job, out, cancel] {
         try { *out = runHeating(job, cancel.get()); } catch (...) { out->status = HeatingStatus::Failed; }
     });
     connect(th, &QThread::finished, th, &QObject::deleteLater);

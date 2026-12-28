@@ -12,7 +12,8 @@ paths:
 - 重い処理 (秒単位の分析・変換) を GUI スレッドで同期実行しない。
   手本は `VocalAnalysisTab::runAnalysis` (2026-10-19 に非同期化 — 歌声分析は
   ~33 ms / 音声 1 秒で 3 分のアリアなら約 6 秒かかる): 入力は**値で捕捉**して
-  `QThread::create` で回し、実行中はボタンを無効化 + 「分析中」表示、
+  `createWorker` (`src/tabs/Worker.h`。`QThread::create` をそのまま使うと、Qt が残した CPU の
+  状態を引き継いで計算が 4 倍ほど遅くなることがある) で回し、実行中はボタンを無効化 + 「分析中」表示、
   例外はスレッド内で受ける (投げると std::terminate)。完了時には
   **処理が読む入力だけ**を比べ (`QtAcousticAdapter::vocalInputsEqual` の形)、
   実行中に変わっていたら結果を表示せず破棄する — `Project::changed` は

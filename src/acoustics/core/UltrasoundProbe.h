@@ -26,6 +26,18 @@ double pistonAxial(double diameter_m, double wavelength_m, double z_m);
 // 穴が音束より十分小さいことが前提で、近距離音場 (z < N) では使わない
 double flatBottomHoleEcho(double diameter_m, double hole_m, double wavelength_m,
                           double alpha_NpPerM, double z_m);
+// 探触子を穴の真上から offset だけずらしたときのエコー。遠方の指向性で受けた音圧の 2 乗を、
+// 位相 (穴の底の各点までの往復) も入れて穴の面で平均する。エコーは √(z² + offset²) の往復で届く
+double flatBottomHoleScan(double diameter_m, double hole_m, double wavelength_m,
+                          double alpha_NpPerM, double z_m, double offset_m);
+// 十分に広い平らな裏面のエコー (送信した音圧に対する比)。裏面で折り返した距離 2z の軸上の音圧
+double backWallEcho(double diameter_m, double wavelength_m, double alpha_NpPerM, double z_m);
+
+// ── 診断装置の安全指標 (IEC 62359) ─────────────────────────────────────────
+// 水中の負の最大音圧を 0.3 dB/cm/MHz で弱めた値 [MPa] / √f [MHz]
+double mechanicalIndex(double pressure_Pa, double frequency_Hz, double depth_m);
+// 走査する装置の軟部組織の熱指標 TIS = P₁ f / 210。P₁ [mW] は開口の並びの 1 cm から出る出力
+double softTissueThermalIndex(double power_W, double aperture_m, double frequency_Hz);
 
 // ── 斜角 ────────────────────────────────────────────────────────────────────
 // 屈折角 refracted_deg を得るくさびの角度 [°]。作れなければ負

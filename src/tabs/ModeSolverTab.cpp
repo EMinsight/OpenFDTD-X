@@ -1,5 +1,6 @@
 // ModeSolverTab.cpp
 #include "ModeSolverTab.h"
+#include "Worker.h"
 #include "../optics/BendWaveguide.h"
 #include "../optics/FdeModeSolver.h"
 #include "../optics/MaterialDispersion.h"
@@ -1092,7 +1093,7 @@ void ModeSolverTab::runModes()
 
     auto out = std::make_shared<ModeJob>();
     auto prog = m_progress;
-    QThread *th = QThread::create([s, out, prog] {
+    QThread *th = createWorker([s, out, prog] {
         computeModes(s, *out, prog.get());
     });
     connect(th, &QThread::finished, this, [this, th, out] {
@@ -1180,7 +1181,7 @@ void ModeSolverTab::runSweep()
 
     auto out = std::make_shared<SweepJob>();
     auto prog = m_progress;
-    QThread *th = QThread::create([s, kind, out, prog] {
+    QThread *th = createWorker([s, kind, out, prog] {
         computeSweep(s, kind, *out, prog.get());
     });
     connect(th, &QThread::finished, this, [this, th, out, kind] {
@@ -1240,7 +1241,7 @@ void ModeSolverTab::runCorners()
 
     auto out = std::make_shared<CornerJob>();
     auto prog = m_progress;
-    QThread *th = QThread::create([s, out, prog] {
+    QThread *th = createWorker([s, out, prog] {
         computeCorners(s, *out, prog.get());
     });
     connect(th, &QThread::finished, this, [this, th, out] {
@@ -1296,7 +1297,7 @@ void ModeSolverTab::runBend()
 
     auto out = std::make_shared<BendJob>();
     auto prog = m_progress;
-    QThread *th = QThread::create([s, out, prog] {
+    QThread *th = createWorker([s, out, prog] {
         computeBend(s, *out, prog.get());
     });
     connect(th, &QThread::finished, this, [this, th, out] {

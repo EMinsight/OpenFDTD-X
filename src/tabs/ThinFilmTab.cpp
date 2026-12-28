@@ -1,5 +1,6 @@
 // ThinFilmTab.cpp
 #include "ThinFilmTab.h"
+#include "Worker.h"
 #include "TabHelpers.h"
 #include "../core/GlassCatalog.h"
 #include "../core/Project.h"
@@ -2639,7 +2640,7 @@ void ThinFilmTab::runNeedle()
         m_optButton->setText(I18n::tr("tfc_ndl_running"));
     }
     // 例外をスレッド外へ漏らさない (QThread 内で投げると std::terminate)
-    QThread *th = QThread::create([prob, start, opt, needle, tunnel, swap, cancel, out, sw, fault] {
+    QThread *th = createWorker([prob, start, opt, needle, tunnel, swap, cancel, out, sw, fault] {
         try {
             if (swap) *sw = optics::materialOptimize(prob, start, opt);
             const std::vector<optics::NeedleLayer> &from = sw->valid ? sw->stack : start;

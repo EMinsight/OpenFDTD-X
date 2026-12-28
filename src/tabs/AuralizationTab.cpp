@@ -1,5 +1,6 @@
 // AuralizationTab.cpp
 #include "AuralizationTab.h"
+#include "Worker.h"
 #include "../core/Project.h"
 #include "../core/RirAutoAssign.h"
 #include "../acoustics/qt/QtAcousticAdapter.h"
@@ -627,7 +628,7 @@ void AuralizationTab::runConvolution()
     // 掛けてから畳み込む。既定 (何もしない) なら読み込んだままのバッファを
     // 使うので、従来と結果はビット一致する。
     const audioedit::SourcePrep prep = tabhelp::sourcePrep(m_p->acoustic());
-    QThread *th = QThread::create([d, dryPath, rirPath, outPath, gainMode,
+    QThread *th = createWorker([d, dryPath, rirPath, outPath, gainMode,
                                    prep, preppedDry] {
         d->res = tabhelp::convolveWithPrep(dryPath, rirPath, outPath, gainMode,
                                            prep, &d->prepped, &d->dry, &d->wet,
@@ -1070,7 +1071,7 @@ void AuralizationTab::startBatchJob(int jobIdx)
     // 単発実行と同じ前処理を通す (一括だけ違う音になるのを防ぐ)
     const audioedit::SourcePrep prep = tabhelp::sourcePrep(m_p->acoustic());
 
-    QThread *th = QThread::create([d, dryPath, job, gainMode, prep] {
+    QThread *th = createWorker([d, dryPath, job, gainMode, prep] {
         d->res = tabhelp::convolveWithPrep(dryPath, job.rirPath, job.outPath,
                                            gainMode, prep, &d->prepped,
                                            nullptr, nullptr, nullptr, &d->note);

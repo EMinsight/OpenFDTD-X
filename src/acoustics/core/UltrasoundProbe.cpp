@@ -12,6 +12,19 @@ const double kPi = 3.14159265358979323846;
 const double kDeg = 180.0 / kPi;
 const double kHalfPowerArg = 1.61634;      // 2J1(x)/x = 1/√2
 
+// 円形平板の指向性 2J₁(x)/x。J₁ は積分表示を台形則で (周期関数なので急速に収束する)
+double pistonDirectivity(double x)
+{
+    if (x < 1e-4) return 1.0;
+    const int n = 32 + int(2.0 * x);
+    double s = 0.0;
+    for (int i = 0; i < n; ++i) {
+        const double t = 2.0 * kPi * i / n;
+        s += std::cos(t - x * std::sin(t));
+    }
+    return 2.0 * s / (n * x);
+}
+
 double totalAbsorption(const ParametricInput &in)
 {
     return 2.0 * in.alphaPrimary_NpPerM - in.alphaDifference_NpPerM;
@@ -45,6 +58,43 @@ double flatBottomHoleEcho(double D, double d, double lambda, double alpha, doubl
     if (!(D > 0.0) || !(d > 0.0)) return 0.0;
     const double p = pistonAxial(D, lambda, z);
     return p * p * (d / D) * (d / D) * std::exp(-2.0 * alpha * z);
+}
+
+double flatBottomHoleScan(double D, double d, double lambda, double alpha, double z, double offset)
+{
+    if (!(D > 0.0) || !(d > 0.0) || !(lambda > 0.0) || !(z > 0.0)) return 0.0;
+    const double R0 = std::hypot(z, offset);
+    const int nr = 16, na = 32;
+    double re = 0.0, im = 0.0, area = 0.0;
+    for (int i = 0; i < nr; ++i)
+        for (int j = 0; j < na; ++j) {
+            const double r = 0.5 * d * (i + 0.5) / nr, q = 2.0 * kPi * (j + 0.5) / na;
+            const double rho = std::hypot(offset + r * std::cos(q), r * std::sin(q)), R = std::hypot(z, rho);
+            const double g = pistonDirectivity(kPi * D * rho / (lambda * R)) * z / R;
+            const double w = r * g * g * std::exp(-2.0 * alpha * (R - z)), ph = 4.0 * kPi / lambda * (R - R0);
+            re += w * std::cos(ph);
+            im -= w * std::sin(ph);
+            area += r;
+        }
+    return flatBottomHoleEcho(D, d, lambda, alpha, z) * std::hypot(re, im) / area;
+}
+
+double backWallEcho(double D, double lambda, double alpha, double z)
+{
+    return pistonAxial(D, lambda, 2.0 * z) * std::exp(-2.0 * alpha * z);
+}
+
+double mechanicalIndex(double pressure, double frequency, double depth)
+{
+    if (!(frequency > 0.0)) return 0.0;
+    const double f = frequency * 1e-6;
+    return pressure * 1e-6 * std::pow(10.0, -0.3 * f * depth * 100.0 / 20.0) / std::sqrt(f);
+}
+
+double softTissueThermalIndex(double power, double aperture, double frequency)
+{
+    if (!(aperture > 0.0)) return 0.0;
+    return power * 1e3 * std::fmin(1.0, 0.01 / aperture) * frequency * 1e-6 / 210.0;
 }
 
 double wedgeAngle(double refracted, double cWedge, double cMaterial)

@@ -1,5 +1,6 @@
 // UnderwaterTab.cpp
 #include "UnderwaterTab.h"
+#include "Worker.h"
 #include "ReceptionPanel.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
@@ -1346,7 +1347,7 @@ void UnderwaterTab::runPe()
     job->out.depth_m = job->in.depths.back();
     job->clock.start();
     m_peJob = job;
-    m_peThread = QThread::create([job] {
+    m_peThread = createWorker([job] {
         try {
             const acoustics::pe::Result r = acoustics::pe::solve(job->in, [&](double part) {
                 job->percent = int(100.0 * part);

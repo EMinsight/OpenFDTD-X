@@ -1,5 +1,6 @@
 // ChannelTab.cpp
 #include "ChannelTab.h"
+#include "Worker.h"
 #include "FloorPlanPanel.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
@@ -1283,7 +1284,7 @@ void ChannelTab::startPlan()
     for (const prop::RoutePoint &q : l.rx) span = std::max({ span, std::fabs(q.x_m), std::fabs(q.y_m) });
     job->halfSpan = 1.05 * span;
     m_job = job;
-    m_thread = QThread::create([job] {
+    m_thread = createWorker([job] {
         const int n = 81;
         PlanJob &j = *job;
         j.linkOrder = fp::affordableOrder(j.plan, j.aps, 1, j.order);

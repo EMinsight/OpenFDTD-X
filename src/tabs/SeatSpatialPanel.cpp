@@ -1,5 +1,6 @@
 // SeatSpatialPanel.cpp — 客席の面の空間印象の分布
 #include "SeatSpatialPanel.h"
+#include "Worker.h"
 
 #include "../I18n.h"
 #include "../core/PaSystem.h"
@@ -151,7 +152,7 @@ void SeatSpatialPanel::start()
     m_cancel = cancel;
     m_run->setText(I18n::tr("ssp_stop"));
     const QPointer<SeatSpatialPanel> self(this);
-    QThread *th = QThread::create([job, out, cancel, self] {
+    QThread *th = createWorker([job, out, cancel, self] {
         int shown = 0;
         const auto progress = [&](double q) {
             const int pct = int(100.0 * q);

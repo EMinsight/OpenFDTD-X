@@ -1,5 +1,6 @@
 // VocalAnalysisTab.cpp
 #include "VocalAnalysisTab.h"
+#include "Worker.h"
 #include "../core/Project.h"
 #include "../acoustics/qt/QtAcousticAdapter.h"
 #include "../acoustics/qt/AcousticResultModel.h"
@@ -252,7 +253,7 @@ void VocalAnalysisTab::runAnalysis()
     auto out = std::make_shared<std::optional<Res>>();
     auto fault = std::make_shared<std::string>();
     // 例外をスレッド外へ漏らさない (QThread 内で投げると std::terminate)
-    QThread *th = QThread::create([snap, out, fault] {
+    QThread *th = createWorker([snap, out, fault] {
         try {
             out->emplace(
                 QtAcousticAdapter::analyzeVocalFile(snap.voicePath, snap));

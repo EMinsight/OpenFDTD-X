@@ -1,5 +1,6 @@
 // RoomAcousticsTab.cpp
 #include "RoomAcousticsTab.h"
+#include "Worker.h"
 #include "SeatMapView.h"
 #include "SeatSpatialPanel.h"
 #include "SpeakerSystemPanel.h"
@@ -1315,7 +1316,7 @@ void RoomAcousticsTab::startSeatAuralization(const QString &dry, const QString &
     m_auralStatus->setVisible(true);
     m_auralStatus->setText(I18n::tr("rah_aural_running").arg(seats.size()));
     // 入力 (席ごとの設定とパス) は値で捕捉する — gui.md の非同期の流儀
-    QThread *th = QThread::create([seats, dry, outs, fault] {
+    QThread *th = createWorker([seats, dry, outs, fault] {
         try {
             for (int i = 0; i < seats.size(); ++i) {
                 Out &o = (*outs)[i];

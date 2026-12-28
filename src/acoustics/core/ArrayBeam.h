@@ -62,8 +62,12 @@ public:
     // 平らなアレイのグレーティングローブの向き [°] (中心周波数、無ければ空)
     std::vector<double> gratingAngles() const;
 
-private:
+    // 素子の中心、向き、重み。中央が原点で、z が前
     struct Element { double x, z, nx, nz, w; };
+    const std::vector<Element> &elements() const { return m_el; }
+    const ArrayBeamInput &input() const { return m_in; }
+
+private:
     ArrayBeamInput m_in;
     bool m_ok = false;
     double m_ux = 0.0, m_uz = 1.0;

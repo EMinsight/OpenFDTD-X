@@ -1,5 +1,6 @@
 // AudioEditorTab.cpp
 #include "AudioEditorTab.h"
+#include "Worker.h"
 #include "../core/Project.h"
 #include "../acoustics/io/WavReader.h"
 #include "../acoustics/io/WavWriter.h"
@@ -752,7 +753,7 @@ AudioEditorTab::AudioEditorTab(Project *project, QWidget *parent)
             auto result = std::make_shared<audioedit::AudioBuffer>();
             auto err = std::make_shared<std::string>();
             const audioedit::AudioBuffer buf = m_buf;
-            QThread *th = QThread::create([buf, dst, result, err] {
+            QThread *th = createWorker([buf, dst, result, err] {
                 *result = audioedit::resampleTo(buf, dst, err.get());
             });
             connect(th, &QThread::finished, this,
@@ -1382,7 +1383,7 @@ void AudioEditorTab::runHeavy(
     updateInfo();
     auto result = std::make_shared<audioedit::AudioBuffer>();
     auto err = std::make_shared<std::string>();
-    QThread *th = QThread::create([op, result, err] {
+    QThread *th = createWorker([op, result, err] {
         *result = op(err.get());
     });
     connect(th, &QThread::finished, this,
@@ -1518,7 +1519,7 @@ void AudioEditorTab::runAnalysis()
         std::vector<OctaveBand> bands;
     };
     auto data = std::make_shared<AnalysisData>();
-    QThread *th = QThread::create([buf, a, z, win, data] {
+    QThread *th = createWorker([buf, a, z, win, data] {
         data->m = analyzeLevels(buf, a, z);
         data->spec = spectrum(buf, a, win);
         data->loud = analyzeLoudness(buf);
