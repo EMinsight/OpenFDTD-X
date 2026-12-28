@@ -1079,6 +1079,21 @@ struct UnderwaterOpts {
 // ── 伝送線路タブ (.ofdx "transmission_line") ────────────────────────────────
 // 断面形状と材料から準 TEM の閉形式で Z₀ / ε_eff / γ / S を出す
 // (`core/TransmissionLine`)。既定値は FR-4 上の 50 Ω 級マイクロストリップ。
+// 任意の断面の多導体線路 (.ofdx "transmission_line.cross_section")。寸法は mm。
+// 既定は、厚い導体の差動マイクロストリップ (計算はしない)
+struct CrossSectionOpts {
+    struct Layer { double h_mm, epsr, tanD; };              // 下から順
+    struct Conductor {
+        bool   round;
+        double x_mm, y_mm, w_mm, top_mm, t_mm;              // top_mm 0 = 下底と同じ幅
+        int    net;                                         // 0 = 地導体
+    };
+    bool show = false, bottomPlane = true, topPlane = false;
+    QVector<Layer> layers{ { 0.2, 4.3, 0.02 } };
+    QVector<Conductor> conductors{ { false, -0.2, 0.2, 0.2, 0.0, 0.035, 1 },
+                                   { false, 0.2, 0.2, 0.2, 0.0, 0.035, 2 } };
+};
+
 struct TransmissionLineOpts {
     // 0=マイクロストリップ 1=ストリップライン 2=同軸 3=平行2線 4=コプレーナ
     int     kind = 0;
@@ -1129,6 +1144,7 @@ struct TransmissionLineOpts {
     // クロス (この線路と幅 discCrossW2_mm の線路が交差) — 追加キー cross / cross_w2_mm
     bool    discCross = false;
     double  discCrossW2_mm = 1.0;
+    CrossSectionOpts section;
     // 表示の取捨 (既定はモックのチェック状態そのまま)
     bool    showBeta = true, showVp = false, showVg = false;
     bool    showAlpha = true, showEpsEff = true;

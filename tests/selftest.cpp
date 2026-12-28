@@ -121,6 +121,7 @@
 #include "io/GdsGeometry.h"
 #include "core/FlankingTransmission.h"
 #include "core/ReceiverNoise.h"
+#include "core/CoupledLines.h"
 #include "core/TransmissionLine.h"
 #include "core/DensityField.h"
 #include "core/IlluminationScene.h"
@@ -154,6 +155,7 @@
 #include "em/Reflection.h"
 #include "em/ClockEmission.h"
 #include "em/ConductedEmission.h"
+#include "em/CrossSection.h"
 #include "em/LayeredTissue.h"
 #include "io/UnderwaterPe.h"
 #include "em/RadiatedEmission.h"
@@ -16983,6 +16985,278 @@ static void testPlasmaDispersion()
 }
 
 // 海中の PE (acoustics/core/ParabolicEquation) と、水中音響タブの設定からの変換
+static void testCrossSection()
+{
+    g_file = "section";
+    using namespace ofd::em;
+    typedef std::complex<double> C;
+    const double PI = 3.14159265358979323846, E0 = 8.8541878128e-12, M0 = 1.25663706212e-6, c0 = 1 / std::sqrt(E0 * M0);
+    const auto text = [](const char *what, double a, double b) {
+        return QStringLiteral("%1 (%2, %3)").arg(QString::fromUtf8(what)).arg(a).arg(b).toUtf8();
+    };
+    const auto bar = [](double x, double y, double w, double t, int net, double top = 0) {
+        XsConductor c;
+        c.x_m = x * 1e-3; c.y_m = y * 1e-3; c.width_m = w * 1e-3; c.thickness_m = t * 1e-3; c.topWidth_m = top * 1e-3;
+        c.net = net;
+        return c;
+    };
+    const auto wire = [&](double x, double y, double d, int net) {
+        XsConductor c = bar(x, y, d, 0, net);
+        c.round = true;
+        return c;
+    };
+    const auto z0 = [](const XsResult &r) { return std::sqrt(r.L[0][0] / r.C[0][0]); };
+    const auto off = [](double a, double b) { return std::fabs(a / b - 1); };
+
+    // 平らな帯 2 本: 等角写像の厳密解 (幅が違ってもよい)
+    double worst = 0;
+    for (const double right : { 2.0, 5.0 }) {
+        XsInput in;
+        in.bottomPlane = false;
+        in.conductors = { bar(-1.5, 0, 1, 0, 0), bar(0.5 * (1 + right), 0, right - 1, 0, 1) };
+        const double k = std::sqrt((right - 1) / (3 * (right + 1)));
+        worst = std::max(worst, off(solveCrossSection(in).C[0][0], 2 * E0 / tline::ellipticRatio(k)));
+    }
+    check(worst < 1e-3, text("section: coplanar strips of unequal width", worst, 0).constData());
+
+    // 正方形の外導体の中に、半分の大きさの正方形: C/ε₀ = 10.2341
+    {
+        XsInput in;
+        in.bottomPlane = false;
+        in.sigma_Spm = 0;
+        const double e = 0.1;                           // 角のすき間
+        in.conductors = { bar(0, -0.5, 1, 1, 1), bar(0, 1, 2, 0.2, 0), bar(0, -1.2, 2, 0.2, 0),
+                          bar(1.1, -1 + e, 0.2, 2 - 2 * e, 0), bar(-1.1, -1 + e, 0.2, 2 - 2 * e, 0) };
+        const XsResult r = solveCrossSection(in);
+        check(r.valid() && off(r.C[0][0], 10.2341 * E0) < 1.5e-3, text("section: square coax", r.valid() ? r.C[0][0] / E0 : 0, 10.2341).constData());
+    }
+
+    // 地板の上の丸線: C と、地板の損失も入れた抵抗
+    {
+        XsInput in;
+        in.conductors = { wire(0, 2, 1, 1) };
+        const XsResult r = solveCrossSection(in);
+        const double u = 5, rs = std::sqrt(PI * M0 / 5.8e7) / (2 * PI * 0.5e-3);
+        const double dc = 1 / (5.8e7 * PI * 0.25e-6), re = rs * (u + 1) / std::sqrt(u * u - 1);
+        check(off(r.C[0][0], 2 * PI * E0 / std::acosh(u)) < 3e-4 && off(r.rSkin[0][0], re) < 2e-3,
+              text("section: wire over a plane", off(r.C[0][0], 2 * PI * E0 / std::acosh(u)), off(r.rSkin[0][0], re)).constData());
+        check(off(xsResistance(r, 1, 0, 0), dc) < 1e-3 && off(xsResistance(r, 1e12, 0, 0), re * 1e6) < 3e-3,
+              "section: resistance runs from dc to the skin effect");
+        in.bottomPlane = false;
+        in.conductors = { wire(-2.5, -0.5, 1, 0), wire(2.5, -0.5, 1, 1) };     // 境の上に中心がある
+        in.layers = { { 0.4e-3, 5, 0 } };
+        const XsResult two = solveCrossSection(in);
+        check(off(two.rDc[0][0], 2 * dc) < 1e-9 && off(two.C0[0][0], PI * E0 / std::acosh(5.0)) < 1e-3,
+              "section: two-wire line and its return conductor");
+    }
+    // 上が空気・下が誘電体なら、境に中心を置いた 2 本の線の実効誘電率は平均になる
+    {
+        XsInput in;
+        in.bottomPlane = false;
+        in.layers = { { 0.4, 5, 0.01 } };
+        in.conductors = { wire(-1, 399.5, 1, 0), wire(1, 399.5, 1, 1) };
+        const XsResult r = solveCrossSection(in);
+        const double e = r.C[0][0] / r.C0[0][0], g = r.lossC[0][0] / r.C0[0][0];
+        check(off(e, 3) < 2e-3 && off(g, 0.01 * 5 / 2) < 4e-3, text("section: wires on a dielectric boundary", e, g).constData());
+        in.conductors = { bar(-1, 400, 1, 0, 0), bar(1, 400, 1, 0, 1) };
+        const XsResult s = solveCrossSection(in);
+        check(off(s.C[0][0] / s.C0[0][0], 3) < 2e-3, "section: thin strips on a dielectric boundary");
+    }
+
+    // 層の境をまたぐ台形と丸線: 上下を裏返しても同じ、C は対称
+    {
+        XsInput in;
+        in.bottomPlane = false;
+        in.layers = { { 0.3e-3, 8, 0.01 }, { 0.2e-3, 2, 0.02 } };
+        in.conductors = { bar(-0.6, 0.2, 0.6, 0.2, 1, 0.3), wire(0, 0.05, 0.4, 2), bar(0.6, 0.25, 0.3, 0.15, 0, 0.6) };
+        const XsResult r = solveCrossSection(in);
+        in.layers = { { 0.2e-3, 2, 0.02 }, { 0.3e-3, 8, 0.01 } };
+        in.conductors = { bar(-0.6, 0.1, 0.3, 0.2, 1, 0.6), wire(0, 0.05, 0.4, 2), bar(0.6, 0.1, 0.6, 0.15, 0, 0.3) };
+        const XsResult s = solveCrossSection(in);
+        const double flip = std::max({ off(s.C[0][0], r.C[0][0]), off(s.C[0][1], r.C[0][1]), off(s.C[1][1], r.C[1][1]) });
+        const double asym = std::max(r.asymmetry, s.asymmetry);
+        check(flip < 5e-4 && asym < 4e-4, text("section: conductors across a dielectric boundary", flip, asym).constData());
+    }
+
+    // 厚さ 0 の結合線路: 既にある解き方 (core/CoupledLines) と
+    worst = 0;
+    for (const bool strip : { false, true }) {
+        tline::Line l;
+        l.kind = strip ? tline::Kind::Stripline : tline::Kind::Microstrip;
+        l.w_mm = strip ? 1.5 : 1;
+        l.h_mm = strip ? 2 : 1;
+        l.epsr = strip ? 2.2 : 9.8;
+        l.tanD = l.sigma_Sm = 0;
+        l.length_mm = 40;
+        const tline::CoupledStatic e = tline::coupledStatic(l, 0.3);
+        XsInput in;
+        in.topPlane = strip;
+        in.layers = { { l.h_mm * 1e-3, l.epsr, 0 } };
+        const double x = 0.5 * (l.w_mm + 0.3);
+        in.conductors = { bar(-x, 1, l.w_mm, 0, 1), bar(x, 1, l.w_mm, 0, 2) };
+        const XsResult r = solveCrossSection(in);
+        const XsComplex z = xsImpedance(r, 1e9);
+        worst = std::max({ worst, off((z[0] + z[1]).real(), e.zEven_ohm), off((z[0] - z[1]).real(), e.zOdd_ohm),
+                           off((r.C[0][0] + r.C[0][1]) / (r.C0[0][0] + r.C0[0][1]), e.epsEven),
+                           off((r.C[0][0] - r.C[0][1]) / (r.C0[0][0] - r.C0[0][1]), e.epsOdd) });
+        const tline::CoupledSParam a = tline::coupledSParameters(l, e, 3e9, 50);
+        const XsComplex s = xsSParameters(r, 3e9, 0.04, 50);
+        // 手前 1・2 → 奥 3・4 の番号
+        worst = std::max({ worst, 0.1 * std::abs(s[0] - a.s11), 0.1 * std::abs(s[4 * 2] - a.s21),
+                           0.1 * std::abs(s[4 * 1] - a.s31), 0.1 * std::abs(s[4 * 3] - a.s41) });
+        check(r.rSkin.empty() && r.asymmetry < 1e-4, "section: no conductor loss without thickness");
+    }
+    check(worst < 2.5e-3, text("section: thin coupled lines match the other solver", worst, 0).constData());
+
+    // 導体の抵抗: 表面をすべて少し後退させたときの L の増え方 (Wheeler) と同じ
+    {
+        const auto make = [&](double d, bool layer) {
+            XsInput in;                                 // 台形の線・地導体・下と上の地板
+            in.quality = 2;
+            in.topPlane = layer;
+            in.layers = { { (0.6 + 2 * d) * 1e-3, 1, 0 } };
+            in.conductors = { bar(0, 0.2 + 2 * d, 0.3 - 2 * d, 0.1 - 2 * d, 1), bar(0.5, 0.2 + 2 * d, 0.3 - 2 * d, 0.1 - 2 * d, 0) };
+            return solveCrossSection(in);
+        };
+        double bad = 0;
+        for (const bool top : { false, true }) {
+            const double d = 0.004, dl = (make(d, top).L[0][0] - make(-d, top).L[0][0]) / (2 * d * 1e-3);
+            bad = std::max(bad, off(make(0, top).rSkin[0][0], std::sqrt(PI * M0 / 5.8e7) / M0 * dl));
+        }
+        check(bad < 0.02, text("section: conductor loss follows the incremental inductance", bad, 0).constData());
+    }
+
+    // 埋まった線・分けた層・細かさ
+    XsInput in;
+    in.layers = { { 0.2e-3, 4.3, 0.02 }, { 0.05e-3, 3.5, 0.02 } };
+    in.conductors = { bar(-0.35, 0.2, 0.3, 0.035, 1, 0.26), bar(0, 0.2, 0.2, 0.035, 2), bar(0.4, 0.2, 0.4, 0.035, 3) };
+    const XsResult r = solveCrossSection(in);
+    XsInput split = in;
+    split.layers = { { 0.1e-3, 4.3, 0.02 }, { 0.1e-3, 4.3, 0.02 }, { 0.05e-3, 3.5, 0.02 } };
+    split.conductors[2] = bar(0.3, 0.2, 0.2, 0.035, 3);  // 触れた 2 本は不可
+    split.conductors.push_back(bar(0.5, 0.2, 0.2, 0.035, 3));
+    check(checkCrossSection(split) == XsIssue::Overlap, "section: touching conductors are refused");
+    split.conductors = in.conductors;
+    XsInput fine = in;
+    fine.quality = 2;
+    const XsResult s = solveCrossSection(split), q = solveCrossSection(fine);
+    worst = 0;
+    double grid = 0;
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j) {
+            worst = std::max(worst, std::fabs(s.C[i][j] - r.C[i][j]) / r.C[i][i]);
+            grid = std::max({ grid, std::fabs(q.C[i][j] - r.C[i][j]) / r.C[i][i], std::fabs(q.L[i][j] - r.L[i][j]) / r.L[i][i],
+                              std::fabs(q.rSkin[i][j] - r.rSkin[i][j]) / r.rSkin[i][i] });
+        }
+    check(worst < 1e-6 && grid < 4e-3, text("section: layers can be split, finer panels agree", worst, grid).constData());
+    XsInput lossy = in;                                 // 損失だけが違う境。誘電率を少し変えたときの C の変化から
+    lossy.layers = { { 0.2e-3, 4, 0.02 }, { 0.05e-3, 4, 0 } };
+    const double g = solveCrossSection(lossy).lossC[0][0];
+    lossy.layers[0].er = 4.004;
+    const double up = solveCrossSection(lossy).C[0][0];
+    lossy.layers[0].er = 3.996;
+    check(off(g, 0.02 * (up - solveCrossSection(lossy).C[0][0]) / 0.002) < 2e-3, "section: a boundary where only the loss changes");
+    XsInput same = in;                                  // どこも同じ誘電体なら、すべてのモードが同じ速さ
+    same.topPlane = true;
+    same.layers = { { 0.2e-3, 4.3, 0.02 }, { 0.2e-3, 4.3, 0.02 } };
+    same.sigma_Spm = 0;
+    const XsResult u = solveCrossSection(same);
+    worst = 0;
+    for (const XsMode &m : xsModes(u, 1e9)) {
+        const C g = C(0, 2 * PI * 1e9 / c0) * std::sqrt(4.3 * C(1, -0.02));
+        worst = std::max(worst, std::abs(m.gamma / g - 1.0));
+    }
+    check(worst < 2e-4, text("section: one speed and loss in a uniform dielectric", worst, 0).constData());
+
+    // モード: 固有値の和が ZY の跡、電圧が固有ベクトル、S は相反で電力を増やさない
+    {
+        const double f = 5e9, w = 2 * PI * f;
+        const std::vector<XsMode> m = xsModes(r, f);
+        const auto Z = [&](std::size_t i, std::size_t j) {
+            const double a = r.rSkin[i][j] * std::sqrt(f), d = r.rDc[i][j];
+            return C(0, w * r.L[i][j]) + (d > 0 ? std::sqrt(C(d * d, 2 * a * a)) : C(a, a));
+        };
+        const auto zy = [&](std::size_t i, std::size_t j) {
+            C v = 0;
+            for (std::size_t k = 0; k < 3; ++k) v += Z(i, k) * C(w * r.lossC[k][j], w * r.C[k][j]);
+            return v;
+        };
+        C trace = zy(0, 0) + zy(1, 1) + zy(2, 2), sum = 0;
+        double vec = 0;
+        for (const XsMode &e : m) {
+            sum += e.gamma * e.gamma;
+            for (std::size_t i = 0; i < 3; ++i) {
+                C v = -e.gamma * e.gamma * e.voltage[i];
+                for (std::size_t j = 0; j < 3; ++j) v += zy(i, j) * e.voltage[j];
+                vec = std::max(vec, std::abs(v / (e.gamma * e.gamma)));
+            }
+        }
+        check(m.size() == 3 && std::abs(sum / trace - 1.0) < 1e-10 && vec < 5e-3 && m[0].gamma.imag() > m[2].gamma.imag(),
+              text("section: modes of three lines", std::abs(sum / trace - 1.0), vec).constData());
+        const XsComplex zc = xsImpedance(r, f);         // Zc Y Zc = Z
+        double id = 0;
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 3; ++j) {
+                C v = -Z(i, j);
+                for (std::size_t a = 0; a < 3; ++a)
+                    for (std::size_t b = 0; b < 3; ++b)
+                        v += zc[3 * i + a] * C(w * r.lossC[a][b], w * r.C[a][b]) * zc[3 * b + j];
+                id = std::max(id, std::abs(v / Z(i, i)));
+            }
+        check(id < 1e-10 && zc[0].real() > 20, text("section: impedance matrix", id, zc[0].real()).constData());
+        const XsComplex p = xsSParameters(r, f, 0.05, 50), half = xsSParameters(r, f, 1e-6, 50);
+        double sym = 0, power = 0;
+        for (std::size_t i = 0; i < 6; ++i) {
+            double t = 0;
+            for (std::size_t j = 0; j < 6; ++j) {
+                sym = std::max(sym, std::abs(p[6 * i + j] - p[6 * j + i]));
+                t += std::norm(p[6 * j + i]);
+            }
+            power = std::max(power, t);
+        }
+        check(sym < 1e-10 && power < 1 && power > 0.3 && std::abs(half[6 * 3] - 1.0) < 1e-3, "section: S is reciprocal and passive");
+    }
+
+    // 断れる入力
+    XsInput bad = in;
+    bad.conductors[1].net = 5;
+    check(checkCrossSection(bad) == XsIssue::NoSignal, "section: line numbers must be consecutive");
+    bad = in;
+    bad.bottomPlane = false;
+    check(checkCrossSection(bad) == XsIssue::NoReference, "section: a reference is needed");
+    bad = in;
+    bad.conductors[0].y_m = 0;
+    check(checkCrossSection(bad) == XsIssue::Overlap, "section: a line must not touch the plane");
+    bad = in;
+    bad.layers[0].er = 0.5;
+    check(checkCrossSection(bad) == XsIssue::BadLayer, "section: bad layer");
+    bad = in;
+    bad.quality = 20;
+    check(solveCrossSection(bad).issue == XsIssue::TooLarge, "section: too many panels");
+
+    // 保存: 既定のままなら書かない、変えたら全部戻る
+    QTemporaryDir dir;
+    Project p, back;
+    const QString path = dir.filePath("s.ofdx");
+    p.tline().epsr = 3;
+    OfdxIO::save(path, p);
+    QFile file(path);
+    check(file.open(QIODevice::ReadOnly) && !file.readAll().contains("cross_section"), "section: defaults are not written");
+    CrossSectionOpts &o = p.tline().section;
+    o.show = o.topPlane = true;
+    o.bottomPlane = false;
+    o.layers = { { 0.1, 2.5, 0.003 }, { 0.3, 6, 0 } };
+    o.conductors = { { true, 0.5, 0.25, 0.125, 0, 0, 1 }, { false, -0.5, 0.1, 0.4, 0.3, 0.02, 0 } };
+    OfdxIO::save(path, p);
+    OfdxIO::load(path, back);
+    const CrossSectionOpts &b = back.tline().section;
+    check(b.show && b.topPlane && !b.bottomPlane && b.layers.size() == 2 && b.layers[0].tanD == 0.003 && b.layers[1].h_mm == 0.3
+              && b.layers[1].epsr == 6 && b.conductors.size() == 2 && b.conductors[0].round && b.conductors[0].net == 1
+              && b.conductors[0].x_mm == 0.5 && b.conductors[1].y_mm == 0.1 && b.conductors[1].w_mm == 0.4
+              && b.conductors[1].top_mm == 0.3 && b.conductors[1].t_mm == 0.02 && b.conductors[1].net == 0,
+          "section: settings survive saving");
+}
+
 static void testParabolicEquation()
 {
     g_file = "pe";
@@ -35858,6 +36132,7 @@ int main(int argc, char *argv[])
     testSarMetrics();
     testLayeredTissue();
     testParabolicEquation();
+    testCrossSection();
     testSolverSelection();
     testRadioPropagation();
     testEmpiricalPropagation();

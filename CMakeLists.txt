@@ -254,6 +254,8 @@ set(CORE_SOURCES
     src/em/ConductedEmission.h
     src/em/LayeredTissue.cpp
     src/em/LayeredTissue.h
+    src/em/CrossSection.cpp
+    src/em/CrossSection.h
     src/em/EmcStandards.cpp
     src/em/EmcStandards.h
 
@@ -696,6 +698,8 @@ set(GUI_SOURCES
     src/tabs/AntennaCharTab.h
     src/tabs/TransmissionLineTab.cpp
     src/tabs/TransmissionLineTab.h
+    src/tabs/CrossSectionPanel.cpp
+    src/tabs/CrossSectionPanel.h
     src/tabs/ScatteringTab.cpp
     src/tabs/ScatteringTab.h
     src/tabs/CircuitSolversTab.cpp
@@ -1078,6 +1082,20 @@ if(BUILD_TESTS)
     add_test(NAME report.tab_report COMMAND ofdx_test_tab_report)
     if(UNIX)
         set_tests_properties(report.tab_report PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 伝送線路タブの任意断面の欄を、形を切り替えて計算させる
+    qt_add_executable(ofdx_test_cross_section_tab tests/test_cross_section_tab.cpp)
+    target_include_directories(ofdx_test_cross_section_tab PRIVATE src)
+    target_link_libraries(ofdx_test_cross_section_tab PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_cross_section_tab PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME circuit.cross_section_tab COMMAND ofdx_test_cross_section_tab)
+    if(UNIX)
+        set_tests_properties(circuit.cross_section_tab PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

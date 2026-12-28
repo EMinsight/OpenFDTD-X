@@ -10,8 +10,8 @@
 // フォームは Project::tline() (.ofdx "transmission_line") の View。
 // 結合線路 2 本のクロストークは core/CoupledLines (マイクロストリップ / ストリップライン)。
 // 不連続部はマイクロストリップの直角ベンドと幅のステップ (core/Discontinuity)。
-// 未実装のまま残っているのは T 分岐などの分岐
-// と、Z₀ 抽出手法の選択 (準 TEM では 3 定義が一致する)。
+// 幅の違う線・厚い導体・3 本以上は CrossSectionPanel (em/CrossSection の数値解)。
+// 未実装のまま残っているのは Z₀ 抽出手法の選択 (準 TEM では 3 定義が一致する)。
 #pragma once
 #include <QScrollArea>
 #include <QVector>
@@ -28,6 +28,7 @@ class QTableWidget;
 
 namespace ofd {
 
+class CrossSectionPanel;
 class Project;
 class SectionBox;
 class MiniPlot;
@@ -102,6 +103,7 @@ private:
     MiniPlot       *m_xtPlot = nullptr;
     QLabel         *m_xtNote = nullptr;
     QPushButton    *m_s4pBtn = nullptr;
+    CrossSectionPanel *m_section = nullptr;
     // アイダイアグラム (core/EyeDiagram)
     QCheckBox      *m_eyeShow = nullptr;
     QDoubleSpinBox *m_eyeRate = nullptr;

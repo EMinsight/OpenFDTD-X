@@ -1,5 +1,6 @@
 // TransmissionLineTab.cpp
 #include "TransmissionLineTab.h"
+#include "CrossSectionPanel.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
 #include "../core/CoupledLines.h"
@@ -325,10 +326,11 @@ const bool s_i18n = [] {
     I18n::reg("tln_xt_y", "クロストーク [dB]", "Crosstalk [dB]");
     I18n::reg("tln_xt_note",
               "▸ 導体厚は 0 とします。厚い導体では奇モードの Z₀ が下がり、結合はこれより"
-              "強くなります。ストリップラインは 2 つのモードの速さが同じなので、遠端に出るのは"
-              "終端の不整合の分だけです。",
+              "強くなります (厚みや違う幅は「任意の断面」の節へ)。ストリップラインは 2 つのモードの"
+              "速さが同じなので、遠端に出るのは終端の不整合の分だけです。",
               "▸ The conductor thickness is zero. Thick conductors lower the odd-mode Z₀ and "
-              "couple more strongly. In stripline both modes travel at the same speed, so the "
+              "couple more strongly (use the arbitrary cross-section part for thickness and "
+              "unequal widths). In stripline both modes travel at the same speed, so the "
               "far end only sees what the termination mismatch reflects.");
     I18n::reg("tln_s4p_btn", "💾 .s4p 書出 (周波数掃引)", "💾 Export .s4p (frequency sweep)");
     I18n::reg("tln_s4p_filter", "Touchstone 4ポート (*.s4p);;すべてのファイル (*)",
@@ -397,11 +399,11 @@ const bool s_i18n = [] {
     I18n::reg("tln_note",
               "▸ この表の値はすべて準 TEM の閉形式による計算結果です。導体厚 t の補正・"
               "高次モード・分散 (マイクロストリップの ε_eff(f)) は扱いません。"
-              "任意断面は OpenFEM / OpenPEEC の領分です。",
+              "導体厚と任意の断面は「任意の断面」の節で扱えます。",
               "▸ Every number in this table is a quasi-TEM closed-form result. Conductor "
               "thickness, higher-order modes and dispersion (the microstrip "
-              "eps_eff(f)) are not covered. Arbitrary cross-sections belong to "
-              "OpenFEM / OpenPEEC.");
+              "eps_eff(f)) are not covered. Thickness and other cross-sections are "
+              "handled in the arbitrary cross-section part.");
     return true;
 }();
 
@@ -738,6 +740,9 @@ TransmissionLineTab::TransmissionLineTab(Project *project, QWidget *parent)
     connect(m_xtShow, &QCheckBox::toggled, this, [this](bool) { onEdited(); });
     connect(m_xtGap, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
 
+    m_section = new CrossSectionPanel(project, body);
+    v->addWidget(m_section);
+
     // ── アイダイアグラム (実装済み — 上の 2 項目とは別扱い) ───────────────
     auto *sE = new SectionBox(I18n::tr("tln_d_eye"), body);
     m_eyeShow = new QCheckBox(I18n::tr("tln_eye_show"), sE);
@@ -926,6 +931,7 @@ void TransmissionLineTab::refresh()
     m_spara[4]->setChecked(t.showTouchstone);
     m_z0FreqDep->setChecked(t.z0FreqDep);
     m_z0ReIm->setChecked(t.z0ReIm);
+    m_section->refresh();
     m_updating = false;
     recompute();
 }
@@ -949,6 +955,7 @@ void TransmissionLineTab::recompute()
     updateJunction();
     updateCrosstalk();
     updateDiscontinuity();
+    m_section->recompute();
     m_s2pBtn->setEnabled(r.valid && t.showTouchstone);
     m_table->clearContents();
     if (!r.valid) {

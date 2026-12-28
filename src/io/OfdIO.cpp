@@ -1278,6 +1278,17 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
     }
     // ── 伝送線路 (.ofdx "transmission_line") — 既定値のままなら書かない ────
     {
+        auto sectionJson = [](const CrossSectionOpts &s) {
+            QJsonArray layers, conductors;
+            for (const CrossSectionOpts::Layer &l : s.layers)
+                layers.append(QJsonObject{ {"h_mm", l.h_mm}, {"epsr", l.epsr}, {"tan_d", l.tanD} });
+            for (const CrossSectionOpts::Conductor &c : s.conductors)
+                conductors.append(QJsonObject{ {"round", c.round}, {"x_mm", c.x_mm}, {"y_mm", c.y_mm},
+                                               {"w_mm", c.w_mm}, {"top_mm", c.top_mm}, {"t_mm", c.t_mm},
+                                               {"net", c.net} });
+            return QJsonObject{ {"show", s.show}, {"bottom_plane", s.bottomPlane}, {"top_plane", s.topPlane},
+                                {"layers", layers}, {"conductors", conductors} };
+        };
         auto toJson = [](const TransmissionLineOpts &t) {
             return QJsonObject{
                 {"kind", t.kind},
@@ -1356,6 +1367,8 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 }
             }
         }
+        const QJsonObject section = sectionJson(p.tline().section);
+        if (section != sectionJson(CrossSectionOpts{})) cur["cross_section"] = section;
         if (cur != toJson(TransmissionLineOpts{}))
             root["transmission_line"] = cur;
     }
@@ -2400,6 +2413,21 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         t.discTeeW3_mm = dj.value("tee_w3_mm").toDouble(t.discTeeW3_mm);
         t.discCross = dj.value("cross").toBool(t.discCross);
         t.discCrossW2_mm = dj.value("cross_w2_mm").toDouble(t.discCrossW2_mm);
+        if (tj.contains("cross_section")) {
+            const QJsonObject sj = tj["cross_section"].toObject();
+            CrossSectionOpts &s = t.section;
+            s.show = sj.value("show").toBool(s.show);
+            s.bottomPlane = sj.value("bottom_plane").toBool(s.bottomPlane);
+            s.topPlane = sj.value("top_plane").toBool(s.topPlane);
+            s.layers.clear();
+            s.conductors.clear();
+            for (const QJsonValue &l : sj["layers"].toArray())
+                s.layers.push_back({ l["h_mm"].toDouble(), l["epsr"].toDouble(1.0), l["tan_d"].toDouble() });
+            for (const QJsonValue &c : sj["conductors"].toArray())
+                s.conductors.push_back({ c["round"].toBool(), c["x_mm"].toDouble(), c["y_mm"].toDouble(),
+                                         c["w_mm"].toDouble(), c["top_mm"].toDouble(), c["t_mm"].toDouble(),
+                                         c["net"].toInt() });
+        }
         t.kind = qBound(0, tj.value("kind").toInt(t.kind), 4);
         t.w_mm = tj.value("w_mm").toDouble(t.w_mm);
         t.h_mm = tj.value("h_mm").toDouble(t.h_mm);
