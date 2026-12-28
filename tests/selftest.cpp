@@ -8082,6 +8082,46 @@ static void testMetaDesign()
             const MetaObliqueCheck o1 = metaObliqueEfficiency(ol, 1.0, all, lin);
             check(std::fabs(o1.efficiency - (1.0 - mean)) < 1e-4,
                   "meta-oblique: the efficiency is the area average over the lens");
+            // 対角 (45°) も与えた場合: T = 1 − |G| の平均は変わらない
+            for (const double az : { 45.0, 135.0, 225.0, 315.0 })
+                for (const int n : { 4, 12 }) {
+                    all << cellAt(n, az);
+                    lin << 1.0 - 2.25 / (n * std::sqrt(0.5));
+                }
+            const MetaObliqueCheck o3 = metaObliqueEfficiency(ol, 1.0, all, lin);
+            check(std::fabs(o3.efficiency - (1.0 - mean)) < 1e-4 && o3.axesOnly == 0.0
+                      && o1.axesOnly == 1.0,
+                  "meta-oblique: diagonal directions keep the area average");
+            // 向きが一様に散らばる垂直入射の極限では、縦横と対角の重みは半分ずつ
+            QVector<double> diagOnly, every;
+            for (const MetaSteeringCell &q : all) {
+                every << 2.25 / q.span();
+                diagOnly << (q.diagonal() ? every.last() : 0.0);
+            }
+            const double half = metaObliqueEfficiency(tiny, 0.0, all, diagOnly).efficiency
+                                / metaObliqueEfficiency(tiny, 0.0, all, every).efficiency;
+            check(std::fabs(half - 0.5) < 1e-3, "meta-oblique: the diagonals carry half the weight");
+            // 対角の 1 周期: 偶数個、進む向きは格子の式どおり
+            MetaDesignSpec od = ol;
+            od.incidentY = 0.2;
+            const auto odc = metaObliqueCells(od, full, 30, 30, 30, 30);
+            int turned = 0;
+            bool even = true, grating = true;
+            for (const MetaSteeringCell &q : odc) {
+                if (!q.diagonal()) continue;
+                ++turned;
+                const double a = q.azimuth_deg * pi / 180.0;
+                even = even && q.sizes_nm.size() % 2 == 0 && q.sizes_nm.size() >= 4;
+                grating = grating
+                          && std::fabs(1.5 * std::sin(q.angle_deg * pi / 180.0)
+                                       - (2.25 * std::sqrt(2.0) / q.sizes_nm.size()
+                                          + 0.5 * std::cos(a) + 0.2 * std::sin(a))) < 1e-9;
+            }
+            bool noDiag = true;
+            for (const MetaSteeringCell &q : metaObliqueCells(od, full, 30, 30, 2, 2))
+                noDiag = noDiag && !q.diagonal();
+            check(turned > 0 && even && grating && noDiag,
+                  "meta-oblique: diagonal periods are even and follow the grating equation");
             // 渦光: 開口の大半は、傾いた光をまっすぐに戻す 1 方向だけになる
             MetaDesignSpec ov = vx;
             ov.lambda_nm = ol.lambda_nm;
@@ -8202,6 +8242,56 @@ static void testMetaDesign()
               && applyRcwaMetaSupercell(o2, 3, { 500.0 }) == 1
               && applyRcwaMetaSupercell(o2, 3, {}) == 1,
           "meta-design: bad layers and sizes are refused");
+
+    // 対角に並べた 1 周期: 長さ 4p/√2・幅 √2p に 4 個。1 個おきに半周期ずれる
+    {
+        OpticalOpts d;
+        d.solver = OpticalSolver::RCWA;
+        d.metaShape = 0;
+        d.metaPeriod_nm = 400.0;
+        d.rcwaNx = d.rcwaNy = 3;
+        d.rcwaRaster = 32;
+        d.rcwaLayerList = { RcwaLayer{1, 1, 1, 0}, RcwaLayer{6, 1, 0.5, 500},
+                            RcwaLayer{2, 2, 1, 100}, RcwaLayer{2.25, 2.25, 1, 0} };
+        const QVector<double> z = { 100.0, 150.0, 200.0, 250.0 };
+        OpticalOpts t = d;
+        const int rc = applyRcwaMetaSupercell(t, 2, z, true);
+        const double h = 400.0 * std::sqrt(0.5);
+        bool at = rc == 0 && t.rcwaShapes.size() == 4;
+        for (int i = 0; at && i < 4; ++i) {
+            const RcwaShape &a = t.rcwaShapes[i], &b = t.rcwaShapes[(i + 1) % 4];
+            const double dx = std::remainder(b.cx_nm - a.cx_nm - h, 4 * h);
+            const double dy = std::fabs(std::remainder(b.cy_nm - a.cy_nm, 2 * h));
+            at = std::fabs(dx) < 1e-6 && std::fabs(dy - h) < 1e-6 && a.rx_nm == 0.5 * z[i]
+                 && a.cx_nm >= 0.0 && a.cx_nm < 4 * h && a.cy_nm >= 0.0 && a.cy_nm < 2 * h;
+        }
+        check(at && std::fabs(t.rcwaPeriodX - 4 * h) < 1e-9
+                  && std::fabs(t.rcwaPeriodY - 2 * h) < 1e-9 && t.rcwaNx == 9 && t.rcwaNy == 5
+                  && isValidRcwaOptions(t),
+              "meta-design: the diagonal supercell is the lattice turned by 45 degrees");
+        check(rcwaMetaCellMatrix(d, 4, true) == rcwaMatrixSize(t)
+                  && rcwaMetaMaxCells(d, rcwaMatrixSize(t), true) == 4
+                  && rcwaMetaMaxCells(d, rcwaMatrixSize(t) - 1, true) == 2,
+              "meta-design: the size of a diagonal supercell");
+        OpticalOpts odd = d, cross = d, line = d, box = d;
+        cross.metaShape = 2;
+        cross.metaCrossL_nm = 300.0;
+        cross.metaCrossW_nm = 100.0;
+        line.rcwaLayerList[2] = RcwaLayer{2, 1, 0.5, 100};
+        RcwaShape sq;
+        sq.layer = 3;
+        sq.rect = true;
+        box.rcwaShapes = { sq };
+        OpticalOpts disk = d;
+        sq.rect = false;
+        disk.rcwaShapes = { sq };
+        check(applyRcwaMetaSupercell(odd, 2, { 100.0, 100.0, 100.0 }, true) == 1
+                  && applyRcwaMetaSupercell(cross, 2, { 100.0, 100.0 }, true) == 1
+                  && applyRcwaMetaSupercell(line, 2, z, true) == 3
+                  && applyRcwaMetaSupercell(box, 2, z, true) == 3
+                  && applyRcwaMetaSupercell(disk, 2, z, true) == 0 && disk.rcwaShapes.size() == 8,
+              "meta-design: only round structures can be placed along the diagonal");
+    }
 
     // GDS: 往復しても円の面積と位置が保たれる
     MetaDesign two;
@@ -14113,6 +14203,45 @@ static void testOrcwaIntegration()
                       && std::fabs(got[0][0] - got[1][0]) < 1e-4
                       && std::fabs(got[0][1] - got[1][1]) < 1e-4,
                   "orcwa: turning the plane of incidence equals turning the structures");
+        }
+
+        // 対角に並べた 1 周期 (2 個 = 市松) を −45° 回した入射面で解いた値は、2p × 2p の
+        // 正方形の周期を元の入射面で解いた値と一致する
+        {
+            double got[2][2] = {};
+            for (const bool turned : { false, true }) {
+                Project c;
+                setup(c, 6.0, 1.0);
+                OpticalOpts &o = c.optical();
+                o.rcwaRaster = 32;
+                o.rcwaTheta_deg = 20.0;
+                o.rcwaPhi_deg = turned ? 30.0 - 45.0 : 30.0;
+                bool ok = applyRcwaMetaSupercell(o, 2, { 140.0, 220.0 }, turned) == 0;
+                if (!turned) {
+                    QVector<RcwaShape> more;
+                    for (int k = 0; k < 2; ++k) {
+                        RcwaShape h = o.rcwaShapes[k];
+                        h.cx_nm = (1.5 - k) * 350.0;
+                        h.cy_nm += 350.0;
+                        more << h;
+                    }
+                    o.rcwaShapes += more;
+                    o.rcwaPeriodY = o.rcwaPeriodX;
+                    o.rcwaNy = o.rcwaNx;
+                    ok = ok && o.rcwaShapes.size() == 4;
+                }
+                check(ok, "orcwa: the diagonal cell is applied");
+                const QString at = runCase(c, turned ? "diag_turned" : "diag_square", nullptr);
+                for (const rcwa::OrderPoint &op :
+                     rcwa::readOrders(at + QStringLiteral("/rcwa_orders.csv")).points)
+                    if (op.m == -1 && op.n == (turned ? 0 : -1)) got[turned][op.te] = op.t;
+            }
+            std::printf("  diagonal bend at 20/30 deg: TE %.5f %.5f, TM %.5f %.5f\n",
+                        got[0][1], got[1][1], got[0][0], got[1][0]);
+            check(got[0][0] > 0.01 && got[0][1] > 0.01
+                      && std::fabs(got[0][0] - got[1][0]) < 0.05 * got[0][0]
+                      && std::fabs(got[0][1] - got[1][1]) < 0.05 * got[0][1],
+                  "orcwa: the diagonal cell equals the square cell of the same pattern");
         }
 
         // 斜め入射 (20°): 設計した次数へ行き、その TM の電場の向きから求めた
