@@ -342,10 +342,10 @@ const bool s_i18n = [] {
               "the re-run check boxes");
     I18n::reg("psol_uw_fdtd", "FDTD ページの入力 (シミュレーション時間・シャットオフ・サブピクセル・共形メッシュ等)",
               "the FDTD page inputs (simulation time, shutoff, subpixel averaging, conformal mesh, …)");
-    I18n::reg("psol_uw_rcwa", "次数の打ち切り方・TE/TM・出力のチェック",
-              "the truncation scheme, TE/TM and the output check boxes");
-    I18n::reg("psol_uw_rcwa_ok", "周期・次数・層分割・波長範囲 (.ofdx へ保存されます)・入射角 θ, φ (orcwa へ渡します)・偏光角 ψ (下の「次数ごとの偏光」)",
-              "the period, orders, layer slicing and wavelength range (saved to .ofdx) and the incidence angles theta, phi (passed to orcwa) and the polarisation angle psi (the polarisation of each order below)");
+    I18n::reg("psol_uw_rcwa", "層分割・次数の打ち切り方・TE/TM・出力のチェック (orcwa は層を分割せず、TE と TM の両方をいつも計算します)・波長範囲 (「光解析」タブのボタンで周波数に写すまでは効きません)",
+              "the layer slicing, the truncation scheme, TE/TM and the output check boxes (orcwa does not slice the layers and always computes both TE and TM) and the wavelength range (until a button on the Optical tab copies it to the frequencies)");
+    I18n::reg("psol_uw_rcwa_ok", "周期・次数・入射角 θ, φ (orcwa へ渡します)・偏光角 ψ (下の「次数ごとの偏光」)",
+              "the period, orders and the incidence angles theta, phi (passed to orcwa) and the polarisation angle psi (the polarisation of each order below)");
     I18n::reg("psol_inc_note",
               "θ は法線からの入射角 (−90° < θ < 90°)、φ は入射面の方位 (RCWA / FMM 共通)。"
               "波源タブの平面波 (FDTD — 波が来る方向) とは別の設定です。"

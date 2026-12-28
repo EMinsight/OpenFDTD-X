@@ -366,6 +366,11 @@ MonitorsTab::MonitorsTab(Project *project, QWidget *parent)
     connect(project, &Project::domainChanged, this,
             [this] { rebuildDomain(); });
     connect(project, &Project::loaded, this, &MonitorsTab::refresh);
+    // 他のタブも同じ値を変える。古い表示のままだと、次の apply() がそれを書き戻してしまう
+    connect(project, &Project::changed, this, [this] {
+        const QSignalBlocker block(m_srate);
+        m_srate->setText(QString::number(m_p->acoustic().sampleRate));
+    });
     refresh();
 }
 

@@ -216,6 +216,9 @@ struct OpticalOpts {
     bool    wgTE0 = true, wgTE1 = false;   // TE モード
     bool    wgTM0 = false, wgTM1 = false;  // TM モード
     double  wgLoss_dBcm = 0.3;             // 損失 [dB/cm]
+    // 矩形の導波路の断面 (導波路・リング・MZI の計算で共通。.ofdx には既定から変えたときだけ書く)
+    double  wgWidth_nm = 450.0, wgHeight_nm = 220.0;
+    QString wgCore = QStringLiteral("Si"), wgClad = QStringLiteral("SiO2");
     // MZI 干渉計
     double  mziDeltaL_um = 50.0;     // アーム長差 ΔL [μm]
     bool    mziThermo = true;        // 位相シフタ: 熱光学

@@ -485,6 +485,8 @@ set(CORE_SOURCES
     src/optics/PhaseNoise.cpp
     src/optics/PhotonicCircuit.cpp
     src/optics/PhotonicCircuit.h
+    src/optics/WaveguideDevice.cpp
+    src/optics/WaveguideDevice.h
     src/optics/PhotonicNetwork.cpp
     src/optics/PhotonicNetwork.h
     src/core/PhotonicElements.cpp
@@ -683,6 +685,8 @@ set(GUI_SOURCES
     src/tabs/PhotonicsSolversTab.cpp
     src/tabs/GratingPolarizationPanel.cpp
     src/tabs/GratingPolarizationPanel.h
+    src/tabs/WaveguideDevicePanel.cpp
+    src/tabs/WaveguideDevicePanel.h
     src/tabs/PhotonicsSolversTab.h
     src/tabs/AcousticSourceTab.cpp
     src/tabs/AcousticSourceTab.h
@@ -1200,6 +1204,32 @@ if(BUILD_TESTS)
     add_test(NAME optics.bpm_settings COMMAND ofdx_test_bpm_settings)
     if(UNIX)
         set_tests_properties(optics.bpm_settings PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+    # 2 つのタブが持つ同じ設定を、古い表示で書き戻さない
+    qt_add_executable(ofdx_test_shared_settings tests/test_shared_settings.cpp)
+    target_include_directories(ofdx_test_shared_settings PRIVATE src)
+    target_link_libraries(ofdx_test_shared_settings PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_shared_settings PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.shared_settings COMMAND ofdx_test_shared_settings)
+    if(UNIX)
+        set_tests_properties(gui.shared_settings PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+    # 導波路・リング・MZI の値を断面から計算する
+    qt_add_executable(ofdx_test_waveguide_device tests/test_waveguide_device.cpp)
+    target_include_directories(ofdx_test_waveguide_device PRIVATE src)
+    target_link_libraries(ofdx_test_waveguide_device PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_waveguide_device PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME optics.waveguide_device COMMAND ofdx_test_waveguide_device)
+    if(UNIX)
+        set_tests_properties(optics.waveguide_device PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
     # 音響タブの音源・受音点・指標が、計算と同じデータにつながる

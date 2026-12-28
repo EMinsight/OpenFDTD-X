@@ -182,6 +182,8 @@ PerFaceBCTab::PerFaceBCTab(Project *project, QWidget *parent)
     connect(m_layers, &QSpinBox::valueChanged, this, [this] { apply(); });
     connect(m_polyOrder, &QLineEdit::editingFinished, this, [this] { apply(); });
     connect(project, &Project::loaded, this, &PerFaceBCTab::refresh);
+    // 他のタブも同じ値を変える。古い表示のままだと、次の apply() がそれを書き戻してしまう
+    connect(project, &Project::changed, this, &PerFaceBCTab::refresh);
     refresh();
 }
 

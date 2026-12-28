@@ -3,6 +3,7 @@
 #pragma once
 #include <QPointF>
 #include <QScrollArea>
+#include <QStringList>
 #include <QVector>
 #include <memory>
 
@@ -111,6 +112,8 @@ public:
 private:
     void apply();
     void applySsp();
+    QStringList sharedState() const;     // 他のタブも変える値
+    QStringList m_shared;
     QVector<SSPPoint> &profile();         // 表で編集している断面
     void selectSection(int index);        // 0 = 音源の位置、1〜 = sspSections
     void showSection();                   // 選んでいる断面を欄・表・説明へ出す

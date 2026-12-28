@@ -15,6 +15,7 @@
 #include "../Theme.h"
 #include "MetaPhasePanel.h"
 #include "TabHelpers.h"
+#include "WaveguideDevicePanel.h"
 
 #include <cstring>
 
@@ -394,15 +395,11 @@ const bool s_i18nOptModes = [] {
               "Design-target curve computed from the target band, Q, insertion "
               "loss and stopband rejection — not a solver result");
     // Ring 追加行
-    I18n::reg("optm_fsr", "FSR (自由スペクトル領域)", "FSR");
-    I18n::reg("optm_finesse", "フィネス", "Finesse");
-    I18n::reg("optm_q_factor", "Q値", "Q-factor");
     I18n::reg("optm_thru_port", "スルーポート出力", "Thru port output");
     I18n::reg("optm_drop_port", "ドロップポート出力", "Drop port output");
     // 導波路モード解析 (opt_wg)
     I18n::reg("optm_mode_te", "TEモード", "TE mode");
     I18n::reg("optm_mode_tm", "TMモード", "TM mode");
-    I18n::reg("optm_neff", "実効屈折率 neff", "Effective index neff");
     I18n::reg("optm_loss", "損失 [dB/cm]", "Loss [dB/cm]");
     // MZI
     I18n::reg("optm_mzi_dl", "アーム長差 ΔL", "Arm length difference ΔL");
@@ -485,6 +482,19 @@ const bool s_i18nOptModes = [] {
     I18n::reg("optm_nf_box", "直方体", "Box");
     I18n::reg("optm_nf_sphere", "球面", "Sphere");
     I18n::reg("optm_nf_dist", "観測距離", "Observation distance");
+    I18n::reg("optm_lam_apply", "この波長範囲を計算の周波数にする", "Use this wavelength range as the solver frequencies");
+    I18n::reg("optm_lam_same", "ソルバー (ofd / orcwa) もこの波長範囲を解きます (%1〜%2 nm、%3 点)。",
+              "The solvers (ofd / orcwa) use this range too (%1-%2 nm, %3 points).");
+    I18n::reg("optm_lam_diff", "ソルバー (ofd / orcwa) が解くのは「全般」タブの周波数1 で、いまは %1〜%2 nm、%3 点です。上の波長範囲とは違います。",
+              "The solvers (ofd / orcwa) use frequency 1 on the General tab, now %1-%2 nm with %3 points. It differs from the range above.");
+    I18n::reg("optm_lam_bad", "波長範囲には正の値を、最小 ≤ 最大で入れてください。", "Enter positive wavelengths with minimum ≤ maximum.");
+    I18n::reg("optm_uw_nf", "変換面の形と観測距離", "the shape of the transform surface and the observation distance");
+    I18n::reg("optm_uw_nf_ok", "遠方界そのもの (「ポスト処理(2)」タブの遠方界の設定で、ofd_post が直方体の面から無限遠の値を計算します)",
+              "the far field itself (the far-field settings on the Post-Proc (2) tab: ofd_post computes it at infinity from a box surface)");
+    I18n::reg("optm_uw_phc", "「バンド構造解析」と「欠陥モード」のチェック (平面波展開の計算が要ります)",
+              "the band-structure and defect-mode check boxes (they need a plane-wave expansion calculation)");
+    I18n::reg("optm_uw_phc_ok", "格子・a・r/a (下のボタンで RCWA の周期と形状に直します)",
+              "the lattice, a and r/a (the button below turns them into the RCWA period and shapes)");
     // S パラメータ
     I18n::reg("optm_sp_ports", "ポート数", "# ports");
     I18n::reg("optm_sp_s11", "S11 (反射)", "S11 (reflection)");
@@ -534,7 +544,6 @@ const bool s_i18nOptModes = [] {
     // 分散モデル
     I18n::reg("optm_disp_section", "分散モデル", "Dispersion model");
     // 固定表示の算出値が「設計例」であることの明記 (絶対規則 5)
-    I18n::reg("optm_design_example", "(設計例)", "(design example)");
     return true;
 }();
 
@@ -557,20 +566,6 @@ QLabel *mutedLabel(const QString &text, QWidget *parent)
     auto *l = new QLabel(text, parent);
     l->setWordWrap(true);
     l->setStyleSheet("color:#7A7A7A; font-size:11px;");
-    return l;
-}
-
-// mock の <span className="mono"> 相当 (算出値の読取専用表示)
-QLabel *monoLabel(const QString &text, QWidget *parent)
-{
-    auto *l = new QLabel(text, parent);
-    QFont f = l->font();
-    f.setStyleHint(QFont::Monospace);
-    // 実在するファミリのみ指定 (Theme が環境ごとに解決済み)
-    if (const QString mf = Theme::monoFontFamily(); !mf.isEmpty())
-        f.setFamily(mf);
-    l->setFont(f);
-    l->setTextInteractionFlags(Qt::TextSelectableByMouse);
     return l;
 }
 
@@ -846,6 +841,20 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     sw->form()->addRow(I18n::tr("opt_lambda_min"), m_lambdaMin);
     sw->form()->addRow(I18n::tr("opt_lambda_max"), m_lambdaMax);
     sw->form()->addRow(I18n::tr("opt_lambda_div"), m_lambdaDiv);
+    // ofd と orcwa が解くのは「周波数1」。波長範囲とは別に持っているので、写すのはボタンで
+    m_lambdaFreqNote = new QLabel(sw);
+    m_lambdaFreqNote->setObjectName("opticalFreqNote");
+    m_lambdaFreqNote->setWordWrap(true);
+    m_lambdaToFreq = new QPushButton(I18n::tr("optm_lam_apply"), sw);
+    m_lambdaToFreq->setObjectName("opticalLambdaToFreq");
+    connect(m_lambdaToFreq, &QPushButton::clicked, this, [this] {
+        if (wavelengthsToFrequency(*m_p)) m_p->touch();
+    });
+    auto *lamBtn = new QHBoxLayout();
+    lamBtn->addWidget(m_lambdaToFreq);
+    lamBtn->addStretch(1);
+    sw->vbox()->addWidget(m_lambdaFreqNote);
+    sw->vbox()->addLayout(lamBtn);
     v->addWidget(sw);
 
     // optical mode
@@ -899,22 +908,11 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_ringGap = new QLineEdit(sr); m_ringGap->setMaximumWidth(100);
     sr->form()->addRow(I18n::tr("opt_radius"), m_ringR);
     sr->form()->addRow(I18n::tr("opt_gap"), m_ringGap);
-    // 算出値表示 (mock の <span className="mono">, R=5μm / gap=200nm の設計例)
-    // — 計算結果ではなく固定の設計例であることを明記する (絶対規則 5)
-    sr->form()->addRow(I18n::tr("optm_fsr"),
-                       hrow({ monoLabel("~16.5 nm", sr),
-                              mutedLabel("@λ=1550nm", sr),
-                              mutedLabel(I18n::tr("optm_design_example"), sr) }));
-    sr->form()->addRow(I18n::tr("optm_finesse"),
-                       hrow({ monoLabel("~85", sr),
-                              mutedLabel(I18n::tr("optm_design_example"), sr) }));
-    sr->form()->addRow(I18n::tr("optm_q_factor"),
-                       hrow({ monoLabel("~80,000", sr),
-                              mutedLabel(I18n::tr("optm_design_example"), sr) }));
     // スルー/ドロップポートの出力選択 (.ofdx "ring" thru_port / drop_port)
     m_ringThru = makeCheck(I18n::tr("optm_thru_port"), true, sr);
     m_ringDrop = makeCheck(I18n::tr("optm_drop_port"), true, sr);
     sr->vbox()->addLayout(hrow({ m_ringThru, m_ringDrop }));
+    sr->vbox()->addWidget(new WaveguideDevicePanel(m_p, WaveguideDevicePanel::Ring, sr));
     v->addWidget(sr);
 
     // ── 導波路モード解析 / Waveguide mode (mode = Waveguide) ────────────────
@@ -926,13 +924,9 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_wgTm0 = makeCheck("TM0", false, swg);
     m_wgTm1 = makeCheck("TM1", false, swg);
     swg->form()->addRow(I18n::tr("optm_mode_tm"), hrow({ m_wgTm0, m_wgTm1 }));
-    swg->form()->addRow(
-        I18n::tr("optm_neff"),
-        hrow({ monoLabel("2.412 (TE0) / 1.873 (TM0)", swg),
-               mutedLabel(I18n::tr("optm_design_example"), swg) }));
     m_wgLoss = numEdit("0.3", swg);
     swg->form()->addRow(I18n::tr("optm_loss"), m_wgLoss);
-    // モード選択・損失は .ofdx "waveguide" へ保存 (カーネル連携は未実装)
+    swg->vbox()->addWidget(new WaveguideDevicePanel(m_p, WaveguideDevicePanel::Modes, swg));
     v->addWidget(swg);
 
     // ── MZI 干渉計 (mode = MZI) ────────────────────────────────────────────
@@ -941,14 +935,11 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_mziDeltaL = numEdit("50.0", smz, 120);
     smz->form()->addRow(I18n::tr("optm_mzi_dl"),
                         hrow({ m_mziDeltaL, mutedLabel("μm", smz) }));
-    smz->form()->addRow(I18n::tr("optm_fsr"),
-                        hrow({ monoLabel("~9.6 nm", smz),
-                               mutedLabel(I18n::tr("optm_design_example"), smz) }));
     m_mziThermo  = makeCheck(I18n::tr("optm_mzi_thermo"), true, smz);
     m_mziElectro = makeCheck(I18n::tr("optm_mzi_eo"), false, smz);
     smz->form()->addRow(I18n::tr("optm_mzi_shifter"),
                         hrow({ m_mziThermo, m_mziElectro }));
-    // ΔL・位相シフタは .ofdx "mzi" へ保存
+    smz->vbox()->addWidget(new WaveguideDevicePanel(m_p, WaveguideDevicePanel::Mzi, smz));
     v->addWidget(smz);
 
     // ── メタサーフェス (mode = Metasurface) ────────────────────────────────
@@ -1022,7 +1013,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_phcBand   = makeCheck(I18n::tr("optm_phc_band"), true, sph);
     m_phcDefect = makeCheck(I18n::tr("optm_phc_defect"), false, sph);
     sph->vbox()->addLayout(hrow({ m_phcBand, m_phcDefect }));
-    // 格子・a・r/a・解析チェックは .ofdx "phc" へ保存
+    sph->vbox()->addWidget(tabhelp::unwiredNote(sph, I18n::tr("optm_uw_phc"), I18n::tr("optm_uw_phc_ok")));
     m_phcRcwaLayer = new QSpinBox(sph);
     m_phcRcwaLayer->setRange(2, 1000);
     m_phcRcwaLayer->setValue(2);
@@ -1048,7 +1039,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_nfffDistance = numEdit("1.0e3", snf, 120);
     snf->form()->addRow(I18n::tr("optm_nf_dist"),
                         hrow({ m_nfffDistance, mutedLabel("λ", snf) }));
-    // 変換面・観測距離は .ofdx "nf2ff" へ保存 (ofd_post 連携は未実装)
+    snf->vbox()->addWidget(tabhelp::unwiredNote(snf, I18n::tr("optm_uw_nf"), I18n::tr("optm_uw_nf_ok")));
     v->addWidget(snf);
 
     // ── S パラメータ抽出 (mode = SParam) ──────────────────────────────────
@@ -1500,6 +1491,12 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     });
 
     connect(project, &Project::loaded, this, &OpticalTab::refresh);
+    // 他のタブ (FDTD/RCWA/BPM/FMM など) が同じ設定を変えたとき。古い表示のままだと、
+    // 次にここで何か触った拍子に apply() が元の値へ書き戻してしまう
+    connect(project, &Project::changed, this, [this] {
+        if (m_applying) refreshFrequencyNote();
+        else refresh();
+    });
     connect(project, &Project::loaded, m_metaPhasePanel, &MetaPhasePanel::clearResults);
     refresh();
     // refresh() でモード index が変わらなかった場合も初期表示を確定させる
@@ -1510,6 +1507,32 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
 // mock は {mode === "bpf" && <Section…>} のように選択モードのセクションだけを
 // 描画する。Raycast / 光学系定義 / ハイブリッド連携 / 分散モデルは mock でも
 // モードに依らず出る場合があるので常時表示のままとする。
+bool OpticalTab::wavelengthsToFrequency(Project &p)
+{
+    const OpticalOpts &o = p.optical();
+    if (!(o.lambdaMin > 0.0) || !(o.lambdaMax >= o.lambdaMin)) return false;
+    const double c = 299792458.0 * 1e9;      // nm/s
+    p.general().f1min = c / o.lambdaMax;
+    p.general().f1max = c / o.lambdaMin;
+    p.general().f1div = o.lambdaMax > o.lambdaMin ? qMax(1, o.lambdaDiv - 1) : 0;
+    return true;
+}
+
+void OpticalTab::refreshFrequencyNote()
+{
+    const OpticalOpts &o = m_p->optical();
+    const GeneralOpts &g = m_p->general();
+    const double c = 299792458.0 * 1e9;
+    const auto nm = [c](double f) { return f > 0.0 ? QString::number(c / f, 'g', 6) : QStringLiteral("—"); };
+    const bool valid = o.lambdaMin > 0.0 && o.lambdaMax >= o.lambdaMin;
+    const auto near = [](double a, double b) { return qAbs(a - b) <= 1e-6 * qAbs(b); };
+    const bool same = valid && near(g.f1min, c / o.lambdaMax) && near(g.f1max, c / o.lambdaMin)
+                   && g.f1div == (o.lambdaMax > o.lambdaMin ? qMax(1, o.lambdaDiv - 1) : 0);
+    m_lambdaFreqNote->setText(I18n::tr(!valid ? "optm_lam_bad" : same ? "optm_lam_same" : "optm_lam_diff")
+                                  .arg(nm(g.f1max), nm(g.f1min)).arg(g.f1div + 1));
+    m_lambdaToFreq->setEnabled(valid && !same);
+}
+
 void OpticalTab::updateModeSections()
 {
     const int m = m_mode->currentIndex();
@@ -1627,7 +1650,9 @@ void OpticalTab::apply()
     m_tpaWarn->setVisible(!warns.isEmpty());
     updateTpaWidgetState();
 
+    m_applying = true;
     m_p->touch();
+    m_applying = false;
 }
 
 // ── RCWA 層スタック ─────────────────────────────────────────────────────────
@@ -1883,6 +1908,7 @@ void OpticalTab::refresh()
     m_solver->setCurrentIndex(int(o.solver));
     m_solverStack->setCurrentIndex(int(o.solver));
     m_mode->setCurrentIndex(int(o.mode));
+    refreshFrequencyNote();
     m_lambdaMin->setText(QString::number(o.lambdaMin, 'g', 8));
     m_lambdaMax->setText(QString::number(o.lambdaMax, 'g', 8));
     m_lambdaDiv->setValue(o.lambdaDiv);

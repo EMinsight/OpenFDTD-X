@@ -591,6 +591,11 @@ Tidy3dTab::Tidy3dTab(Project *project, QWidget *parent)
     connect(submitBtn, &QPushButton::clicked, this, &Tidy3dTab::submitJob);
 
     connect(project, &Project::loaded, this, &Tidy3dTab::refresh);
+    // 他のタブも同じ値を変える。古い表示のままだと、次の apply() がそれを書き戻してしまう
+    connect(project, &Project::changed, this, [this] {
+        const QSignalBlocker block(m_project);
+        if (m_project->text() != m_p->tidy3d().projectName) m_project->setText(m_p->tidy3d().projectName);
+    });
     refresh();
 }
 

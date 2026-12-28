@@ -125,10 +125,13 @@ const bool s_i18n = [] {
     I18n::reg("dpo_metric_note",
               "▸ 「値」は左記の閉形式から入力値で計算した結果。"
               "「—」の行は RCWA / レイトレース (未実装) が必要な量で、"
-              "値を推定して表示することはしない。",
+              "値を推定して表示することはしない。"
+              "方式 (SRG / VHG など)・格子の深さと傾き・3 枚構成は回折効率に効く項目で、保存のみ。",
               "▸ Values are computed from the closed-form expressions listed, using "
               "the inputs above. Rows showing “—” need RCWA / ray tracing (not "
-              "implemented); no estimated numbers are shown for them.");
+              "implemented); no estimated numbers are shown for them. The type "
+              "(SRG, VHG, …), the grating depth and slant and the three-grating "
+              "layout affect the diffraction efficiency and are only recorded.");
     I18n::reg("dpo_fov_invalid",
               "この周期・波長・屈折率では 1 次回折の導波帯域が存在しない",
               "No first-order guided band exists for this period, wavelength and "

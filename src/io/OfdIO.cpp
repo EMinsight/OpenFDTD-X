@@ -894,10 +894,16 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             {"thru_port", o.ringThruPort}, {"drop_port", o.ringDropPort} };
         // ── 光解析モード別設定 (mock のモード別セクション) — 追加キーのみ。
         // .ofd (カーネル入力) には出力しない: 設計目標 / 解析対象の記録。
-        opt["waveguide"] = QJsonObject{
+        QJsonObject wgObj{
             {"te0", o.wgTE0}, {"te1", o.wgTE1},
             {"tm0", o.wgTM0}, {"tm1", o.wgTM1},
             {"loss_db_cm", o.wgLoss_dBcm} };
+        const OpticalOpts wgDef;
+        if (o.wgWidth_nm != wgDef.wgWidth_nm)   wgObj["width_nm"] = o.wgWidth_nm;
+        if (o.wgHeight_nm != wgDef.wgHeight_nm) wgObj["height_nm"] = o.wgHeight_nm;
+        if (o.wgCore != wgDef.wgCore)           wgObj["core"] = o.wgCore;
+        if (o.wgClad != wgDef.wgClad)           wgObj["cladding"] = o.wgClad;
+        opt["waveguide"] = wgObj;
         opt["mzi"] = QJsonObject{
             {"delta_l_um", o.mziDeltaL_um},
             {"thermo", o.mziThermo}, {"electro", o.mziElectro} };
@@ -2082,6 +2088,10 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.wgTM0 = wg.value("tm0").toBool(o.wgTM0);
         o.wgTM1 = wg.value("tm1").toBool(o.wgTM1);
         o.wgLoss_dBcm = wg.value("loss_db_cm").toDouble(o.wgLoss_dBcm);
+        o.wgWidth_nm = wg.value("width_nm").toDouble(o.wgWidth_nm);
+        o.wgHeight_nm = wg.value("height_nm").toDouble(o.wgHeight_nm);
+        o.wgCore = wg.value("core").toString(o.wgCore);
+        o.wgClad = wg.value("cladding").toString(o.wgClad);
         const QJsonObject mzi = opt["mzi"].toObject();
         o.mziDeltaL_um = mzi.value("delta_l_um").toDouble(o.mziDeltaL_um);
         o.mziThermo = mzi.value("thermo").toBool(o.mziThermo);

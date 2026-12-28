@@ -1226,6 +1226,11 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
         if (!m_updating) { applySsp(); updateDerived(); m_p->touch(); }
     });
 
+    // 他のタブも同じ値を変える。古い表示のままだと、次の apply() がそれを書き戻してしまう
+    // (海の環境・音源・受信の各タブ)。音速の表の編集中に作り直さないよう、共有する値が変わったときだけ取り込む
+    connect(project, &Project::changed, this, [this] {
+        if (sharedState() != m_shared) refresh();
+    });
     connect(project, &Project::loaded, this, [this] {
         // 前のプロジェクトの結果は残さない
         if (m_peJob) m_peJob->stop = true;
@@ -1236,6 +1241,14 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
         refresh();
     });
     refresh();
+}
+
+QStringList UnderwaterTab::sharedState() const
+{
+    const UnderwaterOpts &u = m_p->underwater();
+    const auto n = [](double x) { return QString::number(x, 'g', 17); };
+    return { n(u.waterTemp_C), n(u.salinity_psu), u.sofar ? "1" : "0", u.bottomType, n(u.bottomC_mps), n(u.bottomRho_kgm3),
+             n(u.rangeMax_km), n(u.sonarSL_dB), u.runMode };
 }
 
 void UnderwaterTab::apply()
@@ -1287,6 +1300,7 @@ void UnderwaterTab::apply()
         m_tlRangeMax->setValue(u.rangeMax_km);
     }
     updateDerived();
+    m_shared = sharedState();
     m_p->touch();
 }
 
@@ -1844,6 +1858,7 @@ void UnderwaterTab::showArrivalResult(const QString &workingDir, const QString &
 void UnderwaterTab::refresh()
 {
     m_updating = true;
+    m_shared = sharedState();
     const UnderwaterOpts &u = m_p->underwater();
     m_temp->setValue(u.waterTemp_C);
     m_salinity->setValue(u.salinity_psu);
