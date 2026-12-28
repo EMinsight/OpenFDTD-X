@@ -1597,7 +1597,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
     // 同上: 既定値のままならキー自体を書かない。
     {
         auto toJson = [](const IlluminationOpts &i) {
-            return QJsonObject{
+            QJsonObject o{
                 {"app", i.app},
                 {"source_model", i.srcModel},
                 {"ray_file", i.rayFile},
@@ -1643,6 +1643,26 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     {"target_distance_mm", i.targetDist_mm},
                     {"target_half_mm", i.targetHalf_mm},
                     {"chip_size_mm", i.chipSize_mm} }} };
+            // 後から足した要素の寸法は、既定から変えたときだけ書く
+            const auto lens = [](const IlluminationOpts &p) {
+                return QJsonObject{
+                    {"index", p.tirIndex}, {"cavity_radius_mm", p.tirCavityR_mm},
+                    {"cavity_height_mm", p.tirCavityH_mm},
+                    {"base_radius_mm", p.tirBaseR_mm} };
+            };
+            const auto guide = [](const IlluminationOpts &p) {
+                return QJsonObject{
+                    {"index", p.lgIndex}, {"length_mm", p.lgLength_mm},
+                    {"width_mm", p.lgWidth_mm}, {"thickness_mm", p.lgThick_mm},
+                    {"gap_mm", p.lgGap_mm}, {"leds", p.lgLeds},
+                    {"dot_start", p.lgDotStart}, {"dot_end", p.lgDotEnd},
+                    {"dot_reflectance", p.lgDotRefl},
+                    {"sheet_reflectance", p.lgSheetRefl} };
+            };
+            const IlluminationOpts def;
+            if (lens(i) != lens(def))   o["tir_lens"] = lens(i);
+            if (guide(i) != guide(def)) o["light_guide"] = guide(i);
+            return o;
         };
         const QJsonObject cur = toJson(p.illumination());
         if (cur != toJson(IlluminationOpts{})) root["illumination"] = cur;
@@ -2659,6 +2679,22 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         i.targetDist_mm = tr.value("target_distance_mm").toDouble(i.targetDist_mm);
         i.targetHalf_mm = tr.value("target_half_mm").toDouble(i.targetHalf_mm);
         i.chipSize_mm = tr.value("chip_size_mm").toDouble(i.chipSize_mm);
+        const QJsonObject tl = ij["tir_lens"].toObject();
+        i.tirIndex = tl.value("index").toDouble(i.tirIndex);
+        i.tirCavityR_mm = tl.value("cavity_radius_mm").toDouble(i.tirCavityR_mm);
+        i.tirCavityH_mm = tl.value("cavity_height_mm").toDouble(i.tirCavityH_mm);
+        i.tirBaseR_mm = tl.value("base_radius_mm").toDouble(i.tirBaseR_mm);
+        const QJsonObject lg = ij["light_guide"].toObject();
+        i.lgIndex = lg.value("index").toDouble(i.lgIndex);
+        i.lgLength_mm = lg.value("length_mm").toDouble(i.lgLength_mm);
+        i.lgWidth_mm = lg.value("width_mm").toDouble(i.lgWidth_mm);
+        i.lgThick_mm = lg.value("thickness_mm").toDouble(i.lgThick_mm);
+        i.lgGap_mm = lg.value("gap_mm").toDouble(i.lgGap_mm);
+        i.lgLeds = lg.value("leds").toInt(i.lgLeds);
+        i.lgDotStart = lg.value("dot_start").toDouble(i.lgDotStart);
+        i.lgDotEnd = lg.value("dot_end").toDouble(i.lgDotEnd);
+        i.lgDotRefl = lg.value("dot_reflectance").toDouble(i.lgDotRefl);
+        i.lgSheetRefl = lg.value("sheet_reflectance").toDouble(i.lgSheetRefl);
     }
 
     // 未知キーの保持 (ADR-0003 案B): 「ファイル − この版が書き戻すもの」の

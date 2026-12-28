@@ -13,7 +13,7 @@ const char *sceneFromOpts(const IlluminationOpts &o, Scene *sc, long long *nRays
     // 追跡モデルに入っていない選択 — 値を出さずに理由を返す (絶対規則 5)
     if (o.srcModel == 1) return "raydata";      // レイデータ (実測)
     if (o.surface == 2)  return "bsdf";         // BSDF 実測
-    if (o.tirLens || o.lightGuide || o.phosphor) return "elem";
+    if (o.phosphor) return "elem";
 
     Scatter model = Scatter::Specular;
     if (o.surface == 1)      model = Scatter::Lambertian;
@@ -38,6 +38,10 @@ const char *sceneFromOpts(const IlluminationOpts &o, Scene *sc, long long *nRays
     // 拡散板の「鏡面」は素通し (散乱しない透明板) の意味になる
     s.diffuser.model = model;
     s.diffuser.abg = { o.abgA, o.abgB, o.abgG };
+
+    s.lens = { o.tirLens, o.tirIndex, o.tirCavityR_mm, o.tirCavityH_mm, o.tirBaseR_mm };
+    s.guide = { o.lightGuide, o.lgIndex, o.lgLength_mm, o.lgWidth_mm, o.lgThick_mm,
+                o.lgGap_mm, o.lgLeds, o.lgDotStart, o.lgDotEnd, o.lgDotRefl, o.lgSheetRefl };
 
     s.target.distance_mm = o.targetDist_mm;
     s.target.half_mm = o.targetHalf_mm;

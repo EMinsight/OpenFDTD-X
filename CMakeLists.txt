@@ -496,6 +496,8 @@ set(CORE_SOURCES
     # IlluminationTab の配光量 (全光束・光学効率・ビーム角・均斉度) の計算実体
     src/optics/IlluminationTrace.cpp
     src/optics/IlluminationTrace.h
+    src/optics/LightBody.cpp
+    src/optics/LightBody.h
     # 波動 → 幾何 の橋渡し (ガウシアンビームの伝搬) — Qt 非依存
     src/optics/GaussianBeam.cpp
     src/optics/GaussianBeam.h

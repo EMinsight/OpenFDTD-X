@@ -14,7 +14,7 @@
 // 色ムラ、輝度分布が要る UGR は値を出さず「—」と表示する
 // (絶対規則 5: 未実装を動作済みに見せない)。
 //
-// 追跡モデルに入っていない要素 (TIR レンズ・導光板・蛍光体散乱・BSDF 実測・
+// 追跡モデルに入っていない要素 (蛍光体散乱・BSDF 実測・
 // 実測レイデータ) が選ばれているときは、配光量を計算せずその理由を出す。
 #pragma once
 #include <QScrollArea>
@@ -91,6 +91,9 @@ private:
     // 非順次レイトレースの幾何 (optics/IlluminationTrace への入力)
     QLineEdit    *m_reflF, *m_reflR, *m_reflRho;
     QLineEdit    *m_diffZ, *m_diffR, *m_diffTau;
+    QLineEdit    *m_lensEd[4], *m_guideEd[10];   // TIR レンズ / 導光板の寸法
+    QWidget      *m_lensRow, *m_guideRow[3];
+    QLabel       *m_lensOut;                     // 寸法から決まる外形
     QLineEdit    *m_abgA, *m_abgB, *m_abgG;
     QLineEdit    *m_tgtD, *m_tgtW, *m_chip;
 

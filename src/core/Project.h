@@ -395,7 +395,7 @@ struct IlluminationOpts {
     double  flux_lm = 1200.0;
     double  rays = 5.0e6;
 
-    // 光学系 (レイトレース未実装 — 記録のみ)
+    // 光学系 (蛍光体散乱だけは追跡モデルに無い — 記録のみ)
     bool    reflector = true, tirLens = false, diffuser = true;
     bool    lightGuide = false, phosphor = true;
     int     surface = 2;        // 0=鏡面 1=拡散 2=BSDF実測 3=ABGモデル
@@ -434,6 +434,14 @@ struct IlluminationOpts {
     double  targetDist_mm = 1000.0; // 評価面の距離 D
     double  targetHalf_mm = 500.0;  // 評価面の半幅 W
     double  chipSize_mm   = 1.0;    // LED チップの一辺 (srcModel = 2)
+
+    // TIR レンズと導光板 (optics/LightBody)
+    double  tirIndex = 1.49, tirCavityR_mm = 3.0, tirCavityH_mm = 4.0, tirBaseR_mm = 3.5;
+    double  lgIndex = 1.49, lgLength_mm = 100.0, lgWidth_mm = 60.0, lgThick_mm = 3.0;
+    double  lgGap_mm = 0.2;
+    int     lgLeds = 6;
+    double  lgDotStart = 0.15, lgDotEnd = 0.6;      // ドットの面積率 (光源側 / 反対側)
+    double  lgDotRefl = 0.95, lgSheetRefl = 0.95;   // 反射率 (ドット / 反射シート)
 };
 
 // ── 室内音響ドメイン拡張 (.ofdx) ────────────────────────────────────────────

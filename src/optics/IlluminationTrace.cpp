@@ -13,11 +13,15 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kEps = 1.0e-9;      // 交点の自己ヒット回避 [mm]
 constexpr int    kMaxBounce = 64;    // これを超えたら打ち切って吸収に計上
+// 屈折体の中の反射は全反射が主で減らないので、別に数えて上限を大きくする
+constexpr int    kMaxBodyHits = 20000;
 
 // ── 3 次元ベクトル (この翻訳単位だけの最小限) ──────────────────────────────
 struct V3 {
     double x = 0.0, y = 0.0, z = 0.0;
 };
+inline LightVec lv(const V3 &a) { return { a.x, a.y, a.z }; }
+inline V3 v3(const LightVec &a) { return { a.x, a.y, a.z }; }
 inline V3 operator+(const V3 &a, const V3 &b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
 inline V3 operator-(const V3 &a, const V3 &b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
 inline V3 operator*(const V3 &a, double s) { return { a.x * s, a.y * s, a.z * s }; }
@@ -250,6 +254,24 @@ const char *traceBlocker(const Scene &s, long long nRays)
         zMax = std::max(zMax, R * R / (4.0 * f) - f);
     }
     if (s.diffuser.enabled) zMax = std::max(zMax, s.diffuser.z_mm);
+    if (s.lens.enabled) {
+        const TirLensShape lens(s.lens);
+        if (!lens.valid() || (s.source.kind == Source::Chip
+                              && s.source.size_mm * std::sqrt(0.5) >= s.lens.cavityRadius_mm))
+            return "lens";
+        if (s.guide.enabled
+            || (s.reflector.enabled && !lens.insideParaboloid(s.reflector.focal_mm))
+            || (s.diffuser.enabled && !(s.diffuser.z_mm > lens.height_mm())))
+            return "overlap";
+        zMax = std::max(zMax, lens.height_mm());
+    }
+    if (s.guide.enabled) {
+        if (!LightGuideShape(s.guide).valid()) return "guide";
+        if (s.reflector.enabled
+            || (s.diffuser.enabled && !(s.diffuser.z_mm > s.guide.thickness_mm)))
+            return "overlap";
+        zMax = std::max(zMax, s.guide.thickness_mm);
+    }
     if (!(s.target.distance_mm > zMax) || !(s.target.half_mm > 0.0)) return "target";
     return nullptr;
 }
@@ -300,6 +322,13 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
     const double R = s.reflector.radius_mm;
     const double rho = std::min(1.0, std::max(0.0, s.reflector.reflectance));
     const double tau = std::min(1.0, std::max(0.0, s.diffuser.transmittance));
+
+    const TirLensShape lens(s.lens);
+    const LightGuideShape guide(s.guide);
+    if (s.guide.enabled) {
+        r.guideExitance_lm_m2.assign(Result::kGuideBins, 0.0);
+        r.guideRays.assign(Result::kGuideBins, 0);
+    }
 
     double absorbed = 0.0, out = 0.0, onTarget = 0.0;
 
@@ -379,6 +408,15 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
             o.y = (2.0 * halton(i, 7) - 1.0) * h;
         }
 
+        if (s.guide.enabled) {
+            // 光源は端面に並び、放射の軸は +x (チップの面は y–z)
+            const LightGuide &g = s.guide;
+            d = { d.z, d.x, d.y };
+            o = { -0.5 * g.length_mm - g.gap_mm,
+                  o.x + g.width_mm * ((i % g.leds + 0.5) / g.leds - 0.5),
+                  o.y + 0.5 * g.thickness_mm };
+        }
+
         // 経路の記録 (先頭 recordPaths 本だけ)。**記録は物理に触らない** —
         // 追跡の分岐にも乱数の消費にも一切関わらせない。
         const bool rec = (opt.recordPaths > 0)
@@ -395,7 +433,7 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
         const int maxDiff = opt.maxDiffuse;   // 0 = 制限なし
         int nDiffuse = 0;
 
-        int bounce = 0;
+        int bounce = 0, bodyHits = 0;
         for (;; ++bounce) {
             if (bounce >= maxBounce) {
                 absorbed += w;
@@ -410,6 +448,52 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
             const bool hDif = s.diffuser.enabled
                             && hitDisk(o, d, s.diffuser.z_mm,
                                        s.diffuser.radius_mm, kEps, &tDif);
+
+            LightHit bh;
+            const bool hBody = (s.lens.enabled && lens.hit(lv(o), lv(d), kEps, &bh))
+                            || (s.guide.enabled && guide.hit(lv(o), lv(d), kEps, &bh));
+            if (hBody && (!hRef || bh.t < tRef) && (!hDif || bh.t < tDif)) {
+                --bounce;
+                if (++bodyHits > kMaxBodyHits) {
+                    absorbed += w; w = 0.0; ++r.raysTrapped; break;
+                }
+                const V3 p = o + d * bh.t, n = v3(bh.normal);
+                const double dn = dot(d, n);
+                const bool inside = dn > 0.0;
+                o = p;
+                if (rec) path.points.push_back(PathPoint{ p.x, p.y, p.z });
+                const bool dots = bh.face == LightFace::Dots
+                               && u01(rng) < guide.dotCoverage(p.x);
+                if (dots || bh.face == LightFace::Sheet) {
+                    // 当たった側へ拡散反射で返す
+                    const double k = dots ? s.guide.dotReflectance : s.guide.sheetReflectance;
+                    absorbed += w * (1.0 - k);
+                    w *= k;
+                    if (w <= wCut) { absorbed += w; w = 0.0; break; }
+                    const double u1 = u01(rng), u2 = u01(rng);
+                    d = cosineAbout(inside ? n * -1.0 : n, u1, u2);
+                    continue;
+                }
+                const double index = s.lens.enabled ? s.lens.index : s.guide.index;
+                const double n1 = inside ? index : 1.0, n2 = inside ? 1.0 : index;
+                double ct = 0.0;
+                const double R = fresnelUnpolarized(std::fabs(dn), n1, n2, &ct);
+                if (u01(rng) < R) { d = normalize(d - n * (2.0 * dn)); continue; }
+                const double e = n1 / n2;
+                d = normalize((d - n * dn) * e + n * (inside ? ct : -ct));
+                if (s.guide.enabled) {
+                    r.guideFlux_lm[bh.side] += inside ? w : -w;
+                    if (inside && bh.side == GuideTop) {
+                        const int b = static_cast<int>((p.x / s.guide.length_mm + 0.5)
+                                                       * Result::kGuideBins);
+                        const size_t k = static_cast<size_t>(
+                            std::min(Result::kGuideBins - 1, std::max(0, b)));
+                        r.guideExitance_lm_m2[k] += w;
+                        ++r.guideRays[k];
+                    }
+                }
+                continue;
+            }
 
             const bool takeRef = hRef && (!hDif || tRef <= tDif);
             const bool takeDif = hDif && (!hRef || tDif < tRef);
@@ -520,6 +604,9 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
     r.fluxTarget_lm = onTarget;
     r.efficiency = out / s.source.flux_lm;
     r.targetEfficiency = onTarget / s.source.flux_lm;
+
+    for (double &e : r.guideExitance_lm_m2)
+        e /= s.guide.length_mm * s.guide.width_mm * 1.0e-6 / Result::kGuideBins;
 
     // 強度 [cd] = ビンの光束 / ビンの立体角
     for (int k = 0; k < bins; ++k) {

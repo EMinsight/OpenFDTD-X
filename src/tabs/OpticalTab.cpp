@@ -107,14 +107,15 @@ const bool s_i18nOptRay = [] {
               "実測 BSDF は測定データが無いので追跡できません。",
               "A measured BSDF cannot be traced — there is no measurement data.");
     I18n::reg("optray_no_elem",
-              "TIR レンズ・導光板・蛍光体散乱は追跡モデルに入っていません。",
-              "TIR lenses, light guides and phosphor scattering are not part of "
-              "the trace model.");
+              "蛍光体散乱は追跡モデルに入っていません。",
+              "Phosphor scattering is not part of the trace model.");
     I18n::reg("optray_no_geom",
               "照明/測色タブの系が追跡できる形になっていません "
-              "(光束・焦点距離・開口半径・評価面の距離を確認してください)。",
+              "(光束・焦点距離・開口半径・レンズや導光板の寸法と重なり・評価面の距離を"
+              "確認してください)。",
               "The system in the illumination tab cannot be traced — check the "
-              "flux, focal length, aperture radius and target distance.");
+              "flux, focal length, aperture radius, the lens or light guide sizes "
+              "and overlaps, and the target distance.");
     I18n::reg("optray_uw_ray",
               "偏波追跡・フレネル係数・分散追跡 (追跡モデルが"
               "屈折率と波長を持たず、光線の経路も保存しないため — チェックを"
@@ -147,6 +148,15 @@ const bool s_i18nOptRay = [] {
     I18n::reg("optray_viz_rays", "可視化レイ数", "Visualized rays");
     I18n::reg("optray_plot_x", "光軸 z [mm]", "Optical axis z [mm]");
     I18n::reg("optray_plot_y", "軸からの距離 r [mm]", "Distance from axis r [mm]");
+    I18n::reg("optray_plot_guide", "x [mm] (導光板の長さ方向)",
+              "x [mm] (along the light guide)");
+    I18n::reg("optray_viz_guide",
+              " / 光線図: %1 本を描画 (評価面へ %2・系の外へ %3・吸収 %4)。"
+              "導光板を横から見た x–z 面です。系の外へ出た光線の最後の線分は"
+              "向きを示すだけです。",
+              " / Ray diagram: %1 paths drawn (%2 to the target, %3 escaped, "
+              "%4 absorbed), seen from the side in the x-z plane. The last segment "
+              "of an escaping ray only shows its direction.");
     I18n::reg("optray_viz_note",
               " / 光線図: %1 本を描画 (評価面へ %2・系の外へ %3・吸収 %4)。"
               "軸対称なので r = √(x²+y²) の断面に畳んでいます。系の外へ出た"
@@ -2410,11 +2420,16 @@ void OpticalTab::runRaycast()
                                        : QColor("#C05050");
             ms.color.setAlpha(170);
             for (const PathPoint &q : p.points) {
-                const double rr = std::sqrt(q.x_mm * q.x_mm + q.y_mm * q.y_mm);
+                // 導光板の系は軸対称でないので、折り畳まず横から見た x–z 面で描く
+                const double rr = sc.guide.enabled
+                    ? q.x_mm : std::sqrt(q.x_mm * q.x_mm + q.y_mm * q.y_mm);
                 ms.pts.push_back(QPointF(q.z_mm, rr));
             }
             series.push_back(ms);
         }
+        m_rayPlot->setLabels(I18n::tr("optray_plot_x"),
+                             I18n::tr(sc.guide.enabled ? "optray_plot_guide"
+                                                       : "optray_plot_y"));
         m_rayPlot->setSeries(series);
         m_rayPlot->setVisible(m_rayVizEnable && m_rayVizEnable->isChecked());
         if (!r.paths.empty()) {
@@ -2424,7 +2439,7 @@ void OpticalTab::runRaycast()
                 else if (p.escaped)  ++nE;
                 else                 ++nA;
             }
-            text += I18n::tr("optray_viz_note")
+            text += I18n::tr(sc.guide.enabled ? "optray_viz_guide" : "optray_viz_note")
                         .arg(int(r.paths.size())).arg(nT).arg(nE).arg(nA);
         }
     }

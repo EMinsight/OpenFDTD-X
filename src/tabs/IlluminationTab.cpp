@@ -260,16 +260,16 @@ const bool s_i18n = [] {
               "implemented (DIALux and friends derive them from the "
               "distribution themselves).");
     I18n::reg("ilm_uw_optics",
-              "TIRレンズ・導光板・蛍光体散乱の 3 要素と、面の反射モデルのうち "
+              "蛍光体散乱と、面の反射モデルのうち "
               "「BSDF実測」(いずれも追跡モデルに入っていません)",
-              "the TIR lens, light guide and phosphor scattering, and the "
-              "“measured BSDF” surface model (none of them are in the traced model)");
+              "phosphor scattering, and the "
+              "“measured BSDF” surface model (neither is in the traced model)");
     I18n::reg("ilm_uw_optics_ok",
-              "面の反射モデル「鏡面 / 拡散 / ABG」と、リフレクタ・拡散板・評価面の"
-              "寸法 — 下の非順次レイトレースに入り、配光量 (全光束・光学効率・"
+              "面の反射モデル「鏡面 / 拡散 / ABG」と、リフレクタ・TIRレンズ・導光板・"
+              "拡散板・評価面の寸法 — 下の非順次レイトレースに入り、配光量 (全光束・光学効率・"
               "ビーム角・均斉度) になります",
               "the “specular / diffuse / ABG” surface models and the reflector, "
-              "diffuser and target dimensions — they feed the non-sequential ray "
+              "TIR lens, light guide, diffuser and target dimensions — they feed the non-sequential ray "
               "trace below and produce the photometric quantities (flux, "
               "efficiency, beam angle, uniformity)");
 
@@ -287,11 +287,19 @@ const bool s_i18n = [] {
     I18n::reg("ilm_tr_hint",
               "▸ 光源を焦点に置いた回転放物面。開口半径は R > 2f が要る "
               "(R ≤ 2f では縁が焦点より下に来て光線を捕まえられない)。"
-              "評価面は系より遠くに置く。BSDF(Δβ) = A/(B + Δβ^g)。",
+              "評価面は系より遠くに置く。BSDF(Δβ) = A/(B + Δβ^g)。\n"
+              "TIRレンズは、点光源の光が平行になるように外形を寸法から決めます。導光板は光源を"
+              "端面に並べ、上面が評価面を向きます。ドットの面積率は、取り出しが一様になる形 "
+              "(逆数が位置の 1 次) で光源側から反対側へ変わります。どちらも媒質の吸収は含めません。",
               "▸ A paraboloid with the source at its focus. The rim radius must "
               "satisfy R > 2f (at R ≤ 2f the rim sits below the focus and "
               "intercepts nothing). The target plane must be beyond the system. "
-              "BSDF(Δβ) = A/(B + Δβ^g).");
+              "BSDF(Δβ) = A/(B + Δβ^g).\n"
+              "The TIR lens outline is derived from the sizes so that a point source "
+              "comes out collimated. The light guide has its sources along one edge and "
+              "its top faces the target; the dot coverage varies so that its reciprocal "
+              "is linear in position, the form that gives uniform extraction. Neither "
+              "includes absorption in the material.");
     I18n::reg("ilm_m_iaxis", "軸上光度", "Axial intensity");
     I18n::reg("ilm_m_ecenter", "評価面 中心照度", "Target-plane centre illuminance");
     I18n::reg("ilm_b_ray", "非順次モンテカルロ・レイトレース (光線 %1 本)",
@@ -319,10 +327,9 @@ const bool s_i18n = [] {
               "Surface model “measured BSDF” — no measured data. "
               "“Specular / diffuse / ABG” will trace");
     I18n::reg("ilm_no_elem",
-              "TIRレンズ・導光板・蛍光体散乱は追跡モデルに入っていない "
+              "蛍光体散乱は追跡モデルに入っていない "
               "(チェックを外すと追跡します)",
-              "The TIR lens, light guide and phosphor scattering are not in the "
-              "traced model (clear them to trace)");
+              "Phosphor scattering is not in the traced model (clear it to trace)");
     I18n::reg("ilm_no_focal", "リフレクタの焦点距離が 0 以下",
               "The reflector focal length must be positive");
     I18n::reg("ilm_no_radius",
@@ -334,6 +341,54 @@ const bool s_i18n = [] {
               "half-width must be positive)");
     I18n::reg("ilm_no_flux", "光束 (または LEDチップ寸法) が 0 以下",
               "The luminous flux (or the LED chip size) must be positive");
+    I18n::reg("ilm_no_lens",
+              "TIRレンズの寸法が成り立たない (1 < 屈折率 < 4、0 < 空洞の半径 < 底の外半径、"
+              "高さ > 0、LEDチップの対角が空洞に入ること)",
+              "The TIR lens dimensions do not work (1 < index < 4, 0 < cavity radius "
+              "< base radius, height > 0, and the LED chip must fit in the cavity)");
+    I18n::reg("ilm_no_guide",
+              "導光板の寸法が成り立たない (1 < 屈折率 < 4、寸法と間隔は正、光源は 1 個以上、"
+              "面積率は 0 より大きく 1 以下、反射率は 0〜1)",
+              "The light guide dimensions do not work (1 < index < 4, positive sizes "
+              "and gap, at least one source, dot coverage in (0, 1], reflectances in "
+              "0..1)");
+    I18n::reg("ilm_no_overlap",
+              "要素が重なっている (リフレクタは導光板と併用できず、TIRレンズを囲む大きさが要る。"
+              "拡散板はレンズや導光板より先に置く。レンズと導光板は一方だけ)",
+              "Elements overlap (the reflector cannot be combined with the light guide "
+              "and must enclose the TIR lens; the diffuser goes beyond the lens or "
+              "guide; use either the lens or the guide)");
+    I18n::reg("ilm_no_axis",
+              "導光板の配光は軸対称ではないので、1 つの角度では表せない",
+              "A light guide's distribution is not axially symmetric, so one angle "
+              "cannot describe it");
+    I18n::reg("ilm_no_axis_dlg",
+              "導光板の配光は軸対称ではないので、軸対称を前提にした配光曲線・IES・EULUMDAT は"
+              "出しません。照度分布は表示できます。",
+              "A light guide's distribution is not axially symmetric, so the polar plot, "
+              "IES and EULUMDAT outputs, which assume symmetry, are not produced. The "
+              "illuminance map is available.");
+    I18n::reg("ilm_tr_lens", "TIRレンズ 屈折率 / 空洞の半径 / 空洞の高さ / 底の外半径",
+              "TIR lens index / cavity radius / cavity height / base radius");
+    I18n::reg("ilm_tr_lens_out",
+              "開口の直径 %1 mm、高さ %2 mm。光源から %3° より内側は天井、外側は全反射面で"
+              "平行にします。",
+              "Aperture diameter %1 mm, height %2 mm. Light within %3 deg of the axis is "
+              "collimated by the cavity top, the rest by the reflecting side.");
+    I18n::reg("ilm_tr_guide", "導光板 屈折率 / 長さ / 幅 / 厚さ",
+              "Light guide index / length / width / thickness");
+    I18n::reg("ilm_tr_edge", "導光板の光源 個数 / 端面との間隔",
+              "Light guide sources: count / gap to the edge");
+    I18n::reg("ilm_tr_dots", "ドットの面積率 光源側 / 反対側、反射率 ドット / 反射シート",
+              "Dot coverage near / far, reflectance of dots / sheet");
+    I18n::reg("ilm_m_guide", "導光板 上面から出る光束", "Light guide: flux from the top");
+    I18n::reg("ilm_m_guideunif", "導光板 上面の均斉度 (最小/最大)",
+              "Light guide: top-face uniformity (min/max)");
+    I18n::reg("ilm_guide_leak",
+              "ほかに、反対側の端面から %1 lm が漏れ、ドットと反射シートで %2 lm が吸収される",
+              "Besides, %1 lm leaks from the far edge and the dots and sheet absorb %2 lm");
+    I18n::reg("ilm_guide_note", "長さ方向を %1 に分けた帯の光束発散度。最小 %2、最大 %3 lm/m²",
+              "Exitance of %1 bands along the length; min %2, max %3 lm/m2");
     I18n::reg("ilm_no_rays", "光線数が 0 以下", "The ray count must be positive");
     return true;
 }();
@@ -680,6 +735,22 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
     sTr->form()->addRow(I18n::tr("ilm_tr_diff"),
                         paramRow(sTr, { m_diffZ, m_diffR, m_diffTau },
                                  { mm, mm, QString() }));
+    m_lensOut = noteLabel(QString(), sTr);
+    m_lensOut->setObjectName("ilm_lens_out");
+    for (QLineEdit *&e : m_lensEd) e = numEdit(60, sTr);
+    for (QLineEdit *&e : m_guideEd) e = numEdit(60, sTr);
+    m_lensRow = paramRow(sTr, { m_lensEd[0], m_lensEd[1], m_lensEd[2], m_lensEd[3] },
+                         { QString(), mm, mm, mm });
+    sTr->form()->addRow(I18n::tr("ilm_tr_lens"), m_lensRow);
+    sTr->form()->addRow(m_lensOut);
+    m_guideRow[0] = paramRow(sTr, { m_guideEd[0], m_guideEd[1], m_guideEd[2], m_guideEd[3] },
+                             { QString(), mm, mm, mm });
+    m_guideRow[1] = paramRow(sTr, { m_guideEd[4], m_guideEd[5] }, { QString(), mm });
+    m_guideRow[2] = paramRow(sTr, { m_guideEd[6], m_guideEd[7], m_guideEd[8], m_guideEd[9] },
+                             { QString(), QString(), QString(), QString() });
+    sTr->form()->addRow(I18n::tr("ilm_tr_guide"), m_guideRow[0]);
+    sTr->form()->addRow(I18n::tr("ilm_tr_edge"), m_guideRow[1]);
+    sTr->form()->addRow(I18n::tr("ilm_tr_dots"), m_guideRow[2]);
     sTr->form()->addRow(I18n::tr("ilm_tr_abg"),
                         paramRow(sTr, { m_abgA, m_abgB, m_abgG },
                                  { QString(), QString(), QString() }));
@@ -739,6 +810,13 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
 
     // ── 配線 ────────────────────────────────────────────────────────────────
+    for (QLineEdit *e : m_lensEd)
+        connect(e, &QLineEdit::editingFinished, this, &IlluminationTab::onEdited);
+    for (QLineEdit *e : m_guideEd)
+        connect(e, &QLineEdit::editingFinished, this, &IlluminationTab::onEdited);
+    m_tirLens->setObjectName("ilm_tir");
+    m_lightGuide->setObjectName("ilm_guide");
+    m_photoTable->setObjectName("ilm_photo");
     for (QLineEdit *e : { m_reflF, m_reflR, m_reflRho, m_diffZ, m_diffR,
                           m_diffTau, m_abgA, m_abgB, m_abgG,
                           m_tgtD, m_tgtW, m_chip })
@@ -816,6 +894,16 @@ void IlluminationTab::apply()
     o.targetHalf_mm = readNum(m_tgtW, o.targetHalf_mm);
     o.chipSize_mm   = readNum(m_chip, o.chipSize_mm);
 
+    double *const lens[4] = { &o.tirIndex, &o.tirCavityR_mm, &o.tirCavityH_mm,
+                              &o.tirBaseR_mm };
+    for (int i = 0; i < 4; ++i) *lens[i] = readNum(m_lensEd[i], *lens[i]);
+    double leds = o.lgLeds;
+    double *const guide[10] = { &o.lgIndex, &o.lgLength_mm, &o.lgWidth_mm, &o.lgThick_mm,
+                                &leds, &o.lgGap_mm, &o.lgDotStart, &o.lgDotEnd,
+                                &o.lgDotRefl, &o.lgSheetRefl };
+    for (int i = 0; i < 10; ++i) *guide[i] = readNum(m_guideEd[i], *guide[i]);
+    o.lgLeds = int(qBound(0.0, leds, 10000.0));
+
     m_p->touch();
 }
 
@@ -873,6 +961,13 @@ void IlluminationTab::refresh()
     m_tgtW->setText(fmt(o.targetHalf_mm, 1));
     m_chip->setText(fmt(o.chipSize_mm, 3));
 
+    const double lens[4] = { o.tirIndex, o.tirCavityR_mm, o.tirCavityH_mm, o.tirBaseR_mm };
+    for (int i = 0; i < 4; ++i) m_lensEd[i]->setText(QString::number(lens[i], 'g', 10));
+    const double guide[10] = { o.lgIndex, o.lgLength_mm, o.lgWidth_mm, o.lgThick_mm,
+                               double(o.lgLeds), o.lgGap_mm, o.lgDotStart, o.lgDotEnd,
+                               o.lgDotRefl, o.lgSheetRefl };
+    for (int i = 0; i < 10; ++i) m_guideEd[i]->setText(QString::number(guide[i], 'g', 10));
+
     m_updating = false;
     updateSpectrumPage();
     recompute();
@@ -905,6 +1000,9 @@ static const char *buildTraceScene(const IlluminationOpts &o,
     if (std::strcmp(b, "flux") == 0)    return "ilm_no_flux";
     if (std::strcmp(b, "focal") == 0)   return "ilm_no_focal";
     if (std::strcmp(b, "radius") == 0)  return "ilm_no_radius";
+    if (std::strcmp(b, "lens") == 0)    return "ilm_no_lens";
+    if (std::strcmp(b, "guide") == 0)   return "ilm_no_guide";
+    if (std::strcmp(b, "overlap") == 0) return "ilm_no_overlap";
     return "ilm_no_target";
 }
 
@@ -914,6 +1012,15 @@ void IlluminationTab::recompute()
 {
     const IlluminationOpts &o = m_p->illumination();
     const optics::SourceColor c = optics::evaluateSource(o);
+
+    m_lensRow->setEnabled(o.tirLens);
+    for (QWidget *w : m_guideRow) w->setEnabled(o.lightGuide);
+    const illum::TirLensShape shape({ true, o.tirIndex, o.tirCavityR_mm, o.tirCavityH_mm,
+                                      o.tirBaseR_mm });
+    m_lensOut->setVisible(o.tirLens);
+    m_lensOut->setText(!shape.valid() ? I18n::tr("ilm_no_lens")
+        : I18n::tr("ilm_tr_lens_out").arg(fmt(2.0 * shape.aperture_mm(), 2),
+              fmt(shape.height_mm(), 2), fmt(shape.edgeAngle_rad() * 180.0 / M_PI, 1)));
 
     QVector<PhotoOut> rows;
 
@@ -994,7 +1101,27 @@ void IlluminationTab::recompute()
                                 fmt(100.0 * t.efficiency, 1)
                                     + QString::fromUtf8(" %"),
                                 basis));
-        if (t.beamValid)
+        if (o.lightGuide) {
+            rows.push_back(uncomputed(I18n::tr("ilm_m_beam"), I18n::tr("ilm_no_axis")));
+            rows.push_back(computed(I18n::tr("ilm_m_guide"),
+                                    fmt(t.guideFlux_lm[illum::GuideTop], 1)
+                                        + QString::fromUtf8(" lm"),
+                                    I18n::tr("ilm_guide_leak")
+                                        .arg(fmt(t.guideFlux_lm[illum::GuideFar], 1),
+                                             fmt(t.fluxAbsorbed_lm, 1))));
+            const auto e = std::minmax_element(t.guideExitance_lm_m2.begin(),
+                                               t.guideExitance_lm_m2.end());
+            // 帯あたり 400 本 (統計誤差 5 %) に満たなければ出さない
+            if (*std::min_element(t.guideRays.begin(), t.guideRays.end()) >= 400)
+                rows.push_back(computed(I18n::tr("ilm_m_guideunif"),
+                                        fmt(*e.first / *e.second, 3),
+                                        I18n::tr("ilm_guide_note")
+                                            .arg(illum::Result::kGuideBins)
+                                            .arg(fmt(*e.first, 0), fmt(*e.second, 0))));
+            else
+                rows.push_back(uncomputed(I18n::tr("ilm_m_guideunif"),
+                                          I18n::tr("ilm_b_ray_stat")));
+        } else if (t.beamValid)
             rows.push_back(computed(I18n::tr("ilm_m_beam"),
                                     fmt(t.beamAngleFwhm_deg, 1)
                                         + QString::fromUtf8(" °"),
@@ -1052,6 +1179,10 @@ bool IlluminationTab::traceNow(illum::Result *out, long long *rays) const
 
 void IlluminationTab::showPolarPlot()
 {
+    if (m_p->illumination().lightGuide) {
+        QMessageBox::information(this, I18n::tr("ilm_dlg_polar"), I18n::tr("ilm_no_axis_dlg"));
+        return;
+    }
     illum::Result r;
     long long rays = 0;
     if (!traceNow(&r, &rays)) {
@@ -1134,6 +1265,10 @@ void IlluminationTab::showIlluminanceMap()
 
 void IlluminationTab::exportIes()
 {
+    if (m_p->illumination().lightGuide) {
+        QMessageBox::information(this, I18n::tr("ilm_ies_title"), I18n::tr("ilm_no_axis_dlg"));
+        return;
+    }
     illum::Result r;
     long long rays = 0;
     if (!traceNow(&r, &rays)) {
@@ -1166,6 +1301,10 @@ void IlluminationTab::exportIes()
 
 void IlluminationTab::exportLdt()
 {
+    if (m_p->illumination().lightGuide) {
+        QMessageBox::information(this, I18n::tr("ilm_ldt_title"), I18n::tr("ilm_no_axis_dlg"));
+        return;
+    }
     illum::Result r;
     long long rays = 0;
     if (!traceNow(&r, &rays)) {

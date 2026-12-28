@@ -16,8 +16,8 @@ struct IlluminationOpts;
 namespace illum {
 
 // 追跡できない理由の識別子 (成り立つときは nullptr):
-//   "raydata" 実測レイデータ  / "bsdf" 実測 BSDF / "elem" TIR・導光板・蛍光体
-//   "rays" / "flux" / "focal" / "radius" / "target" / "cells"  (traceBlocker と同じ)
+//   "raydata" 実測レイデータ  / "bsdf" 実測 BSDF / "elem" 蛍光体散乱
+//   ほかは traceBlocker と同じ
 // maxRays は「編集のたびに追跡する」画面向けの本数上限 (0 以下で無制限)。
 const char *sceneFromOpts(const IlluminationOpts &o, Scene *sc, long long *nRays,
                           long long maxRays = 200000);

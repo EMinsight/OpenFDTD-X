@@ -15,6 +15,10 @@
 //   リフレクタ 焦点が原点にある回転放物面。開口半径 R で切る。
 //                 x² + y² = 4f(z + f)      (頂点 z = −f, 焦点 z = 0)
 //             原点からの極形式は r(θ) = 2f/(1 − cosθ)。
+//   TIR レンズ / 導光板  屈折体 (optics/LightBody)。無偏光のフレネル反射率を
+//             確率として反射か透過の一方を追う (重みは変えない)。媒質の吸収は
+//             入れない。導光板のときだけ系は軸対称でなく、光源は端面に並ぶ
+//             (放射の軸 +z → +x)。
 //   拡散板     z = z_d の円板 (半径 R_d, 法線 +z)。透過率 τ で散乱透過する。
 //   評価面     z = D の正方形 (半幅 W) を cells×cells に分けた照度グリッド。
 //
@@ -40,7 +44,7 @@
 //     すれば実質的に鏡面へ漸近する。
 //   - **地平線を越える散乱 (|β| ≥ 1) は吸収として計上**する (BSDF の切り捨て)。
 //     再サンプリングで押し戻すと分布が歪むため、こちらを選んだ。
-//   - TIR レンズ・導光板・蛍光体散乱・実測 BSDF・実測レイデータは**未実装**。
+//   - 蛍光体散乱・実測 BSDF・実測レイデータは**未実装**。
 //     Scene に入れる形が無いので、呼び出し側は該当する選択のときに
 //     「この要素は追跡モデルに入っていない」と明示すること。
 //   - 波長は追わない (分光量は optics/Colorimetry が別に担当する)。屈折率
@@ -53,6 +57,8 @@
 // が出る (selftest で検証)。
 #ifndef OFD_OPTICS_ILLUMINATIONTRACE_H
 #define OFD_OPTICS_ILLUMINATIONTRACE_H
+
+#include "LightBody.h"
 
 #include <vector>
 
@@ -121,6 +127,8 @@ struct Scene {
     Source      source;
     Reflector   reflector;
     Diffuser    diffuser;
+    TirLens     lens;
+    LightGuide  guide;
     TargetPlane target;
     int         angleBins = 180;  // 遠方界の θ ビン数 (0..180°)
 };
@@ -201,6 +209,12 @@ struct Result {
     long long raysTrapped = 0;          // 反射回数の上限で打ち切った本数
     long long raysDiffuseCut = 0;       // 拡散次数の上限で打ち切った本数
 
+    // 導光板 (無ければ 0 / 空)。面から外へ出ていった光束と、上面の光束発散度
+    double guideFlux_lm[GuideSides] = { 0, 0, 0, 0, 0, 0 };
+    static constexpr int kGuideBins = 20;       // 長さ方向の分割
+    std::vector<double> guideExitance_lm_m2;    // 光源側から
+    std::vector<long long> guideRays;           // その帯から出た本数
+
     // 記録した経路 (TraceOptions::recordPaths が 0 なら空)。
     std::vector<RayPath> paths;
 };
@@ -212,6 +226,7 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt = TraceOpt
 // 追跡が成り立たない理由を返す (成り立つときは nullptr)。
 // 呼び出し側がそのまま利用者へ出せるよう、理由の識別子を返す:
 //   "rays" / "flux" / "focal" / "radius" / "target" / "cells"
+//   "lens" (レンズの寸法) / "guide" (導光板の寸法) / "overlap" (要素が重なる)
 const char *traceBlocker(const Scene &s, long long nRays);
 
 } // namespace illum

@@ -32016,6 +32016,183 @@ static void testParetoFront()
     }
 }
 
+// TIR レンズと導光板。期待値はフレネルの式と幾何を直接積分したもので、追跡の
+// 実装は使わない
+static void testLightBody()
+{
+    g_file = "lightbody";
+    namespace il = ofd::illum;
+    const double PI = 3.14159265358979323846, PHI = 1000.0, n = 1.49;
+    // 空気 → 媒質の透過率 (入射角 i)
+    const auto T = [&](double i) {
+        const double r = std::asin(std::sin(i) / n);
+        if (i < 1e-9) return 4 * n / ((n + 1) * (n + 1));
+        const double s = std::sin(i - r) / std::sin(i + r), p = std::tan(i - r) / std::tan(i + r);
+        return 1 - 0.5 * (s * s + p * p);
+    };
+
+    il::Scene s;
+    s.source.flux_lm = PHI;
+    s.target.distance_mm = 1000;
+    s.target.half_mm = 100;
+    s.angleBins = 1800;                     // 0.1°
+    s.lens.enabled = true;
+    const il::TirLensShape shape(s.lens);
+    il::LightHit rim;                       // 底の縁は指定した外半径にある
+    check(shape.hit({ 3.25, 0, 1e-6 }, { 1, 0, 0 }, 1e-9, &rim)
+              && std::fabs(3.25 + rim.t - s.lens.baseRadius_mm) < 1e-4 && rim.normal.x > 0,
+          "lightbody: the base has the given radius");
+    check(shape.valid() && shape.height_mm() > s.lens.cavityHeight_mm
+              && shape.aperture_mm() > s.lens.baseRadius_mm, "lightbody: the lens has a shape");
+    {
+        double want = 0;
+        const int N = 20000;
+        const double e = shape.edgeAngle_rad();
+        for (int k = 0; k < N; ++k) {
+            const double th = 0.5 * PI * (k + 0.5) / N;
+            // 天井: 屈折して軸に平行になる条件 tan r = sinθ/(n − cosθ)。側面: 入射角 90° − θ
+            const double r = std::atan2(std::sin(th), n - std::cos(th));
+            want += (th < e ? T(std::asin(n * std::sin(r))) : T(0.5 * PI - th)) * T(0)
+                  * std::sin(2 * th) * 0.5 * PI / N;
+        }
+        const il::Result r = il::trace(s, 100000);
+        const double got = r.intensity_cd[0] * 2 * PI * (1 - std::cos(PI / 1800)) / PHI;
+        check(r.valid && std::fabs(got - want) < 0.005,
+              QStringLiteral("lightbody: a point source leaves collimated (%1, expected %2)")
+                  .arg(got).arg(want).toUtf8().constData());
+        check(std::fabs(r.fluxOut_lm + r.fluxAbsorbed_lm - PHI) < 1e-9 * PHI
+                  && r.fluxAbsorbed_lm == 0.0 && r.raysTrapped == 0,
+              "lightbody: a clear lens loses nothing");
+        // 大きさのある光源: 軸上光度は輝度 × 開口面積を越えない (輝度の保存)
+        s.source.kind = il::Source::Chip;
+        s.source.size_mm = 1.0;
+        s.angleBins = 180;
+        const il::Result c = il::trace(s, 100000);
+        const double limit = PHI / PI * PI * shape.aperture_mm() * shape.aperture_mm();
+        check(c.axialIntensity_cd < limit * T(0) && c.axialIntensity_cd > 0.5 * limit
+                  && c.beamValid && c.beamAngleFwhm_deg < 20.0,
+              QStringLiteral("lightbody: brightness is conserved (%1 of %2 cd)")
+                  .arg(c.axialIntensity_cd).arg(limit).toUtf8().constData());
+        s.source.size_mm = 2 * s.lens.cavityRadius_mm;
+        check(std::strcmp(il::traceBlocker(s, 10), "lens") == 0,
+              "lightbody: a chip larger than the cavity is refused");
+        s.source.size_mm = 1.0;
+        s.reflector.enabled = true;
+        s.reflector.radius_mm = 20;
+        s.reflector.focal_mm = 1.0;
+        check(std::strcmp(il::traceBlocker(s, 10), "overlap") == 0,
+              "lightbody: a reflector cutting the lens is refused");
+        s.reflector.focal_mm = 9.0;
+        check(il::traceBlocker(s, 10) == nullptr, "lightbody: a larger one is fine");
+        s.reflector.enabled = false;
+        s.diffuser.enabled = true;
+        s.diffuser.z_mm = shape.height_mm() - 0.1;
+        check(std::strcmp(il::traceBlocker(s, 10), "overlap") == 0,
+              "lightbody: a diffuser inside the lens is refused");
+    }
+
+    il::Scene g;
+    g.source.flux_lm = PHI;
+    g.target.distance_mm = 1000;
+    g.target.half_mm = 1000;
+    g.source.kind = il::Source::Chip;
+    g.guide.enabled = true;
+    g.guide.length_mm = 60;
+    g.guide.thickness_mm = 2;
+    g.source.size_mm = 2;                   // 端面いっぱい (反射の位相が一様になる)
+    g.guide.gap_mm = 1e-4;
+    g.guide.leds = 1;
+    g.guide.sheetReflectance = 0;
+    // 端面を通り、底のドットで消え残って反対側へ出る割合 (端面での往復反射を含む)
+    const auto through = [&](bool dots) {
+        double sum = 0;
+        const int N = 200, M = 100, P = 16;
+        for (int k = 0; k < N; ++k)
+            for (int m = 0; m < M; ++m) {
+                const double q = (k + 0.5) / N, th = std::asin(std::sqrt(q));
+                const double si = std::sin(th) / n, R = 1 - T(th);
+                // 底に当たる間隔 2T·dx/|dz|。最初の位置 (位相) は一様
+                const double step = 4 * std::sqrt(1 - si * si)
+                                  / (si * std::fabs(std::sin(2 * PI * (m + 0.5) / M)));
+                double sv = dots ? 0 : 1;
+                for (int p = 0; dots && p < P; ++p) {
+                    double keep = 1;
+                    for (double x = step * (p + 0.5) / P; x < 60; x += step)
+                        keep *= 1 - 1 / ((1 - x / 60) / 0.1 + x / 60 / 0.6);
+                    sv += keep / P;
+                }
+                sum += (1 - R) * (1 - R) * sv / (1 - R * R * sv * sv) / N / M;
+            }
+        return sum;
+    };
+    g.guide.dotStart = g.guide.dotEnd = 1e-12;
+    il::Result r = il::trace(g, 100000);
+    check(r.valid && std::fabs(r.guideFlux_lm[il::GuideFar] / PHI - through(false)) < 0.005
+              && std::fabs(r.guideFlux_lm[il::GuideTop]) < 1e-6 * PHI
+              && std::fabs(r.guideFlux_lm[il::GuideLeft]) < 1e-6 * PHI,
+          QStringLiteral("lightbody: without dots all light is guided to the far edge (%1, %2)")
+              .arg(r.guideFlux_lm[il::GuideFar] / PHI).arg(through(false)).toUtf8().constData());
+    g.guide.dotReflectance = 0;             // 吸収するドット: 消え方が閉じた式になる
+    g.guide.dotStart = 0.1;
+    g.guide.dotEnd = 0.6;
+    {
+        const double want = through(true);
+        r = il::trace(g, 200000);
+        check(std::fabs(r.guideFlux_lm[il::GuideFar] / PHI - want) < 0.005,
+              QStringLiteral("lightbody: the dots take the expected share (%1, %2)")
+                  .arg(r.guideFlux_lm[il::GuideFar] / PHI).arg(want).toUtf8().constData());
+        check(std::fabs(r.fluxOut_lm + r.fluxAbsorbed_lm - PHI) < 1e-9 * PHI,
+              "lightbody: the light guide budget closes");
+    }
+    g.guide = il::LightGuide();
+    g.guide.enabled = true;
+    g.source.size_mm = 1;
+    const auto evenness = [&](double a, double b, double *top) {
+        g.guide.dotStart = a;
+        g.guide.dotEnd = b;
+        const il::Result q = il::trace(g, 200000);
+        *top = q.guideFlux_lm[il::GuideTop];
+        double sum = 0;
+        for (double e : q.guideExitance_lm_m2) sum += e * 60e-3 * 100e-3 / il::Result::kGuideBins;
+        check(std::fabs(sum - *top) < 1e-9 * PHI, "lightbody: the bands add up to the top face");
+        return *std::min_element(q.guideExitance_lm_m2.begin(), q.guideExitance_lm_m2.end())
+             / *std::max_element(q.guideExitance_lm_m2.begin(), q.guideExitance_lm_m2.end());
+    };
+    double t1 = 0, t2 = 0;
+    const double flat = evenness(0.3, 0.3, &t1), graded = evenness(0.15, 0.6, &t2);
+    check(graded > 2 * flat && t2 > 0.4 * PHI && t2 < PHI,
+          QStringLiteral("lightbody: graded dots are more even (%1 vs %2, top %3 lm)")
+              .arg(graded).arg(flat).arg(t2).toUtf8().constData());
+    g.guide.sheetReflectance = 0;
+    double t3 = 0;
+    evenness(0.15, 0.6, &t3);
+    // シートが無ければ底から漏れるだけで、シートはその大半を上へ返す
+    const double lost = il::trace(g, 200000).guideFlux_lm[il::GuideBottom];
+    check(t2 - t3 > 0.5 * lost && t2 - t3 < 1.1 * lost && lost > 0.01 * PHI,
+          QStringLiteral("lightbody: the sheet returns light to the top (%1 of %2 lm)")
+              .arg(t2 - t3).arg(lost).toUtf8().constData());
+    g.guide.dotStart = 0;
+    check(std::strcmp(il::traceBlocker(g, 10), "guide") == 0,
+          "lightbody: zero dot coverage is refused");
+
+    // 保存: 触らなければ 1 バイトも増えず、変えた値は往復する
+    QTemporaryDir dir;
+    ofd::Project p, q;
+    p.illumination().tirLens = true;
+    p.illumination().tirCavityH_mm = 5.25;
+    p.illumination().lgLeds = 9;
+    const QString path = dir.filePath("a.ofdx");
+    check(ofd::OfdxIO::save(path, p) && ofd::OfdxIO::load(path, q)
+              && q.illumination().tirCavityH_mm == 5.25 && q.illumination().lgLeds == 9,
+          "lightbody: the sizes survive a round trip");
+    p.illumination().tirCavityH_mm = ofd::IlluminationOpts().tirCavityH_mm;
+    p.illumination().lgLeds = ofd::IlluminationOpts().lgLeds;
+    ofd::OfdxIO::save(path, p);
+    QFile f(path);
+    check(f.open(QIODevice::ReadOnly) && !f.readAll().contains("cavity_height_mm"),
+          "lightbody: untouched sizes are not written");
+}
+
 static void testIlluminationScene()
 {
     g_file = "illumscene";
@@ -32035,10 +32212,10 @@ static void testIlluminationScene()
     check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "elem") == 0,
           "illumscene: phosphor scattering is reported as elem");
     o.phosphor = false;
-    o.tirLens = true;
-    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "elem") == 0,
-          "illumscene: a TIR lens is reported the same way");
-    o.tirLens = false;
+    o.lightGuide = true;
+    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "overlap") == 0,
+          "illumscene: a light guide inside a reflector is refused");
+    o.lightGuide = false;
 
     // ここまで外すと追跡できる系になる
     const char *why = il::sceneFromOpts(o, &sc, &n);
@@ -34425,6 +34602,7 @@ int main(int argc, char *argv[])
     testGaussianBeam();
     testParetoFront();
     testIlluminationScene();
+    testLightBody();
     testRaySampling();
     testDensityField();
     testPostPrereq();
