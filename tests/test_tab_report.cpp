@@ -199,6 +199,29 @@ int main(int argc, char **argv)
                   "ticking the terms changes the prediction");
             for (QCheckBox *c : { air, gr, met }) c->setChecked(false);
             check(res->text() == first, "unticking restores the original result");
+
+            // オクターブ帯域ごとの計算
+            auto *spec = noise.findChild<QCheckBox *>("onz_spec");
+            auto *levels = noise.findChild<QLineEdit *>("onz_spec_db");
+            check(spec && levels && !spec->isChecked() && !levels->isEnabled()
+                      && bands->item(0, 4)->text() == QString::fromUtf8("—"),
+                  "the band calculation is off by default");
+            if (spec && levels) {
+                spec->setChecked(true);
+                const QString pink = res->text();
+                levels->setText("20, 15, 10, 5, 0, -5, -10, -15");
+                const QString lowPitched = res->text();
+                check(pink != first && lowPitched != pink && levels->isEnabled()
+                          && bands->item(7, 4)->text().toDouble()
+                                 < bands->item(3, 4)->text().toDouble(),
+                      "the band levels reach the prediction");
+                levels->setText("1 2 3");
+                check(res->text() == I18n::tr("onz_spec_bad"),
+                      "a wrong number of bands is refused");
+                levels->setText("0 0 0 0 0 0 0 0");
+                spec->setChecked(false);
+                check(res->text() == first, "turning it off restores the result");
+            }
         }
     }
 

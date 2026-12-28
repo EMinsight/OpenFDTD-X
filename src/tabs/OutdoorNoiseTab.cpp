@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -151,7 +152,8 @@ const bool s_i18n = [] {
     I18n::reg("onz_h_gr", "A_gr [dB]", "A_gr [dB]");
     I18n::reg("onz_prop_note",
               "▸ チェックした項だけが下の「騒音予測」に入ります。A_atm・A_gr・A_bar は"
-              "「評価周波数」1 つで評価します (A_gr は最も近いオクターブ帯域)。"
+              "「評価周波数」1 つで評価します (A_gr は最も近いオクターブ帯域。"
+              "「オクターブ帯域ごとに計算」を選ぶと帯域ごと)。"
               "表は受音点での帯域ごとの値です。A_gr が負の帯域は、地面の反射で"
               "大きくなることを表します。\n"
               "▸ A_gr を使うときは、基準レベルに地面の影響が入っていないものとして"
@@ -162,7 +164,8 @@ const bool s_i18n = [] {
               "直す補正で、短時間の予測には使いません。",
               "▸ Only the ticked terms enter the prediction below. A_atm, A_gr and "
               "A_bar are evaluated at the single “Evaluation frequency” (A_gr "
-              "at the nearest octave band). The table lists the values per band at "
+              "at the nearest octave band), or per band when “Calculate per "
+              "octave band” is ticked. The table lists the values per band at "
               "the receiver; a negative A_gr means ground reflection raises the "
               "level.\n"
               "▸ A_gr assumes that the reference level contains no ground effect. "
@@ -275,6 +278,25 @@ const bool s_i18n = [] {
               "(A_div = %4 dB, A_bar = %5 dB%6)",
               "Receiver at %1 m, height %2 m: predicted %3 dB "
               "(A_div = %4 dB, A_bar = %5 dB%6)");
+    I18n::reg("onz_spec", "オクターブ帯域ごとに計算し、A 特性で合計する",
+              "Calculate per octave band and add with A-weighting");
+    I18n::reg("onz_spec_db", "音源の帯域レベル", "Source band levels");
+    I18n::reg("onz_spec_u", "dB  (63 Hz〜8 kHz の 8 つ)",
+              "dB  (8 values, 63 Hz to 8 kHz)");
+    I18n::reg("onz_spec_tip",
+              "A 特性を掛ける前の帯域レベル。形だけを使い、合計は基準レベルに"
+              "合わせます。すべて同じ値はピンクノイズです",
+              "Band levels before A-weighting. Only the shape is used; the total "
+              "is set to the reference level. Equal values mean pink noise");
+    I18n::reg("onz_spec_bad",
+              "未計算 — 帯域レベルは 63 Hz から順に 8 つの数値で入れてください",
+              "Not computed - enter 8 band levels, starting at 63 Hz");
+    I18n::reg("onz_spec_on",
+              "帯域ごとに計算した A 特性の合計です。A_bar・A_atm・A_gr は、"
+              "その項だけを外したときとの差です。",
+              "A-weighted total of the per-band levels. A_bar, A_atm and A_gr "
+              "are the changes when only that term is removed.");
+    I18n::reg("onz_h_recv", "受音点 [dB(A)]", "Receiver [dB(A)]");
     I18n::reg("onz_pred_bad",
               "未計算 — 基準レベル・基準距離・受音点距離を正の数で"
               "入力してください (空気吸収を使うときは相対湿度 0〜100 %、"
@@ -293,13 +315,13 @@ const bool s_i18n = [] {
               "(Environment Agency Notification No. 64, 30 Sep 1998) — %1 / %2. "
               "The rating quantity is the equivalent level LAeq.");
     I18n::reg("onz_pred_note",
-              "▸ 1 つの周波数で評価する断面計算です (建物の反射、"
+              "▸ 断面の計算です (建物の反射、"
               "植栽・住宅群の減衰は未考慮)。予測値の評価量は基準レベルに入力した量と"
               "同じで、LAeq を入力したときだけ環境基準と直接比較できます。"
               "交通量・車速から音響パワーを求める発生源モデル (ASJ RTN-Model / "
               "CNOSSOS-EU) は未実装のため、基準レベルは実測値・カタログ値から"
               "与えてください。",
-              "▸ A cross-section calculation evaluated at one frequency "
+              "▸ A cross-section calculation "
               "(building reflections and foliage / housing attenuation are not "
               "included). The predicted quantity is whatever you entered as "
               "the reference level, so it can be compared with the limit "
@@ -625,12 +647,13 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     m_metC0 = numEdit("2", sp);
     sp->form()->addRow(I18n::tr("onz_met_c0"),
                        unitRow(m_metC0, I18n::tr("onz_met_c0_u"), sp));
-    m_propBands = new QTableWidget(0, 4, sp);
+    m_propBands = new QTableWidget(0, 5, sp);
     m_propBands->setObjectName(QStringLiteral("onz_prop_bands"));
     m_propBands->setHorizontalHeaderLabels({ I18n::tr("onz_h_freq"),
                                              I18n::tr("onz_h_alpha"),
                                              I18n::tr("onz_h_atm"),
-                                             I18n::tr("onz_h_gr") });
+                                             I18n::tr("onz_h_gr"),
+                                             I18n::tr("onz_h_recv") });
     m_propBands->horizontalHeader()
         ->setSectionResizeMode(QHeaderView::ResizeToContents);
     m_propBands->horizontalHeader()->setStretchLastSection(true);
@@ -692,6 +715,17 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
                        unitRow(m_refLevel, "dB(A)", sc));
     m_refDist = numEdit("1.0", sc);
     sc->form()->addRow(I18n::tr("onz_ref_dist"), unitRow(m_refDist, "m", sc));
+    m_spectrum = makeCheck(I18n::tr("onz_spec"), false, sc);
+    m_spectrum->setObjectName(QStringLiteral("onz_spec"));
+    sc->form()->addRow(QString(), m_spectrum);
+    m_bandLevels = numEdit("0 0 0 0 0 0 0 0", sc, 320);
+    m_bandLevels->setMinimumWidth(320);
+    m_bandLevels->setObjectName(QStringLiteral("onz_spec_db"));
+    m_bandLevels->setToolTip(I18n::tr("onz_spec_tip"));
+    m_bandLevels->setEnabled(false);
+    sc->form()->addRow(I18n::tr("onz_spec_db"),
+                       unitRow(m_bandLevels, I18n::tr("onz_spec_u"), sc));
+    connect(m_spectrum, &QCheckBox::toggled, m_bandLevels, &QWidget::setEnabled);
     m_pwlNote = makeHint(QString(), sc);
     sc->vbox()->addWidget(m_pwlNote);
     m_areaType = makeSeg({ I18n::tr("onz_area_aa"), I18n::tr("onz_area_a"),
@@ -741,9 +775,10 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     // 計算に効く入力はすべて再計算へ配線する (閉形式なので同期実行でよい)
     for (QLineEdit *e : { m_recvHeight, m_recvDist, m_srcHeight, m_barHeight,
                           m_barPos, m_barFreq, m_refLevel, m_refDist,
-                          m_plantPwl, m_airTemp, m_airRh, m_groundG, m_metC0 })
+                          m_plantPwl, m_airTemp, m_airRh, m_groundG, m_metC0,
+                          m_bandLevels })
         connect(e, &QLineEdit::textChanged, this, &OutdoorNoiseTab::recompute);
-    for (QCheckBox *c : { m_aDiv, m_aBar, m_aAtm, m_aGr, m_cMet })
+    for (QCheckBox *c : { m_aDiv, m_aBar, m_aAtm, m_aGr, m_cMet, m_spectrum })
         connect(c, &QCheckBox::toggled, this, &OutdoorNoiseTab::recompute);
     for (QComboBox *c : { m_areaType, m_period })
         connect(c, &QComboBox::currentIndexChanged, this,
@@ -811,9 +846,10 @@ void OutdoorNoiseTab::recompute()
     g.barHeightM  = barH;
     g.recvDistM   = recvD;
     g.recvHeightM = recvH;
-    const bool geomOk = okRh && okRd && okSh && okBh && okBp && okBf
+    const bool wallOk = okRh && okRd && okSh && okBh && okBp
                         && recvH > 0 && recvD > 0 && srcH > 0 && barH > 0
-                        && barD > 0 && barD < recvD && barF > 0;
+                        && barD > 0 && barD < recvD;
+    const bool geomOk = wallOk && okBf && barF > 0;
     env::BarrierResult bar;
     if (geomOk)
         bar = env::barrierDiffraction(g, barF, kSoundSpeed);
@@ -852,7 +888,8 @@ void OutdoorNoiseTab::recompute()
     model.lineSource        = lineSource;
     model.srcHeightM        = srcH;
     model.divergenceEnabled = m_aDiv->isChecked();
-    model.barrierEnabled    = m_aBar->isChecked() && geomOk;
+    model.barrierEnabled    = m_aBar->isChecked()
+                              && (m_spectrum->isChecked() ? wallOk : geomOk);
     model.barDistM       = barD;
     model.barHeightM     = barH;
     model.evalFreqHz     = barF;
@@ -868,9 +905,22 @@ void OutdoorNoiseTab::recompute()
     model.groundEnabled  = m_aGr->isChecked();
     model.metEnabled     = m_cMet->isChecked();
     const bool srcHOk = okSh && srcH >= 0;
-    const bool termsOk =
-        (!model.airEnabled || (okTc && okRhu && okBf && barF > 0))
-        && (!model.groundEnabled || (okG && srcHOk && okBf && barF > 0))
+    // 帯域ごとの計算 (評価周波数は使わない)
+    model.spectrumEnabled = m_spectrum->isChecked();
+    bool okBands = true;
+    if (model.spectrumEnabled) {
+        const QStringList words = m_bandLevels->text().split(
+            QRegularExpression(QStringLiteral("[,\\s]+")), Qt::SkipEmptyParts);
+        okBands = words.size() == env::kGroundBandCount;
+        for (int i = 0; okBands && i < words.size(); ++i) {
+            model.bandDb[i] = words[i].toDouble(&okBands);
+            okBands = okBands && std::fabs(model.bandDb[i]) <= 300.0;
+        }
+    }
+    const bool freqOk = model.spectrumEnabled || (okBf && barF > 0);
+    const bool termsOk = okBands
+        && (!model.airEnabled || (okTc && okRhu && freqOk))
+        && (!model.groundEnabled || (okG && srcHOk && freqOk))
         && (!model.metEnabled || (okC0 && model.metC0Db >= 0 && srcHOk));
 
     // 帯域ごとの空気吸収と地面効果 (受音点での値。チェックの有無に依らず出す)
@@ -902,6 +952,11 @@ void OutdoorNoiseTab::recompute()
     const env::PredictionResult pred =
         inputOk ? env::predictLevel(model, recvD, recvH)
                 : env::PredictionResult();
+    for (int i = 0; i < m_propBands->rowCount(); ++i)
+        m_propBands->setItem(i, 4, tabhelp::roItem(
+            pred.valid && model.spectrumEnabled
+                ? QString::number(pred.bandLevelDb[i], 'f', 1)
+                : QStringLiteral("—")));
 
     // 環境基準 (告示第64号) と比較する
     const env::EnvStandard std_ =
@@ -914,7 +969,7 @@ void OutdoorNoiseTab::recompute()
             .arg(I18n::tr(night ? "onz_night" : "onz_day")));
 
     if (!pred.valid) {
-        m_predResult->setText(I18n::tr("onz_pred_bad"));
+        m_predResult->setText(I18n::tr(okBands ? "onz_pred_bad" : "onz_spec_bad"));
         m_judge->setText(I18n::tr("onz_cv_none"));
         setBadgeColor(m_judge, nullptr);
         m_profile->setData(data);
@@ -938,7 +993,10 @@ void OutdoorNoiseTab::recompute()
                               .arg(QString::number(pred.levelDb, 'f', 1))
                               .arg(QString::number(pred.aDivDb, 'f', 1))
                               .arg(QString::number(pred.aBarDb, 'f', 1))
-                              .arg(extra));
+                              .arg(extra)
+                          + (model.spectrumEnabled
+                                 ? QLatin1Char('\n') + I18n::tr("onz_spec_on")
+                                 : QString()));
 
     const bool pass = std_.valid && (pred.levelDb <= limit);
     if (std_.valid) {

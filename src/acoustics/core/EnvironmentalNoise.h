@@ -146,6 +146,9 @@ struct EnvStandard {
 // 地域類型 (AreaType) に対する基準値。未知の類型では valid = false。
 EnvStandard environmentalStandardJp(int areaType);
 
+// ── A 特性 (IEC 61672-1 の表、63 Hz〜8 kHz のオクターブ帯域) ────────────────
+double aWeightingDb(int band);          // 帯域の番号は groundBandHz と同じ
+
 // ── 断面予測モデル ──────────────────────────────────────────────────────────
 // 基準距離における既知レベル (実測値・カタログ値・音響パワーからの換算値) を
 // 出発点に、チェックした減衰項だけで受音点レベルを求める簡易断面モデル。
@@ -169,6 +172,11 @@ struct SiteModel {
     double groundFactor;      // G (0〜1)
     bool   metEnabled;        // 気象補正 C_met
     double metC0Db;           // C0 [dB]
+    // オクターブ帯域ごとに計算して A 特性で合計する (既定は evalFreqHz の 1 点)。
+    // bandDb は基準距離での帯域レベル (A 特性なし) で、形だけを使う: 合計の
+    // A 特性レベルが refLevelDb になるように全体を上下にずらす
+    bool   spectrumEnabled;
+    double bandDb[kGroundBandCount];
 
     SiteModel()
         : refLevelDb(0), refDistM(1.0), lineSource(false), srcHeightM(0),
@@ -176,7 +184,7 @@ struct SiteModel {
           barHeightM(0), evalFreqHz(500.0), soundSpeedMs(343.2),
           airEnabled(false), airTempC(20.0), airHumidityPct(70.0),
           groundEnabled(false), groundFactor(0.5),
-          metEnabled(false), metC0Db(2.0) {}
+          metEnabled(false), metC0Db(2.0), spectrumEnabled(false), bandDb() {}
 };
 
 struct PredictionResult {
@@ -187,10 +195,15 @@ struct PredictionResult {
     double        aAtmDb;    // 空気吸収 [dB]
     double        aGrDb;     // 地面効果 [dB] (負 = 大きくなる)
     double        cMetDb;    // 気象補正 [dB]
+    // spectrumEnabled のとき: 受音点の帯域ごとの A 特性レベル。上の aBarDb・
+    // aAtmDb・aGrDb は、その項だけを外したときの合計との差 (項どうしは
+    // 独立でないので、足しても全体の減衰にはならない)
+    double        bandLevelDb[kGroundBandCount];
     BarrierResult barrier;
 
     PredictionResult() : valid(false), levelDb(0), aDivDb(0), aBarDb(0),
-                         aAtmDb(0), aGrDb(0), cMetDb(0) {}
+                         aAtmDb(0), aGrDb(0), cMetDb(0),
+                         bandLevelDb() {}
 };
 
 // 受音点距離 recvDistM・高さ recvHeightM における予測レベル。
@@ -201,6 +214,7 @@ struct PredictionResult {
 //   越える経路では地面の減衰が失われる)。A_gr < 0 のときは D_z をそのまま使い、
 //   反射による増加を消さない (レベルを低く見積もらない側)。
 // - 計算できない入力 (湿度が範囲外など) の項が有効なら valid = false。
+// - spectrumEnabled なら帯域ごとに上の式で求め、A 特性の合計を返す。
 PredictionResult predictLevel(const SiteModel &m, double recvDistM,
                               double recvHeightM);
 

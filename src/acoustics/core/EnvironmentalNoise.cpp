@@ -234,9 +234,71 @@ EnvStandard environmentalStandardJp(int areaType)
 }
 
 // ── 断面予測 ────────────────────────────────────────────────────────────────
+double aWeightingDb(int band)
+{
+    static const double kA[kGroundBandCount] =
+        { -26.2, -16.1, -8.6, -3.2, 0.0, 1.2, 1.0, -1.1 };
+    return (band >= 0 && band < kGroundBandCount) ? kA[band] : 0.0;
+}
+
+namespace {
+
+// 帯域ごとに計算して A 特性で合計する。項ごとの内訳は出さない
+PredictionResult predictSpectrumTotal(const SiteModel &m, double recvDistM,
+                                      double recvHeightM)
+{
+    PredictionResult out;
+    double refSum = 0.0;                      // 基準距離での A 特性の合計 (真値)
+    for (int i = 0; i < kGroundBandCount; ++i) {
+        if (!std::isfinite(m.bandDb[i])) return out;
+        refSum += std::pow(10.0, (m.bandDb[i] + aWeightingDb(i)) / 10.0);
+    }
+    if (!isPositive(refSum)) return out;
+    const double shift = m.refLevelDb - 10.0 * std::log10(refSum);
+    double sum = 0.0;
+    SiteModel one = m;
+    one.spectrumEnabled = false;
+    for (int i = 0; i < kGroundBandCount; ++i) {
+        one.evalFreqHz = groundBandHz(i);
+        one.refLevelDb = m.bandDb[i] + aWeightingDb(i) + shift;
+        const PredictionResult r = predictLevel(one, recvDistM, recvHeightM);
+        if (!r.valid) return PredictionResult();
+        out.bandLevelDb[i] = r.levelDb;
+        sum += std::pow(10.0, r.levelDb / 10.0);
+        out.aDivDb  = r.aDivDb;               // 周波数に依らない
+        out.cMetDb  = r.cMetDb;
+        out.barrier = r.barrier;              // 影に入るかどうかも周波数に依らない
+    }
+    out.valid = isPositive(sum);
+    out.levelDb = out.valid ? 10.0 * std::log10(sum) : 0.0;
+    return out;
+}
+
+PredictionResult predictSpectrum(const SiteModel &m, double recvDistM,
+                                 double recvHeightM)
+{
+    PredictionResult out = predictSpectrumTotal(m, recvDistM, recvHeightM);
+    if (!out.valid) return out;
+    // ある項の効き目 = その項だけを外したときの合計との差
+    const auto effect = [&](bool SiteModel::*term) {
+        if (!(m.*term)) return 0.0;
+        SiteModel without = m;
+        without.*term = false;
+        return predictSpectrumTotal(without, recvDistM, recvHeightM).levelDb
+               - out.levelDb;
+    };
+    out.aBarDb = effect(&SiteModel::barrierEnabled);
+    out.aAtmDb = effect(&SiteModel::airEnabled);
+    out.aGrDb  = effect(&SiteModel::groundEnabled);
+    return out;
+}
+
+} // namespace
+
 PredictionResult predictLevel(const SiteModel &m, double recvDistM,
                               double recvHeightM)
 {
+    if (m.spectrumEnabled) return predictSpectrum(m, recvDistM, recvHeightM);
     PredictionResult r;
     if (!isPositive(recvDistM) || !isPositive(m.refDistM)) return r;
 

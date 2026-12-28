@@ -16268,6 +16268,59 @@ static void testEnvironmentalNoise()
         check(hard.aBarDb == pb.aBarDb
                   && std::fabs(hard.levelDb - pb.levelDb - 3.0) < 1e-9,
               "outdoor: hard-ground reflection is kept behind the wall");
+
+        // ── オクターブ帯域ごとの計算 ────────────────────────────────────
+        {
+            en::SiteModel all = mb;             // 壁・空気・地面・気象を全部
+            all.airEnabled = all.groundEnabled = all.metEnabled = true;
+            all.groundFactor = 0.6;
+            const double band[8] = { 82, 80, 77, 74, 71, 68, 63, 55 };
+            for (int i = 0; i < 8; ++i) all.bandDb[i] = band[i];
+            all.spectrumEnabled = true;
+            // 式を書き下した合計: 1 帯域ずつの予測を A 特性で足す
+            const double aw[8] = { -26.2, -16.1, -8.6, -3.2, 0, 1.2, 1, -1.1 };
+            double ref = 0, sum = 0;
+            for (int i = 0; i < 8; ++i) ref += std::pow(10, (band[i] + aw[i]) / 10);
+            const en::PredictionResult got = en::predictLevel(all, 300.0, 1.2);
+            bool bandsOk = got.valid;
+            for (int i = 0; i < 8; ++i) {
+                en::SiteModel one = all;
+                one.spectrumEnabled = false;
+                one.evalFreqHz = i ? 125.0 * std::pow(2.0, i - 1) : 63.0;
+                const double want = en::predictLevel(one, 300.0, 1.2).levelDb
+                                    - 10 * std::log10(ref) + band[i] + aw[i];
+                bandsOk = bandsOk && std::fabs(got.bandLevelDb[i] - want) < 1e-9;
+                sum += std::pow(10, want / 10);
+            }
+            check(bandsOk && std::fabs(got.levelDb - 10 * std::log10(sum)) < 1e-9,
+                  "outdoor: the spectrum total is the A-weighted sum of the bands");
+            // 周波数に依る項が無ければ、スペクトルの形に依らず 1 点の計算と同じ
+            en::SiteModel plain = m;
+            plain.spectrumEnabled = true;
+            for (int i = 0; i < 8; ++i) plain.bandDb[i] = band[i];
+            check(std::fabs(en::predictLevel(plain, 200.0, 1.2).levelDb - base) < 1e-9
+                      && std::fabs(en::predictLevel(plain, 10.0, 1.2).levelDb - 80.0) < 1e-9,
+                  "outdoor: without frequency-dependent terms the shape does not matter");
+            // 全体を上下させても変わらない (形だけを使う)
+            en::SiteModel up = all;
+            for (int i = 0; i < 8; ++i) up.bandDb[i] += 20.0;
+            check(std::fabs(en::predictLevel(up, 300.0, 1.2).levelDb - got.levelDb) < 1e-9,
+                  "outdoor: only the shape of the spectrum is used");
+            // 壁は低音に効かないので、低音の多い音源ほど受音点で大きい
+            en::SiteModel low8 = mb, high8 = mb;
+            low8.spectrumEnabled = high8.spectrumEnabled = true;
+            for (int i = 0; i < 8; ++i) { low8.bandDb[i] = -9.0 * i; high8.bandDb[i] = 3.0 * i; }
+            const en::PredictionResult pl = en::predictLevel(low8, 25.0, 1.2);
+            const en::PredictionResult ph = en::predictLevel(high8, 25.0, 1.2);
+            check(pl.levelDb > ph.levelDb + 3.0 && pl.aBarDb < ph.aBarDb
+                      && pl.aBarDb > 0.0,
+                  "outdoor: a wall does less against a low-pitched source");
+            check(std::fabs(pl.levelDb + pl.aDivDb + pl.aBarDb - 80.0) < 1e-9,
+                  "outdoor: the wall effect is the change when it is removed");
+            low8.bandDb[2] = std::nan("");
+            check(!en::predictLevel(low8, 25.0, 1.2).valid,
+                  "outdoor: a missing band gives no prediction");
+        }
     }
 }
 

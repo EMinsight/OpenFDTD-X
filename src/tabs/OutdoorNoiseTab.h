@@ -127,6 +127,8 @@ private:
     // 騒音予測 / prediction and compliance
     QLabel           *m_srcKind;      // 点音源 / 線音源 (音源種別から決まる)
     QLineEdit        *m_refLevel, *m_refDist;
+    QCheckBox        *m_spectrum;     // オクターブ帯域ごとに計算する
+    QLineEdit        *m_bandLevels;
     QLabel           *m_pwlNote;      // 工場 PWL からの換算の説明
     QComboBox        *m_areaType, *m_period;
     QLabel           *m_predResult;   // 予測レベルと内訳
