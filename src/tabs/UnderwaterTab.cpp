@@ -106,6 +106,8 @@ const bool s_i18nUnderwater = [] {
               "least that range of angles.");
     I18n::reg("uwx_pe_rough", "海面の粗さは入りません (平らな海面で計算します)。",
               "Sea-surface roughness is not included (the surface is flat).");
+    I18n::reg("uwx_pe_rough_short", "波の形は入りますが、形にしなかった短い波の粗さ (σ = %1 m) は入りません。",
+              "The shape of the waves is included, but not the roughness of the shorter waves (sigma = %1 m).");
     I18n::reg("uwx_pe_plane", "鉛直面 1 枚だけを計算します。",
               "Only one vertical plane is computed.");
     I18n::reg("uwx_pe_bad", "設定を確かめてください (音速・水深・周波数・距離)。",
@@ -187,6 +189,44 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_wave_height", "波高 [m]", "Wave height [m]");
     I18n::reg("uwx_specular", "鏡面反射", "Specular reflection");
     I18n::reg("uwx_bragg", "粗さによる損失", "Loss due to roughness");
+    I18n::reg("uwx_shape", "波の形を計算に入れる", "Include the shape of the waves");
+    I18n::reg("uwx_shape_kind", "波の種類", "Kind of waves");
+    I18n::reg("uwx_shape_wind", "風浪 (いろいろな波長が混ざる)", "Wind sea (a mix of wavelengths)");
+    I18n::reg("uwx_shape_swell", "うねり (1 つの波長)", "Swell (a single wavelength)");
+    I18n::reg("uwx_shape_length", "うねりの波長 [m]", "Swell wavelength [m]");
+    I18n::reg("uwx_shape_short", "形にする最短の波長 [m]", "Shortest wavelength in the shape [m]");
+    I18n::reg("uwx_shape_auto", "自動", "Automatic");
+    I18n::reg("uwx_shape_seed", "波の並びの番号", "Number of the realization");
+    I18n::reg("uwx_shape_x", "距離 [m]", "Range [m]");
+    I18n::reg("uwx_shape_y", "高さ [m]", "Height [m]");
+    I18n::reg("uwx_shape_wind_now",
+              "いちばん強い波の波長は %1 m。波長 %2 m より長い波を形にします (波のエネルギーの %3 %)。",
+              "The strongest waves are %1 m long. Waves longer than %2 m make up the shape (%3 % of the wave energy).");
+    I18n::reg("uwx_shape_rest", "残りの短い波は、粗さ σ = %1 m として「粗さによる損失」に入ります。",
+              "The shorter waves enter “Loss due to roughness” with sigma = %1 m.");
+    I18n::reg("uwx_shape_lost",
+              "残りの短い波 (σ = %1 m) は計算に入りません。入れるには「鏡面反射」を外して「粗さによる損失」を選んでください。",
+              "The shorter waves (sigma = %1 m) are not included. To include them, clear “Specular reflection” and select "
+              "“Loss due to roughness”.");
+    I18n::reg("uwx_shape_none",
+              "波長 %1 m より長い波がほとんど無いので、形にするものがありません。",
+              "There are hardly any waves longer than %1 m, so there is nothing to include in the shape.");
+    I18n::reg("uwx_shape_range", "計算する範囲では、山が %1 m、谷が %2 m です。",
+              "Within the computed range the highest crest is %1 m and the lowest trough %2 m.");
+    I18n::reg("uwx_shape_source", "音源 (深さ %1 m) が海面から出ています。深くしてください。",
+              "The source (%1 m deep) is above the surface. Place it deeper.");
+    I18n::reg("uwx_shape_plane", "波の形は、伝搬の次元が「鉛直面 1 枚 (2D)」のときだけ入ります。今の設定では平らな海面で計算します。",
+              "The shape is used only with “One vertical plane (2D)”. With the present settings the surface is flat.");
+    I18n::reg("uwx_shape_note",
+              "▸ ある瞬間の海面を 1 通り作り、止まった反射面として扱います。波の山の線は伝搬の方位に直角と"
+              "します (横へそれる散乱は入りません)。波の動きによる周波数のずれも入りません。番号を変えると、同じ波高で"
+              "並びの違う海面になるので、いくつか計算すると結果のばらつきが分かります。BELLHOP には .ati ファイルで渡します。"
+              "音の波長が波の山の丸みに比べて短くないときは、音線の計算が粗くなるので、PE と見比べてください。",
+              "▸ One surface, frozen at an instant, is generated and used as the reflecting boundary. The crests run at right "
+              "angles to the propagation bearing (no sideways scattering), and the frequency shift due to the motion is not "
+              "included. Another number gives a different arrangement with the same wave height; computing several shows the "
+              "spread of the results. BELLHOP receives it as an .ati file. When the acoustic wavelength is not short compared "
+              "with the curvature of the crests, ray theory becomes coarse; compare with the PE.");
     // ソナー
     I18n::reg("uwx_sonar_dir", "ソナー指向性", "Sonar directivity");
     I18n::reg("uwx_dir_omni", "全方位", "Omni");
@@ -953,6 +993,36 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     m_surfNote->setObjectName("uwx_surf_note");
     m_surfNote->setWordWrap(true);
     ssf->vbox()->addWidget(m_surfNote);
+    // 波の形: BELLHOP へは .ati、PE へは動く境界
+    m_surfShape = makeCheck(I18n::tr("uwx_shape"), false, ssf);
+    m_surfShape->setObjectName("uwx_shape");
+    ssf->vbox()->addWidget(m_surfShape);
+    m_surfPanel = new QWidget(ssf);
+    auto *shapeForm = new QFormLayout(m_surfPanel);
+    shapeForm->setContentsMargins(0, 0, 0, 0);
+    m_surfKind = new QComboBox(m_surfPanel);
+    m_surfKind->setObjectName("uwx_shape_kind");
+    m_surfKind->addItems({ I18n::tr("uwx_shape_wind"), I18n::tr("uwx_shape_swell") });
+    shapeForm->addRow(I18n::tr("uwx_shape_kind"), m_surfKind);
+    m_swellLength = makeSpin(m_surfPanel, 5.0, 5000.0, 100.0, 1);
+    m_swellLength->setObjectName("uwx_shape_length");
+    shapeForm->addRow(I18n::tr("uwx_shape_length"), m_swellLength);
+    m_waveShortest = makeSpin(m_surfPanel, 0.0, 5000.0, 0.0, 1);
+    m_waveShortest->setObjectName("uwx_shape_short");
+    m_waveShortest->setSpecialValueText(I18n::tr("uwx_shape_auto"));
+    shapeForm->addRow(I18n::tr("uwx_shape_short"), m_waveShortest);
+    m_waveSeed = new QSpinBox(m_surfPanel);
+    m_waveSeed->setObjectName("uwx_shape_seed");
+    m_waveSeed->setRange(1, 999999);
+    shapeForm->addRow(I18n::tr("uwx_shape_seed"), m_waveSeed);
+    m_surfPlot = new MiniPlot(m_surfPanel);
+    m_surfPlot->setMinimumHeight(110);
+    shapeForm->addRow(m_surfPlot);
+    m_surfShapeNote = mutedLabel(QString(), m_surfPanel);
+    m_surfShapeNote->setObjectName("uwx_shape_note");
+    m_surfShapeNote->setWordWrap(true);
+    shapeForm->addRow(m_surfShapeNote);
+    ssf->vbox()->addWidget(m_surfPanel);
     v->addWidget(ssf);
 
     // sonar
@@ -1082,10 +1152,12 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     updateSolverView();
 
     // 海面 / 損失項 / 指向性 — .ofdx へ永続化し .env へ渡る
-    for (QCheckBox *c : { m_surfSpecular, m_surfBragg, m_tlAbsorb })
+    for (QCheckBox *c : { m_surfSpecular, m_surfBragg, m_surfShape, m_tlAbsorb })
         connect(c, &QCheckBox::toggled, this, applyCb);
-    for (auto *sp : { m_waveHeight, m_beamWidth, m_tlRangeMin })
+    for (auto *sp : { m_waveHeight, m_beamWidth, m_tlRangeMin, m_swellLength, m_waveShortest })
         connect(sp, &QDoubleSpinBox::valueChanged, this, applyCb);
+    connect(m_surfKind, &QComboBox::currentIndexChanged, this, applyCb);
+    connect(m_waveSeed, &QSpinBox::valueChanged, this, applyCb);
     connect(m_sonarDir, &QComboBox::currentIndexChanged, this, applyCb);
     connect(m_sbpPattern, &QCheckBox::toggled, this, applyCb);
 
@@ -1201,6 +1273,10 @@ void UnderwaterTab::apply()
     u.waveHeight_m = m_waveHeight->value();
     u.surfSpecular = m_surfSpecular->isChecked();
     u.surfBragg = m_surfBragg->isChecked();
+    u.surfShape = m_surfShape->isChecked();
+    u.swellLength_m = m_surfKind->currentIndex() == 1 ? m_swellLength->value() : 0.0;
+    u.waveShortest_m = m_waveShortest->value();
+    u.waveSeed = m_waveSeed->value();
     u.tlAbsorb = m_tlAbsorb->isChecked();
     u.tlRangeMin_km = m_tlRangeMin->value();
     u.sonarDir = qBound(0, m_sonarDir->currentIndex(), 3);
@@ -1324,7 +1400,9 @@ void UnderwaterTab::updatePe()
         if (minutes > 1.0) text << I18n::tr("uwx_pe_long").arg(QLocale().toString(minutes, 'f', 0));
         const double critical = seabedCriticalAngle(in);
         if (critical > in.maxAngle_deg) text << I18n::tr("uwx_pe_angle").arg(critical, 0, 'f', 0);
-        if (BellhopIO::surfaceSigma(u) > 0.0) text << I18n::tr("uwx_pe_rough");
+        if (const double sigma = BellhopIO::surfaceSigma(u); sigma > 0.0)
+            text << (in.surface.empty() ? I18n::tr("uwx_pe_rough")
+                                        : I18n::tr("uwx_pe_rough_short").arg(sigma, 0, 'f', 3));
         if (u.propagation > 0) text << I18n::tr("uwx_pe_plane");
     }
     m_peNote->setText(text.join(QStringLiteral(" ")));
@@ -1426,10 +1504,63 @@ void UnderwaterTab::updateTlCurve()
     m_curveNote->setText(all.isEmpty() ? QString() : I18n::tr("uwx_curve_note").arg(depth, 0, 'f', 1).arg(names.join(QStringLiteral(" / "))));
 }
 
+// 海面の形: 音源から見た最初の部分の図と、形になった波・残った波の内訳
+void UnderwaterTab::updateSurfaceShape()
+{
+    const UnderwaterOpts &u = m_p->underwater();
+    const bool swell = m_surfKind->currentIndex() == 1;
+    m_surfPanel->setVisible(u.surfShape);
+    auto *form = static_cast<QFormLayout *>(m_surfPanel->layout());
+    for (auto [w, on] : { std::pair<QWidget *, bool>(m_swellLength, swell), std::pair<QWidget *, bool>(m_waveShortest, !swell),
+                          std::pair<QWidget *, bool>(m_waveSeed, true) }) {
+        w->setVisible(on);
+        if (QWidget *label = form->labelForField(w)) label->setVisible(on);
+    }
+    if (!u.surfShape) return;
+    const QVector<BathyPoint> track = BellhopIO::surfaceTrack(u);
+    QStringList text;
+    m_surfPlot->setVisible(!track.isEmpty());
+    if (track.isEmpty()) {
+        text << I18n::tr(BellhopIO::propagation(u) > 0 ? "uwx_shape_plane" : "uwx_surf_flat");
+    } else {
+        const acoustics::sea::State s = BellhopIO::seaState(u);
+        const acoustics::sea::Surface sea = acoustics::sea::make(s);
+        double crest = 0.0, trough = 0.0;
+        for (const BathyPoint &p : track) {
+            crest = std::max(crest, -p.depth_m);
+            trough = std::max(trough, p.depth_m);
+        }
+        const double all = u.waveHeight_m * u.waveHeight_m / 16.0;
+        if (sea.waves.empty()) text << I18n::tr("uwx_shape_none").arg(s.shortest_m, 0, 'f', 1);
+        else {
+            if (!swell)
+                text << I18n::tr("uwx_shape_wind_now").arg(sea.peakLength_m, 0, 'f', 0).arg(s.shortest_m, 0, 'f', 1)
+                            .arg(100.0 * sea.sigma_m * sea.sigma_m / all, 0, 'f', 0);
+            text << I18n::tr("uwx_shape_range").arg(crest, 0, 'f', 2).arg(trough, 0, 'f', 2);
+        }
+        if (sea.residual_m > 0.0)
+            text << I18n::tr(BellhopIO::surfaceSigma(u) > 0.0 ? "uwx_shape_rest" : "uwx_shape_lost").arg(sea.residual_m, 0, 'f', 3);
+        if (BellhopIO::sourceDepth(u) <= track.first().depth_m)
+            text << I18n::tr("uwx_shape_source").arg(BellhopIO::sourceDepth(u), 0, 'g', 4);
+        // 図は、いちばん強い波の 8 山分だけ (全体を描くと 1 つ 1 つの波が見えない)
+        const double end = std::min(track.last().range_km * 1000.0,
+                                    40.0 * std::ceil(0.2 * std::max(sea.peakLength_m, s.shortest_m)));
+        MiniSeries line;
+        line.color = QColor("#2a78d6");
+        for (int i = 0; i <= 480; ++i) line.pts.append({ end * i / 480.0, sea.at(end * i / 480.0) });
+        const double top = 0.2 * std::ceil(5.05 * std::max({ crest, trough, 0.1 }));
+        m_surfPlot->setYRange(-top, top);
+        m_surfPlot->setLabels(I18n::tr("uwx_shape_x"), I18n::tr("uwx_shape_y"));
+        m_surfPlot->setSeries({ line });
+    }
+    m_surfShapeNote->setText(text.join(QLatin1Char(' ')) + QLatin1Char('\n') + I18n::tr("uwx_shape_note"));
+}
+
 // 基準音速 c₀ / SOFAR チャネル深度 / SSP プロファイル図の再計算
 void UnderwaterTab::updateDerived()
 {
     const UnderwaterOpts &u = m_p->underwater();
+    clearVectorState();            // 海面の形の計算 (cos が 1000 万回ほど) が遅くならないように
     updatePropagation();
     updatePe();
     updateTlCurve();
@@ -1446,6 +1577,7 @@ void UnderwaterTab::updateDerived()
                                  .arg(u.sonarFreq_kHz, 0, 'g', 6)
                            : I18n::tr("uwx_surf_flat")));
     }
+    updateSurfaceShape();
     if (m_beamNote) {
         double a1 = 0.0, a2 = 0.0;
         BellhopIO::beamAngles(u, &a1, &a2);
@@ -1731,6 +1863,11 @@ void UnderwaterTab::refresh()
     m_waveHeight->setValue(u.waveHeight_m);
     m_surfSpecular->setChecked(u.surfSpecular);
     m_surfBragg->setChecked(u.surfBragg);
+    m_surfShape->setChecked(u.surfShape);
+    m_surfKind->setCurrentIndex(u.swellLength_m > 0.0 ? 1 : 0);
+    if (u.swellLength_m > 0.0) m_swellLength->setValue(u.swellLength_m);
+    m_waveShortest->setValue(u.waveShortest_m);
+    m_waveSeed->setValue(u.waveSeed);
     m_tlAbsorb->setChecked(u.tlAbsorb);
     m_tlRangeMin->setValue(u.tlRangeMin_km);
     m_sonarDir->setCurrentIndex(qBound(0, u.sonarDir, 3));

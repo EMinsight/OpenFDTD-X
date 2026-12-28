@@ -49,6 +49,11 @@ struct Operator {
     std::vector<Cplx> diag, off;
     std::vector<double> flux;                         // ⟨1/(ρc)⟩ (段差で保つ量の重み)
     std::vector<std::vector<Cplx>> pivot, left;       // 項ごとの LU (左辺の副対角)
+    std::size_t first = 0;                            // 海面より下のいちばん上の節点
+    // 海面の下の 1 点は、海面までの半端な長さの要素に合わせて書き換える。元の値
+    bool   cut = false;
+    double keptMass = 0.0;
+    Cplx keptDiag = 0.0;
 };
 
 void build(const Medium &m, double dz, int cells, double depth, Operator *op)
@@ -99,6 +104,36 @@ void build(const Medium &m, double dz, int cells, double depth, Operator *op)
     }
 }
 
+// 海面 (圧力 0) を深さ top に置く。海面は水の中 (海底より十分上) にあるものとする
+void placeSurface(const Medium &m, double dz, double top, Operator *op)
+{
+    std::size_t e = std::size_t(top / dz);
+    double h = double(e + 1) * dz - top;              // 海面から、すぐ下の節点まで
+    if (h < 0.1 * dz) { ++e; h += dz; }               // 近すぎる節点は飛ばす
+    const Cplx k = m.water(top + 0.5 * h);
+    const double k02 = m.k0 * m.k0, part = h / dz, g = 1.0 / (k02 * dz * dz);
+    const double fix = 1.0 + ((k * k).real() - k02) * h * h / 12.0;
+    op->first = e;
+    op->cut = true;
+    op->keptMass = op->massDiag[e];
+    op->keptDiag = op->diag[e];
+    // 節点の上半分だけ、長さ dz の要素から長さ h の要素に入れ替える
+    const Cplx k0 = m.water((double(e) + 0.5) * dz);
+    const double fix0 = 1.0 + ((k0 * k0).real() - k02) * dz * dz / 12.0;
+    const double mass = 5.0 / 12.0 * (part * fix - fix0);
+    op->massDiag[e] += mass;
+    op->diag[e] += 5.0 / 12.0 * (part * fix * k * k - fix0 * k0 * k0) / k02 - mass - g * (fix / part - fix0);
+}
+
+void removeSurface(Operator *op)
+{
+    if (!op->cut) return;
+    op->cut = false;
+    op->massDiag[op->first] = op->keptMass;
+    op->diag[op->first] = op->keptDiag;
+    op->first = 0;
+}
+
 // 複素数の積。std::complex の * は無限大の検査が入り、内側のループでは遅い
 inline Cplx mul(const Cplx &x, const Cplx &y)
 {
@@ -116,8 +151,9 @@ void factor(const std::vector<Term> &a, Operator *op)
         p.resize(n);
         l.resize(n + 1);
         for (std::size_t e = 0; e <= n; ++e) l[e] = op->massOff[e] + mul(b, op->off[e]);
-        p[0] = 1.0 / (op->massDiag[0] + b * op->diag[0]);
-        for (std::size_t i = 1; i < n; ++i)
+        const std::size_t top = op->first;
+        p[top] = 1.0 / (op->massDiag[top] + b * op->diag[top]);
+        for (std::size_t i = top + 1; i < n; ++i)
             p[i] = 1.0 / (op->massDiag[i] + b * op->diag[i] - l[i] * l[i] * p[i - 1]);
     }
 }
@@ -125,20 +161,20 @@ void factor(const std::vector<Term> &a, Operator *op)
 void advance(const std::vector<Term> &a, const Operator &op, std::vector<Cplx> *field)
 {
     std::vector<Cplx> &f = *field;
-    const std::size_t n = f.size();
+    const std::size_t n = f.size(), top = op.first;
     for (std::size_t j = 0; j < a.size(); ++j) {
         const Cplx num = a[j].num;
         const std::vector<Cplx> &p = op.pivot[j], &l = op.left[j];
         Cplx above = 0.0, y = 0.0;                    // 1 つ上の節点の、元の値と前進代入の値
-        for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t i = top; i < n; ++i) {
             const Cplx here = f[i], next = i + 1 < n ? f[i + 1] : Cplx(0.0);
             const Cplx af = mul(op.off[i], above) + mul(op.diag[i], here) + mul(op.off[i + 1], next);
             const Cplx mf = op.massOff[i] * above + op.massDiag[i] * here + op.massOff[i + 1] * next;
-            y = mul(mf + mul(num, af) - (i > 0 ? mul(l[i], y) : Cplx(0.0)), p[i]);
+            y = mul(mf + mul(num, af) - (i > top ? mul(l[i], y) : Cplx(0.0)), p[i]);
             f[i] = y;
             above = here;
         }
-        for (std::size_t i = n - 1; i-- > 0;) f[i] -= mul(mul(l[i + 1], p[i]), f[i + 1]);
+        for (std::size_t i = n - 1; i-- > top;) f[i] -= mul(mul(l[i + 1], p[i]), f[i + 1]);
     }
 }
 
@@ -154,9 +190,9 @@ Medium medium(const Input &in)
 }
 
 // Thomson の初期場: 一様な水の中の点音源を、水平に進む成分だけの和で表す
-std::vector<Cplx> starter(const Input &in, const Medium &m, double dz, int cells)
+std::vector<Cplx> starter(const Input &in, const Medium &m, double dz, int cells, double top)
 {
-    const double h = cells * dz, zs = in.sourceDepth_m;
+    const double h = cells * dz, zs = in.sourceDepth_m - top;      // top: 音源の真上の海面
     const double limit = std::sin(in.maxAngle_deg * kPi / 180.0);
     std::vector<Cplx> f(std::size_t(cells) - 1, Cplx(0.0));
     for (int q = 1;; ++q) {
@@ -172,15 +208,34 @@ std::vector<Cplx> starter(const Input &in, const Medium &m, double dz, int cells
         const Cplx ds = std::exp(Cplx(0.0, -kz * zs)), step = std::exp(Cplx(0.0, kz * dz));
         const Cplx plus = 0.25 * w * (down * ds - up * std::conj(ds));       // e^{+i kz z} の係数
         const Cplx minus = 0.25 * w * (up * std::conj(ds) - down * ds);      // e^{−i kz z} の係数
-        Cplx e = 1.0;
+        Cplx e = top > 0.0 ? std::exp(Cplx(0.0, -kz * top)) : Cplx(1.0);
         for (std::size_t i = 0; i < f.size(); ++i) {
-            e = i % 64 == 63 ? std::exp(Cplx(0.0, kz * dz * double(i + 1))) : mul(e, step);
+            e = i % 64 == 63 ? std::exp(Cplx(0.0, kz * (dz * double(i + 1) - top))) : mul(e, step);
             f[i] += mul(plus, e) + mul(minus, std::conj(e));
         }
     }
     const Cplx scale = Cplx(0.0, 2.0 * kPi / h) * std::sqrt(2.0 / kPi) * std::exp(Cplx(0.0, -0.25 * kPi));
-    for (Cplx &x : f) x *= scale;
+    for (std::size_t i = 0; i < f.size(); ++i) f[i] *= dz * double(i + 1) > top ? scale : Cplx(0.0);
     return f;
+}
+
+// いちばん高い波の山が、平均の海面より上にある高さ
+double crest(const Input &in)
+{
+    double h = 0.0;
+    for (const auto &s : in.surface) h = std::max(h, -s.second);
+    return h;
+}
+
+// 全体を h だけ下げて、計算の上の端をいちばん高い山に合わせる
+Input lowered(Input in, double h)
+{
+    for (auto &s : in.surface) s.second += h;
+    for (auto &s : in.speed) s.first += h;
+    for (auto &b : in.bottom) b.second += h;
+    for (double &d : in.depths) d += h;
+    in.sourceDepth_m += h;
+    return in;
 }
 } // namespace
 
@@ -311,6 +366,20 @@ Cplx propagator(const std::vector<Term> &terms, double X)
     return r;
 }
 
+std::vector<Term> stableTerms(double sigma)
+{
+    // 刻みが短い (σ < 0.6 ほど) と、高い次数の係数は桁落ちで崩れ、水平に進まない成分 (X < −1) が
+    // 1 刻みごとに増える。増えないことを確かめながら、使える中でいちばん多い項数を選ぶ
+    for (int n = kTerms; n > 1; --n) {
+        const std::vector<Term> a = padeTerms(sigma, n);
+        bool grows = false;
+        for (double x = 0.0; x < 1e6 && !grows; x = x < 8.0 ? x + 0.002 : x * 1.02)
+            grows = !(std::abs(propagator(a, -x)) <= 1.0 + 1e-6);
+        if (!grows) return a;
+    }
+    return padeTerms(sigma, 1);
+}
+
 bool valid(const Input &in)
 {
     const auto up = [](const std::vector<double> &v) {
@@ -332,6 +401,15 @@ bool valid(const Input &in)
     }
     for (std::size_t i = 0; i < in.bottom.size(); ++i)
         if (!(in.bottom[i].second > 0.0) || (i && !(in.bottom[i].first > in.bottom[i - 1].first))) return false;
+    double deepest = 0.0;                             // 海面のいちばん低い所
+    for (std::size_t i = 0; i < in.surface.size(); ++i) {
+        const auto &s = in.surface[i];
+        if (!std::isfinite(s.first) || !std::isfinite(s.second) || (i && !(s.first > in.surface[i - 1].first))) return false;
+        deepest = std::max(deepest, s.second);
+    }
+    for (const auto &b : in.bottom)
+        if (!(b.second > deepest)) return false;
+    if (!in.surface.empty() && !(in.sourceDepth_m > line(in.surface, 0.0))) return false;
     return in.sourceDepth_m > 0.0 && in.sourceDepth_m < line(in.bottom, 0.0) && up(in.depths) && up(in.ranges);
 }
 
@@ -339,6 +417,7 @@ Grid plan(const Input &in)
 {
     Grid g;
     if (!valid(in)) return g;
+    if (crest(in) > 0.0) return plan(lowered(in, crest(in)));
     const double k0 = medium(in).k0, wave = 2.0 * kPi / k0;
     double deepest = 0.0;
     for (const auto &b : in.bottom) deepest = std::max(deepest, b.second);
@@ -364,6 +443,8 @@ Grid plan(const Input &in)
         if (error(g.dr, angle) * in.ranges.back() / g.dr < 0.02
             && error(g.dr, steep) < 0.01) break;
     }
+    for (std::size_t i = 1; i < in.surface.size(); ++i)
+        g.dr = std::min(g.dr, in.surface[i].first - in.surface[i - 1].first);
     g.dr /= in.quality;
     g.depth_m = deepest + 16.0 * in.bottomSpeed / in.freq_Hz;
     const double cells = std::ceil(g.depth_m / g.dz);
@@ -381,6 +462,7 @@ Result solve(const Input &in, const std::function<bool(double)> &progress)
 {
     Result out;
     if (!valid(in)) return out;
+    if (crest(in) > 0.0) return solve(lowered(in, crest(in)), progress);
     const Grid g = out.grid = plan(in);
     Medium m = medium(in);
     double deepest = 0.0;
@@ -388,7 +470,7 @@ Result solve(const Input &in, const std::function<bool(double)> &progress)
     m.sponge0 = deepest + 4.0 * in.bottomSpeed / in.freq_Hz;
     m.sponge1 = g.depth_m;
 
-    std::vector<Cplx> field = starter(in, m, g.dz, g.cells);
+    std::vector<Cplx> field = starter(in, m, g.dz, g.cells, in.surface.empty() ? 0.0 : line(in.surface, 0.0));
     Operator op;
     double depth = line(in.bottom, 0.0), at = 0.0, lastStep = -1.0;
     build(m, g.dz, g.cells, depth, &op);
@@ -403,7 +485,7 @@ Result solve(const Input &in, const std::function<bool(double)> &progress)
             const double dr = span / n;
             bool stale = false;
             if (std::fabs(dr - lastStep) > 1e-9 * dr) {
-                a = padeTerms(m.k0 * dr, kTerms);
+                a = stableTerms(m.k0 * dr);
                 lastStep = dr;
                 stale = true;
             }
@@ -419,11 +501,18 @@ Result solve(const Input &in, const std::function<bool(double)> &progress)
                     moved = next != m.speed;
                     m.speed.swap(next);
                 }
+                const bool waves = !in.surface.empty();
+                if (waves) removeSurface(&op);
                 if (moved || std::fabs(d - depth) > 1e-6 * g.dz) {
                     const std::vector<double> before = op.flux;
                     build(m, g.dz, g.cells, depth = d, &op);
                     for (std::size_t q = 0; q < field.size(); ++q)
                         if (before[q] != op.flux[q]) field[q] *= std::sqrt(before[q] / op.flux[q]);
+                    stale = true;
+                }
+                if (waves) {
+                    placeSurface(m, g.dz, line(in.surface, at + (i + 0.5) * dr), &op);
+                    for (std::size_t q = 0; q < op.first; ++q) field[q] = 0.0;
                     stale = true;
                 }
                 if (stale) factor(a, &op);

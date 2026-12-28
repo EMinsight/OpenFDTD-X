@@ -38,13 +38,21 @@ QVector<double> BellhopSweep::frequencies(double low_Hz, double high_Hz, int n)
     return f;
 }
 
+UnderwaterOpts BellhopSweep::prepared(const UnderwaterOpts &u)
+{
+    UnderwaterOpts o = u;
+    o.runMode = QStringLiteral("arrivals");
+    // 形にする最短の波長は周波数から自動で決まる。どの周波数でも同じ海面になるように固定する
+    if (BellhopIO::surfaceShaped(o)) o.waveShortest_m = BellhopIO::shortestWave(o);
+    return o;
+}
+
 bool BellhopSweep::start(const UnderwaterOpts &u, const BellhopIO::Receiver &rx, const QVector<double> &freqs_Hz)
 {
     cancel();
     m_runs.clear();
     m_error.clear();
-    m_opts = u;
-    m_opts.runMode = QStringLiteral("arrivals");
+    m_opts = prepared(u);
     m_rx = rx;
     m_freqs = freqs_Hz;
     if (program().isEmpty()) { m_error = QStringLiteral("bellhopcxx not found"); return false; }

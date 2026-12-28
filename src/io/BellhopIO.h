@@ -26,11 +26,16 @@
 // 距離で変わる音速 (.ssp): UnderwaterOpts::sspSections があるとき、SSPOPT の 1 文字目を
 // 'Q' (Nx2D / 3D では 'H') にして、距離 × 深さの音速の表を .ssp に書く。.env の断面は
 // 深さの並びとして要るだけで、音速は .ssp の値で上書きされる。無ければ従来とバイト一致する。
+//
+// 海面の形 (.ati): UnderwaterOpts::surfShape のとき、SSPOPT の 5 文字目を '~' にして、波の形を
+// 距離と深さ (下向きが正) の並びで書く。カーネルは「海面が音速の断面より上に出る」と止まるので、
+// 音速の断面をいちばん高い波の山まで延ばす。無ければ従来とバイト一致する。
 #pragma once
 #include <QString>
 #include <QStringList>
 #include <QVector>
 
+#include "../acoustics/core/SeaSurface.h"
 #include "../core/SourceDirectivity.h"
 
 namespace ofd {
@@ -48,7 +53,7 @@ public:
     struct Receiver { double depth_m = 0.0, range_km = 0.0; };
     static QString envText(const UnderwaterOpts &u, const Receiver *rx = nullptr);
 
-    // <dir>/<base>.env と、それが参照する .bty / .sbp / .trc / .ssp を書く。
+    // <dir>/<base>.env と、それが参照する .bty / .sbp / .trc / .ssp / .ati を書く。
     // removeStale なら、要らない付随ファイルが残っていれば消す (実行フォルダー用)。
     // log には書いた付随ファイルを 1 行ずつ足す
     static bool writeCase(const UnderwaterOpts &u, const QString &dir, const QString &base,
@@ -79,7 +84,7 @@ public:
     // 距離ごとの断面を、共通の深さ (海面〜海底の最深点) にそろえた表。断面が無ければ空
     struct SspField {
         QVector<double> range_km;                  // 先頭は 0
-        QVector<double> depth_m;                   // 先頭は 0、末尾は bottomDepth()
+        QVector<double> depth_m;                   // 先頭は 0 (波の形があれば山の高さ、負)、末尾は bottomDepth()
         QVector<double> c_mps;                     // [距離 × 深さ]
         bool isValid() const { return range_km.size() >= 2; }
         double at(qsizetype ir, qsizetype iz) const { return c_mps[ir * depth_m.size() + iz]; }
@@ -94,11 +99,22 @@ public:
     // θ は海面から測った角度、k = 2πf/c (c は海面の音速)。Rayleigh / Kirchhoff の近似
     static double surfaceReflection(const UnderwaterOpts &u, double grazing_deg);
 
+    // ── 海面の形 ────────────────────────────────────────────────────────
+    static bool surfaceShaped(const UnderwaterOpts &u);        // 波の形を入れる計算か
+    // 形にする最短の波長 [m]。自動なら、音の波長の 10 倍と、計算する距離 / 1000 の長いほう。
+    // 指定した値も、点の数が多くなりすぎる長さより短くはしない
+    static double shortestWave(const UnderwaterOpts &u);
+    static acoustics::sea::State seaState(const UnderwaterOpts &u);
+    // 海面の位置 (range_km, depth_m: 下向きが正)。間隔は最短の波長の 1/8 (うねりは波長の 1/32)。入れないなら空
+    static QVector<BathyPoint> surfaceTrack(const UnderwaterOpts &u);
+    static double surfaceCrest(const UnderwaterOpts &u);       // いちばん高い山の高さ [m] (0 以上)
+    static QString atiText(const UnderwaterOpts &u);
+
     // 実行ケース名 (FILEROOT)。.env / .bty / .prt / .shd の共通ベース名。
     static QString caseName(const Project &p);
 
     // ── 設定 → .env の値 (タブの表示と selftest が共有する純関数) ─────────
-    // 海面の RMS 粗さ σ [m] = 有義波高 Hs / 4。
+    // 海面の RMS 粗さ σ [m] = 有義波高 Hs / 4。波の形を入れるときは、形にしなかった短い波の分だけ。
     // 「鏡面」を選んでいる (既定) か「粗さによる損失」が外れていれば 0。
     static double surfaceSigma(const UnderwaterOpts &u);
     // 射出角の扇 [deg]。指向性を選ぶと ±ビーム幅/2 と交差させる。

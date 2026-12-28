@@ -53,6 +53,7 @@ acoustics::pe::Input underwaterPeInput(const UnderwaterOpts &u)
             in.along.push_back(p);
         }
     }
+    for (const BathyPoint &p : BellhopIO::surfaceTrack(u)) in.surface.push_back({ p.range_km * 1000.0, p.depth_m });
     const double deepest = BellhopIO::bottomDepth(u);
     const QVector<BathyPoint> track = BellhopIO::track(u);
     if (track.size() >= 2)

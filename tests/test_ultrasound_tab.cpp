@@ -86,7 +86,8 @@ int main(int argc, char **argv)
         check(edit("us_heat_on")->isHidden() == edit("us_cav_p")->isHidden() && !edit("us_heat_on")->isVisibleTo(&t),
               "us tab: heating inputs are hidden until needed");
         bubbles->setChecked(true);
-        check(edit("us_cav_p")->isVisibleTo(&t) && !edit("us_heat_on")->isVisibleTo(&t), "us tab: only the threshold is asked");
+        check(edit("us_cav_p")->isVisibleTo(&t) && edit("us_cav_s")->isVisibleTo(&t) && !edit("us_heat_on")->isVisibleTo(&t)
+                  && !edit("us_heat_dose")->isVisibleTo(&t), "us tab: only the threshold is asked");
         dose->setChecked(true);
         check(edit("us_heat_on")->isVisibleTo(&t) && edit("us_heat_dose")->isVisibleTo(&t), "us tab: exposure inputs");
         QTableWidget *media = nullptr;

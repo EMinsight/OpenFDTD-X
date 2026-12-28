@@ -31,6 +31,8 @@ public:
     static bool amplitudeVaries(const UnderwaterOpts &u);
 
     // 帯域 [low, high] Hz を対数で等分した n 個の周波数。n = 1 なら中央 (相乗平均)
+    // 周波数だけを変えて繰り返す設定 (到達の計算、海面の形は固定)
+    static UnderwaterOpts prepared(const UnderwaterOpts &u);
     static QVector<double> frequencies(double low_Hz, double high_Hz, int n);
 
     // 計算を始める。始められなければ false (理由は error())。終わると finished() を出す

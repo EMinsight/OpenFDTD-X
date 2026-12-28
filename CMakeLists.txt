@@ -937,6 +937,7 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/UltrasoundHeat.cpp
     src/acoustics/core/UltrasoundProbe.cpp
     src/acoustics/core/ParabolicEquation.cpp
+    src/acoustics/core/SeaSurface.cpp
     # 直方体の室の鏡像法と、来る向きを保った多チャネル (両耳・Ambisonics・5.1/22.2) の RIR
     src/acoustics/core/ImageSource.cpp
     src/acoustics/core/SphericalHead.cpp
@@ -1052,6 +1053,7 @@ if(BUILD_TESTS)
         ultrasound
         ultrasound_image
         ultrasound_heat
+        sea_surface
         spatial
         speaker_polar
         arrival_channel

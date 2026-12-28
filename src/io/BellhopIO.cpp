@@ -164,7 +164,75 @@ double BellhopIO::surfaceSigma(const UnderwaterOpts &u)
     // 有義波高から RMS 粗さ σ = Hs/4 (レイリー海面) を作る。
     if (u.surfSpecular || !u.surfBragg) return 0.0;
     if (!(u.waveHeight_m > 0.0)) return 0.0;
+    if (surfaceShaped(u)) return acoustics::sea::make(seaState(u)).residual_m;
     return u.waveHeight_m / 4.0;
+}
+
+// ── 海面の形 (.ati) ─────────────────────────────────────────────────────────
+bool BellhopIO::surfaceShaped(const UnderwaterOpts &u)
+{
+    return u.surfShape && u.waveHeight_m > 0.0 && propagation(u) == 0 && u.rangeMax_km > 0.0;
+}
+
+double BellhopIO::shortestWave(const UnderwaterOpts &u)
+{
+    // 点の数は、指定したときで 4 万まで、自動では 8000 まで
+    if (u.waveShortest_m > 0.0) return std::max(u.waveShortest_m, 0.2 * (u.rangeMax_km + 1.0));
+    // 波長の 10 倍より短い波は、音から見て面として扱えない
+    return std::max(10.0 * 1500.0 / std::max(1.0, u.sonarFreq_kHz * 1000.0), u.rangeMax_km);
+}
+
+acoustics::sea::State BellhopIO::seaState(const UnderwaterOpts &u)
+{
+    acoustics::sea::State s;
+    s.height_m = u.waveHeight_m;
+    s.swell_m = std::max(0.0, u.swellLength_m);
+    s.shortest_m = shortestWave(u);
+    s.seed = unsigned(std::max(0, u.waveSeed));
+    return s;
+}
+
+QVector<BathyPoint> BellhopIO::surfaceTrack(const UnderwaterOpts &u)
+{
+    if (!surfaceShaped(u)) return {};
+    const acoustics::sea::State s = seaState(u);
+    // 画面の表示のたびに呼ばれるので、同じ条件なら前の結果を使う (GUI のスレッドだけから呼ぶ)
+    struct Kept { acoustics::sea::State state; double range_km = -1.0; QVector<BathyPoint> track; };
+    static Kept kept;
+    if (kept.range_km == u.rangeMax_km && kept.state.height_m == s.height_m && kept.state.swell_m == s.swell_m
+        && kept.state.shortest_m == s.shortest_m && kept.state.seed == s.seed) return kept.track;
+    const acoustics::sea::Surface sea = acoustics::sea::make(s);
+    // 計算の範囲 (RBOX) は rangeMax より 1 km 先まで
+    const double end = (u.rangeMax_km + 1.0) * 1000.0;
+    const double length = s.swell_m > 0.0 ? s.swell_m / 4.0 : s.shortest_m;
+    const int n = int(qBound(2.0, std::ceil(end / (length / 8.0)), 200000.0));
+    QVector<BathyPoint> out;
+    out.reserve(n + 1);
+    for (int i = 0; i <= n; ++i) {
+        const double r = end * i / n;
+        out.push_back({ r / 1000.0, -sea.at(r) });
+    }
+    kept = { s, u.rangeMax_km, out };
+    return out;
+}
+
+double BellhopIO::surfaceCrest(const UnderwaterOpts &u)
+{
+    double h = 0.0;
+    for (const BathyPoint &p : surfaceTrack(u)) h = std::max(h, -p.depth_m);
+    return h;
+}
+
+QString BellhopIO::atiText(const UnderwaterOpts &u)
+{
+    const QVector<BathyPoint> track = surfaceTrack(u);
+    if (track.isEmpty()) return QString();
+    QString text;
+    QTextStream out(&text);
+    // 'C' = 曲線補間。波の山と谷での音の集まり・広がりは面の曲がりで決まり、直線の継ぎ足しでは出ない
+    out << "'C'\n" << track.size() << "\n";
+    for (const BathyPoint &p : track) out << num(p.range_km) << " " << num(p.depth_m) << "\n";
+    return text;
 }
 
 double BellhopIO::bottomDepth(const UnderwaterOpts &u)
@@ -283,6 +351,7 @@ QString BellhopIO::sspOption(const UnderwaterOpts &u)
     // 距離で変わる音速は 1 文字目が Q (距離 × 深さの表) か H (3 次元の格子)、値は .ssp から。
     QString top = surfaceSigma(u) > 0.0 ? QStringLiteral("CFW") : QStringLiteral("CVW");
     if (sspField(u).isValid()) top[0] = QLatin1Char(propagation(u) > 0 ? 'H' : 'Q');
+    if (surfaceShaped(u)) return top + (u.tlAbsorb ? QStringLiteral("T~") : QStringLiteral(" ~"));
     return u.tlAbsorb ? top + QLatin1Char('T') : top;
 }
 
@@ -341,6 +410,7 @@ bool BellhopIO::writeCase(const UnderwaterOpts &u, const QString &dir, const QSt
         { ".sbp", sbpText(u), "source beam pattern" },
         { ".trc", trcText(u), "sea-surface reflection" },
         { ".ssp", sspText(u), "range-dependent sound speed" },
+        { ".ati", atiText(u), "sea-surface shape" },
     };
     for (const auto &s : side) {
         const QString ext = QLatin1String(s.ext);
@@ -353,6 +423,7 @@ bool BellhopIO::writeCase(const UnderwaterOpts &u, const QString &dir, const QSt
         if (!log) continue;
         const QStringList lines = s.text.split('\n');
         QString count = lines.value(0).section('\t', 0, 0);
+        if (ext == QLatin1String(".ati")) count = lines.value(1);
         if (ext == QLatin1String(".bty")) {
             count = lines.value(1);
             if (propagation(u) > 0) count += QStringLiteral(" x ") + lines.value(3);
@@ -412,6 +483,7 @@ BellhopIO::SspField BellhopIO::sspField(const UnderwaterOpts &u)
     for (const double d : z)
         if (f.depth_m.isEmpty() || d - f.depth_m.last() >= 1e-3) f.depth_m.push_back(d);
     f.depth_m.last() = bottom;
+    if (const double crest = surfaceCrest(u); crest > 0.0) f.depth_m.prepend(-crest);     // 波の山まで
     for (const SspSection &q : s) {
         // 同じ距離が 2 つあれば後のほうを採る。1 m より近い距離は同じとみなす
         if (!f.range_km.isEmpty() && q.range_km - f.range_km.last() < 1e-3) {
@@ -491,6 +563,7 @@ QString BellhopIO::envText(const UnderwaterOpts &u, const Receiver *rx)
         // BELLHOP は海面 (0 m) からのプロファイルを要求する
         ssp.prepend({ 0.0, ssp.first().c_mps });
     }
+    if (const double crest = surfaceCrest(u); crest > 0.0) ssp.prepend({ -crest, ssp.first().c_mps });
 
     // ── 海底地形 (.bty)。BELLHOP は「地形が SSP より深い」とエラーにするので
     //    (bellhopcuda src/module/boundary.hpp: "Bathymetry drops below the
@@ -523,6 +596,7 @@ QString BellhopIO::envText(const UnderwaterOpts &u, const Receiver *rx)
     out << "1\t\t\t! NMEDIA\n";
     out << "'" << sspOption(u) << "'\t\t\t! SSPOPT (" << (field.isValid() ? "range-dependent" : "C-linear")
         << (surfaceSigma(u) > 0.0 ? ", surface reflection table, dB/wavelength" : ", vacuum surface, dB/wavelength")
+        << (surfaceShaped(u) ? ", altimetry file" : "")
         << (u.tlAbsorb ? ", Thorp volume attenuation" : "") << ")\n";
     // SIGMA = 海面の RMS 粗さ [m] (有義波高から。既定は鏡面 = 0)。bellhopcxx は読み捨てるので、
     // 効くのは .trc のほう。ほかの BELLHOP 系の入力と見比べられるように値は書いておく

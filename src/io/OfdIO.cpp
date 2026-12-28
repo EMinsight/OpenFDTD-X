@@ -1287,13 +1287,22 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     {"num_rcv_range", u.numRcvRange} };
             }
             // 海面 / 損失項 / 送信指向性 — 既定値のままなら書かない
+            const bool shape = u.surfShape != d.surfShape || u.swellLength_m != d.swellLength_m
+                || u.waveShortest_m != d.waveShortest_m || u.waveSeed != d.waveSeed;
             if (u.waveHeight_m != d.waveHeight_m
                 || u.surfSpecular != d.surfSpecular
-                || u.surfBragg != d.surfBragg) {
-                uwObj["surface"] = QJsonObject{
+                || u.surfBragg != d.surfBragg || shape) {
+                QJsonObject sf{
                     {"wave_height_m", u.waveHeight_m},
                     {"specular", u.surfSpecular},
                     {"bragg", u.surfBragg} };
+                if (shape) {       // 波の形 (追加キー)。使っていなければ書かない
+                    sf["shape"] = u.surfShape;
+                    sf["swell_length_m"] = u.swellLength_m;
+                    sf["shortest_wave_m"] = u.waveShortest_m;
+                    sf["seed"] = u.waveSeed;
+                }
+                uwObj["surface"] = sf;
             }
             if (u.tlAbsorb != d.tlAbsorb
                 || u.tlRangeMin_km != d.tlRangeMin_km) {
@@ -2550,6 +2559,10 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             u.waveHeight_m = sf.value("wave_height_m").toDouble(u.waveHeight_m);
             u.surfSpecular = sf.value("specular").toBool(u.surfSpecular);
             u.surfBragg = sf.value("bragg").toBool(u.surfBragg);
+            u.surfShape = sf.value("shape").toBool(u.surfShape);
+            u.swellLength_m = qBound(0.0, sf.value("swell_length_m").toDouble(u.swellLength_m), 5000.0);
+            u.waveShortest_m = qBound(0.0, sf.value("shortest_wave_m").toDouble(u.waveShortest_m), 100000.0);
+            u.waveSeed = qBound(1, sf.value("seed").toInt(u.waveSeed), 999999);
         }
         if (uw.contains("tl")) {
             const QJsonObject tl = uw["tl"].toObject();

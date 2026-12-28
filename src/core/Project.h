@@ -1097,6 +1097,13 @@ struct UnderwaterOpts {
     double  waveHeight_m = 1.5;       // 有義波高 Hs
     bool    surfSpecular = true;      // 鏡面として扱う (σ = 0)
     bool    surfBragg = false;        // 粗さによる損失を入れる (σ = Hs/4)
+    // 波の形 (ある瞬間の 1 通り) を反射面として入れる。BELLHOP へは .ati、PE へは動く境界。
+    // 形にするのは境の波長より長い波で、短い波は上の「粗さによる損失」に残る。
+    // 鉛直面 1 枚の計算だけ。既定は入れない (.env も .ofdx も従来とバイト一致)
+    bool    surfShape = false;
+    double  swellLength_m = 0.0;      // うねりの波長。0 = 風浪 (有義波高で決まるスペクトル)
+    double  waveShortest_m = 0.0;     // 形にする最短の波長。0 = 自動
+    int     waveSeed = 1;             // 波の並びの番号
 
     // ── 伝搬損失の項と距離範囲 (.ofdx "underwater.tl" — 追加キー) ───────────
     // 幾何拡散は BELLHOP の解に内在するので切り替えられない。体積吸収

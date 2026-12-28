@@ -15,6 +15,7 @@
 // Padé。海面は圧力 0。海底は液体の半無限層で、下の方で音を吸収させて打ち切る (横波は扱わない)。
 // 海底が傾く所は、区間ごとに平らな海底で置き換え、段差で √(1/ρc)·p を保つ [2]。
 // 音速が距離で変わる所も同じで、区間の真ん中の音速で一様とみなす。
+// 海面に形があるときは、1 刻みごとに真ん中の高さの水平な面で置き換える。面は節点の間にも置ける。
 #pragma once
 
 #include <complex>
@@ -45,6 +46,9 @@ struct Input {
     std::function<double(double)> pattern;            // 角度 [°] (下向きが正) → 振幅。空なら 1
     std::vector<double> depths, ranges;               // 受波点 [m]。ranges は昇順
     double quality = 1.0;                             // 刻みを細かくする倍率 (2 = 半分の刻み)
+    // 海面の形 (距離 m、深さ m: 下向きが正で、平均の海面が 0)、距離の昇順。区分線形。空なら平ら。
+    // 距離の刻みはこの点の間隔より細かくするので、点の間隔は波の形が分かる程度に細かくする
+    std::vector<std::pair<double, double>> surface;
 };
 
 struct Grid {
@@ -62,7 +66,7 @@ struct Result {
     std::vector<std::complex<float>> pressure;        // [深さ × 距離]、音源から 1 m の音圧 = 1
 };
 
-const int kTerms = 8;                                 // Padé の項数
+const int kTerms = 8;                                 // Padé の項数 (刻みが短いときは減らす)
 
 bool valid(const Input &in);
 Grid plan(const Input &in);                           // 計算せずに格子だけ決める
@@ -72,6 +76,7 @@ Result solve(const Input &in, const std::function<bool(double)> &progress = std:
 // 距離を 1 刻み進める演算子 exp(iσ(√(1+X) − 1)) ≈ Π (1 + num X) / (1 + den X)、σ = k0 dr
 struct Term { std::complex<double> num, den; };
 std::vector<Term> padeTerms(double sigma, int terms);
+std::vector<Term> stableTerms(double sigma);          // どの X ≤ 0 でも |propagator| ≤ 1 になる、最大の項数
 std::complex<double> propagator(const std::vector<Term> &terms, double X);
 
 double thorpAttenuation_dBpkm(double freq_Hz);

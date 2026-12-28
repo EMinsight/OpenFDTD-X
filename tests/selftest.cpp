@@ -13515,6 +13515,76 @@ static void testBellhop()
             }
             check(all, "ssp csv: errors name the line");
         }
+        // 海面の形 (.ati)。入れなければ、値を変えても .env は 1 バイトも変わらない
+        {
+            UnderwaterOpts v = u;
+            const QString before = BellhopIO::envText(v);
+            v.swellLength_m = 80; v.waveShortest_m = 5; v.waveSeed = 9;
+            check(BellhopIO::envText(v) == before && BellhopIO::atiText(v).isEmpty() && BellhopIO::surfaceSigma(v) == v.waveHeight_m / 4,
+                  "bellhop: a flat surface leaves the case as it was");
+            v.surfShape = true;
+            v.swellLength_m = 0; v.waveShortest_m = 0; v.waveSeed = 1; v.waveHeight_m = 4; v.tlAbsorb = false;
+            const double cut = 10 * 1500.0 / 230;
+            check(std::fabs(BellhopIO::shortestWave(v) - cut) < 1e-9, "bellhop: the shape stops at ten acoustic wavelengths");
+            const ofd::acoustics::sea::Surface sea = ofd::acoustics::sea::make(BellhopIO::seaState(v));
+            check(BellhopIO::surfaceSigma(v) == sea.residual_m && sea.residual_m > 0.1 && sea.residual_m < 1.0
+                      && BellhopIO::sspOption(v) == "CFW ~", "bellhop: the shorter waves stay in the loss table");
+            v.surfSpecular = true;
+            check(BellhopIO::surfaceSigma(v) == 0 && BellhopIO::sspOption(v) == "CVW ~", "bellhop: or are left out");
+            v.tlAbsorb = true;
+            check(BellhopIO::sspOption(v) == "CVWT~", "bellhop: the altimetry flag is the fifth letter");
+            const QStringList ati = BellhopIO::atiText(v).split('\n', Qt::SkipEmptyParts);
+            const QVector<BathyPoint> track = BellhopIO::surfaceTrack(v);
+            double crest = 0, spread = 0, apart = 0;
+            for (qsizetype i = 0; i < track.size(); ++i) {
+                spread = std::max(spread, std::fabs(track[i].depth_m + sea.at(track[i].range_km * 1000)));
+                crest = std::max(crest, -track[i].depth_m);
+                if (i) apart = std::max(apart, track[i].range_km - track[i - 1].range_km);
+            }
+            check(ati[0] == "'C'" && ati[1].toInt() == track.size() && ati.size() == track.size() + 2 && spread < 1e-12
+                      && track.first().range_km == 0 && std::fabs(track.last().range_km - 11) < 1e-9 && apart * 1000 <= cut / 8
+                      && std::fabs(ati[2].split(' ')[1].toDouble() - track[0].depth_m) < 1e-8,
+                  "bellhop: heights every eighth of the shortest wave, positive down");
+            // 音速の断面は、いちばん高い山まで延びる (届かないとカーネルが止まる)
+            const QStringList env = BellhopIO::envText(v).split('\n');
+            check(crest > 1.0 && crest == BellhopIO::surfaceCrest(v) && std::fabs(env[5].split(' ')[0].toDouble() + crest) < 1e-8
+                      && env[5].split(' ')[1] == env[6].split(' ')[1] && env[6].startsWith("0 "),
+                  "bellhop: the sound speed reaches the highest crest");
+            v.sspSections = { { 5.0, { { 0, 1490 }, { 3000, 1500 } } } };
+            const auto field = BellhopIO::sspField(v);
+            check(field.depth_m[0] == -crest && field.depth_m[1] == 0 && field.at(1, 0) == 1490 && field.at(1, 1) == 1490
+                      && BellhopIO::sspOption(v) == "QVWT~", "bellhop: and so do the sections over range");
+            v.sspSections.clear();
+            QTemporaryDir dir;
+            QStringList log;
+            check(BellhopIO::writeCase(v, dir.path(), "c", nullptr, true, nullptr, &log) && log.join(' ').contains("c.ati (")
+                      && QFile::exists(dir.filePath("c.ati")), "bellhop: the shape is written beside the case");
+            v.surfShape = false;
+            check(BellhopIO::writeCase(v, dir.path(), "c", nullptr, true, nullptr) && !QFile::exists(dir.filePath("c.ati")),
+                  "bellhop: a stale shape is removed");
+            v.surfShape = true;
+            v.waveShortest_m = 0.1;
+            check(BellhopIO::shortestWave(v) == 0.2 * 11 && BellhopIO::surfaceTrack(v).size() == 40001, "bellhop: at most 40000 points");
+            v.waveShortest_m = 0;
+            v.sonarFreq_kHz = 100;
+            check(BellhopIO::shortestWave(v) == 10, "bellhop: and 8000 when the length is automatic");
+            v.swellLength_m = 160;
+            check(BellhopIO::surfaceSigma(v) == 0 && std::fabs(BellhopIO::surfaceCrest(v) - 2) < 0.01, "bellhop: swell keeps its height");
+            v.propagation = 1;
+            check(BellhopIO::atiText(v).isEmpty() && !BellhopIO::sspOption(v).contains('~') && BellhopIO::surfaceCrest(v) == 0,
+                  "bellhop: only one vertical plane has a shape");
+            Project a, b;
+            a.underwater().surfShape = true; a.underwater().swellLength_m = 75; a.underwater().waveShortest_m = 12;
+            a.underwater().waveSeed = 42;
+            const QString path = dir.filePath("s.ofdx");
+            check(OfdxIO::save(path, a, nullptr) && OfdxIO::load(path, b, nullptr) && b.underwater().surfShape
+                      && b.underwater().swellLength_m == 75 && b.underwater().waveShortest_m == 12 && b.underwater().waveSeed == 42,
+                  "bellhop: the shape survives a save");
+            a.underwater() = UnderwaterOpts();
+            a.underwater().waveHeight_m = 2;
+            check(OfdxIO::serialize(a).contains("wave_height_m") && !OfdxIO::serialize(a).contains("swell_length_m"),
+                  "bellhop: an unused shape is not written");
+        }
         // 鏡面が優先 (両方チェックされても粗さは入らない)
         u.surfSpecular = true;
         check(BellhopIO::surfaceSigma(u) == 0.0,
@@ -18162,6 +18232,15 @@ static void testParabolicEquation()
         check(from.speed.size() == 3 && from.along.size() == 1 && from.along[0].range_m == 4000
                   && std::fabs(from.speed[1].second - 1500) < 1e-9 && std::fabs(from.along[0].speed[2] - 1465) < 1e-9 && valid(from),
               "pe: sections of the tab reach the solver");
+        check(from.surface.empty(), "pe: the surface is flat unless a shape is asked for");
+        u.surfShape = true;
+        u.waveHeight_m = 2;
+        u.swellLength_m = 100;
+        const Input wavy = underwaterPeInput(u);
+        const double r = wavy.surface.size() > 9 ? wavy.surface[9].first : 0;
+        check(r > 0 && std::fabs(wavy.surface[9].second + ofd::acoustics::sea::make(BellhopIO::seaState(u)).at(r)) < 1e-9
+                  && valid(wavy), "pe: the same shape as BELLHOP reaches the solver");
+        u.surfShape = false;
         check(std::fabs(seabedCriticalAngle(from) - std::acos(1465.0 / u.bottomC_mps) * 180 / PI) < 1e-9,
               "pe: the critical angle uses the slowest water");
     }

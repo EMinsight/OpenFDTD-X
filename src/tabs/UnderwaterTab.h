@@ -115,6 +115,7 @@ private:
     void selectSection(int index);        // 0 = 音源の位置、1〜 = sspSections
     void showSection();                   // 選んでいる断面を欄・表・説明へ出す
     void updateSolverView();   // ソルバー切替 → 説明文と条件付きパネルの表示
+    void updateSurfaceShape(); // 海面の形の図と内訳
     void updateDerived();      // 基準音速 c₀ / SOFAR 深度 / SSP プロファイル図
     void updateBeamPattern();  // 指向パターン b(θ) の図と数値 (.sbp と同じ式)
     void runPe();              // PE の計算を始める / 中止する (別スレッド)
@@ -190,6 +191,13 @@ private:
 
     QDoubleSpinBox *m_waveHeight;         // 波高 [m]
     QCheckBox      *m_surfSpecular, *m_surfBragg;
+    QCheckBox      *m_surfShape;          // 波の形を反射面として入れる
+    QWidget        *m_surfPanel;          // 波の形の設定 (入れるときだけ見せる)
+    QComboBox      *m_surfKind;           // 風浪 / うねり
+    QDoubleSpinBox *m_swellLength, *m_waveShortest;
+    QSpinBox       *m_waveSeed;
+    MiniPlot       *m_surfPlot;
+    QLabel         *m_surfShapeNote;
 
     QComboBox      *m_sonarDir;           // 全方位 / 指向性 / アレイ / 円形ピストン
     QDoubleSpinBox *m_beamWidth;
