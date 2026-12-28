@@ -4570,6 +4570,23 @@ static void testAudioEditEngine()
             check(dg8.load(p8, &e8) && dg8.acoustic().ga.hasDiffractionGap
                   && dg8.acoustic().ga.diffractionGap,
                   "ga-ofdx: diffraction between obstacles round-trips");
+            // 3 次・4 次と、その反射の上限 (ADR-0018)。既定 2 では書かない
+            check(!ga8().contains("diffraction_reflections")
+                  && !dg8.acoustic().ga.hasDiffractionRefl
+                  && dg8.acoustic().ga.diffractionRefl == 2,
+                  "ga-ofdx: diffraction reflections default to 2 (no key)");
+            dg8.acoustic().ga.diffractionOrder = 4;
+            dg8.acoustic().ga.hasDiffractionRefl = true;
+            dg8.acoustic().ga.diffractionRefl = 1;
+            check(dg8.save(p8, &e8)
+                  && ga8().value("diffraction_order").toInt() == 4
+                  && ga8().value("diffraction_reflections").toInt() == 1,
+                  "ga-ofdx: diffraction order 4 and its reflection limit are written");
+            ofd::Project dh8;
+            check(dh8.load(p8, &e8) && dh8.acoustic().ga.diffractionOrder == 4
+                  && dh8.acoustic().ga.hasDiffractionRefl
+                  && dh8.acoustic().ga.diffractionRefl == 1,
+                  "ga-ofdx: diffraction order 4 and its reflection limit round-trip");
             df8.acoustic().ga = ofd::AcousticOpts::GaParams{};
             check(df8.save(p8, &e8) && bytes8() == base8,
                   "ga-ofdx: clearing diffraction restores byte-identical output");
