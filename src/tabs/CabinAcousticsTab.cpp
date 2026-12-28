@@ -1,5 +1,6 @@
 // CabinAcousticsTab.cpp
 #include "CabinAcousticsTab.h"
+#include "CabinResponsePanel.h"
 #include "../core/Project.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
@@ -292,14 +293,11 @@ const bool s_i18n = [] {
               "下の「騒音源の寄与」(チェックした源のレベルを合成しています)",
               "the contribution table below, which sums the levels of the "
               "ticked sources");
-    I18n::reg("cab_uw_cad", "吸音内装のチェック (吸音率のデータが要ります)",
-              "the absorbing-trim check boxes (they need absorption "
-              "coefficient data)");
     I18n::reg("cab_uw_cad_ok",
-              "3D モデル (STL / OBJ / PLY / 3MF の外接直方体を寸法に使います) と、"
-              "下の音響モード計算",
-              "the 3D model (the bounding box of an STL / OBJ / PLY / 3MF becomes "
-              "the size) and the modal calculation below");
+              "▸ 3D モデル (STL / OBJ / PLY / 3MF) は、外接直方体を下の寸法に使います。吸音内装は「車室の周波数応答」に効きます。",
+              "▸ The bounding box of the 3D model (STL / OBJ / PLY / 3MF) becomes the size below. The interior absorption acts on "
+              "“Cabin frequency response”.");
+    I18n::reg("cab_resp_section", "車室の周波数応答 (直方体近似)", "Cabin frequency response (rectangular approximation)");
     return true;
 }();
 
@@ -487,14 +485,16 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     m_absCarpet = makeCheck(I18n::tr("cab_abs_carpet"), true, sc);
     m_absDoor   = makeCheck(I18n::tr("cab_abs_door"),   true, sc);
     m_absSeat   = makeCheck(I18n::tr("cab_abs_seat"),   true, sc);
+    m_absRoof->setObjectName("cab_abs_roof");
+    m_absCarpet->setObjectName("cab_abs_carpet");
+    m_absDoor->setObjectName("cab_abs_door");
+    m_absSeat->setObjectName("cab_abs_seat");
     sc->form()->addRow(I18n::tr("cab_absorb"),
                        checkRow({ m_absRoof, m_absCarpet, m_absDoor,
                                   m_absSeat }));
     m_cadInfo = makeHint(QString(), sc);
     sc->vbox()->addWidget(m_cadInfo);
-    // 吸音内装のチェックはまだどこにも読まれない (3D モデルは取り込んで
-    // 外接直方体を寸法に使う — 下の音響モード計算へ効く)
-    sc->vbox()->addWidget(tabhelp::unwiredNote(sc, I18n::tr("cab_uw_cad"), I18n::tr("cab_uw_cad_ok")));
+    sc->vbox()->addWidget(makeHint(I18n::tr("cab_uw_cad_ok"), sc));
     v->addWidget(sc);
 
     // ── 車室音響モード (直方体近似の厳密解) ────────────────────────────────
@@ -505,6 +505,7 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     m_modal = makeCheck(I18n::tr("cab_modal"), true, smd);
     smd->form()->addRow(I18n::tr("cab_modal_row"), m_modal);
     m_dimL = numEdit("2.40", smd);
+    m_dimL->setObjectName("cab_dim_l");
     m_dimW = numEdit("1.45", smd);
     m_dimH = numEdit("1.15", smd);
     smd->form()->addRow(I18n::tr("cab_dim_l"), unitRow(m_dimL, "m", smd));
@@ -513,6 +514,7 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     m_temp = numEdit("20", smd);
     smd->form()->addRow(I18n::tr("cab_temp"), unitRow(m_temp, "℃", smd));
     m_fmax = numEdit("200", smd);
+    m_fmax->setObjectName("cab_fmax");
     smd->form()->addRow(I18n::tr("cab_fmax"), unitRow(m_fmax, "Hz", smd));
     m_modeTable = makeTable({ I18n::tr("cab_h_order"), I18n::tr("cab_h_freq"),
                               I18n::tr("cab_h_kind") }, 0, smd, 220);
@@ -521,6 +523,12 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     smd->vbox()->addWidget(m_modeSummary);
     smd->vbox()->addWidget(makeHint(I18n::tr("cab_mode_src"), smd));
     v->addWidget(smd);
+
+    // ── 車室の周波数応答 (吸音内装込み) ─────────────────────────────────────
+    auto *sr = new SectionBox(I18n::tr("cab_resp_section"), body);
+    m_response = new CabinResponsePanel(sr);
+    sr->vbox()->addWidget(m_response);
+    v->addWidget(sr);
 
     // ── 評価 ────────────────────────────────────────────────────────────────
     auto *se = new SectionBox(I18n::tr("cab_metrics_section"), body);
@@ -666,6 +674,8 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
         connect(e, &QLineEdit::textChanged, this,
                 &CabinAcousticsTab::updateModes);
     connect(m_modal, &QCheckBox::toggled, this, &CabinAcousticsTab::updateModes);
+    for (QCheckBox *c : { m_absRoof, m_absCarpet, m_absDoor, m_absSeat })
+        connect(c, &QCheckBox::toggled, this, &CabinAcousticsTab::updateModes);
 
     // 評価: どの指標を対象にするかで表の行が変わる (値は常に未計算)
     for (QCheckBox *c : { m_mSpl, m_mAi, m_mLoudness, m_mSharpness })
@@ -695,6 +705,21 @@ void CabinAcousticsTab::refresh()
 void CabinAcousticsTab::updateModes()
 {
     m_modeTable->setRowCount(0);
+    {
+        CabinResponsePanel::Room room;
+        bool ok = false;
+        const double t0 = m_temp->text().toDouble(&ok);
+        room.size_m[0] = m_dimL->text().toDouble();
+        room.size_m[1] = m_dimW->text().toDouble();
+        room.size_m[2] = m_dimH->text().toDouble();
+        room.c_mps = ok ? rm::soundSpeed(t0) : 0.0;
+        room.fMax_Hz = m_fmax->text().toDouble();
+        room.roof = m_absRoof->isChecked();
+        room.carpet = m_absCarpet->isChecked();
+        room.door = m_absDoor->isChecked();
+        room.seat = m_absSeat->isChecked();
+        m_response->setRoom(room);
+    }
 
     if (!m_modal->isChecked()) {
         m_modeTable->setEnabled(false);

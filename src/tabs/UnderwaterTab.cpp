@@ -1560,8 +1560,10 @@ void UnderwaterTab::updateSurfaceShape()
 void UnderwaterTab::updateDerived()
 {
     const UnderwaterOpts &u = m_p->underwater();
-    clearVectorState();            // 海面の形の計算 (cos が 1000 万回ほど) が遅くならないように
     updatePropagation();
+    // 海面の形の計算 (cos が 1000 万回ほど) を、文字列の処理が入る前に済ませておく (結果は覚えられる)
+    clearVectorState();
+    BellhopIO::surfaceTrack(u);
     updatePe();
     updateTlCurve();
     // 海面の粗さ σ と射出角の扇は .env へ渡る導出量。画面にも出して、

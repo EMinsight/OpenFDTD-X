@@ -688,6 +688,8 @@ set(GUI_SOURCES
     src/tabs/OutdoorNoiseTab.h
     src/tabs/CabinAcousticsTab.cpp
     src/tabs/CabinAcousticsTab.h
+    src/tabs/CabinResponsePanel.cpp
+    src/tabs/CabinResponsePanel.h
     src/tabs/UltrasoundTab.cpp
     src/tabs/UltrasoundImagePanel.cpp
     src/tabs/UltrasoundImagePanel.h
@@ -938,6 +940,7 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/UltrasoundProbe.cpp
     src/acoustics/core/ParabolicEquation.cpp
     src/acoustics/core/SeaSurface.cpp
+    src/acoustics/core/CavityResponse.cpp
     # 直方体の室の鏡像法と、来る向きを保った多チャネル (両耳・Ambisonics・5.1/22.2) の RIR
     src/acoustics/core/ImageSource.cpp
     src/acoustics/core/SphericalHead.cpp
@@ -1054,6 +1057,7 @@ if(BUILD_TESTS)
         ultrasound_image
         ultrasound_heat
         sea_surface
+        cavity
         spatial
         speaker_polar
         arrival_channel
@@ -1319,6 +1323,20 @@ if(BUILD_TESTS)
     add_test(NAME gui.worker COMMAND ofdx_test_worker)
     if(UNIX)
         set_tests_properties(acoustics.ultrasound_tab PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 車内音響タブの、吸音内装込みの周波数応答
+    qt_add_executable(ofdx_test_cabin_response_panel tests/test_cabin_response_panel.cpp)
+    target_include_directories(ofdx_test_cabin_response_panel PRIVATE src)
+    target_link_libraries(ofdx_test_cabin_response_panel PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_cabin_response_panel PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.cabin_response_panel COMMAND ofdx_test_cabin_response_panel)
+    if(UNIX)
+        set_tests_properties(acoustics.cabin_response_panel PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

@@ -1,0 +1,168 @@
+// test_cavity.cpp — 吸音する壁を持つ直方体の応答。
+// 式と別に作った 3 つ (剛い壁のモードの 3 重和、差分法の直接解、どの方向を閉形式にしても同じ値) と比べる。
+#include "acoustics/core/CavityResponse.h"
+#include "test_common.h"
+
+#include <cmath>
+#include <random>
+#include <vector>
+
+using namespace ofd::acoustics;
+
+namespace {
+
+const double kPi = 3.14159265358979323846;
+typedef std::complex<double> cplx;
+
+void coefficients()
+{
+    // 斜め入射 α(θ) = 4 β cosθ / (cosθ + β)² を拡散入射で平均した数値積分
+    for (double y : { 1e-4, 5e-4, 0.01, 0.1, 0.3, 0.638 }) {
+        double sum = 0.0;
+        const int n = 200000;
+        for (int i = 0; i < n; ++i) {
+            const double c = (i + 0.5) / n;
+            sum += 4.0 * y * c / ((c + y) * (c + y)) * 2.0 * c / n;
+        }
+        CHECK_NEAR(cavity::absorption(y) / sum, 1.0, 1e-4);
+        CHECK_NEAR(cavity::admittance(cavity::absorption(y)), y, 1e-3 * y);
+    }
+    CHECK_NEAR(cavity::absorption(0.638), 0.951, 1e-3);
+    CHECK(cavity::absorption(0.6) < cavity::absorption(0.638) && cavity::absorption(0.68) < cavity::absorption(0.638));
+    CHECK(cavity::admittance(0.0) == 0.0 && cavity::admittance(1.0) == cavity::admittance(0.96));
+}
+
+// 剛い壁。共振から離れた周波数で、教科書のモードの 3 重和と比べる
+void rigid()
+{
+    const cavity::Box box = { { 2.4, 1.45, 1.15 }, { { 0, 0 }, { 0, 0 }, { 0, 0 } } };
+    const double s[3] = { 0.3, 0.4, 0.2 }, r[3] = { 1.5, 1.1, 0.95 };
+    for (double k : { 0.4, 2.0, 3.3 }) {
+        double sum = 0.0;
+        const int n = 200;                             // 1/κ² の裾は、交互に打ち消し合って速く小さくなる
+        for (int a = 0; a < n; ++a)
+            for (int b = 0; b < n; ++b)
+                for (int c = 0; c < n; ++c) {
+                    const double x = a * kPi / 2.4, y = b * kPi / 1.45, z = c * kPi / 1.15, t = x * x + y * y + z * z;
+                    // なめらかに打ち切る (箱で切ると裾が振動する)
+                    const double soft = std::exp(-t / (90.0 * 90.0));
+                    const double w = (a ? 2 : 1) * (b ? 2 : 1) * (c ? 2 : 1) / (2.4 * 1.45 * 1.15);
+                    if (soft < 1e-9) break;
+                    sum += soft * w * std::cos(x * 0.3) * std::cos(x * 1.5) * std::cos(y * 0.4) * std::cos(y * 1.1)
+                        * std::cos(z * 0.2) * std::cos(z * 0.95) / (t - k * k);
+                }
+        const cplx p = cavity::response(box, k, s, r);
+        CHECK_NEAR(p.real() / (4.0 * kPi * sum), 1.0, 2e-3);         // 打ち切りの分
+        CHECK(std::abs(p.imag()) < 1e-9 * std::abs(p));
+    }
+}
+
+// どの軸を閉形式にしても、音源と受音点を入れ替えても同じ。固有値を 1 つでも取り違えると合わない
+void axes()
+{
+    std::mt19937 random(3);
+    const auto u = [&random] { return (double(random()) + 0.5) / 4294967296.0; };
+    double worst = 0.0;
+    for (int n = 0; n < 60; ++n) {
+        cavity::Box box;
+        double s[3], r[3];
+        for (int d = 0; d < 3; ++d) {
+            box.size_m[d] = 0.8 + 2.5 * u();
+            for (int e = 0; e < 2; ++e) box.admittance[d][e] = n % 5 == 0 ? 0.638 * u() : 0.2 * u() * u();
+            s[d] = 0.2 * u() * box.size_m[d];
+            r[d] = (0.7 + 0.3 * u()) * box.size_m[d];
+        }
+        const double k = 0.3 + 9.0 * u();
+        const cplx p = cavity::response(box, k, s, r, 0);
+        CHECK(std::isfinite(p.real()));
+        for (int d = 1; d < 3; ++d) worst = std::max(worst, std::abs(cavity::response(box, k, s, r, d) - p) / std::abs(p));
+        worst = std::max(worst, std::abs(cavity::response(box, k, r, s, 0) - p) / std::abs(p));
+    }
+    std::printf("  axes: %.2e\n", worst);
+    CHECK(worst < 1e-5);
+}
+
+// 差分法。壁の面は格子の端のセルの外側にあり、∂p/∂n = −jkβp を面で課す。帯行列を直接解く
+cplx differences(const cavity::Box &box, double k, const int n[3], const int s[3], const int r[3])
+{
+    const double h[3] = { box.size_m[0] / n[0], box.size_m[1] / n[1], box.size_m[2] / n[2] };
+    const int band = n[1] * n[2], total = n[0] * band, width = 2 * band + 1;
+    std::vector<cplx> a(std::size_t(total) * width, 0.0), f(total, 0.0);
+    const int stride[3] = { n[1] * n[2], n[2], 1 };
+    for (int i = 0; i < total; ++i) {
+        const int at[3] = { i / stride[0], i / stride[1] % n[1], i % n[2] };
+        cplx d = k * k;
+        for (int e = 0; e < 3; ++e) {
+            const double g = 1.0 / (h[e] * h[e]);
+            for (int side = 0; side < 2; ++side) {
+                if (at[e] == (side ? n[e] - 1 : 0)) {
+                    const cplx y = cplx(0.0, k * box.admittance[e][side]);
+                    d -= y / (1.0 + 0.5 * h[e] * y) / h[e];
+                } else {
+                    d -= g;
+                    a[std::size_t(i) * width + band + (side ? stride[e] : -stride[e])] = g;
+                }
+            }
+        }
+        a[std::size_t(i) * width + band] = d;
+    }
+    f[s[0] * stride[0] + s[1] * stride[1] + s[2]] = -1.0 / (h[0] * h[1] * h[2]);
+    for (int i = 0; i < total; ++i)
+        for (int j = i + 1; j <= std::min(total - 1, i + band); ++j) {
+            const cplx w = a[std::size_t(j) * width + band + i - j] / a[std::size_t(i) * width + band];
+            if (w == 0.0) continue;
+            for (int c = 0; c <= band && i + c < total; ++c)
+                a[std::size_t(j) * width + band + i - j + c] -= w * a[std::size_t(i) * width + band + c];
+            f[j] -= w * f[i];
+        }
+    for (int i = total - 1; i >= 0; --i) {
+        for (int c = 1; c <= band && i + c < total; ++c) f[i] -= a[std::size_t(i) * width + band + c] * f[i + c];
+        f[i] /= a[std::size_t(i) * width + band];
+    }
+    return 4.0 * kPi * f[r[0] * stride[0] + r[1] * stride[1] + r[2]];
+}
+
+void againstDifferences()
+{
+    const cavity::Box box = { { 1.2, 0.9, 0.6 }, { { 0.02, 0.3 }, { 0.0, 0.1 }, { 0.15, 0.05 } } };
+    for (double k : { 1.0, 3.6, 5.5 }) {
+        cplx p[2];
+        cplx want = 0.0;
+        for (int fine = 0; fine < 2; ++fine) {
+            // 3 倍に細かくすると、粗い格子のセルの中心が細かい格子の中心にも来る
+            const int m = fine ? 3 : 1, n[3] = { 8 * m, 6 * m, 4 * m };
+            const int s[3] = { fine ? 4 : 1, fine ? 4 : 1, fine ? 1 : 0 }, r[3] = { fine ? 19 : 6, fine ? 13 : 4, fine ? 7 : 2 };
+            p[fine] = differences(box, k, n, s, r);
+            const double x[3] = { 0.225, 0.225, 0.075 }, y[3] = { 0.975, 0.675, 0.375 };
+            want = cavity::response(box, k, x, y);
+        }
+        const cplx limit = p[1] + (p[1] - p[0]) / 8.0;          // 2 次の誤差を消す
+        std::printf("  differences k %.1f: %.4f (without extrapolation %.4f)\n", k, std::abs(limit - want) / std::abs(want),
+                    std::abs(p[1] - want) / std::abs(want));
+        CHECK(std::abs(limit - want) < 0.01 * std::abs(want));
+    }
+}
+
+void refused()
+{
+    cavity::Box box = { { 2, 1.5, 1.2 }, { { 0.1, 0.1 }, { 0.1, 0.1 }, { 0.1, 0.1 } } };
+    const double s[3] = { 0.5, 0.5, 0.5 }, near[3] = { 0.505, 0.505, 0.505 }, out[3] = { 2.1, 0.5, 0.5 }, far[3] = { 1.8, 1.0, 1.0 };
+    CHECK(std::isfinite(cavity::response(box, 3.0, s, far).real()));
+    CHECK(!std::isfinite(cavity::response(box, 3.0, s, near).real()));
+    CHECK(!std::isfinite(cavity::response(box, 3.0, s, out).real()));
+    CHECK(!std::isfinite(cavity::response(box, 0.0, s, far).real()));
+    box.admittance[1][0] = -0.1;
+    CHECK(!cavity::valid(box) && !std::isfinite(cavity::response(box, 3.0, s, far).real()));
+}
+
+} // namespace
+
+int main()
+{
+    coefficients();
+    rigid();
+    axes();
+    againstDifferences();
+    refused();
+    return testutil::summary("cavity");
+}
