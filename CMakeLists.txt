@@ -1060,6 +1060,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 3D 表示の三角柱・角錐台・円錐台が、計算と同じ位置・大きさで描かれること
+    qt_add_executable(ofdx_test_viewport_shapes tests/test_viewport_shapes.cpp)
+    target_include_directories(ofdx_test_viewport_shapes PRIVATE src)
+    target_link_libraries(ofdx_test_viewport_shapes PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_viewport_shapes PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.viewport_shapes COMMAND ofdx_test_viewport_shapes)
+    if(UNIX)
+        set_tests_properties(gui.viewport_shapes PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 回路・光回路のファイル (GDS 階層 / KiCad / Gerber / ネットリスト) の取込
     qt_add_executable(ofdx_test_circuit_files tests/test_circuit_files.cpp)
     target_include_directories(ofdx_test_circuit_files PRIVATE src)
