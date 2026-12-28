@@ -1010,9 +1010,11 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         }
         if (!(a.imageSource == AcousticOpts::ImageSource())) {   // 鏡像法の RIR
             const AcousticOpts::ImageSource &s = a.imageSource;
-            ac["image_source"] = QJsonObject{
+            QJsonObject o{
                 { "format", s.format }, { "max_order", s.maxOrder }, { "duration_s", s.duration_s },
                 { "face_source", s.faceSource }, { "facing_deg", s.facing_deg }, { "probe", s.probe } };
+            if (!s.hrtf.isEmpty()) o["hrtf"] = s.hrtf;
+            ac["image_source"] = o;
         }
         if (!(a.sourceDirectivity == AcousticOpts::SourceDirectivity())) {
             static const char *const kKind[5] = { "first_order", "piston", "coverage", "line_element", "measured" };
@@ -2138,6 +2140,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.faceSource = o.value("face_source").toBool(s.faceSource);
             s.facing_deg = qBound(-360.0, o.value("facing_deg").toDouble(s.facing_deg), 360.0);
             s.probe = qMax(0, o.value("probe").toInt(s.probe));
+            s.hrtf = o.value("hrtf").toString();
         }
         if (ac.value("source_directivity").isObject()) {
             static const char *const kKind[5] = { "first_order", "piston", "coverage", "line_element", "measured" };

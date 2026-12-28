@@ -23,13 +23,16 @@ struct SpatialRirJob {
     double receiver[3] = { 0, 0, 0 };
     acoustics::SpatialRirConfig config;
     int    objects = 0;            // 計算に入らない室内の物の数
-    int    number = 0;             // エラーになった音源・受音点の番号 (1 起点)
+    int    number = 0;             // エラーになった音源・受音点の番号 (1 起点)。BadHead なら SofaProblem
+    QString hrtf;                  // 測定した頭 (SOFA)。空なら剛な球。計算の初めに読む
+    int    headDirections = 0, headSkipped = 0;       // 読んだ向きの数、ほかの距離で使わなかった数
+    double headGap_deg = 0.0;      // 測った向きから最も離れた向き
     double predictedRt[6] = { 0, 0, 0, 0, 0, 0 };   // 面の吸音率から Eyring の式 [s]
 };
 
 enum class SpatialRirStatus {
     Ok, NoMesh, NoSource, NoReceiver, SourceOutside, ReceiverOutside, NotBox, NoAbsorption, BadDirectivity,
-    BadInput, Cancelled, Failed
+    BadInput, BadHead, Cancelled, Failed
 };
 
 SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job);

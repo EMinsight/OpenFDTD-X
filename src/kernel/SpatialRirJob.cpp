@@ -4,6 +4,7 @@
 #include "../acoustics/core/EnvironmentalNoise.h"
 #include "../core/Project.h"
 #include "../core/RoomAcoustics.h"
+#include "../io/SofaIO.h"
 
 #include <QJsonArray>
 #include <QtMath>
@@ -138,6 +139,7 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job)
 
     SpatialRirConfig &c = job->config;
     c.sampleRateHz = std::max(a.sampleRate, 32000);
+    job->hrtf = o.hrtf;
     c.format = SpatialFormat(qBound(0, o.format, int(SpatialFormat::Surround222)));
     c.maxOrder = o.maxOrder > 0 ? o.maxOrder : -1;
     c.durationSeconds = o.duration_s;
@@ -234,6 +236,26 @@ SpatialRirResult runSpatialRir(const SpatialRirJob &job, bool metrics, const std
     typedef SpatialRirStatus St;
     SpatialRirResult out;
     out.job = job;
+    if (!job.hrtf.isEmpty() && (metrics || job.config.format == SpatialFormat::Binaural)) {
+        SofaHead head;
+        SofaProblem why = readSofaHead(job.hrtf, &head);
+        if (why == SofaProblem::None) {
+            const auto table = MeasuredHead::build(head.impulses, job.config.sampleRateHz);
+            if (table.success()) {
+                out.job.config.measured = table.value();
+                out.job.headDirections = int(table.value()->directions());
+                out.job.headSkipped = head.skipped;
+                out.job.headGap_deg = table.value()->widestGap_deg();
+            } else {
+                why = SofaProblem::Unusable;
+            }
+        }
+        if (why != SofaProblem::None) {
+            out.job.number = int(why);
+            out.status = St::BadHead;
+            return out;
+        }
+    }
     const auto part = [&](double from, double width) {
         return [&, from, width](double q) {
             if (progress) progress(from + width * q);
@@ -241,11 +263,11 @@ SpatialRirResult runSpatialRir(const SpatialRirJob &job, bool metrics, const std
         };
     };
     const auto failed = [&] { out.status = cancel && *cancel ? St::Cancelled : St::BadInput; return out; };
-    AcousticResult<SpatialRir> r = renderSpatialRir(job.room, job.sources, job.receiver, job.config, part(0.0, metrics ? 0.4 : 1.0));
+    AcousticResult<SpatialRir> r = renderSpatialRir(job.room, job.sources, job.receiver, out.job.config, part(0.0, metrics ? 0.4 : 1.0));
     if (!r.success()) return failed();
     out.rir = std::move(r.value());
     if (metrics) {
-        SpatialRirConfig c = job.config;
+        SpatialRirConfig c = out.job.config;
         c.durationSeconds = out.rir.rir.durationSeconds();
         const double late = c.durationSeconds - out.rir.directSeconds - 0.08;
         const AcousticResult<SpatialMetrics> m =

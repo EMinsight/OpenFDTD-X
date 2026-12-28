@@ -454,6 +454,8 @@ set(CORE_SOURCES
     src/kernel/ScatterCrossSections.h
     src/kernel/FieldHeating.cpp
     src/kernel/FieldHeating.h
+    src/io/SofaIO.cpp
+    src/io/SofaIO.h
     src/kernel/SpatialRirJob.cpp
     src/kernel/SpatialRirJob.h
     src/kernel/ShieldingRun.cpp
@@ -948,6 +950,7 @@ add_library(ofdx_acoustic_core STATIC
     # 直方体の室の鏡像法と、来る向きを保った多チャネル (両耳・Ambisonics・5.1/22.2) の RIR
     src/acoustics/core/ImageSource.cpp
     src/acoustics/core/SphericalHead.cpp
+    src/acoustics/core/MeasuredHead.cpp
     src/acoustics/core/SpatialRir.cpp
     # スピーカーの指向性 (水平・垂直の測定値と公称の指向角)
     src/acoustics/core/SpeakerPolar.cpp
@@ -1042,6 +1045,7 @@ if(BUILD_TESTS)
         clarity
         clipping
         convolution
+        measured_head
         direct_sound
         estimator
         fft
@@ -1185,6 +1189,8 @@ if(BUILD_TESTS)
         WIN32_EXECUTABLE OFF
         MACOSX_BUNDLE    OFF
     )
+    target_compile_definitions(ofdx_test_spatial_rir_panel PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     add_test(NAME acoustics.spatial_rir_panel COMMAND ofdx_test_spatial_rir_panel)
     if(UNIX)
         set_tests_properties(acoustics.spatial_rir_panel PROPERTIES

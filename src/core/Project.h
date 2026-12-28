@@ -756,8 +756,9 @@ struct AcousticOpts {
         bool   faceSource = true;   // 受音点の正面を 1 番目の音源へ向ける
         double facing_deg = 0.0;    // faceSource = false のときの方位 (+x から反時計回り)
         int    probe = 0;           // probes() の 0 起点
+        QString hrtf;               // 測定した頭 (SOFA ファイル)。空なら剛な球。空でないときだけ書く
         bool operator==(const ImageSource &o) const {
-            return format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
+            return hrtf == o.hrtf && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
                 && faceSource == o.faceSource && facing_deg == o.facing_deg && probe == o.probe;
         }
     };

@@ -347,6 +347,45 @@ bool H5Reader::readOuter(const QString &path, const QString &dset, int index,
     return true;
 }
 
+bool H5Reader::readStringAttribute(const QString &path, const QString &object,
+                                   const QString &name, QString *out)
+{
+    const H5Lock lock(h5Mutex());
+    Ids id;
+    id.file = openRead(path, nullptr);
+    if (id.file < 0) return false;
+    const QByteArray at = object.toUtf8(), key = name.toUtf8();
+    if (H5Aexists_by_name(id.file, at.constData(), key.constData(), H5P_DEFAULT) <= 0) return false;
+    const hid_t attr = H5Aopen_by_name(id.file, at.constData(), key.constData(), H5P_DEFAULT, H5P_DEFAULT);
+    if (attr < 0) return false;
+    const hid_t type = H5Aget_type(attr);
+    id.space = H5Aget_space(attr);
+    bool ok = false;
+    if (H5Tget_class(type) == H5T_STRING && H5Sget_simple_extent_npoints(id.space) == 1) {
+        if (H5Tis_variable_str(type) > 0) {
+            char *text = nullptr;
+            const hid_t mem = H5Tcopy(H5T_C_S1);
+            H5Tset_size(mem, H5T_VARIABLE);
+            H5Tset_cset(mem, H5Tget_cset(type));
+            if (H5Aread(attr, mem, &text) >= 0 && text) {
+                *out = QString::fromUtf8(text);
+                ok = true;
+            }
+            if (text) H5free_memory(text);
+            H5Tclose(mem);
+        } else {
+            QByteArray text(int(H5Tget_size(type)) + 1, '\0');
+            if (H5Aread(attr, type, text.data()) >= 0) {
+                *out = QString::fromUtf8(text.constData());
+                ok = true;
+            }
+        }
+    }
+    H5Tclose(type);
+    H5Aclose(attr);
+    return ok;
+}
+
 bool H5Reader::readAll(const QString &path, const QString &dset,
                        QVector<double> &out, QVector<qlonglong> &dims,
                        QString *err)
@@ -881,6 +920,11 @@ bool H5Reader::readOuter(const QString &, const QString &, int, std::vector<floa
     if (err) *err = QStringLiteral("built without HDF5 (USE_HDF5=OFF)");
     return false;
 }
+bool H5Reader::readStringAttribute(const QString &, const QString &, const QString &, QString *)
+{
+    return false;
+}
+
 bool H5Reader::readAll(const QString &, const QString &, QVector<double> &,
                        QVector<qlonglong> &, QString *err)
 {

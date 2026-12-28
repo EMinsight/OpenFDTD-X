@@ -642,15 +642,15 @@ const bool s_i18n = [] {
     I18n::reg("asrc_hrtf",
               "頭のモデル (HRTF)",
               "Head model (HRTF)");
-    I18n::reg("asrc_hrtf_personal", "個人化 HRTF (.sofa)",
-              "Personalised HRTF (.sofa)");
+    I18n::reg("asrc_hrtf_personal", "測定した頭 (SOFA ファイル…)",
+              "Measured head (SOFA file…)");
     I18n::reg("asrc_convmode", "畳み込み方式", "Convolution method");
     I18n::reg("asrc_conv_wired",
               "入力 WAV は可聴化タブのドライ音源と同じものです。複数チャネルの WAV は 1ch に混ぜます。室と吸音率は音響タブの設定を使います。",
               "The input WAV is the same as the dry source on the Auralization tab. A multichannel WAV is mixed to one channel. The room and its absorption come from the Acoustics tab.");
     I18n::reg("asrc_hrtf_why",
-              "剛な球の頭は計算で求めます。耳介が無いので、上下と前後は聞き分けにくくなります。測定したデータベース (KEMAR / CIPIC / SADIE II) は第三者のもので、同梱していません。",
-              "The rigid-sphere head is computed. It has no outer ear, so up/down and front/back are hard to tell apart. The measured databases (KEMAR / CIPIC / SADIE II) belong to third parties and are not bundled.");
+              "剛な球の頭は計算で求めます。耳介が無いので、上下と前後は聞き分けにくくなります。測定したデータベース (KEMAR / CIPIC / SADIE II) は第三者のもので、同梱していません。配布元の SOFA ファイルを「測定した頭」で選べば使えます。",
+              "The rigid-sphere head is computed. It has no outer ear, so up/down and front/back are hard to tell apart. The measured databases (KEMAR / CIPIC / SADIE II) belong to third parties and are not bundled; choose their SOFA file under \"Measured head\".");
     I18n::reg("asrc_cv_why",
               "畳み込みエンジンは FFT の重畳加算で固定です。直接畳み込みと"
               "分割畳み込みの違いは実時間処理の遅延と CPU 負荷で、"
@@ -2091,6 +2091,8 @@ void AcousticSourceTab::refreshConvBindings()
         const bool computed = m_convRecv->currentData().userType() == QMetaType::Int;
         m_outChannels->setCurrentIndex(s.format);
         m_outChannels->setEnabled(computed);
+        m_headModel->setItemText(4, s.hrtf.isEmpty() ? I18n::tr("asrc_hrtf_personal") : I18n::tr("srir_h_file").arg(QFileInfo(s.hrtf).fileName()));
+        m_headModel->setCurrentIndex(s.hrtf.isEmpty() ? 0 : 4);
         m_headModel->setEnabled(computed && s.format == int(acoustics::SpatialFormat::Binaural));
         m_updating = was;
     }
@@ -2604,7 +2606,19 @@ QWidget *AcousticSourceTab::buildAuralPage()
     m_headModel->addItem("SADIE II (York)");
     m_headModel->addItem(I18n::tr("asrc_hrtf_personal"));
     m_headModel->setToolTip(I18n::tr("asrc_hrtf_why"));
-    tabhelp::disableComboItems(m_headModel, { 1, 2, 3, 4 }, I18n::tr("asrc_hrtf_why"));
+    tabhelp::disableComboItems(m_headModel, { 1, 2, 3 }, I18n::tr("asrc_hrtf_why"));
+    m_headModel->setObjectName(QStringLiteral("auralHead"));
+    connect(m_headModel, &QComboBox::activated, this, [this](int i) {
+        AcousticOpts::ImageSource &s = m_p->acoustic().imageSource;
+        QString file;
+        if (i == 4) {
+            file = SpatialRirPanel::askHead(this, s.hrtf);
+            if (file.isEmpty()) file = s.hrtf;
+        }
+        s.hrtf = file;
+        m_p->touch();
+        refreshConvBindings();
+    });
     sc->form()->addRow(I18n::tr("asrc_hrtf"), m_headModel);
     // 畳み込みは FFT 重畳加算で固定 (差が出るのは実時間処理だけ)
     auto *conv = new QComboBox(sc);
@@ -2821,7 +2835,7 @@ void AcousticSourceTab::renderAuralWav()
         m_renderBtn->setText(I18n::tr("asrc_btn_render"));
         const AuralRenderResult &r = *out;
         if (!r.ok) {
-            m_renderStatus->setText(r.status != SpatialRirStatus::Ok ? SpatialRirPanel::statusText(r.status, 0)
+            m_renderStatus->setText(r.status != SpatialRirStatus::Ok ? SpatialRirPanel::statusText(r.status, r.rir.job.number)
                                                                     : I18n::tr("asrc_r_error").arg(r.error));
             return;
         }

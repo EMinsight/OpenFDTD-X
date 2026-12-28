@@ -86,6 +86,11 @@ public:
                         QVector<double> &out, QVector<qlonglong> &dims,
                         QString *err = nullptr);
 
+    // 文字列の属性を読む。object はデータセットかグループのパス ("/" はルート)。
+    // 長さ固定と可変長の両方 (netCDF-4 / SOFA は書き手によって違う)
+    static bool readStringAttribute(const QString &path, const QString &object,
+                                    const QString &name, QString *out);
+
     // ofd/orcwa レイアウトの空間再構成 — z 中央断面の |E| を作る
     // (rows = Ny+1, cols = Nx+1, 行 0 = +y 側)。2 レイアウトに対応:
     //  (a) 新 (OpenFDTD sol/outputHdf5.c): /freqdomain/E

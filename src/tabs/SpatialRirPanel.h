@@ -40,6 +40,8 @@ public:
     // 他のタブの出力形式の一覧と、エラーの文も同じものを使う
     static QStringList formatNames();
     static QString statusText(SpatialRirStatus s, int number);
+    // SOFA ファイルを選ぶ窓。取り消したら空
+    static QString askHead(QWidget *parent, const QString &now);
     static QString warnings(const SpatialRirResult &r);
 
 private:
@@ -55,6 +57,7 @@ private:
     QComboBox       *m_probe, *m_format;
     QSpinBox        *m_order;
     QDoubleSpinBox  *m_duration, *m_facing, *m_scatter;
+    QComboBox       *m_head;
     QCheckBox       *m_face;
     QPushButton     *m_run, *m_save, *m_use;
     QLabel          *m_status;

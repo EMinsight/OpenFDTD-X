@@ -2,7 +2,7 @@
 // Qt 非依存 / C++14
 //
 //   モノラル     全部の経路の和
-//   両耳         剛な球の頭 (SphericalHead)。経路ごとに、耳への向きに応じた時間差と音色
+//   両耳         剛な球の頭 (SphericalHead) か、測定した頭 (MeasuredHead)。経路ごとに、耳への向きに応じた時間差と音色
 //   Ambisonics   ACN の順・SN3D の規格化 (AmbiX)。1〜3 次
 //   5.1ch        ITU-R BS.775 の配置 (0, ±30, ±110°)。隣り合う 2 本で挟む (2 次元の VBAP)。
 //                上下の向きは水平に倒す。LFE は無音
@@ -17,12 +17,14 @@
 #pragma once
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "AcousticError.h"
 #include "AudioBuffer.h"
 #include "ImageSource.h"
+#include "MeasuredHead.h"
 #include "SphericalHead.h"
 
 namespace ofd {
@@ -38,6 +40,7 @@ struct SpatialRirConfig {
     SpatialFormat format;
     double facing_deg;            // 正面の方位 (x 軸から反時計回り)。傾きは水平
     SphericalHead head;           // 音速は室の値を使う
+    std::shared_ptr<const MeasuredHead> measured;   // あれば head の代わりに使う (サンプリング周波数は同じこと)
     int    maxOrder;              // < 0 なら回数で切らない
     double durationSeconds;       // 0 なら、残響が 60 dB 落ちるまで
     std::size_t maxPaths;         // これを超えないように長さを縮める
@@ -78,7 +81,7 @@ struct SpatialMetrics {
     double bqi() const { return 1.0 - iaccEarly; }
     SpatialMetrics() : valid(false), lf(0.0), lfc(0.0), iaccEarly(0.0), iaccLate(0.0), strength_dB(0.0) {}
 };
-// 両耳は剛な球の頭。ダミーヘッドの測定値とは一致しない (球は耳介・胴が無い)。
+// 両耳は c.measured か剛な球の頭。球はダミーヘッドの測定値とは一致しない (耳介・胴が無い)。
 // lateSeconds = 80 ms 以降を見る長さ。0 なら iaccLate と strength_dB を出さない (初期の経路だけで速い)
 AcousticResult<SpatialMetrics> spatialMetrics(const ShoeboxRoom &room, const std::vector<IsmSource> &sources,
                                               const double receiver[3], const SpatialRirConfig &c,

@@ -188,7 +188,7 @@ std::vector<std::string> spatialChannelNames(SpatialFormat f)
 }
 
 SpatialRirConfig::SpatialRirConfig()
-    : sampleRateHz(48000.0), format(SpatialFormat::Mono), facing_deg(0.0), head(), maxOrder(-1),
+    : sampleRateHz(48000.0), format(SpatialFormat::Mono), facing_deg(0.0), head(), measured(), maxOrder(-1),
       durationSeconds(0.0), maxPaths(3000000)
 {
 }
@@ -392,7 +392,7 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
     const double fs = c.sampleRateHz;
     if (!(fs >= 32000.0) || !(fs <= 400000.0) || sources.empty() || !std::isfinite(c.facing_deg)
         || !(c.durationSeconds >= 0.0) || !(c.durationSeconds <= 60.0) || !(c.head.radius > 0.0)
-        || !(c.head.radius < 1.0) || c.maxPaths == 0)
+        || !(c.head.radius < 1.0) || c.maxPaths == 0 || (c.measured && c.measured->sampleRateHz() != fs))
         return R::error(AcousticErrorCode::InvalidArgument, "spatial rir: bad settings");
     SpatialRir out;
     SphericalHead head = c.head;
@@ -434,16 +434,19 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
 
     const int nch = channelCount(c.format), order = ambisonicOrder(c.format);
     const bool ears = c.format == SpatialFormat::Binaural;
+    const MeasuredHead *const real = ears ? c.measured.get() : nullptr;
     const std::shared_ptr<const KernelTable> shared =
-        ears ? sharedHeadTable(head, fs) : std::make_shared<const KernelTable>(sincTable());
+        ears && !real ? sharedHeadTable(head, fs) : std::make_shared<const KernelTable>(sincTable());
     const KernelTable &table = *shared;
     const SpeakerPanner panner(c.format);
     double ear[2][3];
     head.earDirection(0, ear[0]);
     head.earDirection(1, ear[1]);
     // 先頭側の余白は、耳への先回りと FIR の前の部分
-    const std::size_t lead = std::size_t(table.pre + std::ceil(head.radius / room.soundSpeed * fs) + 2);
-    const std::size_t total = lead + frames + std::size_t(table.taps) + 2;
+    const int width = real ? real->taps() : table.taps, before = real ? real->pre() : table.pre;
+    const double ahead = real ? std::max(-real->earliest(), 0.0) : head.radius / room.soundSpeed;
+    const std::size_t lead = std::size_t(before + std::ceil(ahead * fs) + 2);
+    const std::size_t total = lead + frames + std::size_t(width) + 2;
     std::vector<std::vector<float>> buf(std::size_t(nch * kIsmBands), std::vector<float>(total, 0.0f));
 
     double expected = 0.0;
@@ -451,7 +454,7 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
         expected += expectedImageCount(room, std::min(seconds - s.delaySeconds, fade) * room.soundSpeed);
     expected = std::max(expected, 1.0);
     bool cancelled = false, usable = true;
-    std::vector<double> kernel(std::size_t(table.taps)), gain(std::size_t(nch), 1.0);
+    std::vector<double> kernel(std::size_t(width), 0.0), gain(std::size_t(nch), 1.0);
     const auto place = [&](double t, int channel0, int channels, int angle, double share, const double *g) {
         const double at = t * fs;
         const double whole = std::floor(at);
@@ -477,10 +480,26 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
             }
         }
     };
+    const auto placeMeasured = [&](double t, int e, const MeasuredHead::Blend &b, const double *g) {
+        const double at = t * fs, whole = std::floor(at);
+        const long long start = (long long)whole + (long long)(lead) - before;
+        if (start < 0 || std::size_t(start) + std::size_t(width) > total) return;
+        real->kernel(b, e, at - whole, kernel.data());
+        for (int q = 0; q < kIsmBands; ++q) {
+            float *o = &buf[std::size_t(e * kIsmBands + q)][std::size_t(start)];
+            const float gw = float(g[q]);
+            for (int i = 0; i < width; ++i) o[i] += gw * float(kernel[std::size_t(i)]);
+        }
+    };
     // 受音点に時刻 t (その経路の音)・向き from で届く音を足す
     const auto arrive = [&](double t, const double from[3], const double *g) {
         double d[3];
         toHead(from, c.facing_deg, d);
+        if (real) {
+            const MeasuredHead::Blend b = real->blend(d);
+            for (int e = 0; e < 2; ++e) placeMeasured(t + real->arrival(b, e), e, b, g);
+            return;
+        }
         if (ears) {
             for (int e = 0; e < 2; ++e) {
                 const double mu = std::min(std::max(d[0] * ear[e][0] + d[1] * ear[e][1] + d[2] * ear[e][2], -1.0), 1.0);

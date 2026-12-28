@@ -4,6 +4,8 @@
 #include "acoustics/qt/QtAcousticAdapter.h"
 #include "core/Project.h"
 #include "core/RoomAcoustics.h"
+#include "io/H5Reader.h"
+#include "io/SofaIO.h"
 #include "kernel/SpatialRirJob.h"
 #include "tabs/AcousticSourceTab.h"
 #include "tabs/AcousticTab.h"
@@ -16,6 +18,7 @@
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -54,6 +57,29 @@ int onset(const std::vector<double> &x)
     for (double v : x) m = std::max(m, std::fabs(v));
     for (std::size_t i = 0; i < x.size(); ++i) if (std::fabs(x[i]) > 0.1 * m) return int(i);
     return -1;
+}
+
+// 合成の SOFA (tests/data/sofa/make.py)。向き d の耳 e のパルスは、大きさ 1 + 0.5c、(24 − 12c) サンプル目 (c = ±y)
+void readsSofa(const QString &name, int skipped, double distance)
+{
+    const QString file = QStringLiteral(OFDX_TEST_DATA "/sofa/") + name;
+    SofaHead h;
+    const SofaProblem s = readSofaHead(file, &h);
+    if (!H5Reader::available()) { check(s == SofaProblem::NoHdf5, "a build without HDF5 says so"); return; }
+    check(s == SofaProblem::None && h.impulses.direction.size() == 61 * 3 && h.skipped == skipped && near(h.distance_m, distance, 1e-9)
+              && h.impulses.sampleRateHz == 48000 && h.impulses.taps == 64, "the size of the file");
+    double worst = 0, front = 0;
+    for (std::size_t i = 0; i < h.impulses.direction.size() / 3; ++i) {
+        const double *d = &h.impulses.direction[3 * i], len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        front = std::max(front, d[0] / len);
+        for (int e = 0; e < 2; ++e) {
+            const double c = (e ? -1 : 1) * d[1] / len, late = h.impulses.delaySamples.empty() ? 0 : h.impulses.delaySamples[2 * i + std::size_t(e)];
+            for (int k = 0; k < 64; ++k)
+                worst = std::max(worst, std::fabs(h.impulses.impulse[(2 * i + std::size_t(e)) * 64 + std::size_t(k)]
+                                                  - (1 + 0.5 * c) * std::exp(-0.5 * std::pow((k - (24 - 12 * c - late)) / 1.5, 2))));
+        }
+    }
+    check(worst < 1e-6 && near(front, 1, 1e-9), "every response belongs to its direction and ear");
 }
 } // namespace
 
@@ -256,11 +282,61 @@ int main(int argc, char **argv)
     p.touch();
     calculate();
     q = panel->result();
+    const double sphereIacc = q ? q->spatial.iaccEarly : 0;
     const int itd = q ? onset(q->rir.rir.channels[1]) - onset(q->rir.rir.channels[0]) : 0;
     check(itd > 25 && itd < 45, "a source on the left reaches the left ear 0.5 to 0.9 ms earlier");
     check(q && status->text().contains(I18n::tr("srir_w_objects").arg(1)), "objects in the room are reported");
     p.geometries().clear();
     p.touch();
+
+    // ── 測定した頭 (SOFA) ──
+    readsSofa("plain.sofa", 0, 1.2);
+    readsSofa("turned.sofa", 61, 1.0);
+    auto *head = panel->findChild<QComboBox *>("spatialHead");
+    check(head->currentIndex() == 0, "a rigid sphere at first");
+    const auto withHead = [&](const QString &file) {
+        a.imageSource.hrtf = file;
+        p.touch();
+        check(!panel->result() && head->currentIndex() == 1 && head->itemText(1).contains(QFileInfo(file).fileName()), "the chosen file is shown");
+        calculate();
+        return panel->result();
+    };
+    const auto problem = [&](const QString &file, int number, const char *what) {
+        check(!withHead(file) && status->text() == I18n::tr(qPrintable(QStringLiteral("srir_h_e%1").arg(number))), what);
+    };
+    const QString data = QStringLiteral(OFDX_TEST_DATA "/sofa/");
+    if (H5Reader::available()) {
+        q = withHead(data + "plain.sofa");
+        // 音源は正面から見て左。c = 向きの y 成分で、左右の差は 24c サンプル、比は (1 + c/2) / (1 − c/2)。
+        // パルスの幅は 1.5 サンプルなので、頂点が標本の間に来ると最大の標本は 5 % まで低い
+        const double dx = p.feeds()[0].x - p.probes()[0].x, dy = p.feeds()[0].y - p.probes()[0].y, dz = p.feeds()[0].z - p.probes()[0].z;
+        const double side = dy / std::sqrt(dx * dx + dy * dy + dz * dz);
+        const int lag = q ? onset(q->rir.rir.channels[1]) - onset(q->rir.rir.channels[0]) : 0;
+        const double ratio = q ? *std::max_element(q->rir.rir.channels[0].begin(), q->rir.rir.channels[0].begin() + onset(q->rir.rir.channels[0]) + 20)
+                                 / *std::max_element(q->rir.rir.channels[1].begin(), q->rir.rir.channels[1].begin() + onset(q->rir.rir.channels[1]) + 20) : 0;
+        std::printf("SOFA: lag %d, ratio %.2f, IACC %.3f, side %.3f\n", lag, ratio, q ? q->spatial.iaccEarly : 0, side);
+        check(side > 0.9 && std::fabs(lag - 24 * side) <= 1.01 && near(ratio, (1 + side / 2) / (1 - side / 2), 0.17), "the measured head gives its own time and level difference");
+        check(status->text().contains(I18n::tr("srir_h_used").arg(61)) && status->text().contains(I18n::tr("srir_h_gap").arg(29))
+                  && !status->text().contains(I18n::tr("srir_h_skip")) && table->item(7, 2)->text() == I18n::tr("srir_n_iacc_m"),
+              "and the screen says which head was used");
+        const double iacc = q ? q->spatial.iaccEarly : 0;
+        std::printf("IACC: sphere %.3f\n", sphereIacc);
+        check(std::fabs(iacc - sphereIacc) > 0.01, "the interaural correlation is the one of the measured head");
+        q = withHead(data + "turned.sofa");
+        check(q && status->text().contains(I18n::tr("srir_h_skip")) && near(q->spatial.iaccEarly, iacc, 1e-4), "the same head, written another way, hears the same");
+        problem(data + "room.sofa", 4, "a room response is refused");
+        problem(QStringLiteral(OFDX_TEST_DATA "/dipole.ofd"), 3, "another file is refused");
+        problem(dir.filePath("none.sofa"), 2, "a missing file is refused");
+    } else {
+        problem(data + "plain.sofa", 1, "a build without HDF5 says so on the screen");
+    }
+    const QString chosen = a.imageSource.hrtf;
+    panel->findChild<QSpinBox *>("spatialOrder")->setValue(5);
+    check(!chosen.isEmpty() && a.imageSource.maxOrder == 5 && a.imageSource.hrtf == chosen, "the other controls keep the chosen head");
+    a.imageSource.maxOrder = 0;
+    a.imageSource.hrtf.clear();
+    p.touch();
+    check(head->currentIndex() == 0, "back to the sphere");
 
     // ── WAV と、ほかのタブへの引き渡し ──
     panel->findChild<QComboBox *>("spatialFormat")->setCurrentIndex(2);

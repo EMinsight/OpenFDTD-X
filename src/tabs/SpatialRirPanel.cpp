@@ -14,6 +14,7 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -44,14 +45,41 @@ const bool s_i18n = [] {
     I18n::reg("srir_f_bin", "両耳 (ヘッドホン、2ch)", "Binaural (headphones, 2ch)");
     I18n::reg("srir_f_amb", "Ambisonics %1 次 (AmbiX、%2ch)", "Ambisonics order %1 (AmbiX, %2ch)");
     I18n::reg("srir_format_tip",
-        "両耳は、頭を半径 8.75 cm の剛な球とみなして計算します。左右の時間差と音の大きさの差は入りますが、耳介が"
+        "両耳は、下の「頭」で計算します。初めは半径 8.75 cm の剛な球です。球では、左右の時間差と音の大きさの差は入りますが、耳介が"
         "無いので、上下と前後は聞き分けにくくなります。\n"
         "Ambisonics はチャネルの順が ACN、規格化が SN3D (AmbiX) です。\n"
         "5.1ch と 22.2ch は、隣り合うスピーカーで挟んで鳴らします (VBAP)。LFE は無音です。",
-        "Binaural treats the head as a rigid sphere of 8.75 cm radius. It gives the time and level differences "
+        "Binaural uses the head chosen below, at first a rigid sphere of 8.75 cm radius. The sphere gives the time and level differences "
         "between the ears, but without the outer ear up/down and front/back are hard to tell apart.\n"
         "Ambisonics uses ACN channel order and SN3D normalisation (AmbiX).\n"
         "5.1 and 22.2 pan between neighbouring loudspeakers (VBAP). The LFE channels are silent.");
+    I18n::reg("srir_head", "頭 (両耳と IACC)", "Head (binaural and IACC)");
+    I18n::reg("srir_h_sphere", "剛な球 (計算)", "Rigid sphere (computed)");
+    I18n::reg("srir_h_pick", "測定した頭 (SOFA ファイル…)", "Measured head (SOFA file…)");
+    I18n::reg("srir_h_file", "測定した頭: %1", "Measured head: %1");
+    I18n::reg("srir_h_tip",
+        "ダミーヘッドや人の耳で測った応答 (HRTF) を SOFA ファイルから読みます。種類は SimpleFreeFieldHRIR だけです。測った向きの"
+        "間は、まわりの 3 点から補間します。大きさは剛な球の頭にそろえるので、頭を替えても音の大きさは大きく変わりません。\n"
+        "データは同梱していません。配布元の利用条件を確かめてください。",
+        "Reads responses measured on a dummy head or a person (HRTF) from a SOFA file of the SimpleFreeFieldHRIR kind. "
+        "Between the measured directions it interpolates from the three around. The level is matched to the rigid sphere, so "
+        "changing the head hardly changes the loudness.\nNo data is bundled. Check the terms of the source you use.");
+    I18n::reg("srir_h_used", "測定した頭を使いました (%1 方向)。", "Used the measured head (%1 directions).");
+    I18n::reg("srir_h_gap", "⚠ 測定の無い向きがあります (最も近い測定まで最大 %1°)。その向きの音は、離れた測定値から補っています。",
+              "⚠ Some directions were not measured (up to %1° from the nearest one). Sound from there is filled in from distant data.");
+    I18n::reg("srir_h_skip", "音源の距離が何通りもあるファイルです。最も遠い距離の測定だけを使いました。",
+              "The file has several source distances. Only the farthest was used.");
+    I18n::reg("srir_h_e1", "このビルドは SOFA (HDF5) を読めません。", "This build cannot read SOFA (HDF5).");
+    I18n::reg("srir_h_e2", "SOFA ファイルを開けません。場所を確かめてください。", "Cannot open the SOFA file. Check where it is.");
+    I18n::reg("srir_h_e3", "SOFA ファイルではありません。", "This is not a SOFA file.");
+    I18n::reg("srir_h_e4", "この SOFA は、使える種類 (SimpleFreeFieldHRIR の時間応答) ではありません。",
+              "This SOFA file is not of the supported kind (time responses in SimpleFreeFieldHRIR).");
+    I18n::reg("srir_h_e5", "SOFA の中の並び (向き・耳・サンプリング周波数) を読み取れません。",
+              "The layout of the SOFA file (directions, ears, sampling rate) cannot be read.");
+    I18n::reg("srir_h_e6", "SOFA ファイルが大きすぎます。", "The SOFA file is too large.");
+    I18n::reg("srir_h_e7", "SOFA の応答を使えません (無音や数でない値がある、向きが 4 つより少ない、大きすぎる、など)。",
+              "The responses in the SOFA file cannot be used (silent or invalid values, fewer than 4 directions, too large, and so on).");
+    I18n::reg("srir_n_iacc_m", "500 Hz〜2 kHz の平均。選んだ SOFA の頭で計算", "mean of 500 Hz to 2 kHz, with the head of the chosen SOFA file");
     I18n::reg("srir_order", "反射の回数の上限", "Highest reflection order");
     I18n::reg("srir_no_limit", "なし", "no limit");
     I18n::reg("srir_duration", "長さ", "Length");
@@ -145,6 +173,7 @@ QString inputKey(const ofd::SpatialRirJob &j)
     add(j.objects);
     add(int(j.config.format)); add(j.config.maxOrder); add(j.config.durationSeconds); add(j.config.facing_deg);
     add(j.config.sampleRateHz);
+    if (!j.hrtf.isEmpty()) k += j.hrtf + QString::number(QFileInfo(j.hrtf).lastModified().toMSecsSinceEpoch());
     return k;
 }
 
@@ -172,6 +201,7 @@ QString SpatialRirPanel::statusText(SpatialRirStatus s, int number)
     case SpatialRirStatus::NoAbsorption:    return I18n::tr("srir_e_abs");
     case SpatialRirStatus::BadDirectivity:  return I18n::tr("srir_e_dir").arg(number);
     case SpatialRirStatus::BadInput:        return I18n::tr("srir_e_input");
+    case SpatialRirStatus::BadHead:         return I18n::tr(("srir_h_e" + std::to_string(qBound(1, number, 7))).c_str());
     case SpatialRirStatus::Cancelled:       return I18n::tr("srir_e_cancel");
     case SpatialRirStatus::Failed:          return I18n::tr("srir_e_failed");
     }
@@ -183,7 +213,17 @@ QString SpatialRirPanel::warnings(const SpatialRirResult &r)
     QStringList w;
     if (r.rir.shortened) w << I18n::tr("srir_w_short").arg(num(r.rir.rir.durationSeconds(), 2));
     if (r.job.objects > 0) w << I18n::tr("srir_w_objects").arg(r.job.objects);
+    if (r.job.config.measured) {
+        w << I18n::tr("srir_h_used").arg(r.job.headDirections);
+        if (r.job.headSkipped > 0) w << I18n::tr("srir_h_skip");
+        if (r.job.headGap_deg > 20.0) w << I18n::tr("srir_h_gap").arg(num(r.job.headGap_deg, 0));
+    }
     return w.join(QLatin1Char('\n'));
+}
+
+QString SpatialRirPanel::askHead(QWidget *parent, const QString &now)
+{
+    return QFileDialog::getOpenFileName(parent, I18n::tr("srir_h_pick"), now, QStringLiteral("SOFA (*.sofa)"));
 }
 
 SpatialRirPanel::SpatialRirPanel(Project *project, QWidget *parent)
@@ -210,6 +250,20 @@ SpatialRirPanel::SpatialRirPanel(Project *project, QWidget *parent)
     m_format->addItems(formatNames());
     m_format->setToolTip(I18n::tr("srir_format_tip"));
     form->addRow(I18n::tr("srir_format"), m_format);
+    m_head = new QComboBox(this);
+    m_head->setObjectName(QStringLiteral("spatialHead"));
+    m_head->addItems({ I18n::tr("srir_h_sphere"), I18n::tr("srir_h_pick") });
+    m_head->setToolTip(I18n::tr("srir_h_tip"));
+    connect(m_head, &QComboBox::activated, this, [this](int i) {
+        AcousticOpts::ImageSource &s = m_p->acoustic().imageSource;
+        const QString file = i == 1 ? askHead(this, s.hrtf) : QString();
+        if (i == 0 || !file.isEmpty()) {
+            s.hrtf = file;
+            m_p->touch();
+        }
+        refresh();
+    });
+    form->addRow(I18n::tr("srir_head"), m_head);
     m_face = new QCheckBox(I18n::tr("srir_face"), this);
     m_facing = new QDoubleSpinBox(this);
     m_facing->setRange(-360.0, 360.0);
@@ -316,6 +370,8 @@ void SpatialRirPanel::refresh()
     if (shown != names) { m_probe->clear(); m_probe->addItems(names); }
     m_probe->setCurrentIndex(qBound(0, s.probe, int(names.size()) - 1));
     m_format->setCurrentIndex(s.format);
+    m_head->setItemText(1, s.hrtf.isEmpty() ? I18n::tr("srir_h_pick") : I18n::tr("srir_h_file").arg(QFileInfo(s.hrtf).fileName()));
+    m_head->setCurrentIndex(s.hrtf.isEmpty() ? 0 : 1);
     m_order->setValue(s.maxOrder);
     m_duration->setValue(s.duration_s);
     m_face->setChecked(s.faceSource);
@@ -335,6 +391,7 @@ void SpatialRirPanel::apply()
 {
     if (m_updating) return;
     AcousticOpts::ImageSource s;
+    s.hrtf = m_p->acoustic().imageSource.hrtf;
     s.format = m_format->currentIndex();
     s.maxOrder = m_order->value();
     s.duration_s = m_duration->value();
@@ -394,7 +451,7 @@ void SpatialRirPanel::start()
         if (m_cancel != cancel) return;   // 中止したか、設定が変わった
         m_cancel.reset();
         m_run->setText(I18n::tr("srir_run"));
-        if (out->status != SpatialRirStatus::Ok) { m_status->setText(statusText(out->status, 0)); return; }
+        if (out->status != SpatialRirStatus::Ok) { m_status->setText(statusText(out->status, out->job.number)); return; }
         m_r = out;
         const acoustics::SpatialRir &r = out->rir;
         const QString w = warnings(*out);
@@ -441,13 +498,14 @@ void SpatialRirPanel::showResult()
     ok = mid(&acoustics::AcousticMetricsSet::d50, &v);
     row("srir_m_d50", ok, num(v, 2), I18n::tr("srir_n_mid"));
     const acoustics::SpatialMetrics &s = r.spatial;
+    const QString iacc = I18n::tr(r.job.config.measured ? "srir_n_iacc_m" : "srir_n_iacc");
     const bool late = s.valid && s.iaccLate > 0.0;
     row("srir_m_g", late, num(s.strength_dB, 1) + QStringLiteral(" dB"), I18n::tr("srir_n_g"));
     row("srir_m_lf", s.valid, num(s.lf, 2), I18n::tr("srir_n_low"));
     row("srir_m_lfc", s.valid, num(s.lfc, 2), I18n::tr("srir_n_low"));
-    row("srir_m_iacce", s.valid, num(s.iaccEarly, 2), I18n::tr("srir_n_iacc"));
-    row("srir_m_iaccl", late, num(s.iaccLate, 2), I18n::tr("srir_n_iacc"));
-    row("srir_m_bqi", s.valid, num(s.bqi(), 2), I18n::tr("srir_n_iacc"));
+    row("srir_m_iacce", s.valid, num(s.iaccEarly, 2), iacc);
+    row("srir_m_iaccl", late, num(s.iaccLate, 2), iacc);
+    row("srir_m_bqi", s.valid, num(s.bqi(), 2), iacc);
 
     // 先頭の 2 チャネルのレベル。直接音の前と、−100 dB より下は描かない
     static const char *color[2] = { "#2563EB", "#DC2626" };

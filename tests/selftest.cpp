@@ -4384,6 +4384,8 @@ static void testAudioEditEngine()
             check(!base4.contains("image_source"), "ism-ofdx: defaults write no image_source key");
             AcousticOpts::ImageSource &s4 = rd4.acoustic().imageSource;
             s4.format = 5; s4.maxOrder = 7; s4.duration_s = 1.25; s4.faceSource = false; s4.facing_deg = -30; s4.probe = 2;
+            check(rd4.save(p4, &e4) && !bytes4().contains("\"hrtf\""), "ism-ofdx: no hrtf key without a measured head");
+            s4.hrtf = "head 1.sofa";
             const AcousticOpts::ImageSource set4 = s4;
             ofd::Project rd5;
             check(rd4.save(p4, &e4) && rd5.load(p4, &e4) && rd5.acoustic().imageSource == set4,
