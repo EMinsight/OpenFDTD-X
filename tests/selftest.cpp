@@ -154,6 +154,7 @@
 #include "em/Reflection.h"
 #include "em/ClockEmission.h"
 #include "em/ConductedEmission.h"
+#include "em/LayeredTissue.h"
 #include "em/RadiatedEmission.h"
 #include "em/MieSphere.h"
 #include "em/PatternMetrics.h"
@@ -16978,6 +16979,126 @@ static void testPlasmaDispersion()
         check(!sorefBennettSilicon(1550.0, -1.0, 0.0).valid,
               "plasma: negative carrier density is rejected");
     }
+}
+
+// 層構造の組織の SAR と温度上昇 (em/LayeredTissue)
+static void testLayeredTissue()
+{
+    g_file = "tissue";
+    using namespace ofd::em;
+    typedef std::complex<double> C;
+    const double PI = 3.14159265358979323846, E0 = 8.8541878128e-12, M0 = 1.25663706212e-6;
+    // 公表されている値 (900 / 2450 MHz、IFAC-CNR の計算表)
+    const auto is = [](Tissue t, double f, double er, double sg) {
+        return std::fabs(tissuePermittivity(t, f).real() / er - 1) < 1e-3
+            && std::fabs(tissueConductivity(t, f) / sg - 1) < 1.5e-3;
+    };
+    check(is(Tissue::Muscle, 900e6, 55.032, 0.94294) && is(Tissue::Muscle, 2450e6, 52.729, 1.7388)
+              && is(Tissue::Skin, 900e6, 41.405, 0.86674) && is(Tissue::Skin, 2450e6, 38.007, 1.464)
+              && is(Tissue::Fat, 900e6, 5.462, 0.051043) && is(Tissue::Fat, 2450e6, 5.2801, 0.10452),
+          "tissue: published permittivity and conductivity at 900 and 2450 MHz");
+
+    // 筋肉だけ: 指数で減る発熱の閉形式
+    LayeredExposure m;
+    m.skin_m = m.fat_m = 0;
+    m.freq_Hz = 2.45e9;
+    LayeredResult r = solveLayeredTissue(m);
+    const C k = C(0, 2 * PI * m.freq_Hz) * std::sqrt(M0 * E0 * tissuePermittivity(Tissue::Muscle, m.freq_Hz));
+    const C eta = std::sqrt(M0 / (E0 * tissuePermittivity(Tissue::Muscle, m.freq_Hz)));
+    const double z0 = std::sqrt(M0 / E0), al = 2 * k.real();
+    const double sab = m.power_Wm2 * (1 - std::norm((eta - z0) / (eta + z0)));
+    double sum = 0, worst = 0;
+    const double B = 1090 * 37e-6 / 60 * 1050 * 3617, K = 0.49, lam = std::sqrt(B / K);
+    const double coef = sab * al / (K * (lam * lam - al * al));           // T = coef e^{-al z} + A e^{-lam z}
+    const double A = -coef * (10.0 + K * al) / (10.0 + K * lam);          // K T'(0) = h T(0)
+    const auto exact = [&](double z) { return coef * std::exp(-al * z) + A * std::exp(-lam * z); };
+    for (std::size_t i = 0; i < r.z.size(); ++i) {
+        if (r.z[i] > 0.05) break;
+        worst = std::max(worst, std::fabs(r.riseSteady[i] - exact(r.z[i])));
+        sum = std::max(sum, std::fabs(r.sar[i] * 1090 / (sab * al * std::exp(-al * r.z[i])) - 1));
+    }
+    check(std::fabs(r.absorbed_Wm2 / sab - 1) < 1e-12 && sum < 1e-3,
+          "tissue: exponential SAR in a muscle half space");
+    check(r.maxRiseSteady > 0.05 && worst < 2e-3 * r.maxRiseSteady,
+          QStringLiteral("tissue: steady Pennes solution matches the closed form (%1 of %2 K)")
+              .arg(worst).arg(r.maxRiseSteady).toUtf8().constData());
+    const double side = std::cbrt(10e-3 / 1090);
+    check(std::fabs(r.sar10g / (sab * (1 - std::exp(-al * side)) / (1090 * side)) - 1) < 1e-9
+              && r.sar1g > r.sar10g, "tissue: 10 g cube average");
+
+    // 3 層: 界面の連立方程式を直に解いた値と、電力の収支
+    LayeredExposure s;
+    s.freq_Hz = 5.8e9;
+    r = solveLayeredTissue(s);
+    {
+        C g[3], n[3];
+        for (int i = 0; i < 3; ++i) {
+            const C e = E0 * tissuePermittivity(Tissue(i), s.freq_Hz);
+            g[i] = C(0, 2 * PI * s.freq_Hz) * std::sqrt(M0 * e);
+            n[i] = std::sqrt(M0 / e);
+        }
+        // 合成の反射係数を下から (Airy の漸化式)
+        const auto f = [](C a, C b) { return (b - a) / (b + a); };
+        const C p2 = std::exp(-2.0 * g[1] * s.fat_m), p1 = std::exp(-2.0 * g[0] * s.skin_m);
+        C q = f(n[1], n[2]) * p2;
+        q = (f(n[0], n[1]) + q) / (1.0 + f(n[0], n[1]) * q) * p1;
+        q = (f(z0, n[0]) + q) / (1.0 + f(z0, n[0]) * q);
+        check(std::fabs(r.reflection - std::norm(q)) < 1e-12, "tissue: reflection of three layers");
+    }
+    double heat = 0;
+    for (double q : r.layer_Wm2) heat += q;
+    check(std::fabs(r.absorbed_Wm2 - s.power_Wm2 * (1 - r.reflection)) < 1e-10
+              && std::fabs(heat - r.absorbed_Wm2) < 1e-10 && r.layer_Wm2[0] > 0 && r.layer_Wm2[1] > 0,
+          "tissue: absorbed power balance");
+    // σ|E|²/2 と電力の流れの差が同じ発熱になる (層の割り当ての確認)
+    std::size_t deep = 0;
+    while (r.z[deep] < s.skin_m + s.fat_m) ++deep;
+    const double decay = 2 * (C(0, 2 * PI * s.freq_Hz)
+        * std::sqrt(M0 * E0 * tissuePermittivity(Tissue::Muscle, s.freq_Hz))).real();
+    check(std::fabs(r.sar[deep] * 1090 / (r.layer_Wm2[2] * decay
+                        * std::exp(-decay * (r.z[deep] - s.skin_m - s.fat_m))) - 1) < 2e-3,
+          "tissue: SAR in the muscle under skin and fat");
+
+    // 脂肪と筋肉の境で、温度と熱の流れ (k dT/dz) がつながる
+    {
+        const auto side = [&](std::size_t a, int dir, double *grad) {           // 境への 2 次の外挿
+            const double x0 = r.z[a], x1 = r.z[a + dir], x2 = r.z[a + 2 * dir], x = s.skin_m + s.fat_m;
+            const double d1 = (r.riseSteady[a + dir] - r.riseSteady[a]) / (x1 - x0);
+            const double d2 = ((r.riseSteady[a + 2 * dir] - r.riseSteady[a + dir]) / (x2 - x1) - d1) / (x2 - x0);
+            *grad = d1 + d2 * (2 * x - x0 - x1);
+            return r.riseSteady[a] + d1 * (x - x0) + d2 * (x - x0) * (x - x1);
+        };
+        double gf = 0, gm = 0;
+        const double tf = side(deep - 1, -1, &gf), tm = side(deep, 1, &gm);
+        check(std::fabs(tf - tm) < 5e-4 * r.maxRiseSteady && std::fabs(0.21 * gf / (0.49 * gm) - 1) < 0.03,
+              QStringLiteral("tissue: temperature and heat flow join at the fat-muscle interface (%1 %2 K, %3)")
+                  .arg(tf).arg(tm).arg(0.21 * gf / (0.49 * gm)).toUtf8().constData());
+    }
+
+    // 時間変化: 長く待てば定常、短ければ断熱 (SAR·t/c)
+    s.time_s = 1e5;
+    r = solveLayeredTissue(s);
+    check(std::fabs(r.maxRiseTime / r.maxRiseSteady - 1) < 1e-4, "tissue: long exposure reaches steady state");
+    m.time_s = 5;
+    r = solveLayeredTissue(m);
+    std::size_t at = 0;
+    while (r.z[at] < 0.01) ++at;
+    check(std::fabs(r.riseTime[at] / (r.sar[at] * 5 / 3421) - 1) < 5e-3, "tissue: short exposure is adiabatic");
+    // 中間の時刻: 両端から離れた所では e^{−al z} の形のまま、1 つの時定数で上がる
+    // (両端の影響は e^{−72·0.07} の程度 = 0.7% が残る)
+    m.freq_Hz = 10e6;
+    m.time_s = 900;
+    r = solveLayeredTissue(m);
+    const double low = 2 * (C(0, 2 * PI * m.freq_Hz)
+        * std::sqrt(M0 * E0 * tissuePermittivity(Tissue::Muscle, m.freq_Hz))).real();
+    at = 0;
+    while (r.z[at] < 0.07) ++at;
+    const double grow = 1 - std::exp(-(B - K * low * low) / (1090 * 3421) * 900);
+    check(grow > 0.3 && grow < 0.6 && std::fabs(r.riseTime[at] / r.riseSteady[at] / grow - 1) < 1e-2,
+          QStringLiteral("tissue: perfusion time constant (%1 / %2)")
+              .arg(r.riseTime[at] / r.riseSteady[at]).arg(grow).toUtf8().constData());
+    m.freq_Hz = 200e9;
+    check(!m.valid() && !solveLayeredTissue(m).valid, "tissue: outside the range of the tissue model");
 }
 
 // ── SAR の定義式と指針値 (src/em/SarMetrics) ────────────────────────────────
@@ -35502,6 +35623,7 @@ int main(int argc, char *argv[])
     testFocusedField();
     testPlasmaDispersion();
     testSarMetrics();
+    testLayeredTissue();
     testSolverSelection();
     testRadioPropagation();
     testEmpiricalPropagation();

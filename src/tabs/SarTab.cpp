@@ -2,7 +2,9 @@
 #include "SarTab.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
+#include "../em/LayeredTissue.h"
 #include "../em/SarMetrics.h"
+#include "../widgets/MiniPlot.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
 #include "../Theme.h"
@@ -23,6 +25,9 @@
 #include <QVBoxLayout>
 #include <QVector>
 
+#include <cmath>
+#include <utility>
+
 using namespace ofd;
 
 // ── タブ固有語彙 (sar_) — file-local 登録 ───────────────────────────────────
@@ -38,12 +43,12 @@ const bool s_i18n = [] {
     I18n::reg("sar_hint",
               "人体内の比吸収率 (SAR) を算出し、電波防護指針への適合を評価。"
               "OpenFDTD本家の代表的用途。\n"
-              "(SAR 計算は未実装 — 画面は設計モック)",
+              "(人体モデルの SAR 計算は未実装です。平らな層の計算は「層構造の組織」にあります)",
               "Computes the specific absorption rate (SAR) inside the human body "
               "and checks it against the RF exposure guidelines — a flagship use "
               "of the original OpenFDTD.\n"
-              "(SAR computation is not implemented — this screen is a design "
-              "mock.)");
+              "(SAR in the body models is not implemented. The Layered tissue section "
+              "computes flat layers.)");
     I18n::reg("sar_model", "人体モデル", "Human model");
     I18n::reg("sar_model_head", "SAM頭部ファントム", "SAM head phantom");
     I18n::reg("sar_model_flat", "平板ファントム", "Flat phantom");
@@ -152,12 +157,71 @@ const bool s_i18n = [] {
               "bound ΔT = SAR·t/c_p (conduction and perfusion neglected).");
     I18n::reg("sar_pt_bad", "⚠ 入力が不正です (σ ≥ 0, ρ > 0, |E| ≥ 0)",
               "⚠ Invalid input (σ ≥ 0, ρ > 0, |E| ≥ 0)");
-    I18n::reg("sar_bioheat", "Pennes BioHeat 方程式で温度上昇を連成計算",
-              "Co-simulate the temperature rise with the Pennes BioHeat equation");
+    I18n::reg("sar_bioheat", "Pennes BioHeat 方程式で温度上昇も計算",
+              "Also compute the temperature rise with the Pennes BioHeat equation");
+    I18n::reg("sar_ly_section", "層構造の組織 / Layered tissue", "Layered tissue");
+    I18n::reg("sar_ly_hint",
+              "皮膚・脂肪・筋肉の平らな層に、平面波が垂直に当たるときの SAR と温度上昇です。誘電率は "
+              "Gabriel の Cole-Cole 式で、曝露源の周波数を使います (10 MHz〜100 GHz)。",
+              "SAR and temperature rise when a plane wave hits flat layers of skin, fat and muscle "
+              "at normal incidence. The permittivity follows the Gabriel Cole-Cole model at the source "
+              "frequency (10 MHz to 100 GHz).");
+    I18n::reg("sar_ly_caveat",
+              "⚠ 体の丸みやアンテナの近傍界は入っていないので、適合の判定には使えません。密度・比熱・"
+              "熱伝導率・血流は代表値で、文献によって 1〜2 割違います。評価に使う値へ直してください。",
+              "⚠ Body curvature and antenna near fields are not included, so this cannot be used to "
+              "declare conformity. Density, specific heat, conductivity and perfusion are typical "
+              "values that differ by 10 to 20 % between sources; replace them with the values you use.");
+    I18n::reg("sar_ly_power", "入射電力密度", "Incident power density");
+    I18n::reg("sar_ly_from", "曝露源の値を使う", "Use the exposure source");
+    I18n::reg("sar_ly_env", "表面の熱伝達率 / 曝露時間", "Surface heat transfer / exposure time");
+    I18n::reg("sar_ly_c_tissue", "組織", "Tissue");
+    I18n::reg("sar_ly_c_thick", "厚さ mm", "Thickness mm");
+    I18n::reg("sar_ly_c_rho", "密度 kg/m³", "Density kg/m³");
+    I18n::reg("sar_ly_c_heat", "比熱 J/(kg·K)", "Specific heat J/(kg·K)");
+    I18n::reg("sar_ly_c_k", "熱伝導率 W/(m·K)", "Conductivity W/(m·K)");
+    I18n::reg("sar_ly_c_w", "血流 mL/min/kg", "Perfusion mL/min/kg");
+    I18n::reg("sar_ly_skin", "皮膚", "Skin");
+    I18n::reg("sar_ly_fat", "脂肪", "Fat");
+    I18n::reg("sar_ly_muscle", "筋肉", "Muscle");
+    I18n::reg("sar_ly_rest", "残り", "the rest");
+    I18n::reg("sar_ly_bad",
+              "⚠ 入力が範囲外です (周波数 10 MHz〜100 GHz、皮膚 0〜20 mm、脂肪 0〜100 mm)",
+              "⚠ An input is out of range (10 MHz to 100 GHz, skin 0 to 20 mm, fat 0 to 100 mm)");
+    I18n::reg("sar_ly_near",
+              "⚠ 評価距離が反応性近傍界の中なので、曝露源の値は使えません",
+              "⚠ The evaluation distance is inside the reactive near field, so the source cannot be used");
+    I18n::reg("sar_ly_out",
+              "反射 %1 %、吸収電力密度 %2 W/m² (皮膚 %3 / 脂肪 %4 / 筋肉 %5 %)。SAR は表面で %6 W/kg、"
+              "10 g 平均 %7 W/kg、1 g 平均 %8 W/kg。",
+              "%1 % reflected, absorbed power density %2 W/m² (skin %3 / fat %4 / muscle %5 %). SAR is "
+              "%6 W/kg at the surface, %7 W/kg over 10 g and %8 W/kg over 1 g.");
+    I18n::reg("sar_ly_temp",
+              " 温度上昇は最大で、%1 分後 %2 K、定常 %3 K (深さ %4 mm)。",
+              " The largest temperature rise is %2 K after %1 min and %3 K in the steady state "
+              "(depth %4 mm).");
+    I18n::reg("sar_ly_limit", " 指針値 %1 %2 の %3 倍 (%4)。", " That is %3 of the %1 %2 limit (%4).");
+    I18n::reg("sar_ly_band",
+              "%1 MHz: 吸収 %2 W/m²、10 g 平均 SAR %3 W/kg、指針値の %4 倍",
+              "%1 MHz: absorbed %2 W/m², 10 g SAR %3 W/kg, %4 of the limit");
+    I18n::reg("sar_ly_band_t", "、定常の温度上昇 %1 K", ", steady rise %1 K");
+    I18n::reg("sar_ly_depth", "深さ [mm]", "Depth [mm]");
+    I18n::reg("sar_ly_after", "%1 分後", "after %1 min");
+    I18n::reg("sar_ly_steady", "定常", "steady");
+    I18n::reg("sar_unc_why",
+              "不確かさの合成には、SAR 分布の計算そのもの (格子・収束・位置決めの誤差) が要ります",
+              "The uncertainty budget needs the SAR distribution itself (grid, convergence and "
+              "positioning errors)");
+    I18n::reg("sar_zone_head", "参考レベルになる距離 (遠方界の式):",
+              "Distance where the reference level is reached (far-field formula):");
+    I18n::reg("sar_zone_line", "    %1 — 一般環境 %2、職業 %3",
+              "    %1: general public %2, occupational %3");
+    I18n::reg("sar_zone_near", "%1 (近傍界の中なので目安になりません)",
+              "%1 (inside the near field, not usable)");
     I18n::reg("sar_uncertainty", "不確かさ評価 (IEC 62704-1 準拠)",
               "Uncertainty assessment (per IEC 62704-1)");
-    I18n::reg("sar_zoning", "ゾーニング/位置スキャン (最大SAR探索)",
-              "Zoning / position scan (search for the maximum SAR)");
+    I18n::reg("sar_zoning", "曝露ゾーニング (参考レベルになる距離)",
+              "Exposure zoning (distance to the reference level)");
 
     // 出力
     I18n::reg("sar_out_section", "出力 / Output", "Output");
@@ -171,10 +235,10 @@ const bool s_i18n = [] {
     // 安全規制に関わる表のため強い注記を付ける (絶対規則 5)。
     // 算出値は持たない (未計算) ので「サンプル値」ではなく状態を説明する。
     I18n::reg("sar_status_warn",
-              "⚠ 算出値は未計算です — SAR 分布の計算は未実装のため、"
+              "⚠ 算出値は未計算です — 人体モデルの SAR 分布の計算は未実装のため、"
               "「算出値」「判定」は空欄のままです (適合宣言に使用不可)。",
-              "⚠ No computed values — the SAR distribution is not implemented, "
-              "so the “Computed” and “Verdict” columns stay empty (must not be "
+              "⚠ No computed values — the SAR distribution in the body model is not "
+              "implemented, so the “Computed” and “Verdict” columns stay empty (must not be "
               "used for a declaration of conformity).");
     I18n::reg("sar_limits_note",
               "▸ 「指針値」欄は規格の基本制限そのもの (周波数と曝露区分から選択)。"
@@ -231,8 +295,6 @@ const bool s_i18n = [] {
               "収録した 3 規格のいずれにもありません",
               "    none of the three standards included here defines an "
               "incident-power-density reference level covering this frequency");
-    I18n::reg("sar_uw_opt", "BioHeat・不確かさ・ゾーニングのチェック",
-              "the BioHeat, uncertainty and zoning check boxes");
     return true;
 }();
 
@@ -452,8 +514,12 @@ SarTab::SarTab(Project *project, QWidget *parent)
     m_srcResult->setStyleSheet("font-family:monospace;");
     ss->vbox()->addWidget(m_srcResult);
 
+    m_zoning = makeCheck(I18n::tr("sar_zoning"), true, ss);
+    ss->vbox()->addLayout(checkRow({ m_zoning }));
+
     for (QLineEdit *e : { m_txPower, m_srcGain, m_srcDist, m_freq })
         connect(e, &QLineEdit::textChanged, this, &SarTab::updateExposure);
+    connect(m_zoning, &QCheckBox::toggled, this, &SarTab::updateExposure);
     connect(m_category, &QComboBox::currentIndexChanged,
             this, &SarTab::updateExposure);
     updateExposure();
@@ -465,6 +531,7 @@ SarTab::SarTab(Project *project, QWidget *parent)
 
     // ── 点 SAR 換算 (定義式による実計算) ────────────────────────────────────
     v->addWidget(buildPointSarSection(body));
+    v->addWidget(buildLayeredSection(body));
 
     // ── 評価指標 / Metrics ──────────────────────────────────────────────────
     auto *sme = new SectionBox(I18n::tr("sar_metrics_section"), body);
@@ -484,13 +551,9 @@ SarTab::SarTab(Project *project, QWidget *parent)
     limitsNote->setStyleSheet("font-size:11px; color:palette(mid);");
     sme->vbox()->addWidget(limitsNote);
     fillMetricsTable();
-    m_bioHeat     = makeCheck(I18n::tr("sar_bioheat"), true, sme);
     m_uncertainty = makeCheck(I18n::tr("sar_uncertainty"), false, sme);
-    m_zoning      = makeCheck(I18n::tr("sar_zoning"), true, sme);
-    sme->vbox()->addLayout(checkRow({ m_bioHeat }));
-    sme->vbox()->addLayout(checkRow({ m_uncertainty, m_zoning }));
-    // BioHeat/不確かさ/ゾーニングのチェックはどこにも読まれない (絶対規則 5)
-    sme->vbox()->addWidget(tabhelp::unwiredNote(sme, I18n::tr("sar_uw_opt")));
+    tabhelp::markNotImplemented(m_uncertainty, I18n::tr("sar_unc_why"));
+    sme->vbox()->addLayout(checkRow({ m_uncertainty }));
     v->addWidget(sme);
 
     // ── 出力 / Output ───────────────────────────────────────────────────────
@@ -572,6 +635,7 @@ QWidget *SarTab::buildPointSarSection(QWidget *parent)
 void SarTab::updateExposure()
 {
     if (!m_srcResult) return;
+    updateLayered();
     bool okP = false, okG = false, okD = false, okF = false;
     const double dbm  = m_txPower->text().trimmed().toDouble(&okP);
     const double gain = m_srcGain->text().trimmed().toDouble(&okG);
@@ -583,10 +647,32 @@ void SarTab::updateExposure()
     }
     const double f = fMHz * 1e6;
     const double near = em::reactiveNearFieldBoundary(f);
+    // 参考レベルになる距離: S = P·G/(4πd²) を d について解く
+    QString zones;
+    if (m_zoning->isChecked()) {
+        const double eirp = em::farFieldPowerDensity(em::dbmToWatts(dbm), gain, 1.0);
+        for (const auto std : { em::Standard::Icnirp2020, em::Standard::IeeeC95_1_2019,
+                                em::Standard::Fcc47Cfr }) {
+            QString d[2], ref;
+            for (int c = 0; c < 2; ++c) {
+                const em::ExposureLimit lim = em::exposureLimit(
+                    std, c ? em::Category::Occupational : em::Category::GeneralPublic,
+                    em::Metric::IncidentPowerDensity, f);
+                if (!lim.defined || !lim.applicable || !(lim.value > 0.0)) break;
+                const double r = std::sqrt(eirp / lim.value);
+                const QString text = QString::number(r, 'g', 3) + QStringLiteral(" m");
+                d[c] = r < near ? I18n::tr("sar_zone_near").arg(text) : text;
+                ref = QString::fromUtf8(lim.reference);
+            }
+            if (!d[1].isEmpty())
+                zones += QLatin1Char('\n') + I18n::tr("sar_zone_line").arg(ref, d[0], d[1]);
+        }
+        if (!zones.isEmpty()) zones.prepend(QLatin1Char('\n') + I18n::tr("sar_zone_head"));
+    }
     if (dist < near) {
         m_srcResult->setText(I18n::tr("sar_exp_near")
                                  .arg(dist, 0, 'g', 3)
-                                 .arg(near, 0, 'g', 3));
+                                 .arg(near, 0, 'g', 3) + zones);
         return;
     }
     const double pw = em::dbmToWatts(dbm);
@@ -622,7 +708,176 @@ void SarTab::updateExposure()
                     .arg(QString::fromUtf8(lim.reference));
     }
     if (!anyLimit) text += QLatin1Char('\n') + I18n::tr("sar_exp_nolimit");
-    m_srcResult->setText(text);
+    m_srcResult->setText(text + zones);
+}
+
+// ── 層構造の組織 ────────────────────────────────────────────────────────────
+QWidget *SarTab::buildLayeredSection(QWidget *parent)
+{
+    auto *s = new SectionBox(I18n::tr("sar_ly_section"), parent);
+    s->vbox()->addWidget(makeHint(I18n::tr("sar_ly_hint"), s));
+    m_lyPower = numEdit("10", s);
+    m_lyPower->setObjectName("sar_ly_power");
+    m_lyFromSource = makeCheck(I18n::tr("sar_ly_from"), false, s);
+    m_lyFromSource->setObjectName("sar_ly_from");
+    auto *pr = unitRow(m_lyPower, QStringLiteral("W/m²"), s);
+    pr->insertWidget(pr->count() - 1, m_lyFromSource);
+    s->form()->addRow(I18n::tr("sar_ly_power"), pr);
+    m_lySurface = numEdit("10", s);
+    m_lyTime = numEdit("30", s);
+    auto *er = new QHBoxLayout();
+    er->addWidget(m_lySurface);
+    er->addWidget(new QLabel(QStringLiteral("W/(m²·K)"), s));
+    er->addWidget(m_lyTime);
+    er->addWidget(new QLabel(QStringLiteral("min"), s));
+    er->addStretch(1);
+    s->form()->addRow(I18n::tr("sar_ly_env"), er);
+
+    m_lyTable = makeTable({ I18n::tr("sar_ly_c_tissue"), I18n::tr("sar_ly_c_thick"),
+                            I18n::tr("sar_ly_c_rho"), I18n::tr("sar_ly_c_heat"),
+                            I18n::tr("sar_ly_c_k"), I18n::tr("sar_ly_c_w") }, 3, s, 104);
+    m_lyTable->setMaximumHeight(110);
+    m_lyTable->setEditTriggers(QAbstractItemView::AllEditTriggers);
+    m_lyTable->setObjectName("sar_ly_table");
+    const char *names[3] = { "sar_ly_skin", "sar_ly_fat", "sar_ly_muscle" };
+    const em::LayeredExposure def;
+    for (int r = 0; r < 3; ++r) {
+        const em::TissueThermal &t = def.thermal[r];
+        const auto fixed = [](QTableWidgetItem *it) {
+            it->setFlags(it->flags() & ~Qt::ItemIsEditable);
+            return it;
+        };
+        m_lyTable->setItem(r, 0, fixed(new QTableWidgetItem(I18n::tr(names[r]))));
+        m_lyTable->setItem(r, 1, r == 2 ? fixed(new QTableWidgetItem(I18n::tr("sar_ly_rest")))
+                                        : new QTableWidgetItem(QString::number((r ? def.fat_m : def.skin_m) * 1e3)));
+        const double v[4] = { t.rho, t.heat, t.conductivity, t.perfusion };
+        for (int c = 0; c < 4; ++c) m_lyTable->setItem(r, 2 + c, new QTableWidgetItem(QString::number(v[c])));
+    }
+    s->vbox()->addWidget(m_lyTable);
+    m_bioHeat = makeCheck(I18n::tr("sar_bioheat"), true, s);
+    s->vbox()->addLayout(checkRow({ m_bioHeat }));
+    m_lyOut = makeHint(QString(), s);
+    m_lyOut->setObjectName("sar_ly_out");
+    m_lyOut->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    s->vbox()->addWidget(m_lyOut);
+    auto *plots = new QHBoxLayout();
+    m_lySarPlot = new MiniPlot(s);
+    m_lyTempPlot = new MiniPlot(s);
+    m_lySarPlot->setLabels(I18n::tr("sar_ly_depth"), QStringLiteral("SAR [W/kg]"));
+    m_lyTempPlot->setLabels(I18n::tr("sar_ly_depth"), QStringLiteral("ΔT [K]"));
+    for (MiniPlot *p : { m_lySarPlot, m_lyTempPlot }) {
+        p->setMinimumSize(240, 170);
+        plots->addWidget(p, 1);
+    }
+    s->vbox()->addLayout(plots);
+    auto *caveat = makeHint(I18n::tr("sar_ly_caveat"), s);
+    caveat->setStyleSheet("color:#B45309;");
+    s->vbox()->addWidget(caveat);
+    for (QLineEdit *e : { m_lyPower, m_lySurface, m_lyTime })
+        connect(e, &QLineEdit::textChanged, this, &SarTab::updateLayered);
+    for (QCheckBox *c : { m_lyFromSource, m_bioHeat, m_multiBand })
+        connect(c, &QCheckBox::toggled, this, &SarTab::updateLayered);
+    connect(m_lyTable, &QTableWidget::cellChanged, this, &SarTab::updateLayered);
+    updateLayered();
+    return s;
+}
+
+void SarTab::updateLayered()
+{
+    if (!m_lyTempPlot) return;                       // 組み立て中
+    const auto val = [](const QString &text) {
+        bool ok = false;
+        const double v = text.trimmed().toDouble(&ok);
+        return ok ? v : -1.0;                        // 数でなければ範囲外にする
+    };
+    em::LayeredExposure s;
+    s.freq_Hz = val(m_freq->text()) * 1e6;
+    const bool linked = m_lyFromSource->isChecked(), thermal = m_bioHeat->isChecked();
+    m_lyPower->setEnabled(!linked);
+    m_lyTempPlot->setVisible(thermal);
+    s.power_Wm2 = val(m_lyPower->text());
+    m_lySarPlot->setSeries({});
+    m_lyTempPlot->setSeries({});
+    if (linked) {
+        const double dist = val(m_srcDist->text());
+        if (s.freq_Hz > 0.0 && dist > 0.0 && dist < em::reactiveNearFieldBoundary(s.freq_Hz)) {
+            m_lyOut->setText(I18n::tr("sar_ly_near"));
+            return;
+        }
+        bool okP = false, okG = false;
+        const double dbm = m_txPower->text().trimmed().toDouble(&okP);
+        const double gain = m_srcGain->text().trimmed().toDouble(&okG);
+        s.power_Wm2 = okP && okG && dist > 0.0
+            ? em::farFieldPowerDensity(em::dbmToWatts(dbm), gain, dist) : -1.0;
+    }
+    s.surface_Wm2K = val(m_lySurface->text());
+    const double minutes = val(m_lyTime->text());
+    s.time_s = minutes * 60.0;
+    s.skin_m = val(m_lyTable->item(0, 1)->text()) * 1e-3;
+    s.fat_m = val(m_lyTable->item(1, 1)->text()) * 1e-3;
+    for (int r = 0; r < 3; ++r) {
+        s.thermal[r].rho = val(m_lyTable->item(r, 2)->text());
+        s.thermal[r].heat = val(m_lyTable->item(r, 3)->text());
+        s.thermal[r].conductivity = val(m_lyTable->item(r, 4)->text());
+        s.thermal[r].perfusion = val(m_lyTable->item(r, 5)->text());
+    }
+    const em::LayeredResult r = em::solveLayeredTissue(s, thermal);
+    if (!r.valid) {
+        m_lyOut->setText(I18n::tr("sar_ly_bad"));
+        return;
+    }
+    const auto num = [](double v) { return QString::number(v, 'g', 3); };
+    const auto share = [&](int i) { return QString::number(100.0 * r.layer_Wm2[i] / r.absorbed_Wm2, 'f', 0); };
+    QString text = I18n::tr("sar_ly_out").arg(QString::number(100.0 * r.reflection, 'f', 0),
+                                              num(r.absorbed_Wm2), share(0), share(1), share(2),
+                                              num(r.sar.front()), num(r.sar10g), num(r.sar1g));
+    // 6 GHz までは 10 g 平均、それより上は吸収電力密度が指針の量
+    const em::Category cat = m_category->currentIndex() == 1 ? em::Category::Occupational
+                                                             : em::Category::GeneralPublic;
+    const auto ratio = [&](const em::LayeredResult &res, double f, em::ExposureLimit *lim) {
+        for (const auto &m : { std::make_pair(em::Metric::LocalSar10g, res.sar10g),
+                               std::make_pair(em::Metric::AbsorbedPowerDensity, res.absorbed_Wm2) }) {
+            *lim = em::exposureLimit(em::Standard::Icnirp2020, cat, m.first, f);
+            if (lim->defined && lim->applicable) return m.second / lim->value;
+        }
+        return -1.0;
+    };
+    em::ExposureLimit lim;
+    const double used = ratio(r, s.freq_Hz, &lim);
+    if (used >= 0.0)
+        text += I18n::tr("sar_ly_limit").arg(num(lim.value), QString::fromUtf8(lim.unit), num(used),
+                                             QString::fromUtf8(lim.reference));
+    if (thermal)
+        text += I18n::tr("sar_ly_temp").arg(num(minutes), num(r.maxRiseTime), num(r.maxRiseSteady),
+                                            num(r.depthSteady_m * 1e3));
+    if (m_multiBand->isChecked()) {
+        for (double f : { 700e6, 1.9e9, 2.4e9, 3.5e9, 28e9 }) {
+            em::LayeredExposure band = s;            // 入射電力密度は同じ
+            band.freq_Hz = f;
+            const em::LayeredResult b = em::solveLayeredTissue(band, thermal);
+            text += QLatin1Char('\n')
+                  + I18n::tr("sar_ly_band").arg(QString::number(f * 1e-6), num(b.absorbed_Wm2), num(b.sar10g),
+                                                num(ratio(b, f, &lim)));
+            if (thermal) text += I18n::tr("sar_ly_band_t").arg(num(b.maxRiseSteady));
+        }
+    }
+    m_lyOut->setText(text);
+
+    const double shown = s.skin_m + s.fat_m + 0.04;
+    MiniSeries sar, now, steady;
+    for (std::size_t i = 0; i < r.z.size() && r.z[i] <= shown; ++i) {
+        sar.pts.append({ r.z[i] * 1e3, r.sar[i] });
+        if (!thermal) continue;
+        now.pts.append({ r.z[i] * 1e3, r.riseTime[i] });
+        steady.pts.append({ r.z[i] * 1e3, r.riseSteady[i] });
+    }
+    m_lySarPlot->setSeries({ sar });
+    if (!thermal) return;
+    now.label = I18n::tr("sar_ly_after").arg(num(minutes));
+    steady.label = I18n::tr("sar_ly_steady");
+    steady.color = QColor("#B45309");
+    steady.dashed = true;
+    m_lyTempPlot->setSeries({ now, steady });
 }
 
 void SarTab::updatePointSar()

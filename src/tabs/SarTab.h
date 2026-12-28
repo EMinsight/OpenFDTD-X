@@ -19,6 +19,7 @@ class QTableWidget;
 namespace ofd {
 
 class Project;
+class MiniPlot;
 
 class SarTab : public QScrollArea {
     Q_OBJECT
@@ -29,12 +30,14 @@ private slots:
     void refresh();
     void onModelChanged();         // 人体モデル → 追加行の出し入れ
     void updatePointSar();      // σ/ρ/|E| → 点 SAR (src/em/SarMetrics)
+    void updateLayered();       // 平面波 → 層構造の SAR と温度上昇 (src/em/LayeredTissue)
     void updateExposure();      // 送信電力・利得・距離 → 入射電力密度 / E_rms
 
 private:
     QWidget *buildVoxelPane(QWidget *parent);
     QWidget *buildHeadPane(QWidget *parent);
     QWidget *buildPointSarSection(QWidget *parent);
+    QWidget *buildLayeredSection(QWidget *parent);
     void fillMetricsTable();       // 周波数・曝露区分 → 規格の指針値を引き直す
 
     Project *m_p;
@@ -69,6 +72,13 @@ private:
     QLineEdit *m_ptCp = nullptr;
     QLineEdit *m_ptTime = nullptr;
     QLabel    *m_ptResult = nullptr;
+
+    // 層構造の組織 / layered tissue
+    QLineEdit    *m_lyPower = nullptr, *m_lySurface = nullptr, *m_lyTime = nullptr;
+    QCheckBox    *m_lyFromSource = nullptr;
+    QTableWidget *m_lyTable = nullptr;
+    QLabel       *m_lyOut = nullptr;
+    MiniPlot     *m_lySarPlot = nullptr, *m_lyTempPlot = nullptr;
 
     // 評価指標 / metrics
     QTableWidget *m_metrics = nullptr;

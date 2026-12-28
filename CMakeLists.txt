@@ -252,6 +252,8 @@ set(CORE_SOURCES
     src/em/ClockEmission.h
     src/em/ConductedEmission.cpp
     src/em/ConductedEmission.h
+    src/em/LayeredTissue.cpp
+    src/em/LayeredTissue.h
     src/em/EmcStandards.cpp
     src/em/EmcStandards.h
 
