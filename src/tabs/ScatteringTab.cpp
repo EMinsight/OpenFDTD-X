@@ -11,6 +11,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <algorithm>
 #include <cmath>
 #include <QDir>
 #include <QFile>
@@ -127,13 +128,6 @@ const bool s_i18n = [] {
               "Extinction cross-section σ_ext (optical scattering)");
     I18n::reg("sct_m_mie", "効率係数 Q_sca, Q_abs (Mie)",
               "Efficiency factors Q_sca, Q_abs (Mie)");
-    I18n::reg("sct_uw_rcs_ok",
-              "モノスタティック / バイスタティックの選択・単位 "
-              "(m² / dBsm / σ/λ²)・偏波散乱行列 — "
-              "いずれも下の結果表に効きます",
-              "the monostatic / bistatic selection, the unit "
-              "(m2 / dBsm / sigma over lambda^2) and the polarimetric matrix "
-              "— they all apply to the result tables below");
     I18n::reg("sct_res_freq", "周波数", "Frequency");
     I18n::reg("sct_res_back", "後方散乱 (モノスタティック)",
               "Backscatter (monostatic)");
@@ -173,8 +167,6 @@ const bool s_i18n = [] {
               "unit is converted here. ka uses the largest half-extent "
               "%3 m of the geometry (the radius itself for a sphere; only "
               "indicative for other shapes).");
-    I18n::reg("sct_uw_rcs", "偏波散乱行列の位相 (大きさだけを出します)",
-              "the phase of the polarimetric matrix (magnitudes only)");
     I18n::reg("sct_bi_norm",
               "▸ 遠方界の正規化 (far1dnorm) が有効なので、far1d.log の値は最大を "
               "0 dB とした相対値で、RCS ではありません。ポスト(2) で外して実行して"
@@ -200,12 +192,17 @@ const bool s_i18n = [] {
               "同じ問題を V 偏波と H 偏波の入射で 1 回ずつ計算し、4 要素を揃えます。"
               "この設定は変わりません (実行用の複製で計算します)。σ_HV は V を送って "
               "H で受けた後方散乱断面積です。相反な材料では σ_HV と σ_VH は等しくなる"
-              "ので、差は計算の誤差の目安になります。",
+              "ので、差は計算の誤差の目安になります。∠ は散乱振幅の位相で、"
+              "解析領域の中心が基準です (時間因子 e^{jωt}、V と H の向きは"
+              "送信と受信で同じ)。",
               "Runs the same problem once with V and once with H incidence to fill "
               "all four elements. Your settings are not changed (a copy is "
               "computed). σ_HV is the backscatter cross-section for V transmitted, "
               "H received. For reciprocal materials σ_HV equals σ_VH, so their "
-              "difference indicates the numerical error.");
+              "difference indicates the numerical error. ∠ is the phase of the "
+              "scattering amplitude, referred to the centre of the domain (time "
+              "factor e^{jωt}; V and H point the same way for transmit and "
+              "receive).");
     I18n::reg("sct_mx_running", "計算中 — %1 偏波 (%2 / 2)",
               "Running — %1 polarisation (%2 / 2)");
     I18n::reg("sct_mx_done",
@@ -478,9 +475,6 @@ ScatteringTab::ScatteringTab(Project *project, QWidget *parent)
     sRcs->form()->addRow(I18n::tr("sct_unit"), m_rcsUnit);
     m_rcsMatrix = new QCheckBox(I18n::tr("sct_rcs_matrix"), sRcs);
     sRcs->form()->addRow(m_rcsMatrix);
-    sRcs->form()->addRow(
-        tabhelp::unwiredNote(sRcs, I18n::tr("sct_uw_rcs"),
-                             I18n::tr("sct_uw_rcs_ok")));
     // モノ / バイ / 散乱行列は下の結果表の内容を決める (refreshRcsResult)
     for (QCheckBox *c : { m_rcsMono, m_rcsBi, m_rcsMatrix })
         connect(c, &QCheckBox::toggled, this,
@@ -744,7 +738,7 @@ ScatteringTab::ScatteringTab(Project *project, QWidget *parent)
     connect(m_mxRunner, &SweepRunner::finished, this, [this](bool) {
         if (!m_mxStopped)
             m_mxResult = polarimetricMatrix(m_mxRunner->results(), m_mxTheta,
-                                            m_mxPhi);
+                                            m_mxPhi, m_mxCenter);
         m_mxFailed = m_mxResult.isEmpty() && !m_mxStopped;
         refreshPolMatrix();
     });
@@ -946,6 +940,8 @@ void ScatteringTab::startPolMatrix()
         cfg.baseDir = QDir(wd).filePath(QStringLiteral("polarimetric"));
     m_mxTheta = m_p->planewave().theta;
     m_mxPhi   = m_p->planewave().phi;
+    for (int a = 0; a < 3; ++a)
+        m_mxCenter[a] = 0.5 * (m_p->mesh(a).min() + m_p->mesh(a).max());
     m_mxResult.clear();
     m_mxFailed = false;
     m_mxStale  = false;
@@ -998,8 +994,15 @@ void ScatteringTab::refreshPolMatrix()
         m_mxTable->setItem(r, 0, tabhelp::roItem(
             QStringLiteral("%1 MHz").arg(m.freqHz * 1e-6, 0, 'g', 6)));
         const double v[4] = { m.hh, m.hv, m.vh, m.vv };
-        for (int c = 0; c < 4; ++c)
-            m_mxTable->setItem(r, c + 1, tabhelp::roItem(rcsText(v[c], m.freqHz)));
+        const double d[4] = { m.hhDeg, m.hvDeg, m.vhDeg, m.vvDeg };
+        const double top = *std::max_element(v, v + 4);
+        for (int c = 0; c < 4; ++c) {
+            QString text = rcsText(v[c], m.freqHz);
+            // 最大より 60 dB 以上小さい要素は計算の雑音なので、位相は出さない
+            if (v[c] > 1e-6 * top)
+                text += QStringLiteral(" ∠ %1°").arg(d[c], 0, 'f', 1);
+            m_mxTable->setItem(r, c + 1, tabhelp::roItem(text));
+        }
     }
     m_mxTable->resizeColumnsToContents();
 }

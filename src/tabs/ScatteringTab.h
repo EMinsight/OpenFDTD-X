@@ -106,6 +106,7 @@ private:
     SweepRunner  *m_mxRunner = nullptr;
     QVector<PolMatrix> m_mxResult;
     double m_mxTheta = 0, m_mxPhi = 0;     // 計算したときの入射方向
+    std::array<double, 3> m_mxCenter {};   // 計算したときの領域の中心
     bool   m_mxFailed = false, m_mxStale = false, m_mxStopped = false;
     QWidget      *m_csBox = nullptr;
     QPushButton  *m_csRun = nullptr;

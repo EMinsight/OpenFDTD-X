@@ -22844,6 +22844,8 @@ static void testPolarimetricRcs()
             p.eAbsDb.push_back(i);
             p.eThetaDb.push_back(-i);
             p.ePhiDb.push_back(-100 - i);
+            p.eThetaDeg.push_back(0);
+            p.ePhiDeg.push_back(0);
         }
         return p;
     };
@@ -22911,12 +22913,28 @@ static void testPolarimetricRcs()
         FarPattern f = cut("V-plane (phi = 33.00[deg])", 10);
         f.eThetaDb[6] = k ? -30 : -10;
         f.ePhiDb[6]   = k ? 0 : -20;
+        f.eThetaDeg[6] = k ? 20 : 10;
+        f.ePhiDeg[6]   = k ? 170 : -100;
         rs[k].patterns.push_back(f);
     }
     const QVector<PolMatrix> m = polarimetricMatrix(rs, 60, 33);
     check(m.size() == 1 && qAbs(m[0].vv - 0.1) < 1e-12 && qAbs(m[0].hv - 0.01) < 1e-12
               && qAbs(m[0].vh - 0.001) < 1e-12 && qAbs(m[0].hh - 1.0) < 1e-12,
           "polar: receive/transmit elements land in the right cells");
+    // S = −jF、V の向きは −θ̂
+    check(qAbs(m[0].vvDeg - 100) < 1e-9 && qAbs(m[0].vhDeg - 110) < 1e-9
+              && qAbs(m[0].hvDeg - 170) < 1e-9 && qAbs(m[0].hhDeg - 80) < 1e-9,
+          "polar: phases use the same V and H for transmit and receive");
+    {
+        // 領域の中心が入射側へ λ/8 なら、原点基準の F から 45° 戻す
+        const double lam = 2.99792458e8 / m[0].freqHz, pi = std::acos(-1.0);
+        const double st = std::sin(pi / 3), f33 = 33 * pi / 180;
+        const std::array<double, 3> c { st * std::cos(f33) * lam / 8,
+                                        st * std::sin(f33) * lam / 8, 0.5 * lam / 8 };
+        const QVector<PolMatrix> q = polarimetricMatrix(rs, 60, 33, c);
+        check(q.size() == 1 && qAbs(q[0].vvDeg - 55) < 1e-9 && q[0].vv == m[0].vv,
+              "polar: the phase reference moves to the domain centre");
+    }
     check(polarimetricMatrix(rs, 60, 120).isEmpty(),
           "polar: no matrix when the cut misses the direction");
     rs[1].ok = false;

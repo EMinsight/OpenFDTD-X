@@ -49,8 +49,15 @@ SweepConfig polarimetricSweep()
 }
 
 QVector<PolMatrix> polarimetricMatrix(const QVector<SweepResult> &results,
-                                      double thetaInc, double phiInc)
+                                      double thetaInc, double phiInc,
+                                      const std::array<double, 3> &center)
 {
+    const double rad = std::acos(-1.0) / 180.0;
+    const double st = std::sin(thetaInc * rad);
+    // 後方の単位ベクトル · 領域の中心
+    const double shift = st * std::cos(phiInc * rad) * center[0]
+                       + st * std::sin(phiInc * rad) * center[1]
+                       + std::cos(thetaInc * rad) * center[2];
     QVector<PolMatrix> out;
     if (results.size() != 2 || !results[0].ok || !results[1].ok) return out;
     const QVector<FarPattern> &v = results[0].patterns;
@@ -61,7 +68,8 @@ QVector<PolMatrix> polarimetricMatrix(const QVector<SweepResult> &results,
         const int i = KernelResultReader::farCutIndexAt(v[k], thetaInc, phiInc, &okV);
         const int j = KernelResultReader::farCutIndexAt(h[k], thetaInc, phiInc, &okH);
         if (i < 0 || j < 0 || !okV || !okH || v[k].freqHz != h[k].freqHz
-            || i >= v[k].eThetaDb.size() || j >= h[k].eThetaDb.size())
+            || i >= v[k].eThetaDeg.size() || j >= h[k].eThetaDeg.size()
+            || i >= v[k].ePhiDeg.size() || j >= h[k].ePhiDeg.size())
             return QVector<PolMatrix>();
         PolMatrix m;
         m.freqHz = v[k].freqHz;
@@ -69,6 +77,17 @@ QVector<PolMatrix> polarimetricMatrix(const QVector<SweepResult> &results,
         m.hv = em::rcsFromFar1dDbsm(v[k].ePhiDb[i]);
         m.vh = em::rcsFromFar1dDbsm(h[k].eThetaDb[j]);
         m.hh = em::rcsFromFar1dDbsm(h[k].ePhiDb[j]);
+        // far1d.log の F は S = −jF (ofd の farfield.c は −j を掛けない)。
+        // 原点基準なので中心へ移す
+        const double base = -90.0 - 360.0 * m.freqHz / 2.99792458e8 * shift;
+        const auto deg = [base](double d) {
+            d = std::remainder(d + base, 360.0);
+            return d <= -180.0 ? d + 360.0 : d;
+        };
+        m.vvDeg = deg(v[k].eThetaDeg[i] + 180.0);        // V の向きは −θ̂
+        m.hvDeg = deg(v[k].ePhiDeg[i]);
+        m.vhDeg = deg(h[k].eThetaDeg[j] + 180.0);
+        m.hhDeg = deg(h[k].ePhiDeg[j]);
         out.push_back(m);
     }
     return out;

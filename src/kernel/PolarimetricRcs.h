@@ -8,6 +8,7 @@
 // 相反な材料なら σ_HV = σ_VH になる。
 #pragma once
 #include <QVector>
+#include <array>
 
 #include "SweepRunner.h"
 
@@ -30,11 +31,18 @@ SweepConfig polarimetricSweep();
 struct PolMatrix {
     double freqHz = 0;
     double vv = 0, hv = 0, vh = 0, hh = 0;   // σ_受信送信 [m²]
+    // 散乱振幅 S_受信送信 の位相 [deg] (−180, 180]。σ = |S|²、
+    // E_散乱 = S/√(4π)·e^{−jkr}/r·E_入射 (e^{jωt}、基準点は center)。受信の
+    // V / H の向きは送信と同じ (V = −θ̂、H = +φ̂) なので、球では VV と HH が
+    // 等しく、相反な材料では HV と VH が等しい。
+    double vvDeg = 0, hvDeg = 0, vhDeg = 0, hhDeg = 0;
 };
 
 // results は polarimetricSweep() の結果 (V, H の順)。どちらかが失敗しているか、
 // 後方の点が読めなければ空を返す (片方だけの行列は作らない)。
+// center は位相の基準点 = 領域の中心 [m] (カーネルの入射波の位相もここで 0)。
 QVector<PolMatrix> polarimetricMatrix(const QVector<SweepResult> &results,
-                                      double thetaInc, double phiInc);
+                                      double thetaInc, double phiInc,
+                                      const std::array<double, 3> &center = {});
 
 } // namespace ofd
