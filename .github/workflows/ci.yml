@@ -210,8 +210,13 @@ jobs:
           "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake"
           -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
 
+      # 並列を指定しないと MSBuild は 1 ファイルずつコンパイルし、ビルドだけで 20〜29 分かかる
+      # (2026-12-28 に、遅いランナーでジョブの制限 40 分に達した)。
+      # 後ろの 2 つは、1 つのプロジェクトの中のファイルも並列にし、cl の総数をコア数までに抑える
       - name: Build (Release)
-        run: cmake --build build --config Release
+        run: >
+          cmake --build build --config Release --parallel $env:NUMBER_OF_PROCESSORS
+          -- /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true
 
       # ── MPI 経路の統合テスト (Windows) ─────────────────────────────────────
       # ctest の kernel.runner_mpi (GUI の Runner が mpiexec を起動して完走し、
