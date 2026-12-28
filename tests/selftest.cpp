@@ -44,6 +44,7 @@
 #include "io/MeshProjection.h"
 #include "io/SlicePieces.h"
 #include "io/DxfOutline.h"
+#include "io/FloorPlanImport.h"
 #include "io/SliceLineIntegral.h"
 #include "io/SliceOverlay.h"
 #include "io/VoxelSlice.h"
@@ -156,6 +157,7 @@
 #include "em/ClockEmission.h"
 #include "em/ConductedEmission.h"
 #include "em/CrossSection.h"
+#include "em/FloorPlan.h"
 #include "em/LayeredTissue.h"
 #include "io/UnderwaterPe.h"
 #include "em/RadiatedEmission.h"
@@ -31604,6 +31606,452 @@ static void testDxfOutline()
     }
 }
 
+// ── 間取りの反射と透過 (em/FloorPlan) ──────────────────────────────────────
+static void testFloorPlan()
+{
+    g_file = "floorplan";
+    using namespace ofd::em::floorplan;
+    namespace prop = ofd::em::propagation;
+    using cd = std::complex<double>;
+    const double pi = 3.14159265358979323846, c0 = 299792458.0;
+    auto num = [](const char *key) {
+        for (std::size_t k = 0; k < materials().size(); ++k)
+            if (std::string(materials()[k].key) == key) return int(k);
+        return -1;
+    };
+    const int concrete = num("concrete"), glass = num("glass"), metal = num("metal"),
+              board = num("plasterboard"), wood = num("wood");
+    const double f = 5.2e9, k0 = 2.0 * pi * f / c0;
+
+    // 材料: 公開されている 9 GHz の値 (MathWorks buildingMaterialPermittivity の例) と比べる
+    const struct { const char *key; double eps, sigma; } at9[] = {
+        { "wood", 1.99, 0.049528 }, { "glass", 6.31, 0.068299 }, { "ceiling", 1.48, 0.011674 },
+        { "chipboard", 2.58, 0.12044 }, { "plywood", 2.71, 0.33 }, { "marble", 7.074, 0.04209 },
+        { "floorboard", 3.66, 0.085726 } };
+    bool table = true;
+    for (const auto &m : at9) {
+        const cd eta = permittivity(num(m.key), 9e9);
+        const double sigma = -eta.imag() * 2.0 * pi * 9e9 * 8.8541878128e-12;
+        table = table && std::fabs(eta.real() - m.eps) < 1e-9 && std::fabs(sigma / m.sigma - 1.0) < 5e-5;
+    }
+    check(table, "plan: material table matches the published values at 9 GHz");
+
+    // 板: 面で折り返す波を 1 つずつ足した和 (閉形式とは独立)
+    double worst = 0.0;
+    for (double deg : { 0.0, 35.0, 70.0 }) {
+        const double c = std::cos(deg * pi / 180.0), s2 = 1.0 - c * c;
+        const cd eta(5.24, -0.6), n = std::sqrt(eta - s2);
+        const cd phase = std::exp(cd(0, -1) * k0 * 0.03 * n);
+        const SlabCoefficients s = slab(eta, c, 0.03, f);
+        for (int tm = 0; tm < 2; ++tm) {
+            const cd a = tm ? eta * c : cd(c), r01 = (a - n) / (a + n);
+            // 裏面で折り返すたびに −r01、入って出る積は 1 − r01²
+            cd reflSum = r01, transSum = 0.0, wave = (1.0 - r01 * r01) * phase;
+            for (int k = 0; k < 60; ++k) {
+                transSum += wave;
+                reflSum += wave * (-r01) * phase;
+                wave *= r01 * r01 * phase * phase;
+            }
+            worst = std::max(worst, std::abs((tm ? s.rTm : s.rTe) - reflSum)
+                                  + std::abs((tm ? s.tTm : s.tTe) - transSum));
+        }
+    }
+    check(worst < 1e-12, "plan: slab coefficients equal the sum of internal bounces");
+    double balance = 0.0;
+    for (double c : { 1.0, 0.6, 0.2 }) {
+        const SlabCoefficients s = slab(3.0, c, 0.041, f);
+        balance = std::max({ balance, std::fabs(std::norm(s.rTe) + std::norm(s.tTe) - 1.0),
+                             std::fabs(std::norm(s.rTm) + std::norm(s.tTm) - 1.0) });
+    }
+    check(balance < 1e-12, "plan: a lossless slab conserves power");
+    check(std::abs(slab(4.0, std::cos(std::atan(2.0)), 0.0, f).rTm) < 1e-12,
+          "plan: no TM reflection at the Brewster angle");
+    const SlabCoefficients air = slab(1.0, 0.7, 0.2, f);
+    check(std::abs(air.rTe) + std::abs(air.rTm) < 1e-14
+              && std::abs(air.tTe * std::exp(cd(0, k0 * 0.2 * 0.7)) - 1.0) < 1e-12,
+          "plan: a wall made of air does nothing");
+
+    // 壁が無ければ自由空間
+    Plan open;
+    const std::vector<Path> los = Tracer(open, 0, 0, 2.0, f, 3).trace(6.0, 3.0, 1.0);
+    const double d = std::sqrt(46.0);
+    check(los.size() == 1 && std::fabs(linkStats(los).powerDb + prop::freeSpacePathLossDb(d, f)) < 1e-9
+              && std::fabs(los[0].delay_s() - d / c0) < 1e-20,
+          "plan: free space without walls");
+
+    // 金属の床: 鏡像を手で足した和
+    auto ray = [&](double len) { return c0 / f / (4.0 * pi * len) * std::polar(1.0, -k0 * len); };
+    Plan floor;
+    floor.floor = metal;
+    const cd two = [&] {
+        cd s = 0.0;
+        for (const Path &p : Tracer(floor, 0, 0, 2.0, f, 1).trace(9.0, 0.0, 1.0)) s += p.gain;
+        return s;
+    }();
+    const cd twoRef = ray(std::hypot(9.0, 1.0)) + ray(std::hypot(9.0, 3.0));
+    check(std::abs(two - twoRef) < 2e-3 * std::abs(ray(9.0)), "plan: metal floor adds the image in phase for vertical polarisation");
+
+    // 金属の壁 2 枚の間 (y = 0 と 3)、高さは同じ: 電界は壁に平行なので像の符号は交互
+    Plan corridor;
+    corridor.walls = { { -200, 0, 200, 0, metal, 0.0, 0.0 }, { -200, 3, 200, 3, metal, 0.0, 0.0 } };
+    cd sum = 0.0, ref = 0.0;
+    const std::vector<Path> guide = Tracer(corridor, 0, 1.1, 1.5, f, 6).trace(7.0, 2.3, 1.5);
+    for (const Path &p : guide) sum += p.gain;
+    for (int m = -3; m <= 3; ++m) {
+        ref += ray(std::hypot(7.0, 2.3 - (6.0 * m + 1.1)));                          // 偶数回
+        if (m > -3) ref -= ray(std::hypot(7.0, 2.3 - (6.0 * m - 1.1)));              // 奇数回 (−5〜5)
+    }
+    check(guide.size() == 13 && std::abs(sum / ref - 1.0) < 2e-3, "plan: corridor equals the alternating image series");
+
+    // 直方体の部屋では、どの鏡像も必ず見える: m 回の経路は 4m² + 2 本
+    Plan room;
+    room.floor = concrete;
+    room.ceiling = glass;
+    room.ceilingHeight_m = 2.7;
+    room.walls = { { 0, 0, 5, 0, concrete, 0.1, 0.0 }, { 5, 0, 5, 4, glass, 0.01, 0.0 },
+                   { 5, 4, 0, 4, board, 0.1, 0.0 }, { 0, 4, 0, 0, wood, 0.05, 0.0 } };
+    const std::vector<Path> box = Tracer(room, 1.2, 0.9, 2.1, f, 3).trace(3.7, 2.6, 0.8, true);
+    int count[4] = { 0, 0, 0, 0 }, through = 0;
+    bool inside = true;
+    for (const Path &p : box) {
+        ++count[p.reflections];
+        through += p.walls;
+        double len = 0.0;
+        for (std::size_t k = 3; k < p.points.size(); k += 3) {
+            len += std::sqrt(std::pow(p.points[k] - p.points[k - 3], 2) + std::pow(p.points[k + 1] - p.points[k - 2], 2)
+                             + std::pow(p.points[k + 2] - p.points[k - 1], 2));
+            inside = inside && p.points[k + 2] > -1e-9 && p.points[k + 2] < 2.7 + 1e-9;
+        }
+        inside = inside && std::fabs(len - p.length_m) < 1e-9 && int(p.points.size()) == 3 * (p.reflections + 2);
+    }
+    check(count[0] == 1 && count[1] == 6 && count[2] == 18 && count[3] == 38 && through == 0,
+          "plan: a box room has 4m^2+2 paths of order m and none crosses a wall");
+    check(inside, "plan: drawn points add up to the path length");
+
+    // 部屋の中に仕切りと低い間仕切り。送受信を入れ替えても、平面図を回しても同じ
+    Plan office = room;
+    office.walls.push_back({ 2.0, 0.0, 2.6, 2.5, board, 0.1, 0.0 });
+    office.walls.push_back({ 2.4, 3.0, 4.4, 2.8, wood, 0.03, 1.5 });
+    auto total = [](const std::vector<Path> &ps) {
+        cd s = 0.0;
+        for (const Path &p : ps) s += p.gain;
+        return s;
+    };
+    const std::vector<Path> forward = Tracer(office, 0.8, 1.3, 2.2, f, 3).trace(4.1, 1.9, 1.1);
+    const std::vector<Path> back = Tracer(office, 4.1, 1.9, 1.1, f, 3).trace(0.8, 1.3, 2.2);
+    check(forward.size() == back.size() && forward.size() > 40
+              && std::abs(total(forward) / total(back) - 1.0) < 1e-9,
+          "plan: swapping transmitter and receiver changes nothing");
+    const double cr = std::cos(0.7), sr = std::sin(0.7);
+    auto turn = [&](double &x, double &y) { const double u = cr * x - sr * y + 3.0; y = sr * x + cr * y - 1.0; x = u; };
+    Plan turned = office;
+    for (Wall &w : turned.walls) { turn(w.x1, w.y1); turn(w.x2, w.y2); }
+    double tx[2] = { 0.8, 1.3 }, rx[2] = { 4.1, 1.9 };
+    turn(tx[0], tx[1]);
+    turn(rx[0], rx[1]);
+    const std::vector<Path> rotated = Tracer(turned, tx[0], tx[1], 2.2, f, 3).trace(rx[0], rx[1], 1.1);
+    check(rotated.size() == forward.size() && std::abs(total(rotated) / total(forward) - 1.0) < 1e-9,
+          "plan: rotating the plan changes nothing");
+
+    // 壁 1 枚の透過、継ぎ目、低い間仕切り、1 枚あたりの決まった損失
+    Plan one;
+    one.walls = { { 3, -5, 3, 0, concrete, 0.12, 0.0 }, { 3, 0, 3, 5, concrete, 0.12, 0.0 } };
+    const double free6 = -prop::freeSpacePathLossDb(6.0, f);
+    const double loss = 10.0 * std::log10(std::norm(slab(permittivity(concrete, f), 1.0, 0.12, f).tTe));
+    const std::vector<Path> wall = Tracer(one, 0, 0, 1.5, f, 0).trace(6, 0, 1.5);
+    check(wall.size() == 1 && wall[0].walls == 1 && std::fabs(linkStats(wall).powerDb - free6 - loss) < 1e-9 && loss < -5.0,
+          "plan: a joint between two walls counts once and costs the slab transmission");
+    one.walls = { { 3, -5, 3, 5, concrete, 0.12, 1.4 } };
+    check(Tracer(one, 0, 0, 1.5, f, 0).trace(6, 0, 1.5)[0].walls == 0
+              && Tracer(one, 0, 0, 1.5, f, 0).trace(6, 0, 1.2)[0].walls == 1,
+          "plan: a low partition is passed over");
+    one.walls = { { 3, -5, 3, 5, concrete, 0.12, 0.0 }, { 4, -5, 5, 5, wood, 0.12, 0.0 } };
+    one.wallLossDb = 7.0;
+    const std::vector<Path> fixed = Tracer(one, 0, 0, 1.5, f, 3).trace(6, 0, 1.5);
+    check(fixed.size() == 1 && std::fabs(linkStats(fixed).powerDb - free6 + 14.0) < 1e-9,
+          "plan: fixed loss per wall");
+
+    // 広がりの統計
+    std::vector<Path> pair(2);
+    pair[0].gain = 1e-3;
+    pair[1].gain = cd(0.0, 1e-3);
+    pair[0].length_m = 3.0;
+    pair[1].length_m = 3.0 + 40e-9 * c0;
+    pair[0].arriveAz = pi - 0.5;
+    pair[1].arriveAz = -pi + 0.5;
+    const LinkStats st = linkStats(pair);
+    check(std::fabs(st.rmsDelay_s - 20e-9) < 1e-15 && std::fabs(st.meanDelay_s - (3.0 / c0 + 20e-9)) < 1e-15
+              && std::fabs(st.arriveSpread_deg - std::sqrt(-2.0 * std::log(std::cos(0.5))) * 180.0 / pi) < 1e-9
+              && st.departSpread_deg < 1e-4 && std::fabs(st.kFactorDb) < 1e-9,
+          "plan: delay and angle spread of two equal paths");
+    check(std::abs(response(pair, 12.5e6) - (1e-3 * std::polar(1.0, -2.0 * pi * 12.5e6 * 3.0 / c0)
+              + cd(0.0, 1e-3) * std::polar(1.0, -2.0 * pi * 12.5e6 * pair[1].length_m / c0))) < 1e-12,
+          "plan: frequency response of two paths");
+
+    // 経路 1 本の行列は階数 1。向きの違う経路が増えると容量が増える
+    const double bw = 20e6, snr = 100.0;
+    check(std::fabs(mimoCapacity(los, f, bw, snr, 1, 1) / prop::shannonCapacity(bw, 20.0) - 1.0) < 1e-12
+              && std::fabs(mimoCapacity(los, f, bw, snr, 4, 4) / (bw * std::log2(401.0)) - 1.0) < 1e-12,
+          "plan: a single path gives a rank-one channel");
+    const double rich = mimoCapacity(box, f, bw, snr, 4, 4);
+    check(rich > 1.5 * bw * std::log2(401.0) && rich < prop::mimoCapacity(bw, 20.0, 4, 4) * 1.2,
+          "plan: reflections raise the MIMO capacity");
+
+    // カバレッジ: 壁が無ければ各点が自由空間、干渉は残りの局の和。スレッドの数に依らない
+    const std::vector<prop::AccessPoint> aps = { { -3.0, 0.0, 2.0, 20.0 }, { 3.0, 1.0, 2.0, 23.0 } };
+    CoverageOptions opt;
+    const prop::MultiCoverage free = coverage(open, aps, 8.0, 9, 1.0, f, 2.0, -90.0, -40.0, opt);
+    double off = 0.0;
+    for (int iy = 0; iy < 9; ++iy)
+        for (int ix = 0; ix < 9; ++ix) {
+            double p[2];
+            for (int a = 0; a < 2; ++a)
+                p[a] = aps[a].eirpDbm + 2.0 - prop::freeSpacePathLossDb(
+                    std::sqrt(std::pow(free.coord(ix) - aps[a].x_m, 2) + std::pow(free.coord(iy) - aps[a].y_m, 2) + 1.0), f);
+            const int b = p[1] > p[0] ? 1 : 0;
+            const std::size_t at = std::size_t(iy * 9 + ix);
+            const double sinr = p[b] - 10.0 * std::log10(std::pow(10.0, p[1 - b] / 10.0) + 1e-9);
+            off = std::max({ off, std::fabs(free.bestDbm[at] - p[b]), std::fabs(free.sinrDb[at] - sinr),
+                             free.server[at] == b ? 0.0 : 1.0 });
+        }
+    check(off < 1e-9, "plan: coverage without walls is free space with interference");
+    opt.order = 2;
+    opt.threads = 1;
+    const prop::MultiCoverage single = coverage(office, aps, 6.0, 21, 1.0, f, 0.0, -90.0, -40.0, opt);
+    opt.threads = 5;
+    check(coverage(office, aps, 6.0, 21, 1.0, f, 0.0, -90.0, -40.0, opt).bestDbm == single.bestDbm,
+          "plan: coverage does not depend on the thread count");
+    const int above = int(std::count_if(single.bestDbm.begin(), single.bestDbm.end(), [](double v) { return v >= -40.0; }));
+    check(above > 0 && above < 441 && std::fabs(single.coveredFraction - above / 441.0) < 1e-12,
+          "plan: covered fraction");
+    check(affordableOrder(office, aps, 1, 3, 1e6) == 3 && affordableOrder(office, aps, 1, 3, 1e2) == 2
+              && affordableOrder(office, aps, 100000, 3, 1e6) == 0,
+          "plan: the bounce limit follows the amount of work");
+
+    // 箱の 6 面すべてで折り返す鏡像の数は |i|+|j|+|k| <= N の格子点の数
+    const int marble = num("marble");
+    Plan shell;
+    shell.walls = { { -3, -2, 4, -2, concrete, 0.2, 0 }, { 4, -2, 4, 3, concrete, 0.2, 0 },
+                  { 4, 3, -3, 3, concrete, 0.2, 0 }, { -3, 3, -3, -2, concrete, 0.2, 0 } };
+    shell.floor = marble;
+    shell.ceiling = wood;
+    shell.ceilingHeight_m = 2.7;
+    bool octahedron = true;
+    for (int n = 0; n < 4; ++n)
+        octahedron = octahedron && int(Tracer(shell, 0.31, 0.47, 1.13, f, n).trace(-1.21, 1.77, 0.89).size())
+                                       == (4 * n * n * n + 6 * n * n + 8 * n + 3) / 3;
+    check(octahedron, "plan: a closed shell has every image up to the order");
+
+    // 床と天井は別の材料。垂直偏波の上下の反射は TM。向きは送受とも仰角で
+    shell.walls.clear();
+    const std::vector<Path> updown = Tracer(shell, 0, 0, 1.0, f, 1).trace(3, 4, 2.0);
+    bool sides = updown.size() == 3;
+    for (const Path &p : updown) {
+        const double rise = &p == &updown[0] ? 1.0 : &p == &updown[1] ? -3.0 : 2.4;
+        const double len = std::hypot(5.0, rise);
+        const double refl = &p == &updown[0] ? 1.0
+            : std::abs(slab(permittivity(&p == &updown[1] ? marble : wood, f), std::fabs(rise) / len, 0.0, f).rTm);
+        const double arrive = &p == &updown[0] ? -rise : rise;
+        sides = sides && std::fabs(p.length_m - len) < 1e-12
+             && std::fabs(std::abs(p.gain) * 4.0 * pi * len * f / c0 / refl - 1.0) < 1e-9
+             && std::fabs(p.departEl - std::asin(rise / len)) < 1e-12 && std::fabs(p.arriveEl - std::asin(arrive / len)) < 1e-12
+             && std::fabs(p.departAz - std::atan2(4.0, 3.0)) < 1e-12 && std::fabs(p.arriveAz - std::atan2(-4.0, -3.0)) < 1e-12;
+    }
+    check(sides, "plan: floor and ceiling use their own material and give the arrival angles");
+
+    // 床だけ・天井だけのときは 1 回しか折り返さず、低い壁は折り返した後の高さで通るかを決める
+    Plan half;
+    half.floor = marble;
+    half.ceiling = -1;
+    half.walls = { { 8, -1, 8, 1, wood, 0.03, 1.0 } };
+    const std::vector<Path> under = Tracer(half, 0, 0, 2.0, f, 3).trace(10, 0, 2.0);
+    half.floor = -1;
+    half.ceiling = wood;
+    half.ceilingHeight_m = 2.7;
+    half.walls[0].height_m = 2.0;
+    const std::vector<Path> over = Tracer(half, 0, 0, 0.5, f, 3).trace(10, 0, 0.5);
+    check(under.size() == 2 && under[0].walls == 0 && under[1].walls == 0 && over.size() == 2 && over[0].walls == 1 && over[1].walls == 1,
+          "plan: a low wall is compared with the height after the bounce");
+    Plan side;
+    side.floor = side.ceiling = -1;
+    side.walls = { { -5, 2, 5, 2, concrete, 0.2, 1.0 } };
+    check(Tracer(side, -2, 0, 1.5, f, 1).trace(2, 0, 1.5).size() == 1 && Tracer(side, -2, 0, 0.8, f, 1).trace(2, 0, 0.8).size() == 2,
+          "plan: antennas above a low wall get no reflection from it");
+
+    // 水平面の中を斜めに抜けると、垂直偏波は TE。位相は厚さの分の自由空間を差し引いたもの
+    side.walls = { { 2, -9, 2, 9, concrete, 0.2, 0 } };
+    const Path skew = Tracer(side, 0, 0, 1.0, f, 0).trace(4, 3, 1.0)[0];
+    const cd freeRay = std::polar(c0 / f / (4.0 * pi * 5.0), -std::fmod(k0 * 5.0, 2.0 * pi));
+    const cd through2 = slab(permittivity(concrete, f), 0.8, 0.2, f).tTe * std::polar(1.0, k0 * 0.2 * 0.8);
+    check(std::abs(skew.gain / freeRay / through2 - 1.0) < 1e-9, "plan: oblique penetration is TE with the wall's own phase");
+    side.walls[0].thickness_m = 0.0;
+    check(std::abs(Tracer(side, 0, 0, 1.0, f, 0).trace(4, 3, 1.0)[0].gain) == 0.0, "plan: a wall without a thickness lets nothing through");
+
+    // 遅れの違う同じ強さの 2 本: 帯域がうなりの 1 周期なら、平均の容量は log2 の積分の閉形式
+    std::vector<Path> beat(2);
+    beat[0].gain = beat[1].gain = 1e-3;
+    beat[0].length_m = 3.0;
+    beat[1].length_m = 3.0 + 50e-9 * c0;
+    check(std::fabs(mimoCapacity(beat, f, 20e6, 3.0, 1, 1) / (20e6 * std::log2((4.0 + std::sqrt(7.0)) / 2.0)) - 1.0) < 1e-9,
+          "plan: capacity is averaged over the fading in the band");
+    // 向きの違う 2 本の 2×2: det(I + s H Hᴴ) = 1 + s‖H‖² + s²|det H|²
+    beat[0].gain = 2e-3;
+    beat[1].gain = std::polar(1e-3, 0.7);
+    beat[0].arriveAz = 0.3;  beat[0].departAz = -0.2; beat[0].arriveEl = 0.1;  beat[0].departEl = -0.1;
+    beat[1].arriveAz = 1.0;  beat[1].departAz = 0.6;  beat[1].arriveEl = 0.5;  beat[1].departEl = 0.4;
+    const cd ar = std::polar(1.0, pi * std::sin(0.7) * std::cos(0.5)), at = std::polar(1.0, pi * std::sin(0.8) * std::cos(0.4));
+    const cd g1 = beat[0].gain, g2 = beat[1].gain;
+    const double sScale = 50.0 / 2.0 / 5e-6;
+    const double norm = std::norm(g1 + g2) + std::norm(g1 + g2 * ar) + std::norm(g1 + g2 * at) + std::norm(g1 + g2 * ar * at);
+    const double det = std::norm(g1 * g2 * (ar - 1.0) * (at - 1.0));
+    check(std::fabs(mimoCapacity(beat, f, 1.0, 50.0, 2, 2) / std::log2(1.0 + sScale * norm + sScale * sScale * det) - 1.0) < 1e-6,
+          "plan: 2x2 capacity follows the path directions");
+
+    // 位相込みの受信電力は、経路の複素振幅の和
+    const std::vector<Tracer> single1 = { Tracer(shell, 0, 0, 1.0, f, 1) };
+    const std::vector<prop::AccessPoint> ap1 = { { 0, 0, 1.0, 10.0 } };
+    const cd added = updown[0].gain + updown[1].gain + updown[2].gain;
+    check(std::fabs(receptionAt(single1, ap1, 3, 4, 2.0, 0.0, -90.0, true).bestDbm - 10.0 - 10.0 * std::log10(std::norm(added))) < 1e-9
+              && std::fabs(receptionAt(single1, ap1, 3, 4, 2.0, 0.0, -90.0, false).bestDbm - 10.0 - linkStats(updown).powerDb) < 1e-9,
+          "plan: reception can include the phases");
+
+    // 二重線で描いた図 (斜めに置いた 4 x 3 m の部屋、壁 0.15 m、幅 0.8 m の開口と、奥の一重線)
+    std::vector<Segment> drawn;
+    auto line = [&](double x1, double y1, double x2, double y2) {
+        turn(x1, y1);
+        turn(x2, y2);
+        drawn.push_back({ x1, y1, x2, y2 });
+    };
+    line(0, 0, 4, 0); line(4, 0, 4, 3); line(4, 3, 0, 3); line(0, 3, 0, 0);
+    line(0.15, 2.85, 0.15, 0.15); line(3.85, 0.15, 3.85, 1.0); line(3.85, 1.0, 3.85, 2.85);
+    line(3.85, 2.85, 2.0, 2.85); line(2.0, 2.85, 0.15, 2.85);
+    // 下の壁の内側は開口の両側だけ。外側の線も開口で切る
+    drawn.erase(drawn.begin());
+    line(0, 0, 1.5, 0); line(0.15, 0.15, 1.5, 0.15); line(1.5, 0, 1.5, 0.15);
+    line(2.3, 0, 4, 0); line(2.3, 0.15, 3.85, 0.15); line(2.3, 0, 2.3, 0.15);
+    line(6, 0, 6, 3);
+    const std::vector<Wall> found = wallsFromLines(drawn, 0.5, 0.1, board);
+    const double expect[6][5] = { { 0.075, 0.075, 1.5, 0.075, 0.15 }, { 2.3, 0.075, 3.925, 0.075, 0.15 },
+                                  { 3.925, 0.075, 3.925, 2.925, 0.15 }, { 0.075, 2.925, 3.925, 2.925, 0.15 },
+                                  { 0.075, 0.075, 0.075, 2.925, 0.15 }, { 6, 0, 6, 3, 0.1 } };
+    int matched = 0;
+    for (const auto &e : expect) {
+        double ax = e[0], ay = e[1], bx = e[2], by = e[3];
+        turn(ax, ay);
+        turn(bx, by);
+        for (const Wall &w : found)
+            matched += std::fabs(w.thickness_m - e[4]) < 1e-9 && w.material == board
+                    && std::min(std::hypot(w.x1 - ax, w.y1 - ay) + std::hypot(w.x2 - bx, w.y2 - by),
+                                std::hypot(w.x2 - ax, w.y2 - ay) + std::hypot(w.x1 - bx, w.y1 - by)) < 1e-9;
+    }
+    check(found.size() == 6 && matched == 6, "plan: double lines become centre lines with a thickness");
+    check(wallsFromLines(drawn, 0.0, 0.1, board).size() == 13, "plan: double lines stay as drawn when not merged");
+}
+
+// ── 間取りの取り込み (io/FloorPlanImport) と保存 (.ofdx "channel") ────────────
+static void testFloorPlanImport()
+{
+    g_file = "floorplan-io";
+    using ofd::em::floorplan::Segment;
+    // 線・開いた折れ線・閉じた折れ線・旧形式の折れ線。円は読まない
+    const QString entities =
+        QStringLiteral("0\nLINE\n10\n0\n20\n0\n11\n4000\n21\n1000\n")
+        + dxfPoly({ { 0, 0 }, { 10000, 0 }, { 10000, 6000 } }, false)
+        + dxfPoly({ { 1000, 1000 }, { 2000, 1000 }, { 2000, 1500 } }, true)
+        + QStringLiteral("0\nPOLYLINE\n66\n1\n70\n1\n10\n0\n20\n0\n"
+                         "0\nVERTEX\n10\n5000\n20\n1000\n0\nVERTEX\n10\n6000\n20\n1000\n"
+                         "0\nVERTEX\n10\n6000\n20\n3000\n0\nSEQEND\n"
+                         "0\nCIRCLE\n10\n1\n20\n1\n40\n5\n");
+    ofd::DxfOutline o;
+    QString err;
+    check(ofd::parseDxfOutline(dxfWrap(QString(), entities), &o, &err) && o.lines.size() == 1 + 2 + 3 + 3
+              && o.oldPolylines == 1 && o.loops.size() == 1 && o.lines[0].x2 == 4000 && o.lines[0].y2 == 1000
+              && o.lines[2].x1 == 10000 && o.lines[2].y2 == 6000 && o.lines[5].x2 == 1000 && o.lines[5].y1 == 1500
+              && o.lines[8].x1 == 6000 && o.lines[8].y1 == 3000 && o.lines[8].x2 == 5000,
+          "plan: lines and polylines are read from a DXF");
+
+    QTemporaryDir dir;
+    auto write = [&dir](const QString &name, const QByteArray &data) {
+        const QString path = dir.filePath(name);
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly)) f.write(data);
+        return path;
+    };
+    ofd::FloorPlanFile f;
+    const QString noUnit = write("a.dxf", dxfWrap(QString(), entities).toUtf8());
+    check(!ofd::loadFloorPlan(noUnit, 0, 1, &f, &err) && f.needsUnit, "plan: a file without a unit asks for one");
+    check(ofd::loadFloorPlan(noUnit, 1e-2, 1, &f, &err) && std::fabs(f.width_m - 100) < 1e-9, "plan: the chosen unit is used");
+    const QString mm = write("b.dxf", dxfWrap("9\n$INSUNITS\n70\n4\n", entities).toUtf8());
+    check(ofd::loadFloorPlan(mm, 0, 1, &f, &err) && std::fabs(f.width_m - 10) < 1e-12 && std::fabs(f.depth_m - 6) < 1e-12
+              && f.skipped == 1 && std::fabs(f.lines[0].x1 + 5) < 1e-12 && std::fabs(f.lines[0].y2 + 2) < 1e-12,
+          "plan: the file's unit is used and the centre becomes the origin");
+
+    // 4 × 2 × 3 m の箱 (z = 1〜4 m) の側面と、その中の高さ 1 m の低い壁を、切って壁にする
+    QVector<float> tri;
+    auto quad = [&tri](double x1, double y1, double x2, double y2, double z1, double z2) {
+        for (const double v : { x1, y1, z1, x2, y2, z1, x2, y2, z2, x1, y1, z1, x2, y2, z2, x1, y1, z2 })
+            tri.push_back(float(v));
+    };
+    quad(0, 0, 4, 0, 1, 4);
+    quad(4, 0, 4, 2, 1, 4);
+    quad(4, 2, 0, 2, 1, 4);
+    quad(0, 2, 0, 0, 1, 4);
+    quad(1, 0, 1, 2, 1, 2);
+    auto total = [](const std::vector<Segment> &lines) {
+        double sum = 0.0;
+        for (const Segment &s : lines) sum += std::hypot(s.x2 - s.x1, s.y2 - s.y1);
+        return sum;
+    };
+    check(std::fabs(total(ofd::sliceTriangles(tri, 1.7)) - 14) < 1e-6 && std::fabs(total(ofd::sliceTriangles(tri, 2.5)) - 12) < 1e-6
+              && std::fabs(total(ofd::sliceTriangles(tri, 2.0)) - 14) < 1e-6 && ofd::sliceTriangles(tri, 5).empty(),
+          "plan: a mesh is cut at the given height");
+    QByteArray stl = "solid s\n";
+    for (int k = 0; k + 9 <= tri.size(); k += 9) {
+        stl += "facet normal 0 0 0\nouter loop\n";
+        for (int v = 0; v < 9; v += 3)
+            stl += "vertex " + QByteArray::number(1000 * tri[k + v]) + ' ' + QByteArray::number(1000 * tri[k + v + 1]) + ' '
+                 + QByteArray::number(1000 * tri[k + v + 2]) + '\n';
+        stl += "endloop\nendfacet\n";
+    }
+    const QString mesh = write("c.stl", stl + "endsolid s\n");
+    check(ofd::loadFloorPlan(mesh, 1e-3, 0.5, &f, &err) && std::fabs(f.width_m - 4) < 1e-6 && std::fabs(f.depth_m - 2) < 1e-6
+              && std::fabs(f.zMax_m - f.zMin_m - 3) < 1e-6
+              && ofd::em::floorplan::wallsFromLines(f.lines, 0.5, 0.1, 0).size() == 5,
+          "plan: the cut height is measured from the bottom of the model");
+    check(ofd::loadFloorPlan(mesh, 1e-3, 1.5, &f, &err) && ofd::em::floorplan::wallsFromLines(f.lines, 0.5, 0.1, 0).size() == 4,
+          "plan: a higher cut misses the low wall");
+    check(!ofd::loadFloorPlan(dir.filePath("none.dxf"), 1, 1, &f, &err) && !f.needsUnit && !err.isEmpty(), "plan: a missing file fails");
+
+    // 保存: 既定のままなら書かない、変えたら全部戻る
+    ofd::Project p, back;
+    const QString path = dir.filePath("s.ofdx");
+    ofd::OfdxIO::save(path, p);
+    QFile file(path);
+    check(file.open(QIODevice::ReadOnly) && !file.readAll().contains("\"channel\""), "plan: defaults are not written");
+    ofd::ChannelOpts &c = p.channel();
+    c.env = 1; c.band = 2; c.indoorN = 27.5; c.largeCity = true; c.apCount = 3; c.apLayout = 1; c.apRadius_m = 12;
+    c.apCoords = "1, 2"; c.mimo = c.beamforming = false; c.quantity = 1; c.threshold_dBm = -70; c.rxKind = 2;
+    c.rxCoords = "3, 4\n5, 6"; c.freq_GHz = 28; c.dist_m = 20; c.hTx_m = 3; c.hRx_m = 1; c.eirp_dBm = 33; c.gRx_dBi = 2;
+    c.bw_MHz = 400; c.nf_dB = 5; c.reflection = 0.5;
+    c.plan.use = c.plan.coherent = true; c.plan.materials = false; c.plan.wallLoss_dB = 6; c.plan.floor.clear();
+    c.plan.ceiling = "metal"; c.plan.ceiling_m = 3.5; c.plan.order = 1; c.plan.linkX_m = -1.5; c.plan.linkY_m = 2.5;
+    c.plan.walls = { { 1, 2, 3, 4, "glass", 12, 0 }, { -1, -2, -3, -4.5, "wood", 30, 1.4 } };
+    ofd::OfdxIO::save(path, p);
+    ofd::OfdxIO::load(path, back);
+    const ofd::ChannelOpts &b = back.channel();
+    check(b.env == 1 && b.band == 2 && b.indoorN == 27.5 && b.largeCity && b.apCount == 3 && b.apLayout == 1 && b.apRadius_m == 12
+              && b.apCoords == "1, 2" && !b.mimo && !b.beamforming && b.quantity == 1 && b.threshold_dBm == -70 && b.rxKind == 2
+              && b.rxCoords == "3, 4\n5, 6" && b.freq_GHz == 28 && b.dist_m == 20 && b.hTx_m == 3 && b.hRx_m == 1
+              && b.eirp_dBm == 33 && b.gRx_dBi == 2 && b.bw_MHz == 400 && b.nf_dB == 5 && b.reflection == 0.5,
+          "plan: the link settings survive saving");
+    const ofd::FloorPlanOpts &q = b.plan;
+    check(q.use && q.coherent && !q.materials && q.wallLoss_dB == 6 && q.floor.isEmpty() && q.ceiling == "metal" && q.ceiling_m == 3.5
+              && q.order == 1 && q.linkX_m == -1.5 && q.linkY_m == 2.5 && q.walls.size() == 2 && q.walls[0].material == "glass"
+              && q.walls[0].thickness_mm == 12 && q.walls[1].x1 == -1 && q.walls[1].y1 == -2 && q.walls[1].x2 == -3
+              && q.walls[1].y2 == -4.5 && q.walls[1].height_m == 1.4,
+          "plan: the walls survive saving");
+}
+
 // ── 直交断面の切り分け (io/SlicePieces) ───────────────────────────────────
 // 3D シーンに断面を複数重ねるとき、面どうしが貫通するので四角形のままでは
 // 前後が決まらない。互いの位置で切ると貫通が無くなる — その「切れているか」
@@ -36355,6 +36803,8 @@ int main(int argc, char *argv[])
     testMeshProjection();
     testSlicePieces();
     testDxfOutline();
+    testFloorPlan();
+    testFloorPlanImport();
     testSliceLineIntegral();
     testNkCsv();
     testAbsorptionCsv();

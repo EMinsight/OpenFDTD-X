@@ -51,6 +51,7 @@ void FieldHeatmap::clearData()
     fillDemoPattern();
     m_title.clear();
     m_marks.clear();
+    m_lines.clear();
     m_path.clear();
     update();
 }
@@ -116,7 +117,7 @@ void FieldHeatmap::paintEvent(QPaintEvent *)
     p.drawRect(area.adjusted(0, 0, -1, -1));
 
     // ── 重ねる印と折れ線 ──
-    if (!m_marks.isEmpty() || !m_path.isEmpty()) {
+    if (!m_marks.isEmpty() || !m_path.isEmpty() || !m_lines.isEmpty()) {
         p.save();
         p.setClipRect(area);
         p.setRenderHint(QPainter::Antialiasing, true);
@@ -124,6 +125,10 @@ void FieldHeatmap::paintEvent(QPaintEvent *)
             return QPointF(area.left() + q.x() * area.width(),
                            area.top() + q.y() * area.height());
         };
+        for (const QPen &pen : { QPen(Qt::black, 3.5), QPen(Qt::white, 1.5) }) {
+            p.setPen(pen);
+            for (const QLineF &l : m_lines) p.drawLine(at(l.p1()), at(l.p2()));
+        }
         if (m_path.size() >= 2) {
             QPolygonF line;
             for (const QPointF &q : m_path) line << at(q);

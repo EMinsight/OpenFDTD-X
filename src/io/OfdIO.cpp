@@ -1374,6 +1374,37 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         if (cur != toJson(TransmissionLineOpts{}))
             root["transmission_line"] = cur;
     }
+    // ── 電波伝搬タブ ("channel") — 追加キー。既定のままなら書かない ──────────
+    {
+        auto toJson = [](const ChannelOpts &c) {
+            const FloorPlanOpts &f = c.plan;
+            QJsonArray walls;
+            for (const FloorPlanOpts::Wall &w : f.walls)
+                walls.append(QJsonObject{ {"from_m", QJsonArray{ w.x1, w.y1 }}, {"to_m", QJsonArray{ w.x2, w.y2 }},
+                                          {"material", w.material}, {"thickness_mm", w.thickness_mm},
+                                          {"height_m", w.height_m} });
+            return QJsonObject{
+                {"environment", c.env}, {"band", c.band},
+                {"indoor_n", c.indoorN}, {"large_city", c.largeCity},
+                {"ap_count", c.apCount}, {"ap_layout", c.apLayout},
+                {"ap_radius_m", c.apRadius_m}, {"ap_coordinates", c.apCoords},
+                {"mimo", c.mimo}, {"beamforming", c.beamforming},
+                {"map_quantity", c.quantity}, {"threshold_dbm", c.threshold_dBm},
+                {"receivers", c.rxKind}, {"receiver_coordinates", c.rxCoords},
+                {"freq_ghz", c.freq_GHz}, {"distance_m", c.dist_m},
+                {"tx_height_m", c.hTx_m}, {"rx_height_m", c.hRx_m},
+                {"eirp_dbm", c.eirp_dBm}, {"rx_gain_dbi", c.gRx_dBi},
+                {"bandwidth_mhz", c.bw_MHz}, {"noise_figure_db", c.nf_dB},
+                {"ground_reflection", c.reflection},
+                {"floor_plan", QJsonObject{
+                    {"use", f.use}, {"walls", walls}, {"materials", f.materials},
+                    {"wall_loss_db", f.wallLoss_dB}, {"floor", f.floor}, {"ceiling", f.ceiling},
+                    {"ceiling_m", f.ceiling_m}, {"order", f.order}, {"coherent", f.coherent},
+                    {"link_m", QJsonArray{ f.linkX_m, f.linkY_m }} }} };
+        };
+        const QJsonObject cur = toJson(p.channel());
+        if (cur != toJson(ChannelOpts{})) root["channel"] = cur;
+    }
     {
         // API key is NOT persisted here — it lives in QSettings
         const Tidy3dOpts &t = p.tidy3d();
@@ -2463,6 +2494,53 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         t.showTouchstone = sh.value("touchstone").toBool(t.showTouchstone);
         t.z0FreqDep = sh.value("z0_freq_dep").toBool(t.z0FreqDep);
         t.z0ReIm = sh.value("z0_reim").toBool(t.z0ReIm);
+    }
+    // 電波伝搬タブ — キーが無い旧ファイルは既定値のまま
+    if (root.contains("channel")) {
+        const QJsonObject o = root["channel"].toObject();
+        ChannelOpts &c = p.channel();
+        c.env = qBound(0, o.value("environment").toInt(c.env), 3);
+        c.band = qBound(0, o.value("band").toInt(c.band), 3);
+        c.indoorN = o.value("indoor_n").toDouble(c.indoorN);
+        c.largeCity = o.value("large_city").toBool(c.largeCity);
+        c.apCount = o.value("ap_count").toInt(c.apCount);
+        c.apLayout = qBound(0, o.value("ap_layout").toInt(c.apLayout), 1);
+        c.apRadius_m = o.value("ap_radius_m").toDouble(c.apRadius_m);
+        c.apCoords = o.value("ap_coordinates").toString(c.apCoords);
+        c.mimo = o.value("mimo").toBool(c.mimo);
+        c.beamforming = o.value("beamforming").toBool(c.beamforming);
+        c.quantity = qBound(0, o.value("map_quantity").toInt(c.quantity), 1);
+        c.threshold_dBm = o.value("threshold_dbm").toDouble(c.threshold_dBm);
+        c.rxKind = qBound(0, o.value("receivers").toInt(c.rxKind), 2);
+        c.rxCoords = o.value("receiver_coordinates").toString(c.rxCoords);
+        c.freq_GHz = o.value("freq_ghz").toDouble(c.freq_GHz);
+        c.dist_m = o.value("distance_m").toDouble(c.dist_m);
+        c.hTx_m = o.value("tx_height_m").toDouble(c.hTx_m);
+        c.hRx_m = o.value("rx_height_m").toDouble(c.hRx_m);
+        c.eirp_dBm = o.value("eirp_dbm").toDouble(c.eirp_dBm);
+        c.gRx_dBi = o.value("rx_gain_dbi").toDouble(c.gRx_dBi);
+        c.bw_MHz = o.value("bandwidth_mhz").toDouble(c.bw_MHz);
+        c.nf_dB = o.value("noise_figure_db").toDouble(c.nf_dB);
+        c.reflection = o.value("ground_reflection").toDouble(c.reflection);
+        const QJsonObject fo = o["floor_plan"].toObject();
+        FloorPlanOpts &f = c.plan;
+        f.use = fo.value("use").toBool(f.use);
+        f.walls.clear();
+        for (const QJsonValue &v : fo["walls"].toArray()) {
+            const QJsonArray a = v["from_m"].toArray(), b = v["to_m"].toArray();
+            f.walls.push_back({ a.at(0).toDouble(), a.at(1).toDouble(), b.at(0).toDouble(), b.at(1).toDouble(),
+                                v["material"].toString(), v["thickness_mm"].toDouble(), v["height_m"].toDouble() });
+        }
+        f.materials = fo.value("materials").toBool(f.materials);
+        f.wallLoss_dB = fo.value("wall_loss_db").toDouble(f.wallLoss_dB);
+        f.floor = fo.value("floor").toString(f.floor);
+        f.ceiling = fo.value("ceiling").toString(f.ceiling);
+        f.ceiling_m = fo.value("ceiling_m").toDouble(f.ceiling_m);
+        f.order = qBound(0, fo.value("order").toInt(f.order), 5);
+        f.coherent = fo.value("coherent").toBool(f.coherent);
+        const QJsonArray link = fo["link_m"].toArray();
+        f.linkX_m = link.at(0).toDouble(f.linkX_m);
+        f.linkY_m = link.at(1).toDouble(f.linkY_m);
     }
     if (root.contains("tidy3d")) {
         const QJsonObject t3 = root["tidy3d"].toObject();

@@ -6,6 +6,7 @@
 // をプレースホルダとして描く (モックの見た目をそのまま再現)。
 // 右側にカラーバー (0.0〜1.0, |E| V/m) を添える。
 #pragma once
+#include <QLineF>
 #include <QVector>
 #include <QWidget>
 
@@ -40,6 +41,8 @@ public:
     };
     void setOverlay(const QVector<Mark> &marks, const QVector<QPointF> &path = {})
     { m_marks = marks; m_path = path; update(); }
+    // 図に重ねる線分 (間取りの壁など)。座標は setOverlay と同じ
+    void setLines(const QVector<QLineF> &lines) { m_lines = lines; update(); }
     // 図を正方形に描く (縦横とも同じ長さの範囲を描く図で、距離が歪まないように)
     void setSquare(bool on) { m_square = on; update(); }
     bool hasRealData() const { return !m_demo; }
@@ -61,6 +64,7 @@ private:
     QString  m_bottomLabel = QStringLiteral("0.0");
     QVector<Mark>    m_marks;
     QVector<QPointF> m_path;
+    QVector<QLineF>  m_lines;
     bool     m_square = false;
     bool     m_demo = true;   // まだ setData されていない = プレースホルダ表示中
 };

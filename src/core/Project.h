@@ -1158,6 +1158,41 @@ struct TransmissionLineOpts {
     bool    z0ReIm = false;    // 複素 Z₀ を出す
 };
 
+// ── 電波伝搬タブ (.ofdx "channel") ──────────────────────────────────────────
+// 間取り (壁の線) の中の反射と透過 (em/FloorPlan)。材料は em/FloorPlan の材料表の key
+struct FloorPlanOpts {
+    struct Wall {
+        double  x1, y1, x2, y2;                  // 中心線の両端 [m] (図の中心が原点)
+        QString material;
+        double  thickness_mm, height_m;          // 高さ 0 = 天井まで
+    };
+    bool    use = false;
+    QVector<Wall> walls;
+    bool    materials = true;                    // false = 壁 1 枚ごとに決まった損失
+    double  wallLoss_dB = 10.0;
+    QString floor = QStringLiteral("concrete"), ceiling = QStringLiteral("ceiling");   // 空 = 無し
+    double  ceiling_m = 2.7;
+    int     order = 2;                           // 反射の回数の上限
+    bool    coherent = false;                    // 位相も入れて足す
+    double  linkX_m = 3.0, linkY_m = 2.0;        // 遅延と角度の分布を調べる受信点
+};
+struct ChannelOpts {
+    int     env = 0, band = 1;
+    double  indoorN = 30.0;
+    bool    largeCity = false;
+    int     apCount = 4, apLayout = 0;           // 配置 0 = 円周 / 1 = 座標
+    double  apRadius_m = 50.0;
+    QString apCoords = QStringLiteral("-50, 0\n50, 0");
+    bool    mimo = true, beamforming = true;
+    int     quantity = 0;                        // 図の量 0 = 受信電力 / 1 = SINR
+    double  threshold_dBm = -90.0;
+    int     rxKind = 0;                          // 0 = 格子 / 1 = 経路 / 2 = 指定点
+    QString rxCoords = QStringLiteral("-80, -40\n0, 20\n80, -40");
+    double  freq_GHz = 3.5, dist_m = 100.0, hTx_m = 10.0, hRx_m = 1.5;
+    double  eirp_dBm = 30.0, gRx_dBi = 0.0, bw_MHz = 100.0, nf_dB = 7.0, reflection = 1.0;
+    FloorPlanOpts plan;
+};
+
 // ── メッシュ細分化領域 (.ofdx "geometry.refine_regions") ────────────────────
 // GeometryTab「細分化領域」表の 1 行。局所的に格子を細かく (あるいは粗く)
 // したい直方体領域の *定義* で、利用者が入力するデータそのもの。
@@ -1496,6 +1531,7 @@ public:
     OperaAcousticSettings &operaAcoustic() { return m_operaAcoustic; }
     UnderwaterOpts     &underwater()  { return m_underwater; }
     TransmissionLineOpts &tline()    { return m_tline; }
+    ChannelOpts          &channel()  { return m_channel; }
     Tidy3dOpts         &tidy3d()      { return m_tidy3d; }
     QVector<RefineRegion> &refineRegions() { return m_refineRegions; }
     QVector<CircuitPortRow> &circuitPorts() { return m_circuitPorts; }
@@ -1524,6 +1560,7 @@ public:
     const OperaAcousticSettings &operaAcoustic() const { return m_operaAcoustic; }
     const UnderwaterOpts    &underwater() const { return m_underwater; }
     const TransmissionLineOpts &tline() const { return m_tline; }
+    const ChannelOpts          &channel() const { return m_channel; }
     const Tidy3dOpts        &tidy3d()     const { return m_tidy3d; }
     const QVector<RefineRegion> &refineRegions() const { return m_refineRegions; }
     const QVector<CircuitPortRow> &circuitPorts() const { return m_circuitPorts; }
@@ -1605,6 +1642,7 @@ private:
     OperaAcousticSettings m_operaAcoustic;
     UnderwaterOpts     m_underwater;
     TransmissionLineOpts m_tline;
+    ChannelOpts          m_channel;
     Tidy3dOpts         m_tidy3d;
     QVector<RefineRegion> m_refineRegions;   // 既定は空 (.ofdx へ書かない)
     // 既定行のままなら .ofdx へキーを書かない (旧ファイルとバイト一致)

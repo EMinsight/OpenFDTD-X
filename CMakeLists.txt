@@ -244,6 +244,8 @@ set(CORE_SOURCES
     # ITU-R P.525 の式・自由空間極限と照合する
     src/em/RadioPropagation.cpp
     src/em/RadioPropagation.h
+    src/em/FloorPlan.cpp
+    src/em/FloorPlan.h
 
     # EMC 規格の公表限度値 (CISPR 32 / FCC §15.109) とシールド遮蔽効果・
     # 挿入損失・ESD 電流の古典式 — Qt 非依存。EmcTab の数値の実体で、
@@ -320,6 +322,8 @@ set(CORE_SOURCES
     # ASCII DXF の 2D 輪郭 (LINE / LWPOLYLINE のみ) — 遮音の仕切壁面積
     src/io/DxfOutline.cpp
     src/io/DxfOutline.h
+    src/io/FloorPlanImport.cpp
+    src/io/FloorPlanImport.h
     # 直交する複数断面を互いの交線で小片に切り分ける (3D の前後判定)
     src/io/SlicePieces.cpp
     src/io/SlicePieces.h
@@ -712,6 +716,8 @@ set(GUI_SOURCES
     src/tabs/SarTab.h
     src/tabs/ChannelTab.cpp
     src/tabs/ChannelTab.h
+    src/tabs/FloorPlanPanel.cpp
+    src/tabs/FloorPlanPanel.h
     src/tabs/ThinFilmTab.cpp
     src/tabs/ThinFilmTab.h
     src/tabs/IlluminationTab.cpp
@@ -1096,6 +1102,20 @@ if(BUILD_TESTS)
     add_test(NAME circuit.cross_section_tab COMMAND ofdx_test_cross_section_tab)
     if(UNIX)
         set_tests_properties(circuit.cross_section_tab PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 電波伝搬タブに間取りを取り込み、壁の反射と透過を計算させる
+    qt_add_executable(ofdx_test_floor_plan_tab tests/test_floor_plan_tab.cpp)
+    target_include_directories(ofdx_test_floor_plan_tab PRIVATE src)
+    target_link_libraries(ofdx_test_floor_plan_tab PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_floor_plan_tab PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME channel.floor_plan_tab COMMAND ofdx_test_floor_plan_tab)
+    if(UNIX)
+        set_tests_properties(channel.floor_plan_tab PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
