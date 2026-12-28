@@ -9,6 +9,7 @@
 // 時間の約束は e^{+jωt}。値は、同じ音源を自由空間に置いたときの 1 m の点の音圧を 1 とした比。
 #pragma once
 #include <complex>
+#include <functional>
 #include <vector>
 
 namespace ofd {
@@ -33,6 +34,13 @@ std::complex<double> response(const Box &box, double k, const double src[3], con
 
 // 1 方向の固有値 κ (ψ'' = −κ²ψ)。a, b: 両端の jkβ。低いほうから n 個。求められなければ空
 std::vector<std::complex<double>> eigenvalues(double length_m, std::complex<double> a, std::complex<double> b, int n);
+
+// 周波数応答を、low_Hz〜high_Hz だけを通すインパルス応答 (標本化 fs、長さは 2 の冪) にする。
+// 直接音が時刻 (距離 / 音速) に来る。帯域を切るぶんの前鳴りは、末尾の lead 標本を先頭に回して残す
+// (使う側は畳み込んだあと先頭の lead 標本を捨てる)。帯域の端は幅 10 Hz (下) と high_Hz の 1 割 (上) で滑らかに切る。
+// 長さは、共鳴が鳴り終わるより長くとること。応答が有限でなければ空
+std::vector<double> impulse(const std::function<std::complex<double>(double frequency_Hz)> &h, double fs, std::size_t length,
+                            double low_Hz, double high_Hz, std::size_t lead);
 
 } // namespace cavity
 } // namespace acoustics

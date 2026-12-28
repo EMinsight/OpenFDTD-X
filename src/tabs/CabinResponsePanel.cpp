@@ -3,18 +3,27 @@
 #include "Worker.h"
 #include "../I18n.h"
 #include "../acoustics/core/CavityResponse.h"
+#include "../acoustics/core/ConvolutionEngine.h"
+#include "../acoustics/core/Resampler.h"
+#include "../acoustics/io/WavWriter.h"
+#include "../acoustics/qt/QtAcousticAdapter.h"
 #include "../widgets/MiniPlot.h"
 
 #include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QPushButton>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <vector>
 
 using namespace ofd;
@@ -53,6 +62,28 @@ const bool s_i18n = [] {
               "Place the source and the ear inside the cabin, at least 0.15 m apart in one direction.");
     I18n::reg("cfr_numbers", "表の吸音率は 0〜1、吸音面積は 0 以上の数で入れてください。",
               "Enter absorption coefficients from 0 to 1 and absorption areas of 0 or more.");
+    I18n::reg("cfr_a_btn", "車内での聞こえ方を WAV に書き出す…", "Save how it sounds in the cabin (WAV)…");
+    I18n::reg("cfr_a_hint",
+              "音源の位置で鳴る音 (WAV) を選ぶと、耳の位置での音を「内装なし」「内装あり」の順に 1 つの WAV に書き出します。"
+              "20〜1000 Hz の音だけが残るので、こもった音になります。",
+              "Choose the sound made at the source position (WAV). The sound at the ear is saved to one WAV, first without and then "
+              "with the trim. Only 20-1000 Hz remains, so it sounds muffled.");
+    I18n::reg("cfr_a_in", "音源の WAV", "Source WAV");
+    I18n::reg("cfr_a_out", "書き出す WAV", "Output WAV");
+    I18n::reg("cfr_a_wav", "WAV (*.wav)", "WAV (*.wav)");
+    I18n::reg("cfr_a_busy", "計算しています…", "Computing…");
+    I18n::reg("cfr_a_done",
+              "%1 に書き出しました。はじめが内装なし、%2 秒からが内装ありです。内装による大きさの変化は %3 dB です。"
+              "2 つの大きさの比は正しく、全体の大きさは音割れしないようにそろえてあります。",
+              "Saved to %1. The first part is without the trim; the part from %2 s is with it. The trim changes the level by %3 dB. "
+              "The ratio between the two is kept; the overall level is scaled to avoid clipping.");
+    I18n::reg("cfr_a_read", "音源の WAV を読めません。", "The source WAV cannot be read.");
+    I18n::reg("cfr_a_long", "音源は 10 分までにしてください。", "Use a source of 10 minutes or less.");
+    I18n::reg("cfr_a_rings", "響きが 5 秒で鳴り終わらないので計算できません。「内装が無い面の吸音率」を上げてください。",
+              "The sound does not decay within 5 s. Raise the absorption coefficient without trim.");
+    I18n::reg("cfr_a_silent", "音源に 20〜1000 Hz の音がありません。", "The source has no sound between 20 and 1000 Hz.");
+    I18n::reg("cfr_a_write", "WAV を書き出せません。", "The WAV cannot be written.");
+    I18n::reg("cfr_a_failed", "計算できませんでした。", "The computation failed.");
     I18n::reg("cfr_note",
               "▸ 0 dB は、同じ音源を何も無い空間に置いたときの 1 m の音圧です。音源の強さは入らないので、車内の騒音レベル "
               "(dB(A)) ではありません。\n"
@@ -157,6 +188,15 @@ CabinResponsePanel::CabinResponsePanel(QWidget *parent) : QWidget(parent)
     m_peaks->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_peaks->setMinimumHeight(170);
     v->addWidget(m_peaks);
+    auto *row = new QHBoxLayout;
+    m_audioBtn = new QPushButton(I18n::tr("cfr_a_btn"), this);
+    m_audioBtn->setObjectName("cfr_a_btn");
+    row->addWidget(m_audioBtn);
+    row->addStretch(1);
+    v->addLayout(row);
+    connect(m_audioBtn, &QPushButton::clicked, this, &CabinResponsePanel::renderDialog);
+    m_audioStatus = text("cfr_a_hint");
+    m_audioStatus->setObjectName("cfr_a_status");
     text("cfr_note");
 }
 
@@ -173,30 +213,10 @@ void CabinResponsePanel::setRoom(const Room &room)
     update();
 }
 
-void CabinResponsePanel::update()
+std::complex<double> CabinSetup::response(double f, bool trim) const
 {
-    const auto stop = [this](const char *why) {
-        m_plot->setSeries({});
-        m_peaks->setRowCount(0);
-        m_summary->setText(I18n::tr(why));
-    };
-    double value[4][4];
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c)
-            if (!std::isfinite(value[r][c] = cell(r, c + 1))) return stop("cfr_numbers");
-    const double *L = m_room.size_m;
-    double src[3], ear[3], apart = 0.0;
-    if (!(L[0] > 0.0 && L[1] > 0.0 && L[2] > 0.0 && m_room.c_mps > 0.0 && m_room.fMax_Hz > 25.0)) return stop("cfr_bad");
-    bool inside = true;
-    for (int d = 0; d < 3; ++d) {
-        src[d] = m_source[d]->value();
-        ear[d] = m_ear[d]->value();
-        inside = inside && src[d] <= L[d] && ear[d] <= L[d];
-        apart = std::max(apart, std::fabs(src[d] - ear[d]));
-    }
-    if (!inside || apart < 0.15 - 1e-9) return stop("cfr_place");
     // 表の値を周波数でつなぐ
-    const auto at = [&](int row, double f) {
+    const auto at = [this, f](int row) {
         if (f <= kBands[0]) return value[row][0];
         for (int i = 1; i < 4; ++i)
             if (f <= kBands[i]) {
@@ -205,22 +225,165 @@ void CabinResponsePanel::update()
             }
         return value[row][3];
     };
-    const double bare = cv::admittance(m_bare->value()), top = std::min(m_room.fMax_Hz, 1000.0);
-    const auto level = [&](double f, bool trim) {
-        cv::Box box;
-        for (int d = 0; d < 3; ++d) {
-            box.size_m[d] = L[d];
-            box.admittance[d][0] = box.admittance[d][1] = bare;
+    cv::Box box;
+    for (int d = 0; d < 3; ++d) {
+        box.size_m[d] = room.size_m[d];
+        box.admittance[d][0] = box.admittance[d][1] = cv::admittance(bare);
+    }
+    if (trim) {
+        if (room.door) box.admittance[1][0] = box.admittance[1][1] = cv::admittance(at(2));
+        if (room.carpet) box.admittance[2][0] = cv::admittance(at(1));
+        if (room.roof) box.admittance[2][1] = cv::admittance(at(0));
+        if (room.seat)
+            box.admittance[2][0] = std::min(1.0, box.admittance[2][0] + cv::admittance(at(3) / (room.size_m[0] * room.size_m[1])));
+    }
+    return cv::response(box, 2.0 * 3.14159265358979323846 * f / room.c_mps, source, ear);
+}
+
+CabinAudio ofd::renderCabin(const CabinSetup &s, const acoustics::AudioBuffer &input)
+{
+    CabinAudio out;
+    const double fs = 48000.0;
+    const std::size_t length = std::size_t(1) << 18, lead = 12000;        // 5.5 秒、前鳴り 0.25 秒
+    out.problem = CabinAudio::Input;
+    if (input.sampleCount() == 0) return out;
+    acoustics::AudioBuffer dry;
+    dry.sampleRateHz = input.sampleRateHz;
+    dry.channels.push_back(QtAcousticAdapter::selectChannel(input, 2));
+    const auto same = acoustics::resampleBuffer(dry, fs);
+    if (!same.success()) return out;
+    std::vector<double> part[2];
+    double peak = 0.0;
+    for (int trim = 0; trim < 2; ++trim) {
+        clearVectorState();
+        const std::vector<double> h = cv::impulse([&s, trim](double f) { return s.response(f, trim != 0); }, fs, length, 20.0, 1000.0, lead);
+        out.problem = CabinAudio::Failed;
+        if (h.empty()) return out;
+        // 鳴り終わる前に巻き戻ると、響きの尾が頭に重なる
+        double all = 0.0, tail = 0.0;
+        for (std::size_t i = 0; i < length; ++i) {
+            all += h[i] * h[i];
+            if (i >= length - length / 10) tail += h[i] * h[i];
         }
-        if (trim) {
-            if (m_room.door) box.admittance[1][0] = box.admittance[1][1] = cv::admittance(at(2, f));
-            if (m_room.carpet) box.admittance[2][0] = cv::admittance(at(1, f));
-            if (m_room.roof) box.admittance[2][1] = cv::admittance(at(0, f));
-            if (m_room.seat) box.admittance[2][0] = std::min(1.0, box.admittance[2][0] + cv::admittance(at(3, f) / (L[0] * L[1])));
+        out.problem = CabinAudio::Rings;
+        if (tail > 1e-5 * all) return out;
+        acoustics::AudioBuffer rir;
+        rir.sampleRateHz = fs;
+        rir.channels.push_back(h);
+        const auto wet = acoustics::ConvolutionEngine().convolve(same.value(), rir);
+        out.problem = CabinAudio::Failed;
+        if (!wet.success()) return out;
+        const std::vector<double> &y = wet.value().audio.channels[0];
+        // 前鳴りを捨て、入力の終わりから 1 秒まで残す
+        const std::size_t end = std::min(y.size(), lead + same.value().sampleCount() + std::size_t(fs));
+        part[trim].assign(y.begin() + std::ptrdiff_t(lead), y.begin() + std::ptrdiff_t(end));
+        double sum = 0.0;
+        for (double v : part[trim]) {
+            peak = std::max(peak, std::fabs(v));
+            sum += v * v;
         }
-        const std::complex<double> p = cv::response(box, 2.0 * 3.14159265358979323846 * f / m_room.c_mps, src, ear);
-        return 20.0 * std::log10(std::max(1e-6, std::abs(p)));
+        out.rms[trim] = std::sqrt(sum / double(part[trim].size()));
+    }
+    out.problem = CabinAudio::Silent;
+    if (!(peak > 0.0) || !std::isfinite(peak)) return out;
+    // 大きさの比を保つため、同じ倍率を掛ける
+    const double gain = std::pow(10.0, -1.0 / 20.0) / peak;
+    out.second_s = double(part[0].size()) / fs + 1.0;
+    part[0].insert(part[0].end(), std::size_t(fs), 0.0);
+    part[0].insert(part[0].end(), part[1].begin(), part[1].end());
+    for (double &v : part[0]) v *= gain;
+    out.audio.sampleRateHz = fs;
+    out.audio.channels.push_back(part[0]);
+    out.problem = CabinAudio::None;
+    return out;
+}
+
+const char *CabinResponsePanel::setup(CabinSetup &s) const
+{
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            if (!std::isfinite(s.value[r][c] = cell(r, c + 1))) return "cfr_numbers";
+    s.room = m_room;
+    s.bare = m_bare->value();
+    const double *L = m_room.size_m;
+    if (!(L[0] > 0.0 && L[1] > 0.0 && L[2] > 0.0 && m_room.c_mps > 0.0 && m_room.fMax_Hz > 25.0)) return "cfr_bad";
+    double apart = 0.0;
+    bool inside = true;
+    for (int d = 0; d < 3; ++d) {
+        s.source[d] = m_source[d]->value();
+        s.ear[d] = m_ear[d]->value();
+        inside = inside && s.source[d] <= L[d] && s.ear[d] <= L[d];
+        apart = std::max(apart, std::fabs(s.source[d] - s.ear[d]));
+    }
+    return inside && apart >= 0.15 - 1e-9 ? nullptr : "cfr_place";
+}
+
+void CabinResponsePanel::renderDialog()
+{
+    CabinSetup s;
+    if (const char *why = setup(s)) {
+        m_audioStatus->setText(I18n::tr(why));
+        return;
+    }
+    const QString in = QFileDialog::getOpenFileName(this, I18n::tr("cfr_a_in"), QString(), I18n::tr("cfr_a_wav"));
+    if (in.isEmpty()) return;
+    const QString out = QFileDialog::getSaveFileName(this, I18n::tr("cfr_a_out"), QStringLiteral("cabin.wav"), I18n::tr("cfr_a_wav"));
+    if (!out.isEmpty()) render(in, out);
+}
+
+void CabinResponsePanel::render(const QString &in, const QString &out)
+{
+    CabinSetup s;
+    if (m_audioBusy) return;
+    if (const char *why = setup(s)) {
+        m_audioStatus->setText(I18n::tr(why));
+        return;
+    }
+    struct Job { CabinAudio audio; const char *error = nullptr; };
+    auto job = std::make_shared<Job>();
+    m_audioBusy = true;
+    m_audioBtn->setEnabled(false);
+    m_audioStatus->setText(I18n::tr("cfr_a_busy"));
+    QThread *th = createWorker([s, in, out, job] {
+        job->error = "cfr_a_failed";
+        try {
+            const auto wav = QtAcousticAdapter::readWav(in);
+            if (!wav.success()) { job->error = "cfr_a_read"; return; }
+            if (wav.value().durationSeconds() > 600.0) { job->error = "cfr_a_long"; return; }
+            job->audio = renderCabin(s, wav.value());
+            switch (job->audio.problem) {
+            case CabinAudio::None: break;
+            case CabinAudio::Input: job->error = "cfr_a_read"; return;
+            case CabinAudio::Rings: job->error = "cfr_a_rings"; return;
+            case CabinAudio::Silent: job->error = "cfr_a_silent"; return;
+            case CabinAudio::Failed: return;
+            }
+            job->error = acoustics::writeWavFile(std::string(QFile::encodeName(out).constData()), job->audio.audio,
+                                                 acoustics::WavSampleFormat::Pcm24).success() ? nullptr : "cfr_a_write";
+        } catch (...) {}
+    });
+    connect(th, &QThread::finished, th, &QObject::deleteLater);
+    connect(th, &QThread::finished, this, [this, job, out] {
+        m_audioBusy = false;
+        m_audioBtn->setEnabled(true);
+        m_audioStatus->setText(job->error ? I18n::tr(job->error)
+                                          : I18n::tr("cfr_a_done").arg(QFileInfo(out).fileName(), QString::number(job->audio.second_s, 'f', 1),
+                                                QString::number(20.0 * std::log10(job->audio.rms[1] / job->audio.rms[0]), 'f', 1)));
+    });
+    th->start();
+}
+
+void CabinResponsePanel::update()
+{
+    const auto stop = [this](const char *why) {
+        m_plot->setSeries({});
+        m_peaks->setRowCount(0);
+        m_summary->setText(I18n::tr(why));
     };
+    CabinSetup s;
+    if (const char *why = setup(s)) return stop(why);
+    const double top = std::min(m_room.fMax_Hz, 1000.0);
+    const auto level = [&s](double f, bool trim) { return 20.0 * std::log10(std::max(1e-6, std::abs(s.response(f, trim)))); };
     MiniSeries with, without;
     with.color = QColor("#2a78d6");
     with.label = I18n::tr("cfr_with");

@@ -3,6 +3,8 @@
 #include "acoustics/core/CavityResponse.h"
 #include "test_common.h"
 
+#include <algorithm>
+
 #include <cmath>
 #include <random>
 #include <vector>
@@ -157,8 +159,42 @@ void refused()
 
 } // namespace
 
+// インパルス応答: 1 つの遅れと、音源から受音点までの応答そのもの
+void impulses()
+{
+    const double fs = 8000, pi = 3.14159265358979323846;
+    const std::size_t n = 32768, lead = 2000;          // 余白は画面の書き出しと同じ 0.25 秒
+    // 100 標本の遅れ・大きさ 0.5。帯域内の正弦波は 0.5 倍で 100 標本遅れる
+    const auto delay = [&](double f) { return std::polar(0.5, -2 * pi * f * 100 / fs); };
+    const std::vector<double> d = cavity::impulse(delay, fs, n, 20, 1000, lead);
+    CHECK(d.size() == n);
+    CHECK(std::max_element(d.begin(), d.end()) - d.begin() == std::ptrdiff_t(lead + 100));
+    cavity::Box b = { { 2.4, 1.45, 1.15 }, { { 0.05, 0.05 }, { 0.1, 0.1 }, { 0.2, 0.15 } } };
+    const double src[3] = { 0.1, 0.7, 0.2 }, rec[3] = { 1.2, 1.05, 0.95 };
+    const auto h = [&](double f) { return cavity::response(b, 2 * pi * f / 343.0, src, rec); };
+    const std::vector<double> x = cavity::impulse(h, fs, n, 20, 1000, lead);
+    double all = 0, before = 0, late = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        all += x[i] * x[i];
+        if (i < 200) before += x[i] * x[i];
+        if (i > n - 800) late += x[i] * x[i];
+    }
+    std::printf("  impulse: before %.2e, late %.2e\n", before / all, late / all);
+    CHECK(before < 1e-4 * all && late < 1e-6 * all);       // 前鳴りは余白に収まり、鳴り終わっている
+    for (double f : { 60.0, 143.3, 310.0, 777.0 }) {          // 標本の間の周波数でも、和をとれば元の応答
+        std::complex<double> sum(0, 0);
+        for (std::size_t i = 0; i < n; ++i) sum += x[i] * std::polar(1.0, -2 * pi * f * (double(i) - double(lead)) / fs);
+        std::printf("  impulse %g Hz: %.2e\n", f, std::abs(sum - h(f)) / std::abs(h(f)));
+        CHECK(std::abs(sum - h(f)) < 3e-3 * std::abs(h(f)));
+    }
+    CHECK(cavity::impulse(h, fs, 1000, 20, 1000, 10).empty());
+    CHECK(cavity::impulse(h, 2100, n, 20, 1000, 10).empty());
+    CHECK(cavity::impulse([](double) { return std::complex<double>(std::nan(""), 0); }, fs, n, 20, 1000, 10).empty());
+}
+
 int main()
 {
+    impulses();
     coefficients();
     rigid();
     axes();

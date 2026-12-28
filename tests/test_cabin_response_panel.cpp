@@ -3,15 +3,22 @@
 #include "acoustics/core/CavityResponse.h"
 #include "acoustics/core/RoomModes.h"
 #include "core/Project.h"
+#include "acoustics/io/WavWriter.h"
 #include "tabs/CabinAcousticsTab.h"
+#include "tabs/CabinResponsePanel.h"
 #include "I18n.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QTableWidget>
+#include <QTemporaryDir>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -105,6 +112,58 @@ int main(int argc, char **argv)
     length->setText("2.40");
     top->setText("120");
     check(peaks->rowCount() >= 1 && num(0, 0) <= 120, "the upper frequency is respected");
+    top->setText("200");
+
+    // 聞こえ方の書き出し: 143 Hz の音の大きさの変化が、応答の比になる
+    CabinSetup s;
+    s.room.size_m[0] = 2.40; s.room.size_m[1] = 1.45; s.room.size_m[2] = 1.15;
+    s.room.c_mps = c;
+    s.bare = 0.02;
+    const double v[4][4] = { { .05, .10, .25, .50 }, { .03, .08, .25, .45 }, { .05, .10, .20, .30 }, { .2, .4, .8, 1.2 } };
+    for (int r = 0; r < 4; ++r) for (int q = 0; q < 4; ++q) s.value[r][q] = v[r][q];
+    for (int d = 0; d < 3; ++d) { s.source[d] = src[d]; s.ear[d] = ear[d]; }
+    acoustics::AudioBuffer tone;
+    tone.sampleRateHz = 44100;
+    tone.channels.emplace_back(std::size_t(8 * 44100));
+    for (std::size_t i = 0; i < tone.channels[0].size(); ++i) tone.channels[0][i] = 0.1 * std::sin(2 * pi * 143 * double(i) / 44100);
+    const CabinAudio a = renderCabin(s, tone);
+    check(a.problem == CabinAudio::None && std::fabs(a.second_s - 10.0) < 1e-3 && a.audio.sampleRateHz == 48000 && std::fabs(a.audio.durationSeconds() - 19.0) < 1e-3, "without, a pause, with");
+    const auto amp = [&](double from) {               // 定常になった 2 秒ぶんの 143 Hz
+        std::complex<double> z(0, 0);
+        const std::size_t n0 = std::size_t(from * 48000), n = 96000;
+        for (std::size_t i = 0; i < n; ++i) z += a.audio.channels[0][n0 + i] * std::polar(1.0, -2 * pi * 143 * double(i) / 48000);
+        return std::abs(z) * 2 / double(n);
+    };
+    const double want = std::abs(s.response(143, true)) / std::abs(s.response(143, false));
+    check(std::fabs(amp(10.0 + 5.5) / amp(5.5) / want - 1) < 0.01, "the ratio of the two levels is that of the responses");
+    double peak = 0;
+    for (double q : a.audio.channels[0]) peak = std::max(peak, std::fabs(q));
+    check(std::fabs(20 * std::log10(peak) + 1) < 1e-6, "the peak is at -1 dBFS");
+    check(std::fabs(20 * std::log10(a.rms[0] / (0.1 / std::sqrt(2.0) * std::abs(s.response(143, false))))) < 1.5, "the scale is that of the response");
+    s.bare = 0;
+    s.room.roof = false;
+    check(renderCabin(s, tone).problem == CabinAudio::Rings, "a cabin that does not decay");
+    s.bare = 0.02;
+    acoustics::AudioBuffer none = tone;
+    std::fill(none.channels[0].begin(), none.channels[0].end(), 0.0);
+    check(renderCabin(s, none).problem == CabinAudio::Silent && renderCabin(s, acoustics::AudioBuffer()).problem == CabinAudio::Input, "no sound");
+
+    // 画面から、裏で書き出す
+    auto *panel = tab.findChild<CabinResponsePanel *>();
+    auto *status = tab.findChild<QLabel *>("cfr_a_status");
+    auto *btn = tab.findChild<QPushButton *>("cfr_a_btn");
+    const auto wait = [&] { QElapsedTimer t; t.start(); while (!btn->isEnabled() && t.elapsed() < 60000) app.processEvents(QEventLoop::AllEvents, 20); };
+    QTemporaryDir dir;
+    const QString in = dir.filePath("in.wav"), out = dir.filePath("out.wav");
+    tone.channels[0].resize(44100);
+    acoustics::writeWavFile(in.toStdString(), tone, acoustics::WavSampleFormat::Float32);
+    panel->render(in, out);
+    check(!btn->isEnabled(), "runs in the background");
+    wait();
+    check(QFileInfo(out).size() > 48000 * 3 * 4 && status->text().contains("out.wav"), "the WAV is written");
+    panel->render(dir.filePath("missing.wav"), out);
+    wait();
+    check(status->text() == I18n::tr("cfr_a_read"), "a missing source");
     std::printf("cabin_response_panel: %d failures\n", g_failures);
     return g_failures ? 1 : 0;
 }

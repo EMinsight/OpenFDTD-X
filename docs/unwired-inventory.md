@@ -320,7 +320,7 @@ tabhelp::unwiredNote(s, I18n::tr("psol_uw_rcwa"), I18n::tr("psol_uw_rcwa_ok"));
 | LensEditorTab | 0 (2026-11-01 に波面 (Zernike) を配線して解析 8 種がすべて動く) |
 | SoundproofTab | 3 (2026-08-14 に帯域スペクトル CSV を実装して 4 → 3。呼び出し箇所はループを分けたため 1 → 3) |
 | Post2Tab / EmcTab | 各 2 |
-| CabinAcousticsTab | 1 (2026-12-28 に伝達経路解析を実装して 2 → 1。残りは可聴化) |
+| CabinAcousticsTab | 0 (2026-12-28 に伝達経路解析と可聴化を実装して 2 → 0) |
 | DisplayOpticsTab | 1 (2026-08-14 に 2 つの図を実装して 3 → 1) |
 | AntennaCharTab | 1 (2026-08-14 に `.h5` 書出を実装。HDF5 無効ビルドでのみ 2) |
 | IlluminationTab | 1 (2026-08-14 に EULUMDAT 書出を実装して 2 → 1) |

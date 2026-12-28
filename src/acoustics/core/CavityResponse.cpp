@@ -1,5 +1,6 @@
 // CavityResponse.cpp — 吸音する壁を持つ直方体の空洞の周波数応答。式は CavityResponse.h。
 #include "CavityResponse.h"
+#include "Fft.h"
 
 #include <algorithm>
 #include <cmath>
@@ -156,6 +157,28 @@ Cplx response(const Box &box, double k, const double src[3], const double rec[3]
             sum += side[0].weight[i] * side[1].weight[j] * wave(q, a, m, near0) * wave(q, b, m, near1) / d * std::exp(-m * apart);
         }
     return 4.0 * kPi * sum;
+}
+
+std::vector<double> impulse(const std::function<std::complex<double>(double)> &h, double fs, std::size_t length, double low, double high,
+                            std::size_t lead)
+{
+    std::vector<double> out;
+    if (!isPowerOfTwo(length) || length < 4 || !(low > 0.0) || !(high > low + 10.0) || !(1.1 * high < 0.5 * fs) || lead >= length) return out;
+    const auto ramp = [](double t) { return 0.5 - 0.5 * std::cos(3.14159265358979323846 * std::min(1.0, std::max(0.0, t))); };
+    std::vector<std::complex<double>> x(length);
+    for (std::size_t i = 1; i < length / 2; ++i) {
+        const double f = fs * double(i) / double(length);
+        const double pass = ramp((f - low) / 10.0) * ramp((high - f) / (0.1 * high));
+        if (!(pass > 0.0)) continue;
+        const std::complex<double> v = h(f);
+        if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) return out;
+        x[i] = pass * v;
+        x[length - i] = std::conj(x[i]);
+    }
+    if (!fftInverse(x)) return out;
+    out.resize(length);
+    for (std::size_t i = 0; i < length; ++i) out[(i + lead) % length] = x[i].real();
+    return out;
 }
 
 } // namespace cavity

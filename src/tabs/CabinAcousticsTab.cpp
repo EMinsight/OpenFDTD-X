@@ -219,7 +219,6 @@ const bool s_i18n = [] {
               "unsupported comparisons are never displayed. The Value column "
               "fills in once a coupled analysis or a calibrated measurement "
               "provides results.");
-    I18n::reg("cab_aural_btn", "🎧 車内音の可聴化", "🎧 Auralize cabin sound");
     I18n::reg("cab_tpa_section", "伝達経路解析 (TPA)", "Transfer path analysis (TPA)");
     // 対策検討
     I18n::reg("cab_meas_section", "対策検討", "Countermeasures");
@@ -545,12 +544,6 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
                                 I18n::tr("cab_h_need") }, 0, se, 120);
     se->vbox()->addWidget(m_metricTable);
     se->vbox()->addWidget(makeHint(I18n::tr("cab_metrics_note"), se));
-    auto *hBtn = new QHBoxLayout();
-    auto *auralBtn = new QPushButton(I18n::tr("cab_aural_btn"), se);
-    tabhelp::markNotImplemented(auralBtn, I18n::tr(tabhelp::notimpl::kEngine));
-    hBtn->addWidget(auralBtn);
-    hBtn->addStretch(1);
-    se->vbox()->addLayout(hBtn);
     v->addWidget(se);
 
     // ── 伝達経路解析 (CSV から) ─────────────────────────────────────────────
