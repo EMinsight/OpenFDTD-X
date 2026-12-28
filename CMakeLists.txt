@@ -1046,6 +1046,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # プロジェクトを開いたときの、配色の当て直しと読み込みの通知の回数
+    qt_add_executable(ofdx_test_project_open tests/test_project_open.cpp)
+    target_include_directories(ofdx_test_project_open PRIVATE src)
+    target_link_libraries(ofdx_test_project_open PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_project_open PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.project_open COMMAND ofdx_test_project_open)
+    if(UNIX)
+        set_tests_properties(gui.project_open PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 回路・光回路のファイル (GDS 階層 / KiCad / Gerber / ネットリスト) の取込
     qt_add_executable(ofdx_test_circuit_files tests/test_circuit_files.cpp)
     target_include_directories(ofdx_test_circuit_files PRIVATE src)

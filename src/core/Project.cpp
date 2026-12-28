@@ -3,6 +3,7 @@
 #include "../io/OfdIO.h"
 
 #include <QFileInfo>
+#include <QSignalBlocker>
 #include <cmath>
 
 using namespace ofd;
@@ -479,13 +480,19 @@ void Project::geometryRemoved(int at)
 
 bool Project::load(const QString &path, QString *err)
 {
-    clear();
-    if (!OfdIO::load(path, *this, err)) return false;
+    {
+        // 読み終わるまで知らせない。.ofdx のドメインが今と違うと、読み込みの
+        // 途中の setActiveDomain() が通知を出し、各タブが読みかけの内容で一度
+        // 作り直してから、下の通知でもう一度作り直すことになる。
+        const QSignalBlocker quiet(this);
+        clear();
+        if (!OfdIO::load(path, *this, err)) return false;
 
-    const QString ofdx = QFileInfo(path).path() + "/" +
-                         QFileInfo(path).completeBaseName() + ".ofdx";
-    if (QFileInfo::exists(ofdx))
-        OfdxIO::load(ofdx, *this, nullptr);   // sidecar is optional
+        const QString ofdx = QFileInfo(path).path() + "/" +
+                             QFileInfo(path).completeBaseName() + ".ofdx";
+        if (QFileInfo::exists(ofdx))
+            OfdxIO::load(ofdx, *this, nullptr);   // sidecar is optional
+    }
 
     m_filePath = path;
     emit loaded();

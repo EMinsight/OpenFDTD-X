@@ -1503,6 +1503,8 @@ public slots:
     void touch() { emit changed(); }   // call after editing through references
 
 signals:
+    // load() は、全部読み終わってから loaded → domainChanged → changed の順に
+    // 1 回ずつ出す (domainChanged は、ドメインが変わらなくても出す)。
     void domainChanged(ofd::Domain);
     void changed();    // structural change → viewport / tree / statusbar refresh
     void loaded();     // file (re)loaded → all tabs re-read their widgets
