@@ -78,6 +78,9 @@ private:
     QCheckBox    *m_phase = nullptr, *m_toShift = nullptr;
     QLineEdit    *m_lineWidth = nullptr;    // レーザ線幅 [MHz]
     QLabel       *m_phaseResult = nullptr;
+    QLineEdit    *m_pnCorner = nullptr;     // 1/f のコーナー周波数 [kHz]
+    QLineEdit    *m_pnF1 = nullptr, *m_pnF2 = nullptr;   // 範囲 [kHz]
+    MiniPlot     *m_pnPlot = nullptr;       // RIN(f)
     double        m_pnDelay_s = 0.0;        // 素子の遅延 (素子応答と共有)
     QLabel       *m_netPath = nullptr;   // ネットリストから辿った経路
     QLineEdit    *m_temp = nullptr;

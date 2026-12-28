@@ -33,6 +33,9 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <cmath>
+
 using namespace ofd;
 
 // ── タブ専用の翻訳キー (接頭辞 sch_) ────────────────────────────────────────
@@ -213,12 +216,32 @@ const bool s_i18n = [] {
               "“frequency domain” (the element response below) and "
               "“time domain”, which turns the same element's H(lambda) into "
               "a complex-envelope impulse response");
-    I18n::reg("sch_uw_thermo",
-              "位相雑音の周波数ごとの分布 (RIN(f) の形。白色周波数雑音以外 "
-              "(1/f) の情報が要ります — 帯域内の総量は下に出します)",
-              "the spectral shape of the phase noise (RIN(f) needs information "
-              "about non-white, 1/f frequency noise; the in-band total is "
-              "reported below)");
+    I18n::reg("sch_pn_fc", "1/f 雑音のコーナー周波数 [kHz]",
+              "1/f noise corner frequency [kHz]");
+    I18n::reg("sch_pn_fc_tip",
+              "周波数雑音の 1/f の成分が、線幅で決まる白色の床と同じ大きさになる"
+              "周波数です。0 なら白色だけです",
+              "Frequency at which the 1/f part of the frequency noise equals the "
+              "white floor set by the linewidth. 0 means white noise only");
+    I18n::reg("sch_pn_band", "周波数の範囲 [kHz]", "Frequency range [kHz]");
+    I18n::reg("sch_pn_band_res",
+              "%1〜%2 kHz の位相差のゆらぎ σ = %3 rad、直交バイアスでの相対強度雑音 "
+              "%4 dB (上の値は 1/f を含まない全周波数の合計)。",
+              "Phase-difference fluctuation over %1 to %2 kHz: sigma = %3 rad, "
+              "relative intensity noise at quadrature %4 dB (the values above "
+              "are the total over all frequencies without 1/f noise).");
+    I18n::reg("sch_pn_band_big",
+              " ゆらぎが大きく、図の RIN(f) と帯域の値 (位相に比例するとした近似) は"
+              "目安です。",
+              " The fluctuation is large, so RIN(f) in the plot and the in-band "
+              "value (which assume proportionality to the phase) are indicative "
+              "only.");
+    I18n::reg("sch_pn_band_bad",
+              " 1/f のコーナー周波数は 0 以上、周波数の範囲は 0 より大きく昇順で"
+              "入れてください。",
+              " Enter a corner frequency of 0 or more and an ascending positive "
+              "frequency range.");
+    I18n::reg("sch_pn_x", "周波数 [Hz]", "Frequency [Hz]");
     I18n::reg("sch_pn_lw", "レーザ線幅 Δν [MHz]", "Laser linewidth [MHz]");
     I18n::reg("sch_pn_res",
               "位相差の標準偏差 σ = %1 rad (σ² = 2π·Δν·τ、τ = %2 ps は"
@@ -241,13 +264,6 @@ const bool s_i18n = [] {
               "Phase noise is converted from the element delay. The ring "
               "circumference or MZI arm difference is zero, so it cannot be "
               "computed.");
-    I18n::reg("sch_uw_thermo_ok",
-              "温度と熱光学シフト (素子応答の共振波長に効きます) と、"
-              "ショット / 熱 / RIN の雑音項 (下の雑音収支になります)",
-              "the temperature and thermo-optic shift (they move the resonance "
-              "in the element response) and the shot / thermal / RIN terms "
-              "(they make up the noise budget below)");
-
     // 受光器の雑音収支
     I18n::reg("sch_rx_sec", "受光器の雑音収支", "Receiver noise budget");
     I18n::reg("sch_rx_power", "受光パワー [mW]", "Received power [mW]");
@@ -552,6 +568,7 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
 
     m_rin   = new QCheckBox(I18n::tr("sch_rin"), sNo);
     m_phase = new QCheckBox(I18n::tr("sch_phase"), sNo);
+    m_phase->setObjectName(QStringLiteral("sch_phase"));
     auto *n2 = new QHBoxLayout();
     n2->addWidget(m_rin);
     n2->addWidget(m_phase);
@@ -576,13 +593,38 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
     sNo->form()->addRow(I18n::tr("sch_pn_lw"), m_lineWidth);
     m_phaseResult = mutedLabel(QString(), sNo);
     m_phaseResult->setWordWrap(true);
+    m_phaseResult->setObjectName(QStringLiteral("sch_pn_res"));
     sNo->form()->addRow(m_phaseResult);
     connect(m_phase, &QCheckBox::toggled,
             this, &SchematicTab::updatePhaseNoise);
     connect(m_lineWidth, &QLineEdit::textChanged,
             this, [this](const QString &) { updatePhaseNoise(); });
-    sNo->form()->addRow(tabhelp::unwiredNote(sNo, I18n::tr("sch_uw_thermo"),
-                                             I18n::tr("sch_uw_thermo_ok")));
+    // 周波数ごとの分布 (1/f 雑音を含む)
+    auto pnEdit = [this, sNo](const char *initial, const char *name) {
+        auto *e = new QLineEdit(QString::fromLatin1(initial), sNo);
+        e->setObjectName(QString::fromLatin1(name));
+        e->setMaximumWidth(90);
+        connect(e, &QLineEdit::textChanged,
+                this, [this](const QString &) { updatePhaseNoise(); });
+        return e;
+    };
+    m_pnCorner = pnEdit("0", "sch_pn_fc");
+    m_pnCorner->setToolTip(I18n::tr("sch_pn_fc_tip"));
+    m_pnF1 = pnEdit("1", "sch_pn_f1");
+    m_pnF2 = pnEdit("1e7", "sch_pn_f2");
+    sNo->form()->addRow(I18n::tr("sch_pn_fc"), m_pnCorner);
+    auto *pnBand = new QHBoxLayout();
+    pnBand->addWidget(m_pnF1);
+    pnBand->addWidget(new QLabel(QString::fromUtf8("〜"), sNo));
+    pnBand->addWidget(m_pnF2);
+    pnBand->addStretch(1);
+    sNo->form()->addRow(I18n::tr("sch_pn_band"), pnBand);
+    m_pnPlot = new MiniPlot(sNo);
+    m_pnPlot->setObjectName(QStringLiteral("sch_pn_plot"));
+    m_pnPlot->setMinimumHeight(180);
+    m_pnPlot->setXTickPow10(true);
+    m_pnPlot->setLabels(I18n::tr("sch_pn_x"), QStringLiteral("RIN [dB/Hz]"));
+    sNo->vbox()->addWidget(m_pnPlot);
     v->addWidget(sNo);
 
     // ── 受光器の雑音収支 (core/ReceiverNoise) ──────────────────────────────
@@ -808,7 +850,9 @@ void SchematicTab::updatePhaseNoise()
 {
     if (!m_phaseResult) return;
     const bool on = m_phase && m_phase->isChecked();
-    m_lineWidth->setEnabled(on);
+    for (QLineEdit *e : { m_lineWidth, m_pnCorner, m_pnF1, m_pnF2 })
+        if (e) e->setEnabled(on);
+    if (m_pnPlot) m_pnPlot->setVisible(false);
     m_phaseResult->setVisible(on);
     if (!on) { m_phaseResult->clear(); return; }
     if (!(m_pnDelay_s > 0.0)) {
@@ -836,6 +880,48 @@ void SchematicTab::updatePhaseNoise()
                        .arg(r.rin_dB, 0, 'f', 2);
     // 干渉が消えかけているときは断る (数値だけ出して信用させない)
     if (r.visibility < 0.1) note += I18n::tr("sch_pn_long");
+
+    // 周波数ごとの分布と、その範囲での合計
+    if (m_pnPlot) {
+        bool okC = false, ok1 = false, ok2 = false;
+        const double fc = m_pnCorner->text().trimmed().toDouble(&okC) * 1e3;
+        const double f1 = m_pnF1->text().trimmed().toDouble(&ok1) * 1e3;
+        const double f2 = m_pnF2->text().trimmed().toDouble(&ok2) * 1e3;
+        const double var = okC && ok1 && ok2
+            ? ofd::optics::phaseVarianceInBand(f1, f2, in.linewidth_Hz, fc,
+                                               in.delay_s)
+            : -1.0;
+        note += QLatin1Char('\n');
+        if (var < 0.0) {
+            note += I18n::tr("sch_pn_band_bad");
+        } else {
+            note += I18n::tr("sch_pn_band_res")
+                        .arg(f1 * 1e-3, 0, 'g', 6)
+                        .arg(f2 * 1e-3, 0, 'g', 6)
+                        .arg(std::sqrt(var), 0, 'g', 4)
+                        .arg(var > 0.0
+                                 ? QString::number(10.0 * std::log10(var), 'f', 2)
+                                 : QStringLiteral("-∞"));
+            // sin Δφ ≈ Δφ の 1 次の近似が 5 % ほど外れるところで断る
+            if (var > 0.1) note += I18n::tr("sch_pn_band_big");
+            MiniSeries line;
+            const int n = 600;
+            const double l1 = std::log10(f1), l2 = std::log10(f2);
+            double top = -1e300;
+            for (int i = 0; i <= n; ++i) {
+                const double x = l1 + (l2 - l1) * i / n;
+                const double p = ofd::optics::phaseDifferencePsd(
+                    std::pow(10.0, x), in.linewidth_Hz, fc, in.delay_s);
+                if (!(p > 0.0)) continue;
+                line.pts.append(QPointF(x, 10.0 * std::log10(p)));
+                top = std::max(top, line.pts.last().y());
+            }
+            // f = n/τ の零点は図では底を付ける (dB では −∞)
+            for (QPointF &q : line.pts) q.setY(std::max(q.y(), top - 120.0));
+            m_pnPlot->setSeries({ line });
+            m_pnPlot->setVisible(!line.pts.isEmpty());
+        }
+    }
     m_phaseResult->setText(note);
 }
 

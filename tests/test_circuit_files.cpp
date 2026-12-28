@@ -24,6 +24,7 @@
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QTableWidget>
@@ -517,6 +518,29 @@ static void testPhotonic()
               && p.photonicNetlist().size() == 18, "schematic tab: replaces the table");
     check(!tab.loadNetlistFile(data("layout/hier.gds"))
               && p.photonicNetlist().size() == 18, "schematic tab: a bad file changes nothing");
+
+    // 位相雑音の周波数ごとの分布
+    auto *phase = tab.findChild<QCheckBox *>("sch_phase");
+    auto *res = tab.findChild<QLabel *>("sch_pn_res");
+    auto *plot = tab.findChild<QWidget *>("sch_pn_plot");
+    auto *corner = tab.findChild<QLineEdit *>("sch_pn_fc");
+    auto *f1 = tab.findChild<QLineEdit *>("sch_pn_f1");
+    check(phase && res && plot && corner && f1 && !corner->isEnabled()
+              && plot->isHidden(), "schematic tab: the noise spectrum starts hidden");
+    if (phase && res && plot && corner && f1) {
+        phase->setChecked(true);
+        const QString white = res->text();
+        check(corner->isEnabled() && !plot->isHidden()
+                  && white.contains(QLatin1Char('\n')),
+              "schematic tab: ticking phase noise shows the spectrum");
+        corner->setText("1e5");
+        check(res->text() != white
+                  && res->text().section('\n', 0, 0) == white.section('\n', 0, 0),
+              "schematic tab: the 1/f corner changes the in-band value only");
+        f1->setText("0");
+        check(plot->isHidden() && res->text().contains(I18n::tr("sch_pn_band_bad")),
+              "schematic tab: a range starting at 0 is refused");
+    }
 }
 
 // 引数があるとき: 1 枚の基板のレイヤーごとの面積を出す (KiCad との突き合わせ用)

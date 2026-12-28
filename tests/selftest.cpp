@@ -29325,6 +29325,46 @@ static void testPhaseNoise()
         check(!analyse(bad).valid,
               "phnoise: a zero input power is rejected rather than divided by");
     }
+
+    // ⑥ 周波数ごとの分布
+    {
+        const double dnu = 1.0e6, tau = 1.0e-9;
+        // 白色だけなら全周波数の合計が厳密解 2π·Δν·τ
+        const double all = phaseVarianceInBand(1.0, 1e18, dnu, 0.0, tau);
+        const double s2 = 2.0 * M_PI * dnu * tau;
+        check(std::fabs(all / s2 - 1.0) < 1e-6,
+              "phnoise: the white spectrum integrates to 2*pi*dnu*tau");
+        // 低い周波数では sin(πfτ) ≈ πfτ: S = 4πτ²Δν(1 + fc/f)、分散は閉形式
+        const double fc = 3.0e4, f1 = 1e2, f2 = 1e5;
+        const double want = 4 * M_PI * tau * tau * dnu
+                            * ((f2 - f1) + fc * std::log(f2 / f1));
+        check(std::fabs(phaseVarianceInBand(f1, f2, dnu, fc, tau) / want - 1.0) < 1e-7,
+              "phnoise: the 1/f part adds fc*ln(f2/f1) at low frequency");
+        // コーナー周波数ちょうどで、1/f を足した値は白色の 2 倍
+        check(std::fabs(phaseDifferencePsd(fc, dnu, fc, tau)
+                        / phaseDifferencePsd(fc, dnu, 0.0, tau) - 2.0) < 1e-12,
+              "phnoise: at the corner frequency the 1/f part equals the floor");
+        // f = n/τ で遅延の両端の位相が揃い、ゆらぎが消える
+        check(phaseDifferencePsd(1.0 / tau, dnu, fc, tau)
+                  < 1e-25 * phaseDifferencePsd(0.5 / tau, dnu, fc, tau),
+              "phnoise: the spectrum has a null at 1/tau");
+        // 区間を分けても合計は同じ (刻みの切り替えと末尾の式をまたぐ)
+        double split = 0;
+        for (double a = 1e3; a < 0.9e15; a *= 10)
+            split += phaseVarianceInBand(a, a * 10, dnu, 1e8, tau);
+        check(std::fabs(split / phaseVarianceInBand(1e3, 1e15, dnu, 1e8, tau) - 1) < 1e-6,
+              "phnoise: the band integral is additive");
+        // 1/τ よりずっと上では sin² が平均の 1/2 になる
+        const double hi = 1e13, far = 1e15, hc = 1e13;
+        const double tail = 2 * dnu / M_PI
+                            * (1 / hi - 1 / far + 0.5 * hc * (1 / (hi * hi) - 1 / (far * far)));
+        check(std::fabs(phaseVarianceInBand(hi, far, dnu, hc, tau) / tail - 1) < 1e-6,
+              "phnoise: far above 1/tau the spectrum averages out");
+        check(phaseVarianceInBand(0.0, 1e6, dnu, fc, tau) < 0
+                  && phaseVarianceInBand(1e6, 1e3, dnu, fc, tau) < 0
+                  && phaseVarianceInBand(1.0, 1e6, dnu, -1.0, tau) < 0,
+              "phnoise: a band without a lower limit is refused");
+    }
 }
 
 // ── PIC 回路の時間領域応答 (optics/CircuitImpulse) ─────────────────────────

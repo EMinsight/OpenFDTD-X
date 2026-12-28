@@ -31,11 +31,16 @@
 // ゆらぎになる) という分かりやすい極限を持つ — selftest はこの極限と
 // 厳密式の一致も見ている。
 //
-// ── 出さないもの ──────────────────────────────────────────────────────────
-// 周波数ごとの雑音スペクトル密度 (RIN(f) の形) は出さない。**帯域内の
-// 総量**だけを扱う。スペクトルの形を出すには干渉計の伝達関数と
-// 周波数雑音 PSD の積を帯域で積分する必要があり、白色周波数雑音以外
-// (1/f 雑音) の情報が要る — 持っていないものを推測で描かない。
+// ── 周波数ごとの分布 ──────────────────────────────────────────────────────
+// 周波数雑音の片側 PSD を
+//     S_ν(f) = (Δν/π)·(1 + f_c/f)   [Hz²/Hz]                    … (2)
+// とする (白色の床 Δν/π がローレンツ線幅 Δν、f_c は 1/f 雑音が床と並ぶ周波数)。
+// 遅延 τ を隔てた位相差の PSD は厳密に
+//     S_Δφ(f) = 4·sin²(πfτ)·S_ν(f)/f²   [rad²/Hz]                … (3)
+// で、f_c = 0 のとき 0〜∞ の積分は (1) の 2πΔντ になる。直交バイアスでは
+// 相対強度のゆらぎが −sin Δφ ≈ −Δφ なので、σ が小さい範囲で RIN(f) = S_Δφ(f)。
+// 1/f 雑音の分散は f → 0 で対数的に発散する (観測時間で決まる) ので、
+// 積分は必ず下限のある帯域で行う。
 #ifndef OFD_OPTICS_PHASENOISE_H
 #define OFD_OPTICS_PHASENOISE_H
 
@@ -72,6 +77,14 @@ double phaseVariance(double linewidth_Hz, double delay_s);
 
 // 干渉の可視度 V = e^{−π·Δν·τ}
 double visibility(double linewidth_Hz, double delay_s);
+
+// 位相差の片側 PSD [rad²/Hz] (式 (3))。corner_Hz = 0 で白色だけ
+double phaseDifferencePsd(double f_Hz, double linewidth_Hz, double corner_Hz,
+                          double delay_s);
+
+// その f1〜f2 の積分 [rad²]。0 < f1 < f2 でなければ負を返す
+double phaseVarianceInBand(double f1_Hz, double f2_Hz, double linewidth_Hz,
+                           double corner_Hz, double delay_s);
 
 } // namespace optics
 } // namespace ofd
