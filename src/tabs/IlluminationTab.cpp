@@ -4,6 +4,7 @@
 #include "../core/Project.h"
 #include "../io/PhotometricIO.h"
 #include "../core/IlluminationScene.h"
+#include "../io/BsdfCsv.h"
 #include "../io/RayFileIO.h"
 #include "../optics/IlluminationTrace.h"
 #include "../optics/SourceSpectrum.h"
@@ -272,11 +273,8 @@ const bool s_i18n = [] {
               "of item 27 are 0 because the utilisation-factor method is not "
               "implemented (DIALux and friends derive them from the "
               "distribution themselves).");
-    I18n::reg("ilm_uw_optics",
-              "面の反射モデルのうち「BSDF実測」(追跡モデルに入っていません)",
-              "the “measured BSDF” surface model (not in the traced model)");
     I18n::reg("ilm_uw_optics_ok",
-              "面の反射モデル「鏡面 / 拡散 / ABG」と、リフレクタ・TIRレンズ・導光板・"
+              "面の反射モデル「鏡面 / 拡散 / BSDF実測 / ABG」と、リフレクタ・TIRレンズ・導光板・"
               "拡散板・評価面の寸法、蛍光体層 — 下の非順次レイトレースに入り、配光量 (全光束・光学効率・"
               "ビーム角・均斉度) になります",
               "the “specular / diffuse / ABG” surface models and the reflector, "
@@ -373,10 +371,30 @@ const bool s_i18n = [] {
               "Ray data already contains the phosphor light and cannot be combined with the "
               "phosphor layer (clear the phosphor layer to trace)");
     I18n::reg("ilm_no_bsdf",
-              "面の反射モデル「BSDF実測」— 測定データが無い。"
-              "「鏡面 / 拡散 / ABGモデル」なら追跡します",
-              "Surface model “measured BSDF” — no measured data. "
-              "“Specular / diffuse / ABG” will trace");
+              "面の反射モデル「BSDF実測」— 表を読めません (理由は下の「BSDF の表」)",
+              "Surface model “measured BSDF” — the table cannot be read (see “BSDF table” "
+              "below)");
+    I18n::reg("ilm_bsdf_row", "BSDF の表 (CSV)", "BSDF table (CSV)");
+    I18n::reg("ilm_bsdf_filter", "BSDF の表 (*.csv *.txt);;すべてのファイル (*)",
+              "BSDF table (*.csv *.txt);;All files (*)");
+    I18n::reg("ilm_bsdf_format",
+              "1 行に「入射角 θi [°], 散乱角 θs [°], 方位 φs [°], BSDF [1/sr]」。角度は面の法線から、"
+              "φs は 0° が光の進む側 (鏡面反射・直進の側)、180° が光の来た側。測っていない角度の"
+              "値は 0 とみなします。",
+              "One line per value: incidence θi [deg], scatter angle θs [deg], azimuth φs [deg], "
+              "BSDF [1/sr]. Angles are from the surface normal; φs = 0 is the forward side "
+              "(specular / straight through) and 180 the side the light came from. Angles that "
+              "were not measured count as 0.");
+    I18n::reg("ilm_bsdf_info",
+              "入射角 %1 点 (%2〜%3°)。表を積分した反射率または透過率は %4〜%5。追跡では表の"
+              "角度分布だけを使い、全体の量は上の反射率・透過率の欄で決めます。",
+              "%1 incidence angles (%2 to %3 deg). The table integrates to a reflectance or "
+              "transmittance of %4 to %5. The trace uses only the angular shape; the totals "
+              "come from the reflectance and transmittance fields above.");
+    I18n::reg("ilm_bsdf_over",
+              " 1 を超える値があります。単位が 1/sr か、cosθs を掛けた値でないかを確認してください。",
+              " Values above 1 were found: check that the unit is 1/sr and that the data are not "
+              "already multiplied by cosθs.");
     I18n::reg("ilm_no_elem",
               "蛍光体層は、分光分布が白色LEDのときだけ使えます "
               "(チェックを外すと追跡します)",
@@ -778,8 +796,7 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
                                 I18n::tr("ilm_sf_bsdf"),
                                 I18n::tr("ilm_sf_abg") }, sOpt);
     sOpt->form()->addRow(I18n::tr("ilm_surface"), sfRow);
-    // BSDF実測は追跡モデルに無い (絶対規則 5)
-    sOpt->vbox()->addWidget(tabhelp::unwiredNote(sOpt, I18n::tr("ilm_uw_optics"), I18n::tr("ilm_uw_optics_ok")));
+    sOpt->vbox()->addWidget(hintLabel(I18n::tr("ilm_uw_optics_ok"), sOpt));
     v->addWidget(sOpt);
 
     // ── レイトレース幾何 / Ray-trace geometry ──────────────────────────────
@@ -829,6 +846,23 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
     sTr->form()->addRow(I18n::tr("ilm_tr_abg"),
                         paramRow(sTr, { m_abgA, m_abgB, m_abgG },
                                  { QString(), QString(), QString() }));
+    m_bsdfRow = new QWidget(sTr);
+    auto *bl = new QHBoxLayout(m_bsdfRow);
+    bl->setContentsMargins(0, 0, 0, 0);
+    m_bsdfFile = new QLineEdit(m_bsdfRow);
+    m_bsdfFile->setObjectName("ilm_bsdf_file");
+    bl->addWidget(m_bsdfFile, 1);
+    auto *bsdfBrowse = new QPushButton(I18n::tr("ilm_browse"), m_bsdfRow);
+    connect(bsdfBrowse, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(
+            this, I18n::tr("ilm_bsdf_row"), m_bsdfFile->text(), I18n::tr("ilm_bsdf_filter"));
+        if (!f.isEmpty()) { m_bsdfFile->setText(f); onEdited(); }
+    });
+    bl->addWidget(bsdfBrowse);
+    sTr->form()->addRow(I18n::tr("ilm_bsdf_row"), m_bsdfRow);
+    m_bsdfInfo = noteLabel(QString(), sTr);
+    m_bsdfInfo->setObjectName("ilm_bsdf_info");
+    sTr->form()->addRow(m_bsdfInfo);
     sTr->form()->addRow(I18n::tr("ilm_tr_target"),
                         paramRow(sTr, { m_tgtD, m_tgtW }, { mm, mm }));
     sTr->form()->addRow(I18n::tr("ilm_tr_chip"),
@@ -905,7 +939,7 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
                           m_diffTau, m_abgA, m_abgB, m_abgG,
                           m_tgtD, m_tgtW, m_chip })
         connect(e, &QLineEdit::editingFinished, this, &IlluminationTab::onEdited);
-    for (QLineEdit *e : { m_rayFile, m_flux, m_rays,
+    for (QLineEdit *e : { m_rayFile, m_bsdfFile, m_flux, m_rays,
                           m_bluePeak, m_blueFwhm, m_phosPeak, m_phosFwhm,
                           m_phosRatio, m_rPeak, m_rFwhm, m_rRatio,
                           m_gPeak, m_gFwhm, m_gRatio, m_bPeak, m_bFwhm, m_bRatio,
@@ -932,6 +966,7 @@ void IlluminationTab::apply()
     o.app      = qBound(0, m_app->checkedId(), 3);
     o.srcModel = qBound(0, m_srcModel->checkedId(), 2);
     o.rayFile  = m_rayFile->text();
+    o.bsdfFile = m_bsdfFile->text().trimmed();
     o.spectrum = qBound(0, m_spectrum->currentIndex(), 3);
     o.flux_lm  = readNum(m_flux, o.flux_lm);
     o.rays     = readNum(m_rays, o.rays);
@@ -1002,6 +1037,7 @@ void IlluminationTab::refresh()
     setSeg(m_app, o.app);
     setSeg(m_srcModel, o.srcModel);
     m_rayFile->setText(o.rayFile);
+    m_bsdfFile->setText(o.bsdfFile);
     m_spectrum->setCurrentIndex(qBound(0, o.spectrum, 3));
     m_flux->setText(fmt(o.flux_lm, 1));
     m_rays->setText(QString::number(o.rays, 'g', 9));
@@ -1115,6 +1151,26 @@ void IlluminationTab::recompute()
         : I18n::tr("ilm_tr_lens_out").arg(fmt(2.0 * shape.aperture_mm(), 2),
               fmt(shape.height_mm(), 2), fmt(shape.edgeAngle_rad() * 180.0 / M_PI, 1)));
 
+    m_bsdfRow->setEnabled(o.surface == 2);
+    m_bsdfInfo->setVisible(o.surface == 2);
+    if (o.surface == 2) {
+        QString err, t;
+        if (const illum::MeasuredBsdfPtr b = BsdfCsv::cached(o.bsdfFile, &err)) {
+            double lo = b->integral(0), hi = lo;
+            const std::vector<double> &ti = b->incidence_deg();
+            for (size_t j = 1; j < ti.size(); ++j) {
+                lo = std::min(lo, b->integral(j));
+                hi = std::max(hi, b->integral(j));
+            }
+            t = I18n::tr("ilm_bsdf_info").arg(int(ti.size()))
+                    .arg(fmt(ti.front(), 1), fmt(ti.back(), 1), fmt(lo, 3), fmt(hi, 3));
+            if (hi > 1.02) t += I18n::tr("ilm_bsdf_over");
+        } else if (!o.bsdfFile.isEmpty()) {
+            t = I18n::tr("ilm_ray_err").arg(err);
+        }
+        if (!t.isEmpty()) t += QLatin1Char('\n');
+        m_bsdfInfo->setText(t + QStringLiteral("▸ ") + I18n::tr("ilm_bsdf_format"));
+    }
     m_rayInfo->setVisible(o.srcModel == 1);
     if (o.srcModel == 1) {
         RayFileInfo fi;

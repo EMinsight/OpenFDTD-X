@@ -34,6 +34,9 @@
 //                        (g = 2 では F(Δβ) = ln(1+Δβ²/B)/ln(1+Δβmax²/B) の
 //                        閉形式に一致する — selftest で検算している)。
 //
+//   実測 (Measured)    : 角度の表 (optics/MeasuredBsdf) から散乱方向を引く。
+//                        全体の強さは面の反射率 (透過率) で決まる。
+//
 // エネルギーは光線の重み w で運ぶ。反射率 ρ (透過率 τ) を掛けた残りを吸収と
 // して積み上げるので、**Φ_out + Φ_abs = Φ_in が丸め誤差まで厳密に成り立つ**。
 //
@@ -46,9 +49,6 @@
 //     再サンプリングで押し戻すと分布が歪むため、こちらを選んだ。
 //   - 蛍光体は光源の上の層として扱う (optics/PhosphorLayer が角度分布と色を出す)。
 //     系から層へ戻った光がもう一度散乱・変換されることは入れない。
-//   - 実測 BSDF は**未実装**。
-//     Scene に入れる形が無いので、呼び出し側は該当する選択のときに
-//     「この要素は追跡モデルに入っていない」と明示すること。
 //   - 波長は既定では追わない (分光量は optics/Colorimetry が別に担当する)。
 //     TraceOptions::spectrum を渡すと、屈折体の分散だけを追う。
 //   - 遠方界強度 I(θ) は軸対称を仮定して θ ビンへ集める。
@@ -68,13 +68,14 @@
 
 #include "Colorimetry.h"
 #include "PhosphorLayer.h"
+#include "MeasuredBsdf.h"
 
 namespace ofd {
 namespace illum {
 
-// 面の反射 / 散乱モデル (IlluminationOpts::surface の 0/1/3 に対応。
-// 2 = BSDF 実測は測定データが無いのでここには無い)
-enum class Scatter { Specular = 0, Lambertian = 1, ABG = 2 };
+// 面の反射 / 散乱モデル (IlluminationOpts::surface の 0/1/3/2 に対応)。
+// Measured は Scene::bsdf の表を使う
+enum class Scatter { Specular = 0, Lambertian = 1, ABG = 2, Measured = 3 };
 
 // Harvey–Shack ABG モデルの係数。BSDF(Δβ) = A/(B + Δβ^g)
 struct AbgParams {
@@ -161,6 +162,7 @@ struct Scene {
     TirLens     lens;
     LightGuide  guide;
     TargetPlane target;
+    MeasuredBsdfPtr bsdf;           // model = Measured の面が使う表
     int         angleBins = 180;  // 遠方界の θ ビン数 (0..180°)
 };
 

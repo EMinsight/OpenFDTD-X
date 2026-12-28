@@ -1,6 +1,7 @@
 #include "IlluminationScene.h"
 
 #include "Project.h"
+#include "../io/BsdfCsv.h"
 #include "../io/RayFileIO.h"
 
 #include <algorithm>
@@ -39,18 +40,22 @@ PhosphorEmission phosphorFromOpts(const IlluminationOpts &o)
 const char *sceneFromOpts(const IlluminationOpts &o, Scene *sc, long long *nRays,
                           long long maxRays)
 {
-    // 追跡モデルに入っていない選択 — 値を出さずに理由を返す (絶対規則 5)
+    // データが無い選択 — 値を出さずに理由を返す (絶対規則 5)
     RaySetPtr rays;
     if (o.srcModel == 1 && !(rays = RayFileIO::cached(o.rayFile))) return "raydata";
-    if (o.surface == 2)  return "bsdf";         // BSDF 実測
+    const bool scatters = o.reflector || o.diffuser;
+    MeasuredBsdfPtr table;
+    if (o.surface == 2 && scatters && !(table = BsdfCsv::cached(o.bsdfFile))) return "bsdf";
     if (o.phosphor && rays) return "phosphor_ray";
     if (o.phosphor && o.spectrum != 0) return "phosphor_led";
 
     Scatter model = Scatter::Specular;
     if (o.surface == 1)      model = Scatter::Lambertian;
+    else if (o.surface == 2) model = Scatter::Measured;
     else if (o.surface == 3) model = Scatter::ABG;
 
     Scene &s = *sc;
+    s.bsdf = table;
     s.source.kind = rays ? Source::Rays : o.srcModel == 2 ? Source::Chip : Source::Point;
     s.source.raySet = rays;
     s.source.size_mm = o.chipSize_mm;

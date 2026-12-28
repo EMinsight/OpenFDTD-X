@@ -398,7 +398,7 @@ struct IlluminationOpts {
     // 光学系
     bool    reflector = true, tirLens = false, diffuser = true;
     bool    lightGuide = false, phosphor = true;
-    int     surface = 2;        // 0=鏡面 1=拡散 2=BSDF実測 3=ABGモデル
+    int     surface = 2;        // 0=鏡面 1=拡散 2=BSDF実測 (bsdfFile) 3=ABGモデル
 
     // 白色 LED = 青 LED ピーク + 蛍光体の broad band (ガウシアン 2 ローブ)。
     // ratio はピーク強度比 (放射束比は ratio × FWHM に比例)。
@@ -431,6 +431,8 @@ struct IlluminationOpts {
     double  diffTrans     = 0.85;   // 透過率 τ
     // Harvey–Shack ABG: BSDF(Δβ) = A/(B + Δβ^g)
     double  abgA = 0.02, abgB = 1.0e-4, abgG = 2.0;
+    // 「BSDF実測」の表 (io/BsdfCsv)
+    QString bsdfFile;
     double  targetDist_mm = 1000.0; // 評価面の距離 D
     double  targetHalf_mm = 500.0;  // 評価面の半幅 W
     double  chipSize_mm   = 1.0;    // LED チップの一辺 (srcModel = 2)

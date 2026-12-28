@@ -140,7 +140,7 @@ bool hitDisk(const V3 &o, const V3 &d, double zPlane, double Rd,
 
 // 散乱方向を決める。scatterOk = false は地平線を越えた (= 切り捨て) 場合。
 // n は「出ていく側」の法線 (反射なら面法線、透過なら進行方向側の法線)。
-V3 scatterDirection(Scatter model, const AbgSampler &abg,
+V3 scatterDirection(Scatter model, const AbgSampler &abg, const MeasuredBsdf *table,
                     const V3 &dIn, const V3 &n, const V3 &specular,
                     uint64_t &rng, bool *scatterOk)
 {
@@ -151,6 +151,19 @@ V3 scatterDirection(Scatter model, const AbgSampler &abg,
     case Scatter::Lambertian: {
         const double u1 = u01(rng), u2 = u01(rng);
         return cosineAbout(n, u1, u2);
+    }
+    case Scatter::Measured: {
+        // 接線は光が進む側。垂直入射では向きが決まらないので任意
+        const double dn = dot(dIn, n);
+        V3 t1 = dIn - n * dn, t2;
+        const double len = std::sqrt(dot(t1, t1));
+        if (len > 1e-9) t1 = t1 * (1.0 / len);
+        else basisFrom(n, &t1, &t2);
+        t2 = V3{ n.y * t1.z - n.z * t1.y, n.z * t1.x - n.x * t1.z, n.x * t1.y - n.y * t1.x };
+        double u[5], c[3];
+        for (double &v : u) v = u01(rng);
+        table->sample(std::fabs(dn), u, c);
+        return normalize(t1 * c[0] + t2 * c[1] + n * c[2]);
     }
     case Scatter::ABG:
     default: {
@@ -305,6 +318,10 @@ const char *traceBlocker(const Scene &s, long long nRays)
     }
     if (s.diffuser.enabled && !(s.diffuser.radius_mm > 0.0)) return "radius";
     if (s.target.cells < 3) return "cells";
+    if (((s.reflector.enabled && s.reflector.model == Scatter::Measured)
+         || (s.diffuser.enabled && s.diffuser.model == Scatter::Measured))
+        && !(s.bsdf && !s.bsdf->incidence_deg().empty()))
+        return "bsdf";
 
     double zMax = 0.0;
     if (s.reflector.enabled) {
@@ -669,7 +686,7 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
                 }
                 const V3 spec = normalize(d - n * (2.0 * dot(d, n)));
                 bool ok = true;
-                const V3 nd = scatterDirection(s.reflector.model, abgR,
+                const V3 nd = scatterDirection(s.reflector.model, abgR, s.bsdf.get(),
                                                d, n, spec, rng, &ok);
                 if (!ok) { absorbed += w; w = 0.0; break; }
                 o = p;
@@ -690,7 +707,7 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
                 }
                 bool ok = true;
                 // 透過なので鏡面方向 = 進行方向のまま
-                const V3 nd = scatterDirection(s.diffuser.model, abgD,
+                const V3 nd = scatterDirection(s.diffuser.model, abgD, s.bsdf.get(),
                                                d, n, d, rng, &ok);
                 if (!ok) { absorbed += w; w = 0.0; break; }
                 o = p;

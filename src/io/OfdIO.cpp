@@ -1691,6 +1691,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     {"floor_reflectance", p.phFloorRefl} };
             };
             const IlluminationOpts def;
+            if (!i.bsdfFile.isEmpty()) o["bsdf_file"] = i.bsdfFile;
             if (layer(i) != layer(def)) o["phosphor_layer"] = layer(i);
             if (lens(i) != lens(def))   o["tir_lens"] = lens(i);
             if (guide(i) != guide(def)) o["light_guide"] = guide(i);
@@ -2749,6 +2750,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         i.lgDotEnd = lg.value("dot_end").toDouble(i.lgDotEnd);
         i.lgDotRefl = lg.value("dot_reflectance").toDouble(i.lgDotRefl);
         i.lgSheetRefl = lg.value("sheet_reflectance").toDouble(i.lgSheetRefl);
+        i.bsdfFile = ij.value("bsdf_file").toString(i.bsdfFile);
         const QJsonObject pl = ij["phosphor_layer"].toObject();
         i.phLayerIndex = pl.value("index").toDouble(i.phLayerIndex);
         i.phThick_mm = pl.value("thickness_mm").toDouble(i.phThick_mm);

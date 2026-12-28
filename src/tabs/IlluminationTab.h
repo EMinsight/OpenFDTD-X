@@ -14,7 +14,7 @@
 // 計算する。分光反射率の数表が要る量 (Ra・TM-30)、輝度分布が要る UGR は値を出さず「—」と表示する
 // (絶対規則 5: 未実装を動作済みに見せない)。
 //
-// 追跡モデルに入っていない要素 (BSDF 実測) や読めないレイデータ が選ばれているときは、配光量を計算せずその理由を出す。
+// 読めないレイデータや BSDF の表が選ばれているときは、配光量を計算せずその理由を出す。
 #pragma once
 #include <QScrollArea>
 
@@ -65,6 +65,9 @@ private:
     QButtonGroup *m_srcModel;       // ランバート面 / レイデータ / LEDチップ
     QLineEdit    *m_rayFile;
     QLabel       *m_rayInfo;
+    QWidget      *m_bsdfRow;           // 実測の散乱分布
+    QLineEdit    *m_bsdfFile;
+    QLabel       *m_bsdfInfo;
     QComboBox    *m_spectrum;
     QLineEdit    *m_flux;
     QLineEdit    *m_rays;

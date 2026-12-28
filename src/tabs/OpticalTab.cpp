@@ -107,8 +107,8 @@ const bool s_i18nOptRay = [] {
               "照明/測色タブで選んだレイデータのファイルを読めません。",
               "The ray data file selected in the illumination tab cannot be read.");
     I18n::reg("optray_no_bsdf",
-              "実測 BSDF は測定データが無いので追跡できません。",
-              "A measured BSDF cannot be traced — there is no measurement data.");
+              "照明/測色タブで選んだ「BSDF実測」の表を読めません。",
+              "The table for “measured BSDF” in the illumination tab cannot be read.");
     I18n::reg("optray_no_elem",
               "照明/測色タブの蛍光体層が計算できません (レイデータの光源とは同時に使えません)。"
               "分光分布を白色LEDにし、層の値を"
@@ -2374,11 +2374,12 @@ void OpticalTab::runRaycast()
         return;
     }
 
-    // 反射モデルの上書き (この節の選択が優先。ABG は照明タブ側の設定)
+    // 反射モデルの上書き (この節の選択が優先。ABG と実測の表は照明タブ側の設定)
+    const auto kept = [](Scatter m) { return m == Scatter::ABG || m == Scatter::Measured; };
     const Scatter model = m_rayDiffuse->isChecked() ? Scatter::Lambertian
                                                     : Scatter::Specular;
-    if (sc.reflector.model != Scatter::ABG) sc.reflector.model = model;
-    if (sc.diffuser.model  != Scatter::ABG) sc.diffuser.model  = model;
+    if (!kept(sc.reflector.model)) sc.reflector.model = model;
+    if (!kept(sc.diffuser.model)) sc.diffuser.model = model;
 
     // 画面が固まらない上限 (照明タブと同じ 200k)。切ったときはそう出す
     const long long kCap = 200000;

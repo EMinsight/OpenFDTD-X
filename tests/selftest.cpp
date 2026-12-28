@@ -58,6 +58,7 @@
 #include "optics/PhotonicCircuit.h"
 #include "io/BathymetryIO.h"
 #include "io/RayFileIO.h"
+#include "io/BsdfCsv.h"
 #include "io/PageLinkScanner.h"
 #include "io/H5Reader.h"
 #include "io/MeshAxes.h"
@@ -32747,6 +32748,151 @@ static void testRayFile()
           "rayfile: no more rays are traced than the file has");
 }
 
+// 実測の散乱分布 (io/BsdfCsv, optics/MeasuredBsdf)
+static void testMeasuredBsdf()
+{
+    g_file = "bsdf";
+    namespace il = ofd::illum;
+    const double rad = 3.14159265358979 / 180;
+    const QTemporaryDir dir;
+    const auto put = [&](const QString &name, const QString &s) {
+        QFile f(dir.filePath(name));
+        if (f.open(QIODevice::WriteOnly)) f.write(s.toUtf8());
+        return dir.filePath(name);
+    };
+    // 表を関数から作る
+    const auto table = [&](const QVector<double> &ti, double dts, double dps, double maxPhi, auto fn) {
+        QString s = QStringLiteral("# test\ntheta_i, theta_s, phi_s, bsdf\n");
+        for (double a : ti)
+            for (double b = 0; b <= 90; b += dts)
+                for (double c = 0; c <= maxPhi; c += dps)
+                    s += QStringLiteral("%1,%2,%3,%4\n").arg(a).arg(b).arg(c).arg(fn(a, b, c));
+        return s;
+    };
+    const auto lambert = [](double, double, double) { return 0.8 / 3.14159265358979; };
+    QString err;
+
+    // 一様な BSDF: 積分は反射率、方向は cos 分布 (⟨cosθ⟩ = 2/3)
+    // (θs が 0 と 90 だけの粗い表でも、1 つの升目の中は cos 分布)
+    for (double maxPhi : { 180.0, 330.0, 360.0 }) {
+        const double step = maxPhi == 360.0 ? 90 : 10;
+        const auto b = ofd::BsdfCsv::read(put("a.csv", table({ 0, 60 }, step, 30, maxPhi, lambert)), &err);
+        check(b && std::fabs(b->integral(0) - 0.8) < 1e-5 && std::fabs(b->integral(1) - 0.8) < 1e-5,
+              "bsdf: a uniform table integrates to its reflectance");
+        if (!b) continue;
+        std::mt19937 rng(3);
+        std::uniform_real_distribution<double> d(0, 1);
+        double z = 0, x = 0, y = 0;
+        const int n = 200000;
+        for (int i = 0; i < n; ++i) {
+            const double u[5] = { d(rng), d(rng), d(rng), d(rng), d(rng) };
+            double o[3];
+            b->sample(0.5, u, o);           // θi = 60° = 表の点なので、ずらしは無い
+            x += o[0]; y += o[1]; z += o[2];
+        }
+        check(std::fabs(z / n - 2.0 / 3) < 3e-3 && std::fabs(x / n) < 5e-3 && std::fabs(y / n) < 5e-3,
+              "bsdf: a uniform table scatters with the cosine law");
+    }
+
+    // 鏡面方向の細い山: θi の間でも山が鏡面方向に来る
+    const auto lobe = [&](double a, double b, double c) {
+        const double x = std::sin(b * rad) * std::cos(c * rad) - std::sin(a * rad),
+                     y = std::sin(b * rad) * std::sin(c * rad);
+        return std::exp(-(x * x + y * y) / 0.002);
+    };
+    const auto spec = ofd::BsdfCsv::read(put("b.csv", table({ 0, 20, 40, 60 }, 2, 5, 180, lobe)), &err);
+    check(spec != nullptr, "bsdf: a table with a specular peak");
+    if (spec) {
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<double> d(0, 1);
+        double x = 0, x2 = 0, y = 0;
+        const int n = 50000;
+        for (int i = 0; i < n; ++i) {
+            const double u[5] = { d(rng), d(rng), d(rng), d(rng), d(rng) };
+            double o[3];
+            spec->sample(std::cos(30 * rad), u, o);
+            x += o[0]; x2 += o[0] * o[0]; y += o[1];
+        }
+        const double sd = std::sqrt(x2 / n - x * x / n / n);
+        check(std::fabs(x / n - 0.5) < 0.01 && sd < 0.045 && std::fabs(y / n) < 2e-3,
+              QStringLiteral("bsdf: the peak follows the specular direction (%1, %2)")
+                  .arg(x / n).arg(sd).toUtf8().constData());
+
+        // 追跡: 斜めの 1 本が拡散板を通ると直進の側に、鏡では反射の側に散る
+        auto set = std::make_shared<il::RaySet>();
+        il::SourceRay q;
+        q.l = 0.5f; q.n = float(std::cos(30 * rad));
+        set->rays.push_back(q);
+        set->finish();
+        il::Scene s;
+        s.source.kind = il::Source::Rays;
+        s.source.raySet = set;
+        s.bsdf = spec;
+        s.diffuser.enabled = true;
+        s.diffuser.z_mm = 10;
+        s.diffuser.transmittance = 1;
+        s.diffuser.model = il::Scatter::Measured;
+        s.target.distance_mm = 10 + 1000 * std::cos(30 * rad);
+        s.target.half_mm = 700;
+        const il::Result r = il::trace(s, 20000);
+        double left = 0, right = 0;
+        for (int j = 0; j < r.cells; ++j)
+            for (int i = 0; i < r.cells; ++i)
+                (i > r.cells / 2 ? right : left) += r.illuminance_lx[size_t(j * r.cells + i)];
+        check(r.valid && right > 50 * left && r.intensity_cd[30] > 5 * r.intensity_cd[15],
+              "bsdf: transmission keeps the forward side");
+        s.bsdf.reset();
+        check(std::strcmp(il::traceBlocker(s, 10), "bsdf") == 0, "bsdf: a missing table is reported");
+    }
+    // 反射鏡と拡散板で、一様な表はランバートと同じ光束になる
+    {
+        ofd::IlluminationOpts o;
+        o.srcModel = 0;
+        o.phosphor = false;
+        o.surface = 2;
+        o.bsdfFile = dir.filePath("none.csv");
+        il::Scene s;
+        long long n = 0;
+        check(std::strcmp(il::sceneFromOpts(o, &s, &n), "bsdf") == 0, "bsdf: an unreadable table is reported");
+        o.bsdfFile = put("a.csv", table({ 0, 30, 60, 90 }, 5, 15, 180, lambert));
+        check(il::sceneFromOpts(o, &s, &n) == nullptr && s.reflector.model == il::Scatter::Measured
+                  && s.diffuser.model == il::Scatter::Measured, "bsdf: the options load the table");
+        const il::Result m = il::trace(s, 100000);
+        s.reflector.model = s.diffuser.model = il::Scatter::Lambertian;
+        const il::Result l = il::trace(s, 100000);
+        check(std::fabs(m.efficiency / l.efficiency - 1) < 0.01
+                  && std::fabs(m.intensity_cd[30] / l.intensity_cd[30] - 1) < 0.08,
+              QStringLiteral("bsdf: a uniform table acts like a Lambertian surface (%1, %2)")
+                  .arg(m.efficiency / l.efficiency).arg(m.intensity_cd[30] / l.intensity_cd[30])
+                  .toUtf8().constData());
+
+        Project a, b;
+        a.illumination().flux_lm = 777;
+        const QString side = dir.filePath("p.ofdx");
+        const auto text = [&] { QFile f(side); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        OfdxIO::save(side, a);
+        check(!text().contains("bsdf_file"), "bsdf: no key without a file");
+        a.illumination().bsdfFile = "x.csv";
+        OfdxIO::save(side, a);
+        check(OfdxIO::load(side, b) && b.illumination().bsdfFile == "x.csv", "bsdf: the file name round-trips");
+    }
+    // 受け付けない表
+    const char *bad[] = {
+        "0 0 0 1\n0 45 0 1\n0 90 x 1\n",               // 数でない
+        "0 0 0 1\n0 45 0 1\n0 45 0 1\n",               // 重複
+        "0 0 0 1\n0 0 180 1\n0 90 0 1\n",              // 欠け
+        "30 0 0 1\n30 90 0 1\n",                         // 斜め入射なのに φs が 1 点
+        "0 0 0 1\n0 0 90 1\n0 90 0 1\n0 90 90 1\n",   // φs が 90° まで
+        "0 0 0 -1\n0 90 0 1\n",                          // 負
+        "0 0 0 0\n0 90 0 0\n",                           // 散乱が無い
+        "" };
+    for (const char *s : bad)
+        check(!ofd::BsdfCsv::read(put("bad.csv", s), &err) && !err.isEmpty(),
+              "bsdf: an incomplete table is refused");
+    check(ofd::BsdfCsv::read(put("n.csv", "0;0;0;1\n0;45;0;1\n0;90;0;1\n"), &err) != nullptr,
+          "bsdf: a rotationally symmetric cut at normal incidence");
+}
+
 // 蛍光体層 (optics/PhosphorLayer) と、それを光源にした追跡
 static void testPhosphorLayer()
 {
@@ -35318,6 +35464,7 @@ int main(int argc, char *argv[])
     testParetoFront();
     testPhosphorLayer();
     testRayFile();
+    testMeasuredBsdf();
     testIlluminationScene();
     testLightBody();
     testLightPhysics();
