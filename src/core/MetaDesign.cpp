@@ -884,7 +884,7 @@ MetaObliqueCheck metaObliqueEfficiency(const MetaDesignSpec &s, double axis,
             wy = x ? 0.0 : onAxis;
             wd = 1.0 - onAxis;
         } else {
-            out.axesOnly += 1.0;
+            out.axesOnly += 1.0 - std::pow(wx - wy, 2.0);      // 対角が持つはずだった重み
         }
         // 解いていない向きは、解いてある方で代用する
         if (wd > 0.0) {

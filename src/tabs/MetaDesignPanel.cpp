@@ -906,7 +906,7 @@ void MetaDesignPanel::showAveraged()
         // 1 % までは、解く角度を選ぶときに両端として切り捨てた分
         if (c.gentle >= 0.015) text += QLatin1Char('\n') + I18n::tr("mdg_obl_gentle").arg(pc(c.gentle));
         if (c.steep >= 0.015) text += QLatin1Char('\n') + I18n::tr("mdg_obl_steep").arg(pc(c.steep));
-        if (c.axesOnly >= 0.015)
+        if (c.axesOnly >= 0.02)            // 2 % 未満の向きは解かずに済ませている
             text += QLatin1Char('\n') + I18n::tr("mdg_obl_axes").arg(pc(c.axesOnly));
         if (c.center >= 5e-4)
             text += QLatin1Char('\n') + I18n::tr("mdg_vortex_center").arg(pc(c.center));

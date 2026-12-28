@@ -229,7 +229,8 @@ struct MetaObliqueCheck {
     // 開口に占める割合: 緩くて解けず見積りとの間をつないだ所、急で端の値を使った所、
     // 1 周期が構造 3 個に満たない (または伝搬しない) ので透過 0 と数えた所 (渦光の中心)
     double gentle = 0.0, steep = 0.0, center = 0.0;
-    double axesOnly = 0.0;         // 対角を解いておらず、縦横の値だけでつないだ所
+    // 対角の値を使うべきなのに、解いていないので縦横の値で代用した重み
+    double axesOnly = 0.0;
 };
 // t = cells と 1:1 の、設計した次数への透過
 MetaObliqueCheck metaObliqueEfficiency(const MetaDesignSpec &s, double axis,

@@ -8090,8 +8090,41 @@ static void testMetaDesign()
                 }
             const MetaObliqueCheck o3 = metaObliqueEfficiency(ol, 1.0, all, lin);
             check(std::fabs(o3.efficiency - (1.0 - mean)) < 1e-4 && o3.axesOnly == 0.0
-                      && o1.axesOnly == 1.0,
+                      && o1.axesOnly > 0.1 && o1.axesOnly < 0.9,
                   "meta-oblique: diagonal directions keep the area average");
+            // 向きごとに違う傾き T = 1 − k|G| を与え、隣り合う 2 方向を cos²(2δ) で
+            // つないだ平均と比べる (対角の取り違えや、遠い軸とのつなぎを検出する)
+            for (const double iy : { 0.2, -0.2 }) {
+                MetaDesignSpec oo = ol;
+                oo.incidentY = iy;
+                QVector<double> kt;
+                for (const MetaSteeringCell &q : all)
+                    kt << 1.0 - 0.1 * (1 + std::lround(q.azimuth_deg / 45.0)) * 2.25 / q.span();
+                double expect = 0.0;
+                for (int i = 0; i < ng; ++i)
+                    for (int j = 0; j < ng; ++j) {
+                        const double r = 10.0 * std::sqrt((i + 0.5) / ng), b = 2 * pi * j / ng;
+                        const double q = -1.5 * r / std::hypot(r, 60.0);
+                        const double gx = q * std::cos(b) - 0.5, gy = q * std::sin(b) - iy;
+                        const double at = std::atan2(gy, gx) / (pi / 4) + 8.0;
+                        const int lo = int(at);
+                        const double w = std::pow(std::cos((at - lo) * pi / 2), 2.0);
+                        const double k = 0.1 * (w * (1 + lo % 8) + (1 - w) * (1 + (lo + 1) % 8));
+                        expect += (1.0 - k * std::hypot(gx, gy)) / (ng * ng);
+                    }
+                const double e = metaObliqueEfficiency(oo, 1.0, all, kt).efficiency;
+                check(std::fabs(e - expect) < 1e-3,
+                      "meta-oblique: every direction is joined with its own neighbours");
+            }
+            // 光が −x に傾くほど曲がりは 1 方向にそろう。効かない対角は警告の対象にしない
+            MetaDesignSpec flat = ol;
+            flat.focal_um = 300.0;                 // 対角の重みは約 1 %
+            const auto fc = metaObliqueCells(flat, full, 30, 30, 30, 30);
+            bool axis = !fc.isEmpty();
+            for (const MetaSteeringCell &q : fc) axis = axis && !q.diagonal();
+            check(axis && metaObliqueEfficiency(flat, 1.0, fc, QVector<double>(fc.size(), 0.8))
+                                  .axesOnly < 0.02,
+                  "meta-oblique: a diagonal that hardly matters is not reported as missing");
             // 向きが一様に散らばる垂直入射の極限では、縦横と対角の重みは半分ずつ
             QVector<double> diagOnly, every;
             for (const MetaSteeringCell &q : all) {
@@ -8120,7 +8153,10 @@ static void testMetaDesign()
             bool noDiag = true;
             for (const MetaSteeringCell &q : metaObliqueCells(od, full, 30, 30, 2, 2))
                 noDiag = noDiag && !q.diagonal();
-            check(turned > 0 && even && grating && noDiag,
+            double most = -1.0;              // 光は (0.5, 0.2) から来るので 225° 側へ曲げる
+            for (const MetaSteeringCell &q : odc)
+                if (q.diagonal()) most = most < 0.0 || most == q.azimuth_deg ? q.azimuth_deg : 0.0;
+            check(turned > 0 && even && grating && noDiag && most == 225.0,
                   "meta-oblique: diagonal periods are even and follow the grating equation");
             // 渦光: 開口の大半は、傾いた光をまっすぐに戻す 1 方向だけになる
             MetaDesignSpec ov = vx;
