@@ -59,11 +59,11 @@ void registerStrings()
     I18n::reg("mdg_verify_lens", "レンズの効率を orcwa で検証", "Check lens efficiency with orcwa");
     I18n::reg("mdg_obl_verified",
               "orcwa の結果: 設計した波面への透過は開口の平均で %1 % (見積り %2 %)。"
-              "曲げる向きと 1 周期の構造の数ごとの値: %3。格子に沿う向きを厳密に解き、間の方位は"
+              "曲げる向きと 1 周期の構造の数ごとの値: %3。書いた向きを厳密に解き、間の方位は"
               "つないで面積で平均しました (表示中の偏波)。",
               "orcwa result: %1 % goes into the designed wavefront on average over the aperture "
-              "(estimate %2 %). By bending direction and structures per period: %3. Directions "
-              "along the lattice are solved rigorously, those in between are interpolated, and "
+              "(estimate %2 %). By bending direction and structures per period: %3. These "
+              "directions are solved rigorously, those in between are interpolated, and "
               "the result is averaged by area (for the displayed polarization).");
     I18n::reg("mdg_obl_cell", "%1 %2 個 %3 %", "%1 %2: %3 %");
     I18n::reg("mdg_obl_gentle",
@@ -71,6 +71,11 @@ void registerStrings()
               "直線でつないだ値です。",
               "%1 % of the aperture bends light too little to solve (the period is too long); "
               "there the value is a straight line toward the estimate.");
+    I18n::reg("mdg_obl_axes",
+              "開口の %1 % は、曲げる向きに近い斜め 45° を解いていないため、縦横の値だけで"
+              "つなぎました。実際の効率はこれより低いことが多くなります。",
+              "For %1 % of the aperture the nearby 45° direction was not solved, so only the "
+              "values along x and y are used. The real efficiency is often lower.");
     I18n::reg("mdg_obl_steep",
               "開口の %1 % は解いた範囲より急に曲げるため、最も急な所の値で代用しました。"
               "実際の効率はこれより低い可能性があります。",
@@ -645,8 +650,16 @@ void MetaDesignPanel::verifyOrStop()
     if (s.kind != MetaPhaseKind::Steering) {
         auto cells = [&](int size) { return rcwaMetaMaxCells(o, size); };
         const bool lens = s.kind == MetaPhaseKind::Lens;
-        if (s.oblique())                   // 向きごとに数個解くので、1 個を軽くする
-            m_cells = metaObliqueCells(s, m_lib, cells(1100), cells(800));
+        if (s.oblique()) {                 // 向きごとに数個解くので、1 個を軽くする
+            // 格子の対角の向きは、円の柱・穴だけの構造なら解ける
+            OpticalOpts turned = o;
+            const double size = m_lib.points.isEmpty() ? 0.0 : m_lib.points.first().size_nm;
+            const bool diagonal = applyRcwaMetaSupercell(turned, m_ctx.layer, { size, size },
+                                                         true) == 0;
+            m_cells = metaObliqueCells(s, m_lib, cells(1100), cells(800),
+                                       diagonal ? rcwaMetaMaxCells(o, 1100, true) : 0,
+                                       diagonal ? rcwaMetaMaxCells(o, 800, true) : 0);
+        }
         else
             m_cells = (lens ? metaLensCells : metaVortexCells)(s, m_lib, cells(kMetaMaxCellMatrix),
                                                            cells(1100));
@@ -664,19 +677,22 @@ void MetaDesignPanel::verifyOrStop()
         m_cells = { c };
     }
     m_cellT = QVector<double>(m_cells.size(), 0.0);
+    auto matrix = [&o](const MetaSteeringCell &c) {
+        return rcwaMetaCellMatrix(o, c.sizes_nm.size(), c.diagonal());
+    };
     int largest = 0;
     for (int i = 0; i < m_cells.size(); ++i) {
         m_order.push_back(i);
-        largest = std::max(largest, rcwaMetaCellMatrix(o, m_cells[i].sizes_nm.size()));
+        largest = std::max(largest, matrix(m_cells[i]));
     }
     m_parallel = std::min(int(m_cells.size()),
                           metaParallelRuns(largest, m_runCfg.threads,
                                            QThread::idealThreadCount()));
-    std::stable_sort(m_order.begin(), m_order.end(), [this](int a, int b) {
-        const int na = m_cells[a].sizes_nm.size(), nb = m_cells[b].sizes_nm.size();
+    std::stable_sort(m_order.begin(), m_order.end(), [&](int a, int b) {
+        const int na = matrix(m_cells[a]), nb = matrix(m_cells[b]);
         return m_parallel > 1 ? na > nb : na < nb;
     });
-    for (const int i : m_order) m_sizes.push_back(rcwaMetaCellMatrix(o, m_cells[i].sizes_nm.size()));
+    for (const int i : m_order) m_sizes.push_back(matrix(m_cells[i]));
     if (m_rateParallel != m_parallel) m_rate = 0.0;    // 並べると 1 つ当たりは遅くなる
     m_rateParallel = m_parallel;
     m_stopped = m_discard = false;
@@ -750,7 +766,8 @@ void MetaDesignPanel::startCell(int slot)
     Project work;
     QString err;
     if (!work.load(m_ctx.basePath, &err)
-        || applyRcwaMetaSupercell(work.optical(), m_ctx.layer, cell.sizes_nm) != 0
+        || applyRcwaMetaSupercell(work.optical(), m_ctx.layer, cell.sizes_nm,
+                                  cell.diagonal()) != 0
         || !isValidRcwaOptions(work.optical())) {
         if (!err.isEmpty()) emit logLine(err);
         m_failText = I18n::tr("mdg_verify_fail");
@@ -877,10 +894,10 @@ void MetaDesignPanel::showAveraged()
     QVector<QPointF> v;
     QStringList each;
     if (s.oblique()) {
-        static const char *const dir[4] = { "+x", "+y", "−x", "−y" };
+        static const char *const dir[8] = { "+x", "45°", "+y", "135°", "−x", "225°", "−y", "315°" };
         for (int i = 0; i < m_cells.size(); ++i)
             each << I18n::tr("mdg_obl_cell")
-                        .arg(QString::fromUtf8(dir[qRound(m_cells[i].azimuth_deg / 90.0) % 4]))
+                        .arg(QString::fromUtf8(dir[qRound(m_cells[i].azimuth_deg / 45.0) % 8]))
                         .arg(m_cells[i].sizes_nm.size()).arg(pc(m_cellT[i]));
         const MetaObliqueCheck c = metaObliqueEfficiency(s, m_design.efficiency, m_cells, m_cellT);
         QString text = I18n::tr("mdg_obl_verified")
@@ -889,6 +906,8 @@ void MetaDesignPanel::showAveraged()
         // 1 % までは、解く角度を選ぶときに両端として切り捨てた分
         if (c.gentle >= 0.015) text += QLatin1Char('\n') + I18n::tr("mdg_obl_gentle").arg(pc(c.gentle));
         if (c.steep >= 0.015) text += QLatin1Char('\n') + I18n::tr("mdg_obl_steep").arg(pc(c.steep));
+        if (c.axesOnly >= 0.02)            // 2 % 未満の向きは解かずに済ませている
+            text += QLatin1Char('\n') + I18n::tr("mdg_obl_axes").arg(pc(c.axesOnly));
         if (c.center >= 5e-4)
             text += QLatin1Char('\n') + I18n::tr("mdg_vortex_center").arg(pc(c.center));
         setStatus(m_verifyStatus, text, false);
