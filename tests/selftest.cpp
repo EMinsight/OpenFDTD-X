@@ -4251,6 +4251,28 @@ static void testAudioEditEngine()
             ofd::Project o4;
             check(!o4.acoustic().multiSource,
                   "msrc-ofdx: missing key falls back to false (feed #1 only)");
+
+            // 鏡像法の RIR の設定 (acoustic.image_source) も同じ約束
+            check(!base4.contains("image_source"), "ism-ofdx: defaults write no image_source key");
+            AcousticOpts::ImageSource &s4 = rd4.acoustic().imageSource;
+            s4.format = 5; s4.maxOrder = 7; s4.duration_s = 1.25; s4.faceSource = false; s4.facing_deg = -30; s4.probe = 2;
+            const AcousticOpts::ImageSource set4 = s4;
+            ofd::Project rd5;
+            check(rd4.save(p4, &e4) && rd5.load(p4, &e4) && rd5.acoustic().imageSource == set4,
+                  "ism-ofdx: the settings survive a round trip");
+            rd5.acoustic().imageSource = AcousticOpts::ImageSource();
+            check(rd5.save(p4, &e4) && bytes4() == base4, "ism-ofdx: back to the defaults, the file is the same again");
+            QByteArray bad = base4;
+            const int at4 = int(bad.indexOf("\"rt60\""));
+            bad.insert(at4, "\"image_source\": { \"format\": 99, \"max_order\": -3, \"duration_s\": 1e9, \"probe\": -1 }, ");
+            QFile f4(sc4);
+            check(at4 > 0 && f4.open(QIODevice::WriteOnly) && f4.write(bad) == bad.size(), "ism-ofdx: a file with values out of range");
+            f4.close();
+            ofd::Project rd6;
+            const bool read6 = rd6.load(p4, &e4);
+            const AcousticOpts::ImageSource &s6 = rd6.acoustic().imageSource;
+            check(read6 && s6.format == 6 && s6.maxOrder == 0 && s6.duration_s == 10.0 && s6.probe == 0 && s6.faceSource,
+                  "ism-ofdx: values out of range are limited");
         }
 
         // ── 角度依存吸音 (.ofdx acoustic.angle_dependent_absorption —

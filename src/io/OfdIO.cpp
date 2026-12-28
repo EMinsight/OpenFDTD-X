@@ -1008,6 +1008,12 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 go["diffraction_reflections"] = g.diffractionRefl;
             if (!go.isEmpty()) ac["ga"] = go;
         }
+        if (!(a.imageSource == AcousticOpts::ImageSource())) {   // 鏡像法の RIR
+            const AcousticOpts::ImageSource &s = a.imageSource;
+            ac["image_source"] = QJsonObject{
+                { "format", s.format }, { "max_order", s.maxOrder }, { "duration_s", s.duration_s },
+                { "face_source", s.faceSource }, { "facing_deg", s.facing_deg }, { "probe", s.probe } };
+        }
         // 障害物の材質 (ADR-0012) — 行が無ければキー自体を書かない
         // (旧ファイルとバイト一致。絶対規則 2)。acoustic 直下 = 両ソルバーが
         // 読む。各行の他のキー (name / scattering 等) はそのまま書き戻す。
@@ -2039,6 +2045,16 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         a.frequencyDependentImpedance =
             ac.value("frequency_dependent_impedance")
                 .toBool(a.frequencyDependentImpedance);
+        if (ac.value("image_source").isObject()) {
+            const QJsonObject o = ac["image_source"].toObject();
+            AcousticOpts::ImageSource &s = a.imageSource;
+            s.format = qBound(0, o.value("format").toInt(s.format), 6);
+            s.maxOrder = qBound(0, o.value("max_order").toInt(s.maxOrder), 1000);
+            s.duration_s = qBound(0.0, o.value("duration_s").toDouble(s.duration_s), 10.0);
+            s.faceSource = o.value("face_source").toBool(s.faceSource);
+            s.facing_deg = qBound(-360.0, o.value("facing_deg").toDouble(s.facing_deg), 360.0);
+            s.probe = qMax(0, o.value("probe").toInt(s.probe));
+        }
         // 幾何音響ソルバーの設定 (ADR-0013) — 欠落キーは未設定 (ソルバー既定)。
         // scattering がバンド別の配列なら GUI では編集せず、未知キー保持で
         // そのまま書き戻す (scatteringIsArray)。

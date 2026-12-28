@@ -1,0 +1,369 @@
+// test_spatial_rir_panel.cpp — 鏡像法の RIR の欄と、音源モデリングタブのレンダリングを動かす。
+#include "I18n.h"
+#include "acoustics/core/EnvironmentalNoise.h"
+#include "acoustics/qt/QtAcousticAdapter.h"
+#include "core/Project.h"
+#include "core/RoomAcoustics.h"
+#include "kernel/SpatialRirJob.h"
+#include "tabs/AcousticSourceTab.h"
+#include "tabs/AcousticTab.h"
+#include "tabs/AuralRender.h"
+#include "tabs/SpatialRirPanel.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTemporaryDir>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+using namespace ofd;
+using acoustics::AudioBuffer;
+
+namespace {
+int g_failures = 0;
+void check(bool ok, const char *what)
+{
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+bool near(double a, double b, double tol) { return std::fabs(a - b) <= tol; }
+
+AbsorptionRow row(AbsorptionRow::Role role, double area, double a500, bool on = true)
+{
+    AbsorptionRow r;
+    r.role = role;
+    r.area = area;
+    r.enabled = on;
+    for (int b = 0; b < 6; ++b) r.alpha[b] = b == 2 ? a500 : 0.1;
+    return r;
+}
+// 最初に max の 1/10 を越えるサンプル
+int onset(const std::vector<double> &x)
+{
+    double m = 0.0;
+    for (double v : x) m = std::max(m, std::fabs(v));
+    for (std::size_t i = 0; i < x.size(); ++i) if (std::fabs(x[i]) > 0.1 * m) return int(i);
+    return -1;
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    QTemporaryDir dir;
+    typedef AbsorptionRow R;
+    typedef SpatialRirStatus St;
+
+    // ── 面の吸音率 (手計算) ──
+    {
+        AcousticOpts a;
+        a.occupancy = 0;                  // 空席 0.70
+        const double size[3] = { 10, 8, 5 };          // 表面積 340 m²
+        double f[6][6];
+        a.absorption = { row(R::Floor, 60, 0.1), row(R::Audience, 20, 0.8), row(R::Ceiling, 80, 0.3),
+                         row(R::SideWall, 100, 0.2), row(R::RearWall, 80, 0.4) };
+        check(roomac::faceAbsorption(a, size, f) && near(f[0][2], 0.4, 1e-12) && near(f[1][2], 0.4, 1e-12)
+                  && near(f[2][2], 0.2, 1e-12) && near(f[3][2], 0.2, 1e-12) && near(f[5][2], 0.3, 1e-12)
+                  && near(f[4][2], (60 * 0.1 + 20 * 0.56) / 80, 1e-12) && near(f[5][0], 0.1, 1e-12),
+              "each face gets its own rows, the seats weighted by area and occupancy");
+        a.absorption << row(R::Other, 34, 0.5) << row(R::Air, 1000, 1.0) << row(R::Ceiling, 500, 0.9, false);
+        check(roomac::faceAbsorption(a, size, f) && near(f[5][2], 0.35, 1e-12) && near(f[2][2], 0.25, 1e-12),
+              "'other' surfaces are spread over the room; air and disabled rows are not walls");
+        a.absorption = { row(R::Ceiling, 80, 0.3), row(R::Other, 10, 0.6) };
+        check(roomac::faceAbsorption(a, size, f) && near(f[5][2], 0.3, 1e-12) && near(f[0][2], 0.6, 1e-12),
+              "a face without rows takes 'other'");
+        a.absorption = { row(R::Ceiling, 80, 0.3), row(R::Floor, 20, 0.7) };
+        check(roomac::faceAbsorption(a, size, f) && near(f[2][2], 0.38, 1e-12), "or the mean of the rows");
+        a.absorption = { row(R::Air, 80, 0.3) };
+        check(!roomac::faceAbsorption(a, size, f), "nothing to use");
+    }
+
+    // ── 室: 原点が角に無い 8 x 6 x 3 m ──
+    Project p;
+    AcousticTab tab(&p);
+    AcousticSourceTab source(&p);
+    auto *panel = tab.findChild<SpatialRirPanel *>();
+    auto *run = panel->findChild<QPushButton *>("spatialRun");
+    auto *status = panel->findChild<QLabel *>("spatialStatus");
+    auto *table = panel->findChild<QTableWidget *>("spatialTable");
+    const double lo[3] = { -2, 1, 0 }, hi[3] = { 6, 7, 3 };
+    for (int d = 0; d < 3; ++d) { p.mesh(d).nodes = { lo[d], hi[d] }; p.mesh(d).divs = { 10 }; }
+    p.geometries().clear();
+    p.feeds().clear();
+    p.probes().clear();
+    AcousticOpts &a = p.acoustic();
+    a.absorption = { row(R::Other, 100, 0.4) };
+    for (double &v : a.absorption[0].alpha) v = 0.4;
+    a.sampleRate = 48000;
+    const auto fails = [&](const char *key, const char *what) {
+        p.touch();
+        run->click();
+        const QString t = I18n::tr(key);
+        check(!panel->running() && status->text() == (t.contains("%1") ? t.arg(1) : t), what);
+    };
+    fails("srir_e_nosource", "no source");
+    Feed f;
+    f.x = 4; f.y = 5; f.z = 1.6;
+    p.feeds() << f;
+    fails("srir_e_norecv", "no receiver");
+    Probe r;
+    r.x = 0; r.y = 3.2; r.z = 1.3;
+    p.probes() << r;
+    p.feeds()[0].x = 6.5;
+    fails("srir_e_srcout", "a source outside the room");
+    p.feeds()[0].x = 4;
+    p.probes()[0].y = 0.5;
+    fails("srir_e_rcvout", "a receiver outside the room");
+    p.probes()[0].y = 3.2;
+    a.feedDrives.resize(1);
+    a.feedDrives[0].directivity = QJsonValue(0.5);
+    fails("srir_e_dir", "a directional source needs an aim");
+    a.feedDrives[0].directivity = QJsonValue(1.5);
+    fails("srir_e_dir", "and a possible pattern");
+    a.feedDrives.clear();
+    AcousticOpts::RoomFill fill;
+    a.roomFills << fill;
+    fails("srir_e_box", "a room that is not a box");
+    a.roomFills[0].extra["enabled"] = false;
+    SpatialRirJob job;
+    check(prepareSpatialRir(p, &job) == St::Ok, "a disabled fill does not matter");
+    a.roomFills.clear();
+    const QVector<AbsorptionRow> rows = a.absorption;
+    a.absorption.clear();
+    fails("srir_e_abs", "no absorption");
+    a.absorption = rows;
+
+    // ── プロジェクトからの読み方 ──
+    a.multiSource = false;
+    Feed f2 = f;
+    f2.x = 0; f2.y = 6;
+    p.feeds() << f2;
+    a.feedDrives.resize(2);
+    a.feedDrives[1].gain = 0.5;
+    a.feedDrives[1].delaySec = 0.01;
+    a.feedDrives[1].directivity = QJsonArray{ 1.0, 0.7, 0.5 };
+    a.feedDrives[1].hasAim = true;
+    a.feedDrives[1].aim[1] = -1;
+    a.ga.hasTemp = a.ga.hasHumid = true;
+    a.ga.temperatureC = 10;
+    a.ga.humidityPct = 30;
+    check(prepareSpatialRir(p, &job) == St::Ok && job.sources.size() == 1 && near(job.room.size[0], 8, 1e-12)
+              && near(job.sources[0].pos[0], 6, 1e-12) && near(job.sources[0].pos[1], 4, 1e-12) && near(job.receiver[0], 2, 1e-12)
+              && near(job.config.facing_deg, std::atan2(1.8, 4) * 180 / 3.14159265358979, 1e-9) && near(job.room.soundSpeed, roomac::soundSpeed(10), 1e-12)
+              && near(job.room.airDbPerM[6], acoustics::outdoor::airAbsorptionDbPerM(8000, 10, 30, 101.325), 1e-15)
+              && near(job.room.alpha[3][7], 0.4, 1e-12),
+          "the room is measured from the corner of the mesh, with the first source only");
+    a.multiSource = true;
+    a.ga.hasAir = true;
+    a.ga.airAbsorption = false;
+    check(prepareSpatialRir(p, &job) == St::Ok && job.sources.size() == 2 && job.sources[1].gain == 0.5 && job.sources[1].delaySeconds == 0.01
+              && job.sources[1].a[0] == 1.0 && job.sources[1].a[1] == 0.7 && job.sources[1].a[7] == 0.5 && job.sources[1].aim[1] == -1
+              && job.room.airDbPerM[7] == 0.0,
+          "all sources with their gain, delay, pattern and aim; air absorption can be off");
+    check(job.room.scatter[0] == 0.1 && job.room.scatter[7] == 0.1, "the scattering of the external solver, 0.1 by default");
+    a.ga.scatteringIsArray = true;
+    p.ofdxExtra()["acoustic"] = QJsonObject{ { "ga", QJsonObject{ { "scattering", QJsonArray{ 0.1, 0.2, 0.3, 0.4, 0.5, 0.6 } } } } };
+    check(prepareSpatialRir(p, &job) == St::Ok && job.room.scatter[1] == 0.2 && job.room.scatter[5] == 0.6 && job.room.scatter[7] == 0.6,
+          "or the values per band in the file");
+    p.touch();
+    auto *scatter = panel->findChild<QDoubleSpinBox *>("spatialScatter");
+    check(!scatter->isEnabled(), "which cannot be edited here");
+    p.ofdxExtra() = QJsonObject();
+    a.feedDrives.clear();
+    p.feeds().removeLast();
+    a.multiSource = false;
+    a.ga = AcousticOpts::GaParams();
+    p.touch();
+    check(scatter->isEnabled() && scatter->value() == 0.1, "the usual value again");
+    scatter->setValue(0.0);
+    check(a.ga.scattering == 0.0 && a.ga.hasScattering, "the control writes to the project");
+
+    // ── 計算 ──
+    const auto wait = [&](const auto &busy) {
+        QElapsedTimer t;
+        t.start();
+        while (busy() && t.elapsed() < 120000) app.processEvents(QEventLoop::AllEvents, 20);
+    };
+    const auto calculate = [&] { run->click(); wait([&] { return panel->running(); }); };
+    calculate();
+    const SpatialRirResult *q = panel->result();
+    check(q && q->rir.rir.channelCount() == 2 && q->rir.rir.sampleRateHz == 48000, "binaural by default");
+    if (!q) return 1;
+    const double c = roomac::soundSpeed(20);
+    check(near(q->rir.directSeconds, std::sqrt(16 + 1.8 * 1.8 + 0.09) / c, 1e-9) && std::abs(onset(q->rir.rir.channels[0]) - onset(q->rir.rir.channels[1])) <= 1,
+          "facing the source, both ears hear it together");
+    double t30 = 0;
+    for (const acoustics::BandMetricsResult &b : q->analysis.bands) if (b.band.centerHz == 1000 && !b.band.fullBand) t30 = b.metrics.t30.value;
+    // 一様な吸音の Eyring: 0.161 V / (S·−ln(1−α)) = 0.252 s。散乱が無いと、長い方向の往復が残って長くなる
+    const double eyring = 24 * std::log(10.0) / c * 144 / (180 * -std::log(0.6));
+    // エネルギーを足した見込みよりは少し長い (向かい合う壁の間の往復は、後になるほど波面がそろう)
+    const double specular = 2 * (specularDecayTime(q->job.room, 3, 35) - specularDecayTime(q->job.room, 3, 5));
+    std::printf("T30 %.3f, specular %.3f, Eyring %.3f\n", t30, specular, eyring);
+    check(near(q->job.predictedRt[3], eyring, 0.02 * eyring) && t30 > eyring && t30 > 0.95 * specular && t30 < 1.3 * specular,
+          "the reverberation time is the one of specular reflections, longer than Eyring's");
+    scatter->setValue(0.5);
+    check(!panel->result(), "another scattering drops the result");
+    calculate();
+    q = panel->result();
+    for (const acoustics::BandMetricsResult &b : q->analysis.bands) if (b.band.centerHz == 1000 && !b.band.fullBand) t30 = b.metrics.t30.value;
+    check(near(t30, eyring, 0.1 * eyring), "with scattering walls it is Eyring's");
+    check(table->rowCount() == 10 && table->item(0, 1)->text().endsWith(" s") && table->item(9, 1)->text() == QString::number(q->spatial.bqi(), 'f', 2)
+              && table->item(5, 1)->text() == QString::number(q->spatial.lf, 'f', 2),
+          "ten quantities");
+    check(status->text() == I18n::tr("srir_done").arg(q->rir.paths).arg(q->rir.maxOrder).arg(QString::number(q->rir.rir.durationSeconds(), 'f', 2)).arg(2),
+          "the status line has no warning");
+
+    // 関係の無い変更では残り、関係する変更では消える
+    p.materials() << Material();
+    p.touch();
+    check(panel->result() == q, "an unrelated change keeps the result");
+    a.absorption[0].alpha[3] = 0.3;
+    p.touch();
+    check(!panel->result() && status->text() == I18n::tr("srir_idle"), "a change of the absorption drops it");
+    // 音源を左に: +x を向いたまま音源は +y → 左耳が先
+    a.imageSource.faceSource = false;
+    p.probes()[0].x = 4; p.probes()[0].y = 2;
+    Geometry g;
+    p.geometries() << g;
+    p.touch();
+    calculate();
+    q = panel->result();
+    const int itd = q ? onset(q->rir.rir.channels[1]) - onset(q->rir.rir.channels[0]) : 0;
+    check(itd > 25 && itd < 45, "a source on the left reaches the left ear 0.5 to 0.9 ms earlier");
+    check(q && status->text().contains(I18n::tr("srir_w_objects").arg(1)), "objects in the room are reported");
+    p.geometries().clear();
+    p.touch();
+
+    // ── WAV と、ほかのタブへの引き渡し ──
+    panel->findChild<QComboBox *>("spatialFormat")->setCurrentIndex(2);
+    panel->findChild<QSpinBox *>("spatialOrder")->setValue(3);
+    check(a.imageSource.format == 2 && a.imageSource.maxOrder == 3, "the controls write to the project");
+    calculate();
+    q = panel->result();
+    check(q && q->rir.rir.channelCount() == 4 && q->rir.maxOrder == 3, "Ambisonics of the first order");
+    const QString wav = dir.filePath("rir.wav");
+    QString err;
+    check(!panel->save(dir.filePath("none/rir.wav"), true, &err) && !err.isEmpty() && p.operaAcoustic().rirPath.isEmpty(),
+          "a folder that is not there is reported");
+    check(panel->save(wav, false, &err) && p.operaAcoustic().rirPath.isEmpty(), "saving alone changes nothing else");
+    check(panel->save(wav, true, &err) && p.operaAcoustic().rirPath == wav, "or hands the file over");
+    const auto read = QtAcousticAdapter::readWav(wav);
+    check(q && read.success() && read.value().channelCount() == 4 && read.value().sampleCount() == q->rir.rir.sampleCount()
+              && near(read.value().channels[3][onset(q->rir.rir.channels[0])], q->rir.rir.channels[3][onset(q->rir.rir.channels[0])], 1e-7),
+          "the file holds the response");
+    // 実行中に押すと中止。止めた計算が後から終わっても、次の計算は終わらない
+    run->click();
+    check(panel->running(), "running");
+    run->click();
+    check(!panel->running() && status->text() == I18n::tr("srir_e_cancel") && !panel->result(), "a second click stops it");
+    calculate();
+    check(panel->result() != nullptr, "and the next one runs to its end");
+
+    // ── レンダリング ──
+    auto *recv = source.findChild<QComboBox *>("auralReceiver");
+    auto *channels = source.findChild<QComboBox *>("auralChannels");
+    auto *render = source.findChild<QPushButton *>("auralRender");
+    auto *said = source.findChild<QLabel *>("auralStatus");
+    auto *output = source.findChild<QLineEdit *>("auralOutput");
+    auto *bits = source.findChild<QComboBox *>("auralBits");
+    check(recv->count() == 2 && recv->currentData().toString() == wav && !channels->isEnabled(),
+          "the loaded RIR comes first, and its channels cannot be chosen");
+    p.operaAcoustic().auralizationDryFile.clear();
+    render->click();
+    check(said->text() == I18n::tr("asrc_r_nodry"), "an input WAV is needed");
+    // 入力は大きさ 0.5 の 1 サンプルのパルス → 出力は 0.5 x RIR
+    AudioBuffer dry;
+    dry.sampleRateHz = 48000;
+    dry.channels.assign(1, std::vector<double>(100, 0.0));
+    dry.channels[0][0] = 0.5;
+    const QString in = dir.filePath("dry.wav");
+    acoustics::writeWavFile(in.toStdString(), dry, acoustics::WavSampleFormat::Float32);
+    p.operaAcoustic().auralizationDryFile = in;
+    p.touch();
+    output->setText("dry.wav");
+    render->click();
+    check(said->text() == I18n::tr("asrc_r_same") && !source.findChild<QPushButton *>("auralRender")->text().isEmpty(), "the input is not overwritten");
+    output->setText("wet.wav");
+    const auto rendering = [&] { return render->text() == I18n::tr("asrc_r_stop"); };
+    render->click();
+    wait(rendering);
+    const QString wet = dir.filePath("wet.wav");
+    auto w = QtAcousticAdapter::readWav(wet);
+    bool same = w.success() && w.value().channelCount() == 4;
+    for (int k = 0; same && k < 4; ++k)
+        for (std::size_t i = 0; i < read.value().sampleCount(); ++i)
+            same = same && near(w.value().channels[std::size_t(k)][i], 0.5 * read.value().channels[std::size_t(k)][i], 1.0 / 8388607);
+    check(same && p.operaAcoustic().auralizationOutputFile == wet, "an impulse gives the response back, in 24 bits, next to the input");
+    // 観測点を選んで計算する
+    recv->setCurrentIndex(1);
+    check(channels->isEnabled() && recv->currentData().toInt() == 0, "an observation point is computed");
+    channels->setCurrentIndex(5);
+    check(a.imageSource.format == 5 && recv->currentIndex() == 1 && panel->findChild<QComboBox *>("spatialFormat")->currentIndex() == 5,
+          "both tabs share the output format");
+    source.findChild<QComboBox *>("auralBits")->setCurrentIndex(0);
+    a.sampleRate = 44100;
+    p.touch();
+    render->click();
+    wait(rendering);
+    w = QtAcousticAdapter::readWav(wet);
+    SpatialRirResult direct;
+    if (prepareSpatialRir(p, &job) == St::Ok) direct = runSpatialRir(job, false);
+    const int at = w.success() ? onset(w.value().channels[2]) : -1, want = onset(direct.rir.rir.channels[2]);
+    check(w.success() && w.value().channelCount() == 6 && w.value().sampleRateHz == 44100 && std::abs(at - want) <= 1
+              && *std::max_element(w.value().channels[3].begin(), w.value().channels[3].end()) == 0.0,
+          "5.1 at another sampling rate; the LFE is silent");
+    // 大きすぎる入力は黙って潰さない
+    dry.channels[0][0] = 50;
+    acoustics::writeWavFile(in.toStdString(), dry, acoustics::WavSampleFormat::Float32);
+    render->click();
+    wait(rendering);
+    check(said->text().contains(I18n::tr("asrc_r_clip").section("%1", 1).trimmed()), "clipping is reported");
+    bits->setCurrentIndex(2);
+    render->click();
+    wait(rendering);
+    check(said->text().contains(I18n::tr("asrc_r_clip_float").section("%1", 1).trimmed()), "also for 32-bit float");
+    // 止めたら、前のファイルはそのまま
+    QFile file(wet);
+    file.open(QIODevice::ReadOnly);
+    const QByteArray before = file.readAll();
+    file.close();
+    bits->setCurrentIndex(0);
+    render->click();
+    check(rendering(), "rendering");
+    render->click();
+    check(!rendering() && said->text() == I18n::tr("srir_e_cancel"), "a second click stops it");
+    {
+        AuralRenderJob j;
+        j.dryPath = in;
+        j.outPath = wet;
+        j.spatial = job;
+        const std::atomic<bool> stop(true);
+        const AuralRenderResult res = renderAural(j, &stop);
+        file.open(QIODevice::ReadOnly);
+        check(!res.ok && res.status == St::Cancelled && file.readAll() == before, "and the old file stays");
+        file.close();
+        j.rirPath = dir.filePath("none.wav");
+        check(!renderAural(j).ok && renderAural(j).error.startsWith("RIR"), "an RIR that is not there is reported");
+    }
+    p.probes().clear();
+    p.operaAcoustic().rirPath.clear();
+    p.touch();
+    check(recv->count() == 1 && !recv->currentData().isValid(), "nothing to choose without an RIR and a point");
+    render->click();
+    check(said->text() == I18n::tr("srir_e_norecv"), "and it says so");
+    p.clear();
+    emit p.loaded();
+    check(panel->findChild<QComboBox *>("spatialFormat")->currentIndex() == 1, "a new project resets the section");
+    std::printf("%d failures\n", g_failures);
+    return g_failures;
+}

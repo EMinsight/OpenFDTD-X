@@ -448,6 +448,8 @@ set(CORE_SOURCES
     src/kernel/ScatterCrossSections.h
     src/kernel/FieldHeating.cpp
     src/kernel/FieldHeating.h
+    src/kernel/SpatialRirJob.cpp
+    src/kernel/SpatialRirJob.h
     src/kernel/ShieldingRun.cpp
     src/kernel/ShieldingRun.h
 
@@ -726,6 +728,10 @@ set(GUI_SOURCES
     src/tabs/FloorPlanPanel.h
     src/tabs/HeatingPanel.cpp
     src/tabs/HeatingPanel.h
+    src/tabs/SpatialRirPanel.cpp
+    src/tabs/SpatialRirPanel.h
+    src/tabs/AuralRender.cpp
+    src/tabs/AuralRender.h
     src/tabs/ThinFilmTab.cpp
     src/tabs/ThinFilmTab.h
     src/tabs/IlluminationTab.cpp
@@ -910,6 +916,10 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/ArrayBeam.cpp
     src/acoustics/core/UltrasoundProbe.cpp
     src/acoustics/core/ParabolicEquation.cpp
+    # 直方体の室の鏡像法と、来る向きを保った多チャネル (両耳・Ambisonics・5.1/22.2) の RIR
+    src/acoustics/core/ImageSource.cpp
+    src/acoustics/core/SphericalHead.cpp
+    src/acoustics/core/SpatialRir.cpp
     src/acoustics/io/WavReader.cpp
     src/acoustics/io/WavWriter.cpp
 )
@@ -1015,6 +1025,7 @@ if(BUILD_TESTS)
         wav
         statrir
         ultrasound
+        spatial
     )
     foreach(_t IN LISTS OFDX_ACOUSTIC_TESTS)
         add_executable(ofdx_test_${_t} tests/acoustics/test_${_t}.cpp)
@@ -1122,6 +1133,20 @@ if(BUILD_TESTS)
     add_test(NAME em.heating_panel COMMAND ofdx_test_heating_panel)
     if(UNIX)
         set_tests_properties(em.heating_panel PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 音響タブの鏡像法の欄と、音源モデリングタブのレンダリング
+    qt_add_executable(ofdx_test_spatial_rir_panel tests/test_spatial_rir_panel.cpp)
+    target_include_directories(ofdx_test_spatial_rir_panel PRIVATE src)
+    target_link_libraries(ofdx_test_spatial_rir_panel PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_spatial_rir_panel PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.spatial_rir_panel COMMAND ofdx_test_spatial_rir_panel)
+    if(UNIX)
+        set_tests_properties(acoustics.spatial_rir_panel PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

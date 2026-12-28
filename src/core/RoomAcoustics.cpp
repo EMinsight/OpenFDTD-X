@@ -269,6 +269,36 @@ static double faceAlpha1k(const AcousticOpts &a, int role)
     return 0.2;
 }
 
+bool faceAbsorption(const AcousticOpts &a, const double size[3], double alpha[6][6])
+{
+    enum { Ends, Sides, Bottom, Top, Rest, All, Groups };
+    double area[Groups] = { 0 }, sum[Groups][6] = { { 0 } };
+    for (const AbsorptionRow &r : a.absorption) {
+        if (!r.enabled || r.role == AbsorptionRow::Air || !(r.area > 0.0)) continue;
+        const int g = r.role == AbsorptionRow::RearWall ? Ends : r.role == AbsorptionRow::SideWall ? Sides
+                    : r.role == AbsorptionRow::Ceiling ? Top
+                    : r.role == AbsorptionRow::Floor || r.role == AbsorptionRow::Audience ? Bottom : Rest;
+        const double k = r.role == AbsorptionRow::Audience ? occupancyFactor(a.occupancy) : 1.0;
+        for (int q : { g, int(All) }) {
+            area[q] += r.area;
+            for (int b = 0; b < 6; ++b) sum[q][b] += r.area * qBound(0.0, k * r.alpha[b], 1.0);
+        }
+    }
+    if (!(area[All] > 0.0)) return false;
+    static const int face[6] = { Ends, Ends, Sides, Sides, Bottom, Top };
+    const bool complete = area[Ends] > 0 && area[Sides] > 0 && area[Bottom] > 0 && area[Top] > 0;
+    const double surface = 2.0 * (size[0] * size[1] + size[1] * size[2] + size[2] * size[0]);
+    for (int f = 0; f < 6; ++f) {
+        const int g = area[face[f]] > 0 ? face[f] : area[Rest] > 0 ? int(Rest) : int(All);
+        for (int b = 0; b < 6; ++b) {
+            double v = sum[g][b] / area[g];
+            if (complete && surface > 0) v += sum[Rest][b] / surface;
+            alpha[f][b] = qBound(0.0, v, 1.0);
+        }
+    }
+    return true;
+}
+
 QVector<Reflection> echogram(const AcousticOpts &a,
                              const double src[3], const double rcv[3])
 {

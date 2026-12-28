@@ -11,6 +11,8 @@
 #pragma once
 #include <QScrollArea>
 #include <QVector>
+#include <atomic>
+#include <memory>
 #include "../core/Project.h"   // AcousticSourceRow (音源リストの行)
 #include "../core/AimDirection.h"   // parseAim (向き文字列 -> 単位ベクトル)
 #include "../audio/AudioEditEngine.h"   // SourcePrep (入力信号の前処理)
@@ -48,6 +50,7 @@ class AcousticSourceTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit AcousticSourceTab(Project *project, QWidget *parent = nullptr);
+    ~AcousticSourceTab() override;
 
     // 音源リスト (室内音響 .ofdx acoustic.sources) → ソルバ波源 (.ofd feed) の
     // 反映本体 (確認ダイアログ無し)。有効 (enabled) な行それぞれについて、
@@ -138,7 +141,9 @@ private:
     // 共通設定: 音源リストの位置と受音点から、距離・遅延・受音レベルを出す
     void updateDrive();
     // 畳み込み設定の受音点・入力WAV をモデルの実データで埋める
+    void refreshSharedInputs();
     void refreshConvBindings();
+    void renderAuralWav();                // レンダリング (実行中なら中止)
     // 可聴化品質指標: 実測 RIR (OperaAcousticSettings::rirPath) を非同期分析
     void computeAuralQuality();
     void clearAuralQuality();    // 未算出状態 ("—" + 説明) へ戻す
@@ -210,7 +215,13 @@ private:
 
     // aural (畳み込み設定 — 実体は可聴化タブ。ここは同じモデルの View)
     QLineEdit    *m_convDry = nullptr;    // 入力WAV = auralizationDryFile
-    QComboBox    *m_convRecv = nullptr;   // 受音点 = acoustic().receivers
+    QComboBox    *m_convRecv = nullptr;   // RIR の WAV か、計算する観測点
+    QString       m_convRir;              // 前に見た operaAcoustic().rirPath
+    QComboBox    *m_outChannels = nullptr, *m_headModel = nullptr, *m_renderBits = nullptr;
+    QLineEdit    *m_renderFile = nullptr;
+    QPushButton  *m_renderBtn = nullptr;
+    QLabel       *m_renderStatus = nullptr;
+    std::shared_ptr<std::atomic<bool>> m_renderCancel;   // レンダリング中だけ
 
     QComboBox    *m_renderRate;
     QTableWidget *m_qualTable = nullptr;    // 可聴化品質指標 (実測 RIR 由来)

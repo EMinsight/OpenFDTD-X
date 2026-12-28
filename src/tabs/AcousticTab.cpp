@@ -6,6 +6,7 @@
 #include "../acoustics/qt/QtAcousticAdapter.h"
 #include "../kernel/AcousticRunner.h"
 #include "../widgets/SectionBox.h"
+#include "SpatialRirPanel.h"
 #include "../I18n.h"
 #include "../Theme.h"
 #include "TabHelpers.h"
@@ -101,8 +102,8 @@ const bool s_i18n = [] {
               "Geometrical ray tracing — mid/high bands, "
               "comparable to Odeon/CATT-Acoustic");
     I18n::reg("ac2_sv_desc_ism",
-              "鏡像法 (Image-Source) — 直方体ホール、エコー初期反射を高速計算",
-              "Image-source method — fast early reflections for shoebox halls");
+              "鏡像法 (Image-Source) — 直方体の室の RIR。両耳・Ambisonics・5.1ch で出せます",
+              "Image-source method — RIR of a box-shaped room, as binaural, Ambisonics or 5.1");
     I18n::reg("ac2_sv_desc_hybrid", "低域FDTD + 中高域Ray のクロスオーバー",
               "Crossover of low-band FDTD and mid/high-band ray tracing");
     I18n::reg("ac2_num_rays", "レイ数", "# rays");
@@ -115,9 +116,6 @@ const bool s_i18n = [] {
     I18n::reg("ac2_band_oct", "1オクターブ", "1 octave");
     I18n::reg("ac2_band_third", "1/3オクターブ", "1/3 octave");
     I18n::reg("ac2_crossover", "クロスオーバー", "Crossover");
-    I18n::reg("ac2_image_order", "鏡像法次数", "Image-source order");
-    I18n::reg("ac2_vis_test", "可視性テスト", "Visibility test");
-    I18n::reg("ac2_on", "ON", "ON");
     I18n::reg("ac2_hybrid_split", "FDTD/Ray 境界", "FDTD/ray split");
     // 室内音響 / Room acoustics
     I18n::reg("ac2_room_section", "室内音響", "Room acoustics");
@@ -201,17 +199,19 @@ const bool s_i18n = [] {
               "No dry source yet (generate a click or choose a WAV).");
     I18n::reg("ac2_out_format", "出力形式", "Output format");
     I18n::reg("ac2_out_mono", "モノラル", "Mono");
-    I18n::reg("ac2_out_stereo", "ステレオ", "Stereo");
-    I18n::reg("ac2_out_binaural", "バイノーラル (HRTF)", "Binaural (HRTF)");
-    I18n::reg("ac2_out_ambi", "Ambisonics", "Ambisonics");
+    I18n::reg("ac2_out_stereo", "2ch (ステレオ・両耳)", "2ch (stereo, binaural)");
+    I18n::reg("ac2_out_ambi", "Ambisonics (4・9・16ch)", "Ambisonics (4, 9, 16ch)");
+    I18n::reg("ac2_out_surround", "5.1 / 22.2ch (6・24ch)", "5.1 / 22.2 (6, 24ch)");
     I18n::reg("ac2_out_from_rir",
               "畳み込みはドライ音源をモノにまとめ、RIR の各チャネルへ掛けます。"
               "つまり出力チャネル数は RIR のチャネル数そのもので、選ぶものでは"
-              "ありません (下の表示が実際に書き出される形式です)。",
+              "ありません (下の表示が実際に書き出される形式です)。両耳や "
+              "Ambisonics の RIR は、上のソルバー「Image-Source」で作れます。",
               "The convolution downmixes the dry source to mono and applies "
               "each RIR channel to it, so the number of output channels is the "
               "RIR's own — it is not a choice. The boxes below show what will "
-              "actually be written.");
+              "actually be written. Binaural and Ambisonics RIRs can be made "
+              "with the Image-Source solver above.");
     I18n::reg("ac2_out_norir",
               "RIR が未設定です — 「%1」タブで RIR を指定すると出力形式が"
               "決まります。",
@@ -224,17 +224,12 @@ const bool s_i18n = [] {
               "RIR は 1 ch です — 畳み込みの出力もモノラルになります。",
               "The RIR has 1 channel, so the convolution writes mono.");
     I18n::reg("ac2_out_ch2",
-              "RIR は 2 ch です — 畳み込みの出力もステレオになります。",
-              "The RIR has 2 channels, so the convolution writes stereo.");
+              "RIR は 2 ch です — 畳み込みの出力も 2 ch になります。",
+              "The RIR has 2 channels, so the convolution writes 2 channels.");
     I18n::reg("ac2_out_chn",
               "RIR は %1 ch です — 畳み込みの出力も %1 ch になります。",
               "The RIR has %1 channels, so the convolution writes %1 "
               "channels.");
-    I18n::reg("ac2_out_why",
-              "バイノーラルは HRTF データベース、Ambisonics はデコーダが"
-              "要ります。どちらも同梱していないため選べません。",
-              "Binaural needs an HRTF database and Ambisonics needs a "
-              "decoder; neither is bundled, so they cannot be chosen.");
     // 材質設定 / Surface materials (AcousticOpts::absorption の View)
     I18n::reg("ac2_mat_section", "材質設定", "Surface materials");
     I18n::reg("ac2_col_face", "面", "Surface");
@@ -259,15 +254,13 @@ const bool s_i18n = [] {
               "tab — editing α here feeds straight into the reverberation "
               "time (Sabine/Eyring/Fitzroy). Area, α at 250/500/2 kHz, the "
               "air absorption A and the surface role are edited on that tab.");
-    I18n::reg("ac2_uw_ism", "鏡像法の反射次数・可視判定とハイブリッド切替周波数",
-              "the image-source reflection order, the visibility test and the hybrid crossover");
+    I18n::reg("ac2_uw_ism", "レイトレースの本数・反射モデルなどと、ハイブリッドの切替周波数。"
+                            "計算と合成は音響ソルバ連携タブで行います",
+              "the ray-tracing settings and the hybrid crossover. Run and combine the solvers on the Acoustic Solver tab");
     I18n::reg("ac2_uw_aural",
-              "バイノーラル (HRTF データベースが要ります) と Ambisonics "
-              "(デコーダが要ります) の出力、無響の音声・音楽素材 (第三者の"
-              "録音のため同梱できません)",
-              "binaural output (needs an HRTF database), Ambisonics output "
-              "(needs a decoder) and the anechoic speech / music material "
-              "(third-party recordings that cannot be bundled)");
+              "無響の音声・音楽素材 (第三者の録音のため同梱できません)",
+              "the anechoic speech / music material (third-party recordings "
+              "that cannot be bundled)");
     return true;
 }();
 
@@ -462,7 +455,7 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     m_lf = makeCheck(I18n::tr("ac2_lf"), false, sm);
     sm->vbox()->addWidget(m_lf);
     m_sampleRate = new QComboBox(sm);
-    m_sampleRate->addItems({ "44100", "48000", "96000" });
+    m_sampleRate->addItems({ "44100", "48000", "96000", "192000" });
     sm->form()->addRow(I18n::tr("ac_sample_rate"), m_sampleRate);
     v->addWidget(sm);
 
@@ -570,15 +563,7 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     rayForm->addRow(I18n::tr("ac2_crossover"), m_rayCrossover);
     sv->vbox()->addWidget(m_rayPanel);
 
-    m_ismPanel = new QWidget(sv);
-    auto *ismForm = new QFormLayout(m_ismPanel);
-    ismForm->setContentsMargins(0, 0, 0, 0);
-    ismForm->setHorizontalSpacing(8);
-    ismForm->setVerticalSpacing(4);
-    m_ismOrder = makeSpin(m_ismPanel, 1, 20, 6);
-    ismForm->addRow(I18n::tr("ac2_image_order"), m_ismOrder);
-    m_ismVisibility = makeCheck(I18n::tr("ac2_on"), true, m_ismPanel);
-    ismForm->addRow(I18n::tr("ac2_vis_test"), m_ismVisibility);
+    m_ismPanel = new SpatialRirPanel(m_p, sv);
     sv->vbox()->addWidget(m_ismPanel);
 
     m_hybridPanel = new QWidget(sv);
@@ -589,7 +574,8 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     m_hybridSplit = makeSpin(m_hybridPanel, 20, 20000, 500, QStringLiteral(" Hz"));
     hybForm->addRow(I18n::tr("ac2_hybrid_split"), m_hybridSplit);
     sv->vbox()->addWidget(m_hybridPanel);
-    sv->vbox()->addWidget(tabhelp::unwiredNote(sv, I18n::tr("ac2_uw_ism")));
+    m_solverNote = tabhelp::unwiredNote(sv, I18n::tr("ac2_uw_ism"));
+    sv->vbox()->addWidget(m_solverNote);
     v->addWidget(sv);
 
     // 室内音響 / Room acoustics — 解析タイプ (AcousticOpts::analysisType)
@@ -648,17 +634,11 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     auto *outRow = new QHBoxLayout();
     m_outMono     = makeCheck(I18n::tr("ac2_out_mono"), false, au);
     m_outStereo   = makeCheck(I18n::tr("ac2_out_stereo"), true, au);
-    m_outBinaural = makeCheck(I18n::tr("ac2_out_binaural"), false, au);
     m_outAmbi     = makeCheck(I18n::tr("ac2_out_ambi"), false, au);
-    for (auto *c : { m_outMono, m_outStereo }) {
+    m_outSurround = makeCheck(I18n::tr("ac2_out_surround"), false, au);
+    for (auto *c : { m_outMono, m_outStereo, m_outAmbi, m_outSurround }) {
         c->setEnabled(false);
         c->setToolTip(I18n::tr("ac2_out_from_rir"));
-        outRow->addWidget(c);
-    }
-    for (auto *c : { m_outBinaural, m_outAmbi }) {
-        c->setChecked(false);
-        c->setEnabled(false);
-        c->setToolTip(I18n::tr("ac2_out_why"));
         outRow->addWidget(c);
     }
     outRow->addStretch(1);
@@ -872,6 +852,7 @@ void AcousticTab::updateSolverView()
     m_rayPanel->setVisible(i == 1);
     m_ismPanel->setVisible(i == 2);
     m_hybridPanel->setVisible(i == 3);
+    m_solverNote->setVisible(i == 1 || i == 3);
 }
 
 void AcousticTab::apply()
@@ -969,6 +950,8 @@ void AcousticTab::refreshAuralization()
     const int ch = rirChannelCount();
     m_outMono->setChecked(ch == 1);
     m_outStereo->setChecked(ch == 2);
+    m_outAmbi->setChecked(ch == 4 || ch == 9 || ch == 16);
+    m_outSurround->setChecked(ch == 6 || ch == 24);
     QString note;
     if (rir.isEmpty())
         note = I18n::tr("ac2_out_norir").arg(I18n::tr("t_riranalysis"));

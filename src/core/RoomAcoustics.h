@@ -141,6 +141,15 @@ QVector<Reflection> echogram(const AcousticOpts &a,
                              const double src[3], const double rcv[3]);
 double itdgMs(const QVector<Reflection> &refl);   // 初期時間遅れ間隙
 
+// 直方体の室 (size[3] [m]) の 6 面の、帯域ごとの吸音率を吸音表から決める。
+// 面の並びは x=0, x=L, y=0, y=W, z=0, z=H。役割は外部ソルバーと同じ:
+// 後壁 = X の両端、側壁 = Y の両端、床と客席 = z=0、天井 = z=H。
+//   - 同じ面に複数の行があれば、面積で重みを付けた平均 (客席は着席率の係数を掛ける)
+//   - 行の無い面には「その他」の行の平均。それも無ければ空気以外の全部の行の平均
+//   - どの面にも行があるときの「その他」は、吸音力を室の表面積に均等に足す
+// 使える行が 1 つも無ければ false
+bool faceAbsorption(const AcousticOpts &a, const double size[3], double alpha[6][6]);
+
 // ── 可変音響 (反射板・吸音バナー・ピット蓋・電子残響) ──────────────────────
 // 機構の状態を吸音バジェットの変化として扱い、rt60 で帯域別 RT を求める。
 // 機構は 2 状態を持ち、状態ごとに「機構の面 (面積 area) の吸音率」を与える。

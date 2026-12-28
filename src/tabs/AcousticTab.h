@@ -188,8 +188,7 @@ private:
     QSpinBox  *m_numRays, *m_maxBounces, *m_rayCrossover;
     QCheckBox *m_specular, *m_diffuse;
     QComboBox *m_rayBandRes;
-    QSpinBox  *m_ismOrder;
-    QCheckBox *m_ismVisibility;
+    QWidget   *m_solverNote;            // レイとハイブリッドの欄は計算に使わない
     QSpinBox  *m_hybridSplit;
 
     QComboBox *m_analysisType;          // IRF / RT60 / STI
@@ -197,7 +196,7 @@ private:
     QComboBox *m_bandRange;
 
     QComboBox *m_auralSource;
-    QCheckBox *m_outMono, *m_outStereo, *m_outBinaural, *m_outAmbi;
+    QCheckBox *m_outMono, *m_outStereo, *m_outAmbi, *m_outSurround;
     QLabel    *m_auralDry = nullptr;      // 現在のドライ音源 (実データの表示)
     QLabel    *m_outNote = nullptr;       // 出力形式が何で決まるかの説明
     // このセッションで生成したクリックのパス (ソース音源の選択表示に使う。

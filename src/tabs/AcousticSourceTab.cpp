@@ -4,14 +4,18 @@
 #include "../acoustics/core/ArrayDirectivity.h"
 #include "../core/LevelSum.h"
 #include "../acoustics/qt/QtAcousticAdapter.h"
+#include "AuralRender.h"
+#include "SpatialRirPanel.h"
 #include "../audio/AudioEditEngine.h"
 #include "../widgets/MiniPlot.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
 #include "TabHelpers.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -21,6 +25,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -525,11 +530,6 @@ const bool s_i18n = [] {
               "and air absorption attenuates every direction at the same "
               "radius equally, so the shape does not change (compensation "
               "acts on the frequency response at a stated distance)");
-    I18n::reg("asrc_why_render",
-              "この画面からは実行できません (畳み込みは可聴化タブが行います。"
-              "下の A/B 比較で入力 WAV を引き渡せます)",
-              "it cannot be run from this screen (the auralization tab does "
-              "the convolution; the A/B button below hands over the input WAV)");
     // ── 合成された指向性 (実計算) ────────────────────────────────────────
     I18n::reg("asrc_beam_section", "合成された指向性 (鉛直面)",
               "Synthesised directivity (vertical plane)");
@@ -598,47 +598,54 @@ const bool s_i18n = [] {
     // aural
     I18n::reg("asrc_aural_section", "可聴化", "Auralization");
     I18n::reg("asrc_aural_hint",
-              "シミュレーション結果のIRF (Impulse Response) と入力WAVを畳み込み、"
-              "その空間で聴いた音を再現。<br/>畳み込み処理は可聴化タブで実行 "
-              "(このページは設定のみ・未実装)。",
-              "Convolves the simulated IRF (impulse response) with the input WAV "
-              "to reproduce the sound heard in that space.<br/>Convolution runs "
-              "in the Auralization tab (this page is settings only — not "
-              "implemented).");
+              "部屋の響き (RIR) と入力 WAV を畳み込んで、その場所で聞こえる音を作ります。RIR は、直方体の室なら観測点を選ぶだけで計算します。測定した RIR や外部ソルバーの RIR も選べます。",
+              "Convolves the room response (RIR) with the input WAV to make the sound heard at that place. For a box-shaped room, choose an observation point and the RIR is computed. A measured RIR or one from an external solver can be used too.");
     I18n::reg("asrc_conv_section", "畳み込み設定", "Convolution");
     I18n::reg("asrc_input_wav", "入力WAV", "Input WAV");
-    I18n::reg("asrc_recv_irf", "受音点 (IRF)", "Receiver (IRF)");
+    I18n::reg("asrc_recv_calc", "観測点 #%1 (%2, %3, %4) m — 鏡像法で計算",
+              "Observation point #%1 (%2, %3, %4) m, computed with image sources");
+    I18n::reg("asrc_recv_loaded", "RIR 分析の RIR: %1", "RIR of the RIR analysis: %1");
+    I18n::reg("asrc_recv_file", "%1 の RIR: %2", "RIR of %1: %2");
+    I18n::reg("asrc_oc_tip", "WAV の RIR を使うときは、出力のチャネル数は RIR と同じです。",
+              "With an RIR from a WAV file, the output has as many channels as the RIR.");
+    I18n::reg("asrc_hrtf_sphere", "剛な球の頭 (計算)", "Rigid sphere (computed)");
+    I18n::reg("asrc_out_tip", "フォルダを書かなければ、プロジェクト (未保存なら入力 WAV) と同じフォルダに書きます。",
+              "Without a folder, the file goes next to the project, or next to the input WAV if the project is not saved.");
+    I18n::reg("asrc_r_stop", "中止", "Stop");
+    I18n::reg("asrc_r_running", "レンダリング中… %1 %", "Rendering… %1 %");
+    I18n::reg("asrc_r_done", "書き出しました: %1\n%2ch、%3 s、最大 %4 dBFS。", "Written: %1\n%2 channels, %3 s, peak %4 dBFS.");
+    I18n::reg("asrc_r_clip",
+              " ⚠ %1 サンプルが頭打ちになっています。可聴化タブのゲインを「推奨ゲイン適用」にするか、32-bit float で書き出してください。",
+              " ⚠ %1 samples are clipped. Set the gain on the Auralization tab to the suggested gain, or write 32-bit float.");
+    I18n::reg("asrc_r_clip_float", " ⚠ %1 サンプルが 0 dBFS を超えています (再生すると歪みます)。",
+              " ⚠ %1 samples exceed 0 dBFS and will distort on playback.");
+    I18n::reg("asrc_r_resampled", "RIR のサンプリング周波数を %1 Hz から %2 Hz に変えました。", "The RIR was resampled from %1 Hz to %2 Hz.");
+    I18n::reg("asrc_r_nodry", "入力 WAV を選んでください。", "Choose an input WAV.");
+    I18n::reg("asrc_r_noout", "出力ファイルの名前を入れてください。", "Enter an output file name.");
+    I18n::reg("asrc_r_same", "出力ファイルが入力 WAV か RIR と同じです。別の名前にしてください。",
+              "The output file is the same as the input WAV or the RIR. Use another name.");
+    I18n::reg("asrc_r_overwrite", "%1 は既にあります。上書きしますか?", "%1 already exists. Overwrite it?");
+    I18n::reg("asrc_r_error", "書き出せませんでした (%1)", "Could not render (%1)");
+    I18n::reg("asrc_recv_irf",
+              "受音点 (RIR)",
+              "Receiver (RIR)");
     I18n::reg("asrc_p1", "P1_center (中央前列)", "P1_center (front centre)");
     I18n::reg("asrc_p2", "P2_left  (左サイド)", "P2_left (left side)");
     I18n::reg("asrc_p3", "P3_back  (後方)", "P3_back (rear)");
     I18n::reg("asrc_p4", "P4_balcony (バルコニー)", "P4_balcony (balcony)");
     I18n::reg("asrc_outch", "出力チャネル", "Output channels");
-    I18n::reg("asrc_oc_mono", "モノ", "Mono");
-    I18n::reg("asrc_oc_stereo", "ステレオ", "Stereo");
-    I18n::reg("asrc_oc_binaural", "バイノーラル (HRTF)", "Binaural (HRTF)");
-    I18n::reg("asrc_hrtf", "HRTFデータベース", "HRTF database");
+    I18n::reg("asrc_hrtf",
+              "頭のモデル (HRTF)",
+              "Head model (HRTF)");
     I18n::reg("asrc_hrtf_personal", "個人化 HRTF (.sofa)",
               "Personalised HRTF (.sofa)");
     I18n::reg("asrc_convmode", "畳み込み方式", "Convolution method");
     I18n::reg("asrc_conv_wired",
-              "入力 WAV は可聴化タブのドライ音源として保存され、受音点は"
-              "プロジェクトの受音点リストそのものです。レンダリング (畳み込み) は"
-              "可聴化タブで実行します。",
-              "The input WAV is stored as the auralization tab's dry source, "
-              "and the receiver list is the project's own. The rendering "
-              "(convolution) itself is run from the auralization tab.");
-    I18n::reg("asrc_oc_why",
-              "バイノーラルは HRTF データベース、Ambisonics / 5.1ch / 22.2ch は"
-              "デコーダが要ります。どちらも同梱していないため選べません "
-              "(畳み込みエンジンが出せるのはモノとステレオです)。",
-              "Binaural needs an HRTF database and Ambisonics / 5.1 / 22.2 "
-              "need a decoder; neither is bundled, so they cannot be chosen "
-              "(the convolution engine produces mono and stereo).");
+              "入力 WAV は可聴化タブのドライ音源と同じものです。複数チャネルの WAV は 1ch に混ぜます。室と吸音率は音響タブの設定を使います。",
+              "The input WAV is the same as the dry source on the Auralization tab. A multichannel WAV is mixed to one channel. The room and its absorption come from the Acoustics tab.");
     I18n::reg("asrc_hrtf_why",
-              "HRTF データベース (KEMAR / CIPIC / SADIE II) は第三者のデータで"
-              "同梱していないため選べません。",
-              "The HRTF databases (KEMAR / CIPIC / SADIE II) are third-party "
-              "data and are not bundled, so they cannot be selected.");
+              "剛な球の頭は計算で求めます。耳介が無いので、上下と前後は聞き分けにくくなります。測定したデータベース (KEMAR / CIPIC / SADIE II) は第三者のもので、同梱していません。",
+              "The rigid-sphere head is computed. It has no outer ear, so up/down and front/back are hard to tell apart. The measured databases (KEMAR / CIPIC / SADIE II) belong to third parties and are not bundled.");
     I18n::reg("asrc_cv_why",
               "畳み込みエンジンは FFT の重畳加算で固定です。直接畳み込みと"
               "分割畳み込みの違いは実時間処理の遅延と CPU 負荷で、"
@@ -646,7 +653,9 @@ const bool s_i18n = [] {
               "The convolution engine always uses FFT overlap-add. Direct and "
               "partitioned convolution differ only in latency and CPU load for "
               "real-time use; for offline rendering the result is the same.");
-    I18n::reg("asrc_recv_none", "(受音点が未定義)", "(no receiver defined)");
+    I18n::reg("asrc_recv_none",
+              "(RIR も観測点もありません)",
+              "(no RIR and no observation point)");
     I18n::reg("asrc_cv_direct", "直接畳み込み", "Direct convolution");
     I18n::reg("asrc_cv_fft", "FFT (オフライン)", "FFT (offline)");
     I18n::reg("asrc_cv_part", "分割畳み込み (リアルタイム)",
@@ -660,10 +669,8 @@ const bool s_i18n = [] {
     I18n::reg("asrc_btn_ab", "A/B 比較 (素音 vs 残響付)",
               "A/B compare (dry vs reverberant)");
     I18n::reg("asrc_norender",
-              "レンダリング済みの WAV がありません。畳み込み (レンダリング) は"
-              "可聴化 (Auralization) タブで実行してください。",
-              "No rendered WAV yet. Run the convolution (render) in the "
-              "Auralization tab first.");
+              "書き出した WAV がまだありません。先に「レンダリング」を押してください。",
+              "No rendered WAV yet. Press Render first.");
     I18n::reg("asrc_ab_handoff",
               "A/B 比較 (dry / wet の書き出しと波形比較) は可聴化 "
               "(Auralization) タブで実行します。入力WAV を可聴化タブの dry "
@@ -737,8 +744,9 @@ const bool s_i18n = [] {
     I18n::reg("asrc_q_busy", "分析中…", "Analysing…");
     I18n::reg("asrc_q_title", "可聴化品質指標", "Auralization quality metrics");
     I18n::reg("asrc_q_refl_n", "%1 個", "%1 events");
-    I18n::reg("asrc_q_lf_need", "2ch 測定が必要 (ISO 3382-1)",
-              "needs 2-channel measurement (ISO 3382-1)");
+    I18n::reg("asrc_q_lf_need",
+              "音響タブの Image-Source で計算できます (直方体の室)",
+              "use Image-Source on the Acoustics tab (box-shaped rooms)");
     I18n::reg("asrc_uw_norm",
               "正規化・遅延・位相のチェックの、ソルバ入力への反映 "
               "(.ofd に対応キーがありません)",
@@ -1325,6 +1333,7 @@ QWidget *AcousticSourceTab::buildSourcesPage()
     // 音源リストや受音点が変われば作り直す
     connect(m_p, &Project::changed, this, [this] {
         updateDrive();
+        refreshSharedInputs();
         refreshConvBindings();
     });
     updateDrive();
@@ -1958,25 +1967,37 @@ QWidget *AcousticSourceTab::buildDirectivityPage()
 void AcousticSourceTab::refreshConvBindings()
 {
     if (m_convRecv) {
-        const QVector<ReceiverRow> &rx = m_p->acoustic().receivers;
-        const int keep = m_convRecv->currentIndex();
+        // 使える RIR だけを並べる。項目の data は WAV のパス、計算するものは観測点の番号
+        const QVariant keep = m_convRecv->currentData();
         const bool was = m_updating;
         m_updating = true;
         m_convRecv->clear();
+        // 新しく読み込んだ (か計算した) RIR があれば、それを選ぶ
+        const QString loaded = m_p->operaAcoustic().rirPath.trimmed();
+        const bool fresh = loaded != m_convRir;
+        m_convRir = loaded;
+        if (!loaded.isEmpty())
+            m_convRecv->addItem(I18n::tr("asrc_recv_loaded").arg(QFileInfo(loaded).fileName()), loaded);
+        for (int i = 0; i < m_p->probes().size(); ++i) {
+            const Probe &r = m_p->probes().at(i);
+            m_convRecv->addItem(I18n::tr("asrc_recv_calc").arg(i + 1).arg(r.x).arg(r.y).arg(r.z), i);
+        }
+        const QVector<ReceiverRow> &rx = m_p->acoustic().receivers;
         for (int i = 0; i < rx.size(); ++i) {
-            QString label = rx[i].name.isEmpty()
-                                ? QStringLiteral("#%1").arg(i + 1)
-                                : rx[i].name;
-            if (!rx[i].enabled) label += QStringLiteral(" (無効)");
-            if (!rx[i].rirFile.isEmpty())
-                label += QStringLiteral("  ← ")
-                         + QFileInfo(rx[i].rirFile).fileName();
-            m_convRecv->addItem(label);
+            if (rx[i].rirFile.isEmpty()) continue;
+            const QString name = rx[i].name.isEmpty() ? QStringLiteral("#%1").arg(i + 1) : rx[i].name;
+            m_convRecv->addItem(I18n::tr("asrc_recv_file").arg(name, QFileInfo(rx[i].rirFile).fileName()), rx[i].rirFile);
         }
         if (m_convRecv->count() == 0)
             m_convRecv->addItem(I18n::tr("asrc_recv_none"));
-        if (keep >= 0 && keep < m_convRecv->count())
-            m_convRecv->setCurrentIndex(keep);
+        const AcousticOpts::ImageSource &s = m_p->acoustic().imageSource;
+        const bool calc = keep.userType() == QMetaType::Int || (!keep.isValid() && loaded.isEmpty());
+        const int at = fresh && !loaded.isEmpty() ? 0 : m_convRecv->findData(calc ? QVariant(s.probe) : keep);
+        m_convRecv->setCurrentIndex(qMax(0, at));
+        const bool computed = m_convRecv->currentData().userType() == QMetaType::Int;
+        m_outChannels->setCurrentIndex(s.format);
+        m_outChannels->setEnabled(computed);
+        m_headModel->setEnabled(computed && s.format == int(acoustics::SpatialFormat::Binaural));
         m_updating = was;
     }
     if (m_convDry) {
@@ -2457,30 +2478,34 @@ QWidget *AcousticSourceTab::buildAuralPage()
         m_p->operaAcoustic().auralizationDryFile = wav;
         m_p->touch();
     });
-    // 受音点はプロジェクトの受音点リストそのもの (mock の固定 4 点ではない)
+    // RIR: 読み込んだ WAV か、観測点を選んで鏡像法で計算する
     m_convRecv = new QComboBox(sc);
+    m_convRecv->setObjectName(QStringLiteral("auralReceiver"));
     sc->form()->addRow(I18n::tr("asrc_recv_irf"), m_convRecv);
-    // 出力チャネル: 畳み込みエンジンが出せるのはモノとステレオだけ。
-    // バイノーラル (HRTF) と Ambisonics / 5.1 / 22.2 (デコーダ) は同梱して
-    // いないので、選べないようにして理由を書く (絶対規則 5)
-    auto *outch = new QComboBox(sc);
-    outch->addItem(I18n::tr("asrc_oc_mono"));
-    outch->addItem(I18n::tr("asrc_oc_stereo"));
-    outch->addItem(I18n::tr("asrc_oc_binaural"));
-    outch->addItem("Ambisonics (B-format)");
-    outch->addItem("5.1ch");
-    outch->addItem("22.2ch");
-    outch->setCurrentIndex(1);   // 出せるもののうち既定はステレオ
-    tabhelp::disableComboItems(outch, { 2, 3, 4, 5 }, I18n::tr("asrc_oc_why"));
-    sc->form()->addRow(I18n::tr("asrc_outch"), outch);
-    auto *hrtf = new QComboBox(sc);
-    hrtf->addItem("KEMAR (MIT)");
-    hrtf->addItem("CIPIC (UC Davis)");
-    hrtf->addItem("SADIE II (York)");
-    hrtf->addItem(I18n::tr("asrc_hrtf_personal"));
-    hrtf->setEnabled(false);
-    hrtf->setToolTip(I18n::tr("asrc_hrtf_why"));
-    sc->form()->addRow(I18n::tr("asrc_hrtf"), hrtf);
+    // 出力チャネルは計算するときだけ選べる (音響タブの Image-Source と同じ設定)
+    m_outChannels = new QComboBox(sc);
+    m_outChannels->setObjectName(QStringLiteral("auralChannels"));
+    m_outChannels->addItems(SpatialRirPanel::formatNames());
+    m_outChannels->setToolTip(I18n::tr("asrc_oc_tip"));
+    sc->form()->addRow(I18n::tr("asrc_outch"), m_outChannels);
+    for (QComboBox *c : { m_convRecv, m_outChannels }) {
+        connect(c, &QComboBox::currentIndexChanged, this, [this] {
+            if (m_updating) return;
+            AcousticOpts::ImageSource &s = m_p->acoustic().imageSource;
+            if (m_convRecv->currentData().userType() == QMetaType::Int) s.probe = m_convRecv->currentData().toInt();
+            s.format = m_outChannels->currentIndex();
+            m_p->touch();
+        });
+    }
+    m_headModel = new QComboBox(sc);
+    m_headModel->addItem(I18n::tr("asrc_hrtf_sphere"));
+    m_headModel->addItem("KEMAR (MIT)");
+    m_headModel->addItem("CIPIC (UC Davis)");
+    m_headModel->addItem("SADIE II (York)");
+    m_headModel->addItem(I18n::tr("asrc_hrtf_personal"));
+    m_headModel->setToolTip(I18n::tr("asrc_hrtf_why"));
+    tabhelp::disableComboItems(m_headModel, { 1, 2, 3, 4 }, I18n::tr("asrc_hrtf_why"));
+    sc->form()->addRow(I18n::tr("asrc_hrtf"), m_headModel);
     // 畳み込みは FFT 重畳加算で固定 (差が出るのは実時間処理だけ)
     auto *conv = new QComboBox(sc);
     conv->addItem(I18n::tr("asrc_cv_direct"));
@@ -2498,28 +2523,35 @@ QWidget *AcousticSourceTab::buildAuralPage()
     v->addWidget(sc);
 
     auto *sr = new SectionBox(I18n::tr("asrc_render_section"), page);
-    auto *outFile = new QLineEdit("aural_concert_hall_P1.wav", sr);
-    sr->form()->addRow(I18n::tr("asrc_outfile"), outFile);
+    m_renderFile = new QLineEdit(QStringLiteral("auralized.wav"), sr);
+    m_renderFile->setObjectName(QStringLiteral("auralOutput"));
+    m_renderFile->setToolTip(I18n::tr("asrc_out_tip"));
+    sr->form()->addRow(I18n::tr("asrc_outfile"), m_renderFile);
     m_renderRate = new QComboBox(sr);
     m_renderRate->addItems({ "44.1 kHz", "48 kHz", "96 kHz", "192 kHz" });
     m_renderRate->setCurrentIndex(1);   // mock: value="48"
     sr->form()->addRow(I18n::tr("asrc_srate"), m_renderRate);
-    auto *bits = new QComboBox(sr);
-    bits->addItems({ "16-bit", "24-bit", "32-bit float" });
-    bits->setCurrentIndex(1);   // mock: value="24"
-    sr->form()->addRow(I18n::tr("asrc_bits"), bits);
+    m_renderBits = new QComboBox(sr);
+    m_renderBits->setObjectName(QStringLiteral("auralBits"));
+    m_renderBits->addItems({ "16-bit", "24-bit", "32-bit float" });
+    m_renderBits->setCurrentIndex(1);   // mock: value="24"
+    sr->form()->addRow(I18n::tr("asrc_bits"), m_renderBits);
     auto *btnRow = new QHBoxLayout();
-    auto *renderBtn = new QPushButton(I18n::tr("asrc_btn_render"), sr);
+    m_renderBtn = new QPushButton(I18n::tr("asrc_btn_render"), sr);
+    m_renderBtn->setObjectName(QStringLiteral("auralRender"));
     auto *listenBtn = new QPushButton(I18n::tr("asrc_btn_listen2"), sr);
     auto *abBtn     = new QPushButton(I18n::tr("asrc_btn_ab"), sr);
-    // 畳み込みエンジンが無いのではなく、可聴化タブが担っている。
-    // 隣の A/B ボタンと同じく「どこでできるか」を理由に書く
-    tabhelp::markNotImplemented(renderBtn, I18n::tr("asrc_why_render"));
-    btnRow->addWidget(renderBtn);
+    connect(m_renderBtn, &QPushButton::clicked, this, &AcousticSourceTab::renderAuralWav);
+    btnRow->addWidget(m_renderBtn);
     btnRow->addWidget(listenBtn);
     btnRow->addWidget(abBtn);
     btnRow->addStretch(1);
     sr->vbox()->addLayout(btnRow);
+    m_renderStatus = new QLabel(sr);
+    m_renderStatus->setObjectName(QStringLiteral("auralStatus"));
+    m_renderStatus->setWordWrap(true);
+    m_renderStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    sr->vbox()->addWidget(m_renderStatus);
     v->addWidget(sr);
 
     auto *sa = new SectionBox(I18n::tr("asrc_ab_section"), page);
@@ -2609,6 +2641,109 @@ QWidget *AcousticSourceTab::buildAuralPage()
         }
     });
     return page;
+}
+
+AcousticSourceTab::~AcousticSourceTab()
+{
+    if (m_renderCancel) *m_renderCancel = true;   // スレッドは写しだけを使うので待たない
+}
+
+// 選んだ RIR (WAV か、観測点から計算) と入力 WAV を畳み込んで書き出す
+void AcousticSourceTab::renderAuralWav()
+{
+    if (m_renderCancel) {                 // 実行中 → 中止
+        *m_renderCancel = true;
+        m_renderCancel.reset();
+        m_renderBtn->setText(I18n::tr("asrc_btn_render"));
+        m_renderStatus->setText(SpatialRirPanel::statusText(SpatialRirStatus::Cancelled, 0));
+        return;
+    }
+    OperaAcousticSettings &o = m_p->operaAcoustic();
+    AuralRenderJob job;
+    job.dryPath = o.auralizationDryFile.trimmed();
+    const QString name = m_renderFile->text().trimmed();
+    if (job.dryPath.isEmpty()) { m_renderStatus->setText(I18n::tr("asrc_r_nodry")); return; }
+    if (name.isEmpty()) { m_renderStatus->setText(I18n::tr("asrc_r_noout")); return; }
+    const QFileInfo base(m_p->filePath().isEmpty() ? job.dryPath : m_p->filePath());
+    job.outPath = QDir::cleanPath(base.absoluteDir().absoluteFilePath(name));
+    const QVariant rir = m_convRecv->currentData();
+    if (rir.userType() == QMetaType::Int || !rir.isValid()) {
+        const SpatialRirStatus s = prepareSpatialRir(*m_p, &job.spatial);
+        if (s != SpatialRirStatus::Ok) {
+            m_renderStatus->setText(SpatialRirPanel::statusText(s, job.spatial.number));
+            return;
+        }
+    } else {
+        job.rirPath = rir.toString();
+    }
+    for (const QString &in : { job.dryPath, job.rirPath }) {
+        if (!in.isEmpty() && QFileInfo(in) == QFileInfo(job.outPath)) {
+            m_renderStatus->setText(I18n::tr("asrc_r_same"));
+            return;
+        }
+    }
+    if (QFileInfo::exists(job.outPath) && job.outPath != o.auralizationOutputFile
+        && QMessageBox::question(this, I18n::tr("asrc_btn_render"), I18n::tr("asrc_r_overwrite").arg(job.outPath))
+               != QMessageBox::Yes)
+        return;
+    job.prep = tabhelp::sourcePrep(m_p->acoustic());
+    job.gainMode = o.auralizationGainMode;
+    static const double kRates[4] = { 44100, 48000, 96000, 192000 };
+    job.rate = kRates[qBound(0, m_renderRate->currentIndex(), 3)];
+    const int bits = m_renderBits->currentIndex();
+    job.format = bits == 0 ? acoustics::WavSampleFormat::Pcm16 : bits == 1 ? acoustics::WavSampleFormat::Pcm24
+                                                                           : acoustics::WavSampleFormat::Float32;
+
+    auto out = std::make_shared<AuralRenderResult>();
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_renderCancel = cancel;
+    m_renderBtn->setText(I18n::tr("asrc_r_stop"));
+    m_renderStatus->setText(I18n::tr("asrc_r_running").arg(0));
+    const QPointer<AcousticSourceTab> self(this);
+    QThread *th = QThread::create([job, out, cancel, self] {
+        int shown = 0;
+        const auto progress = [&](double q) {
+            const int pct = int(100.0 * q);
+            if (pct < shown + 5) return;
+            shown = pct;
+            QMetaObject::invokeMethod(qApp, [self, cancel, pct] {
+                if (self && self->m_renderCancel == cancel)
+                    self->m_renderStatus->setText(I18n::tr("asrc_r_running").arg(pct));
+            }, Qt::QueuedConnection);
+        };
+        // 例外 (メモリ不足など) をスレッドの外へ漏らさない
+        try { *out = renderAural(job, cancel.get(), progress); } catch (...) { out->status = SpatialRirStatus::Failed; }
+    });
+    connect(th, &QThread::finished, th, &QObject::deleteLater);
+    connect(th, &QThread::finished, this, [this, out, cancel, job] {
+        if (m_renderCancel != cancel) return;
+        m_renderCancel.reset();
+        m_renderBtn->setText(I18n::tr("asrc_btn_render"));
+        const AuralRenderResult &r = *out;
+        if (!r.ok) {
+            m_renderStatus->setText(r.status != SpatialRirStatus::Ok ? SpatialRirPanel::statusText(r.status, 0)
+                                                                    : I18n::tr("asrc_r_error").arg(r.error));
+            return;
+        }
+        QString text = I18n::tr("asrc_r_done").arg(job.outPath).arg(r.channels).arg(QString::number(r.seconds, 'f', 2),
+                                                  QString::number(r.info.outputPeakDbfs, 'f', 1));
+        if (r.info.clipped)
+            text += I18n::tr(job.format == acoustics::WavSampleFormat::Float32 ? "asrc_r_clip_float" : "asrc_r_clip")
+                        .arg(r.info.clippedSampleCount);
+        if (r.note.fromHz > 0.0 && r.note.fromHz != r.note.toHz)
+            text += QLatin1Char('\n') + I18n::tr("asrc_r_resampled").arg(r.note.fromHz).arg(r.note.toHz);
+        if (job.rirPath.isEmpty()) {
+            const QString w = SpatialRirPanel::warnings(r.rir);
+            if (!w.isEmpty()) text += QLatin1Char('\n') + w;
+        }
+        m_renderStatus->setText(text);
+        if (m_p->operaAcoustic().auralizationOutputFile != job.outPath) {
+            m_p->operaAcoustic().auralizationOutputFile = job.outPath;
+            m_p->operaAcoustic().enabled = true;
+            m_p->touch();
+        }
+    });
+    th->start();
 }
 
 // 可聴化品質指標を「未算出」状態にする。値は出さず ("—")、LF と位相応答は
@@ -2798,8 +2933,10 @@ void AcousticSourceTab::apply()
     m_p->touch();
 }
 
-void AcousticSourceTab::refresh()
+// 他のタブからも変えられる値。古い表示のままだと、ここの apply() が書き戻してしまう
+void AcousticSourceTab::refreshSharedInputs()
 {
+    const bool was = m_updating;
     m_updating = true;
     const double spl = isUnderwater() ? m_p->underwater().sonarSL_dB
                                       : m_p->acoustic().srcSPL_dB;
@@ -2807,6 +2944,13 @@ void AcousticSourceTab::refresh()
     const int sr = m_p->acoustic().sampleRate;
     m_renderRate->setCurrentIndex(
         sr == 44100 ? 0 : sr == 96000 ? 2 : sr == 192000 ? 3 : 1);
+    m_updating = was;
+}
+
+void AcousticSourceTab::refresh()
+{
+    refreshSharedInputs();
+    m_updating = true;
     // 入力信号の前処理 (.ofdx acoustic.source_wav) を読み直す
     if (m_wavTrim0) {
         const AcousticOpts &a = m_p->acoustic();

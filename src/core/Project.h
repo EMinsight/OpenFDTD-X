@@ -743,6 +743,24 @@ struct AcousticOpts {
     };
     GaParams ga;
 
+    // ── 鏡像法による多チャネルの RIR (.ofdx "acoustic.image_source" — 追加キー。
+    //    既定のままならキー自体を書かない) ──
+    // GUI が計算する (外部ソルバーは読まない)。室・音源・受音点はソルバーと同じ
+    // (メッシュ範囲、feeds()、probes())。
+    struct ImageSource {
+        int    format = 1;          // acoustics::SpatialFormat の並び
+        int    maxOrder = 0;        // 0 = 回数で切らない
+        double duration_s = 0.0;    // 0 = 残響時間の見込みから決める
+        bool   faceSource = true;   // 受音点の正面を 1 番目の音源へ向ける
+        double facing_deg = 0.0;    // faceSource = false のときの方位 (+x から反時計回り)
+        int    probe = 0;           // probes() の 0 起点
+        bool operator==(const ImageSource &o) const {
+            return format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
+                && faceSource == o.faceSource && facing_deg == o.facing_deg && probe == o.probe;
+        }
+    };
+    ImageSource imageSource;
+
     // geometries() の 0 起点 at に行を挿入した / at の行を削除した
     void geometryInserted(int at) {
         for (ObstacleMaterial &m : obstacleMaterials)
