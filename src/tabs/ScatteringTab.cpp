@@ -227,6 +227,50 @@ const bool s_i18n = [] {
               "周期境界では物体が無限に並ぶので、1 個ぶんの断面積になりません",
               "With periodic boundaries the object repeats for ever, so there is "
               "no cross-section of a single one");
+    I18n::reg("sct_fs_run", "▶ 透過率・反射率を計算 (1 回実行)",
+              "▶ Compute transmittance and reflectance (1 run)");
+    I18n::reg("sct_fs_how",
+              "いまの偏波で 1 回計算し、周期構造の手前と奥の面で電界を平均して、"
+              "入射と同じ軸に沿って進む波 (0 次) の透過率と反射率を出します (設定は"
+              "変わりません)。軸に沿った垂直入射と、面内 2 方向の周期境界が必要です。"
+              "1 − T − R は、損失・高次の回折波・計算の誤差の合計です。",
+              "Runs once with the current polarisation and averages the electric "
+              "field over a plane in front of and behind the periodic structure to "
+              "get the transmittance and reflectance of the zero-order wave (your "
+              "settings are not changed). Needs normal incidence along an axis and "
+              "periodic boundaries in both in-plane directions. 1 − T − R is the "
+              "sum of loss, higher diffraction orders and numerical error.");
+    I18n::reg("sct_fs_b_feed", "給電点があると平面波の透過・反射になりません",
+              "With feed points this is not plane-wave transmission");
+    I18n::reg("sct_fs_b_dir",
+              "入射方向が座標軸に沿っていません (斜め入射は周期境界では解けません)",
+              "The incidence is not along an axis (oblique incidence cannot be "
+              "solved with these periodic boundaries)");
+    I18n::reg("sct_fs_b_pbc",
+              "入射と直交する 2 方向だけを周期境界にしてください (全般タブ)",
+              "Make exactly the two directions across the incidence periodic "
+              "(General tab)");
+    I18n::reg("sct_fs_b_cell",
+              "面内の格子が 1 セルしかありません。2 セル以上にしてください",
+              "The in-plane mesh has only one cell; use two or more");
+    I18n::reg("sct_fs_b_room",
+              "入射方向の両端に、物体の無い空間が 1 セルより広く要ります",
+              "Leave more than one empty cell at both ends along the incidence");
+    I18n::reg("sct_fs_t", "透過率 T", "Transmittance T");
+    I18n::reg("sct_fs_r", "反射率 R", "Reflectance R");
+    I18n::reg("sct_fs_rest", "1 − T − R", "1 − T − R");
+    I18n::reg("sct_fs_x", "うち直交偏波 (T / R)", "Cross-polarised part (T / R)");
+    I18n::reg("sct_fs_over",
+              "T + R が 1 を超える周波数があります。計算の誤差なので、格子を"
+              "細かくしてください (誘電体では特に影響が大きくなります)。",
+              "T + R exceeds 1 at some frequencies. That is numerical error; "
+              "refine the mesh (dielectrics are affected most).");
+    I18n::reg("sct_fs_high",
+              "* の周波数は波長が周期 %1 mm 以下で、高次の回折波も電力を運びます。"
+              "T と R はどちらも 0 次だけの値です。",
+              "At the frequencies marked * the wavelength is no longer than the "
+              "%1 mm period, so higher diffraction orders carry power too; T and R "
+              "are the zero order only.");
     I18n::reg("sct_se_run", "▶ シールド効果を計算 (1 回実行)",
               "▶ Compute the shielding effectiveness (1 run)");
     I18n::reg("sct_se_how",
@@ -304,15 +348,6 @@ const bool s_i18n = [] {
               "▸ far1d.log carries no polarisation columns (E-theta / E-phi).");
     I18n::reg("sct_uw_ntff", "近傍界→遠方界変換の設定 (抽出面・広角オプション)",
               "the near-to-far-field settings (extraction surface, wide-angle option)");
-    I18n::reg("sct_uw_misc", "FSS の透過率 / 反射率のチェック",
-              "the FSS transmittance / reflectance check box");
-    I18n::reg("sct_uw_misc_ok",
-              "シールド効果・吸収断面積・消散断面積のチェック (下に計算ボタンが"
-              "出ます) と、"
-              "Mie のチェック — 上の結果表に完全導体球の厳密解を並べて表示します",
-              "the shielding, absorption and extinction check boxes (they show a "
-              "run button below) and the Mie check box - it adds the exact perfectly-conducting-sphere "
-              "solution alongside the results above");
     return true;
 }();
 
@@ -547,8 +582,6 @@ ScatteringTab::ScatteringTab(Project *project, QWidget *parent)
     auto *sMisc = checkSection(body, "sct_misc", kMiscKeys, kMiscOn,
                                int(sizeof(kMiscKeys) / sizeof(kMiscKeys[0])),
                                &m_misc);
-    sMisc->vbox()->addWidget(tabhelp::unwiredNote(sMisc, I18n::tr("sct_uw_misc"),
-                                                 I18n::tr("sct_uw_misc_ok")));
     // Mie のチェックは上の結果表に理論値の列を足す
     if (m_misc.size() > 4 && m_misc[4])
         connect(m_misc[4], &QCheckBox::toggled,
@@ -585,6 +618,42 @@ ScatteringTab::ScatteringTab(Project *project, QWidget *parent)
     for (int i : { 2, 3 })                 // σ_abs / σ_ext
         connect(m_misc[i], &QCheckBox::toggled,
                 this, &ScatteringTab::refreshPolMatrix);
+    // 周期構造の透過率・反射率 (1 回実行)
+    m_fsBox = new QWidget(sMisc);
+    auto *fsV = new QVBoxLayout(m_fsBox);
+    fsV->setContentsMargins(0, 0, 0, 0);
+    auto *fsHow = new QLabel(I18n::tr("sct_fs_how"), m_fsBox);
+    fsHow->setWordWrap(true);
+    fsHow->setStyleSheet("font-size:11px; color:palette(mid);");
+    fsV->addWidget(fsHow);
+    auto *fsRow = new QHBoxLayout();
+    m_fsRun = new QPushButton(I18n::tr("sct_fs_run"), m_fsBox);
+    m_fsRun->setObjectName(QStringLiteral("sct_fs_run"));
+    m_fsStatus = new QLabel(m_fsBox);
+    m_fsStatus->setObjectName(QStringLiteral("sct_fs_status"));
+    m_fsStatus->setWordWrap(true);
+    fsRow->addWidget(m_fsRun);
+    fsRow->addWidget(m_fsStatus, 1);
+    fsV->addLayout(fsRow);
+    m_fsPlot = new MiniPlot(m_fsBox);
+    m_fsPlot->setMinimumHeight(150);
+    m_fsPlot->setYRange(0.0, 1.05);
+    m_fsPlot->setLabels(QStringLiteral("GHz"), QStringLiteral("T / R"));
+    fsV->addWidget(m_fsPlot);
+    m_fsTable = new QTableWidget(0, 5, m_fsBox);
+    m_fsTable->setObjectName(QStringLiteral("sct_fs_table"));
+    m_fsTable->setHorizontalHeaderLabels(
+        { I18n::tr("sct_res_freq"), I18n::tr("sct_fs_t"), I18n::tr("sct_fs_r"),
+          I18n::tr("sct_fs_rest"), I18n::tr("sct_fs_x") });
+    m_fsTable->horizontalHeader()->setStretchLastSection(true);
+    m_fsTable->verticalHeader()->setVisible(false);
+    m_fsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_fsTable->setMinimumHeight(150);
+    fsV->addWidget(m_fsTable);
+    m_fsBox->setVisible(false);
+    sMisc->vbox()->addWidget(m_fsBox);
+    connect(m_misc[1], &QCheckBox::toggled,
+            this, &ScatteringTab::refreshPolMatrix);
     // シールド効果 (1 回実行)
     m_seBox = new QWidget(sMisc);
     auto *seV = new QVBoxLayout(m_seBox);
@@ -701,20 +770,33 @@ ScatteringTab::ScatteringTab(Project *project, QWidget *parent)
     });
     connect(m_seRun, &QPushButton::clicked,
             this, &ScatteringTab::startShielding);
+    m_fsRunner = new SweepRunner(this);
+    connect(m_fsRunner, &SweepRunner::logLine, this, &ScatteringTab::sweepLog);
+    connect(m_fsRunner, &SweepRunner::finished, this, [this](bool) {
+        const QVector<SweepResult> &rs = m_fsRunner->results();
+        if (rs.size() == 1 && !m_fsStopped)
+            m_fsResult = fssPoints(rs.first(), m_fsSetup);
+        m_fsFailed = m_fsResult.isEmpty() && !m_fsStopped;
+        refreshPolMatrix();
+    });
+    connect(m_fsRun, &QPushButton::clicked, this, &ScatteringTab::startFss);
     connect(m_mxRun, &QPushButton::clicked, this, &ScatteringTab::startPolMatrix);
     connect(project, &Project::loaded, this, [this] {
-        m_mxStopped = m_csStopped = m_seStopped = true;   // 開く前の問題の結果は出さない
+        // 開く前の問題の結果は出さない
+        m_mxStopped = m_csStopped = m_seStopped = m_fsStopped = true;
         if (m_mxRunner->isRunning()) m_mxRunner->stop();
         if (m_csRunner->isRunning()) m_csRunner->stop();
         if (m_seRunner->isRunning()) m_seRunner->stop();
+        if (m_fsRunner->isRunning()) m_fsRunner->stop();
         m_mxResult.clear();
         m_csResult.clear();
         m_seResult.clear();
-        m_mxFailed = m_csFailed = m_seFailed = false;
+        m_fsResult.clear();
+        m_mxFailed = m_csFailed = m_seFailed = m_fsFailed = false;
         refreshPolMatrix();
     });
     connect(project, &Project::changed, this, [this] {
-        m_mxStale = m_csStale = m_seStale = true;
+        m_mxStale = m_csStale = m_seStale = m_fsStale = true;
         refreshPolMatrix();
     });
 
@@ -893,6 +975,7 @@ void ScatteringTab::refreshPolMatrix()
     case PolRunBlock::Periodic:    why = "sct_mx_b_pbc";    break;
     }
     refreshShielding(why);
+    refreshFss();
     refreshCrossSections(why);
     m_mxRun->setText(I18n::tr(mxBusy ? "sct_mx_stop" : "sct_mx_run"));
     m_mxRun->setEnabled(mxBusy || !why);
@@ -1064,6 +1147,101 @@ void ScatteringTab::refreshShielding(const char *why)
         m_seTable->setItem(r, 3, tabhelp::roItem(db(q.seH_dB)));
     }
     m_seTable->resizeColumnsToContents();
+}
+
+// ── 周期構造の透過率・反射率 (kernel/PeriodicTransmission) ────────────────────
+void ScatteringTab::startFss()
+{
+    if (m_fsRunner->isRunning()) {
+        m_fsStopped = true;
+        m_fsRunner->stop();
+        return;
+    }
+    m_fsSetup = fssSetup(*m_p);
+    SweepConfig cfg = fssSweep(m_fsSetup);
+    cfg.run = m_runCfg;
+    cfg.run.mode = RunMode::Both;
+    cfg.run.kernel = Kernel::FDTD;
+    const QString wd = Runner::resolveWorkingDir(m_p, cfg.run);
+    if (!wd.isEmpty())
+        cfg.baseDir = QDir(wd).filePath(QStringLiteral("transmission"));
+    m_fsResult.clear();
+    m_fsFailed = m_fsStale = m_fsStopped = false;
+    if (!m_fsRunner->start(*m_p, cfg)) {
+        m_fsFailed = true;
+        refreshPolMatrix();
+        if (!m_fsRunner->busyDir().isEmpty())
+            m_fsStatus->setText(I18n::tr("run_dir_busy").arg(m_fsRunner->busyDir()));
+        return;
+    }
+    refreshPolMatrix();
+}
+
+void ScatteringTab::refreshFss()
+{
+    if (!m_fsBox || !m_fsRunner) return;
+    m_fsBox->setVisible(m_misc[1]->isChecked());
+    const char *why = nullptr;
+    switch (fssSetup(*m_p).block) {
+    case FssBlock::Ok:          break;
+    case FssBlock::NotFdtd:     why = "sct_mx_b_kernel"; break;
+    case FssBlock::NoPlaneWave: why = "sct_mx_b_pw";     break;
+    case FssBlock::HasFeed:     why = "sct_fs_b_feed";   break;
+    case FssBlock::NoFreq2:     why = "sct_mx_b_f2";     break;
+    case FssBlock::NotNormal:   why = "sct_fs_b_dir";    break;
+    case FssBlock::BadPbc:      why = "sct_fs_b_pbc";    break;
+    case FssBlock::OneCell:     why = "sct_fs_b_cell";   break;
+    case FssBlock::NoRoom:      why = "sct_fs_b_room";   break;
+    }
+    const bool busy = m_fsRunner->isRunning();
+    m_fsRun->setText(I18n::tr(busy ? "sct_mx_stop" : "sct_fs_run"));
+    m_fsRun->setEnabled(busy || !why);
+    m_fsTable->setRowCount(0);
+    m_fsTable->setVisible(!m_fsResult.isEmpty());
+    m_fsPlot->setVisible(m_fsResult.size() > 1);
+    if (busy) {
+        m_fsStatus->setText(I18n::tr("sct_cs_running"));
+        return;
+    }
+    if (m_fsResult.isEmpty()) {
+        m_fsStatus->setText(why ? I18n::tr(why)
+                                : m_fsFailed ? I18n::tr("sct_mx_failed") : QString());
+        return;
+    }
+    const auto num = [](double v) {
+        if (std::fabs(v) < 0.0005) v = 0.0;          // "-0.000" と書かない
+        return QString::number(v, 'f', 3);
+    };
+    MiniSeries t, rf;
+    t.label = QStringLiteral("T");
+    rf.label = QStringLiteral("R");
+    rf.color = QColor("#D83B01");
+    bool high = false, over = false;
+    for (const FssPoint &q : m_fsResult) {
+        const double ghz = q.freqHz * 1e-9;
+        t.pts << QPointF(ghz, q.T);
+        rf.pts << QPointF(ghz, q.R);
+        high = high || q.higherOrders;
+        over = over || q.T + q.R > 1.01;
+        const int r = m_fsTable->rowCount();
+        m_fsTable->insertRow(r);
+        m_fsTable->setItem(r, 0, tabhelp::roItem(
+            QStringLiteral("%1 MHz%2").arg(q.freqHz * 1e-6, 0, 'g', 6)
+                .arg(q.higherOrders ? QStringLiteral(" *") : QString())));
+        m_fsTable->setItem(r, 1, tabhelp::roItem(num(q.T)));
+        m_fsTable->setItem(r, 2, tabhelp::roItem(num(q.R)));
+        m_fsTable->setItem(r, 3, tabhelp::roItem(num(1.0 - q.T - q.R)));
+        m_fsTable->setItem(r, 4, tabhelp::roItem(
+            QStringLiteral("%1 / %2").arg(num(q.Tcross), num(q.Rcross))));
+    }
+    m_fsPlot->setSeries({ t, rf });
+    m_fsTable->resizeColumnsToContents();
+    QStringList notes;
+    if (m_fsStale) notes << I18n::tr("sct_mx_stale");
+    if (over) notes << I18n::tr("sct_fs_over");
+    if (high)
+        notes << I18n::tr("sct_fs_high").arg(m_fsSetup.period * 1e3, 0, 'g', 4);
+    m_fsStatus->setText(notes.join(QLatin1Char('\n')));
 }
 
 // 断面積を選択中の単位で書く

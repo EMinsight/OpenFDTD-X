@@ -68,6 +68,7 @@
 #include "../src/kernel/WorkDirLock.h"
 #include "kernel/PolarimetricRcs.h"
 #include "kernel/ScatterCrossSections.h"
+#include "kernel/PeriodicTransmission.h"
 #include "kernel/ShieldingRun.h"
 #include "kernel/SweepRunner.h"
 #include "kernel/OptimizeFom.h"
@@ -23099,6 +23100,121 @@ static void testShielding()
           "se: the run asks for total E and H along x through each probe");
 }
 
+// ── 周期構造の透過率・反射率 (kernel/PeriodicTransmission) ──────────────────
+static void testPeriodicTransmission()
+{
+    g_file = "periodic-transmission";
+    Project p;
+    p.probes().clear();
+    p.feeds().clear();
+    p.geometries().clear();
+    p.mesh(0) = { { 0.0, 0.01, 0.03 }, { 4, 2 } };          // 不等間隔
+    p.mesh(1) = { { 0.0, 0.03 }, { 3 } };
+    p.mesh(2) = { { -0.05, 0.07 }, { 12 } };
+    GeneralOpts &g = p.general();
+    g.pbcX = g.pbcY = true;
+    g.pbcZ = false;
+    g.hasF2 = true;
+    PlaneWave &pw = p.planewave();
+    pw.enabled = true;
+    pw.theta = 0;
+    pw.phi = 0;
+    pw.pol = 1;
+    Geometry b;
+    b.materialId = 1;
+    b.shape = 1;
+    const double box[6] = { 0, 0.03, 0, 0.03, -0.001, 0.021 };
+    for (int i = 0; i < 6; ++i) b.g[i] = box[i];
+    p.geometries().push_back(b);
+    const FssSetup s = fssSetup(p);
+    check(s.block == FssBlock::Ok && s.axis == 2 && qAbs(s.front - 0.05) < 1e-12
+              && qAbs(s.back + 0.03) < 1e-12 && qAbs(s.period - 0.03) < 1e-12,
+          "fss: the planes are three nodes outside the structure");
+    p.geometries()[0].g[4] = -0.035;
+    check(qAbs(fssSetup(p).back + 0.04) < 1e-12, "fss: but never the outermost node");
+    p.geometries()[0].g[4] = -0.001;
+    pw.theta = 180;
+    check(qAbs(fssSetup(p).front + 0.03) < 1e-12, "fss: from -z the planes swap");
+    pw.theta = 0;
+
+    // 0 次の透過 t・反射 r (直交成分つき) に、平均が 0 の高次の波を足した場
+    using cd = std::complex<double>;
+    const double pi = std::acos(-1.0), c0 = 2.99792458e8;
+    const cd t(0.3, -0.4), r(-0.2, 0.5), tx(0.1, 0.05), rx(0.0, -0.15);
+    const double x[7] = { 0, 0.0025, 0.005, 0.0075, 0.01, 0.02, 0.03 };
+    const auto text = [&](double f, bool swap) {
+        QString out;
+        const double k = 2 * pi * f / c0;
+        for (int plane = 1; plane <= 2; ++plane) {
+            const double z = plane == 1 ? 0.05 : -0.03;
+            // −z へ進む波 e^{+jk(z−zc)}。入射電界の向きは −x (V 偏波)
+            const cd in = -std::polar(1.0, k * (z - 0.01));
+            const cd ex = plane == 1 ? in + r : t, ey = plane == 1 ? rx : tx;
+            out += QStringLiteral("#%1 : frequency[Hz] = %2\n").arg(plane)
+                       .arg(f, 0, 'e', 5);
+            out += QStringLiteral("  No.  No.     X[m]        Y[m]        Z[m]      "
+                                  "E[V/m]     Ex[V/m]   Ex[deg]   Ey[V/m]   Ey[deg]   "
+                                  "Ez[V/m]   Ez[deg]\n");
+            for (int i = 0; i < 7; ++i)
+                for (int j = 0; j < 4; ++j) {
+                    // y 方向の 1 周期の余弦は等間隔の節点で平均が 0
+                    const double w = 0.7 * std::cos(2 * pi * j / 3.0);
+                    const cd a = ex + w, b = ey - w;
+                    const auto deg = [&](cd v) { return std::arg(v) * 180 / pi; };
+                    out += QStringLiteral(" %1 %2 %3 %4 %5 1.0 %6 %7 %8 %9 5.0 0.0\n")
+                               .arg(i).arg(j).arg(x[i], 0, 'e', 3)
+                               .arg(0.01 * j, 0, 'e', 3).arg(z, 0, 'e', 3)
+                               .arg(std::abs(a), 0, 'e', 9).arg(deg(a), 0, 'f', 7)
+                               .arg(std::abs(b), 0, 'e', 9).arg(deg(b), 0, 'f', 7);
+                }
+        }
+        if (swap) out.replace(QLatin1String("Ex[V/m]"), QLatin1String("Hx[A/m]"));
+        return out;
+    };
+    const QVector<FssPoint> q = fssPoints(text(3e9, false) + text(12e9, false), s);
+    check(q.size() == 2, "fss: one row per frequency");
+    if (q.size() == 2) {
+        const double T = std::norm(t) + std::norm(tx), R = std::norm(r) + std::norm(rx);
+        check(qAbs(q[0].T - T) < 1e-6 && qAbs(q[1].T - T) < 1e-6,
+              "fss: transmittance is the plane average behind");
+        check(qAbs(q[0].R - R) < 1e-6 && qAbs(q[1].R - R) < 1e-6,
+              "fss: reflectance is the front average minus the incident wave");
+        check(qAbs(q[0].Tcross - std::norm(tx)) < 1e-6
+                  && qAbs(q[0].Rcross - std::norm(rx)) < 1e-6, "fss: cross-polar part");
+        check(!q[0].higherOrders && q[1].higherOrders,
+              "fss: orders propagate once the period reaches the wavelength");
+    }
+    const QString one = text(3e9, false);
+    check(fssPoints(one.left(one.indexOf(QLatin1String("#2"))), s).isEmpty(),
+          "fss: the plane behind is required");
+    check(fssPoints(one.left(one.size() - 120), s).isEmpty(), "fss: truncated table");
+    check(fssPoints(text(3e9, true), s).isEmpty(), "fss: an H table is refused");
+    {
+        Project d;
+        fssSweep(s).prepare(d);
+        const PostOpts &po = d.post();
+        check(po.near2d.size() == 2 && po.near2d[0].dir == QLatin1Char('Z')
+                  && po.near2d[0].pos == s.front && po.near2d[1].pos == s.back
+                  && !po.near2dNoinc && !po.near2dZoom,
+              "fss: the run asks for the total field on both planes");
+    }
+    // 実行できない理由
+    p.geometries()[0].g[5] = 0.065;
+    check(fssSetup(p).block == FssBlock::NoRoom, "fss: a layer through the plane");
+    p.geometries().clear();
+    pw.theta = 10;
+    check(fssSetup(p).block == FssBlock::NotNormal, "fss: oblique incidence");
+    pw.theta = 90;
+    check(fssSetup(p).block == FssBlock::BadPbc, "fss: periodic along the incidence");
+    g.pbcX = false;
+    g.pbcZ = true;
+    const FssSetup sx = fssSetup(p);
+    check(sx.block == FssBlock::Ok && sx.axis == 0 && qAbs(sx.e[2] - 1) < 1e-12,
+          "fss: incidence along x, V polarisation is +z");
+    p.mesh(1).divs[0] = 1;
+    check(fssSetup(p).block == FssBlock::OneCell, "fss: one cell across");
+}
+
 // ── 細分化の対象の検出と等比の遷移 (core/MeshTargets, core/MeshRefine) ─────────
 static void testMeshTargets()
 {
@@ -33960,6 +34076,7 @@ int main(int argc, char *argv[])
     testCrossSections();
     testMeshTargets();
     testShielding();
+    testPeriodicTransmission();
     testTidy3dExportOptions();
     testFar1dRcs();
     testLensSurfacePersistence();

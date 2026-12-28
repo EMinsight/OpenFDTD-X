@@ -416,6 +416,8 @@ set(CORE_SOURCES
     src/kernel/SweepRunner.h
     src/kernel/PolarimetricRcs.cpp
     src/kernel/PolarimetricRcs.h
+    src/kernel/PeriodicTransmission.cpp
+    src/kernel/PeriodicTransmission.h
     src/kernel/ScatterCrossSections.cpp
     src/kernel/ScatterCrossSections.h
     src/kernel/ShieldingRun.cpp
