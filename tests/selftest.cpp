@@ -8118,11 +8118,16 @@ static void testMetaDesign()
                   && metaSweepRemaining({ 4.0, 1.0 }, 1, 10.0) == 16.0
                   && metaSweepRemaining({ 12.0 }, 0, 10.0) == 0.0,
               "meta-design: the remaining time of a parallel sweep");
-        const QVector<int> sz = { 100, 200, 300 };
-        check(std::fabs(metaCheckRemaining(sz, 0, 1e-6, 0.4) - 35.6) < 1e-9
-                  && std::fabs(metaCheckRemaining(sz, 1, 1e-6, 50.0) - 27.0) < 1e-9
-                  && metaCheckRemaining(sz, 3, 1e-6, 0.0) == 0.0,
+        check(std::fabs(metaCheckRemaining({ 100 }, { 0.4 }, { 200, 300 }, 1e-6) - 35.6) < 1e-9
+                  && std::fabs(metaCheckRemaining({ 200 }, { 50.0 }, { 300 }, 1e-6) - 27.0) < 1e-9
+                  && metaCheckRemaining({}, {}, {}, 1e-6) == 0.0,
               "meta-design: the remaining time counts the run in progress and the rest");
+        // 27 秒 (残り 20) と 8 秒 (残り 6) の 2 本。次の 8 秒と 1 秒は先に空く側へ入る
+        check(std::fabs(metaCheckRemaining({ 300, 200 }, { 7.0, 2.0 }, { 200, 100 }, 1e-6)
+                        - 20.0) < 1e-9
+                  && std::fabs(metaCheckRemaining({ 300, 200 }, { 7.0, 2.0 }, { 300 }, 1e-6)
+                               - 33.0) < 1e-9,
+              "meta-design: the remaining time of runs side by side");
 
         // 出射側の屈折率: 静的な値、無損失の Lorentz 極、損失・負の誘電率
         OpticalOpts x;
