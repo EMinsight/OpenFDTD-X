@@ -147,6 +147,7 @@
 #include "em/EmcStandards.h"
 #include "em/LumpedRlc.h"
 #include "em/Reflection.h"
+#include "em/ClockEmission.h"
 #include "em/RadiatedEmission.h"
 #include "em/MieSphere.h"
 #include "em/PatternMetrics.h"
@@ -19905,6 +19906,95 @@ static void testReflection()
 
 // ── 遠方界 → 放射妨害波レベル (em/RadiatedEmission) ─────────────────────────
 // 判定値は EIRP からの標準式 E = √(30·G·P)/d を手計算したもの。
+// クロックの高調波の放射 (教科書の数値と、波形・電流分布の数値積分)
+static void testClockEmission()
+{
+    g_file = "clockemission";
+    using namespace ofd::em;
+    const double PI = 3.14159265358979323846, c0 = 2.99792458e8, eta = 376.730313668;
+    ClockSource c;
+    c.freq_Hz = 50e6;
+    c.current_A = 1.0;
+    c.rise_s = 3e-9;
+    c.duty = 0.35;
+    double worst = 0;
+    for (int n : { 1, 2, 3, 7, 20 }) {
+        std::complex<double> sum = 0;
+        const int N = 200000;
+        const double tr = c.rise_s * c.freq_Hz;             // 周期を 1 とする
+        for (int k = 0; k < N; ++k) {
+            const double t = (k + 0.5) / N;
+            const double v = t < tr ? t / tr : t < c.duty ? 1.0 : t < c.duty + tr ? 1 - (t - c.duty) / tr : 0.0;
+            sum += v * std::exp(std::complex<double>(0, -2 * PI * n * t)) / double(N);
+        }
+        worst = std::max(worst, std::fabs(2 * std::abs(sum) - clockHarmonic(c, n)));
+    }
+    check(worst < 1e-8, "clockemission: harmonics match the integral of the waveform");
+    c.rise_s = 8e-9;
+    check(!c.valid() && clockHarmonic(c, 1) == 0.0, "clockemission: a rise longer than the pulse is refused");
+
+    // 線の係数: 電流分布から出した遠方界の最大
+    const auto far = [&](double L, bool standing) {         // λ = 1
+        double best = 0;
+        for (int i = 1; i <= 900; ++i) {
+            const double th = 0.5 * PI * i / 900;
+            std::complex<double> f = 0;
+            const int N = 2000;
+            for (int k = 0; k < N; ++k) {
+                const double z = L * ((k + 0.5) / N - 0.5);
+                const double I = standing ? std::sin(2 * PI * (0.5 * L - std::fabs(z))) : 1.0;
+                f += I * std::exp(std::complex<double>(0, 2 * PI * z * std::cos(th))) * (L / N);
+            }
+            best = std::max(best, PI * std::sin(th) * std::abs(f));
+        }
+        return best;
+    };
+    check(std::fabs(wireRadiationFactor(0.05, 1) / far(0.05, false) - 1) < 1e-5
+              && std::fabs(wireRadiationFactor(0.5, 1) / far(0.5, true) - 1) < 1e-5
+              && std::fabs(wireRadiationFactor(1.0, 1) / far(1.0, true) - 1) < 1e-4
+              && std::fabs(wireRadiationFactor(3.3, 1) / far(3.3, true) - 1) < 1e-3
+              && wireRadiationFactor(0.4, 1) == 1.0,
+          "clockemission: wire factor from the current distribution");
+
+    // 有名な例: 50 MHz・1 m のケーブルに 5 μA で、3 m 先 (床の反射 2 倍) が約 100 μV/m
+    ClockEmissionSetup s;
+    s.clock.freq_Hz = 50e6;
+    s.board = false;
+    const auto cable = clockEmission(s, 1);
+    check(cable.size() == 1 && std::fabs(2 * std::sqrt(2.0) * cable[0].cable_uVm - 4e-7 * PI * 50e6 * 5e-6 / 3 * 1e6) < 1e-2,
+          "clockemission: 5 uA on a 1 m cable");
+    // 小さいループ: η k² I A / 4πr
+    s.board = true;
+    s.cable = false;
+    s.traceLength_m = 0.02;
+    s.traceGap_m = 1e-3;
+    const auto loop = clockEmission(s, 9);
+    double err = 0;
+    for (const HarmonicLevel &h : loop) {
+        if (h.n % 2 == 0) continue;
+        const double k = 2 * PI * h.freq_Hz / c0;
+        const double want = eta * k * k * clockHarmonic(s.clock, h.n) * 2e-5 / (4 * PI * 3) / std::sqrt(2.0) * 1e6;
+        err = std::max(err, std::fabs(h.board_uVm / want - 1));
+    }
+    check(loop.size() == 9 && err < 1e-4 && loop[1].board_uVm < 1e-9 * loop[0].board_uVm,
+          "clockemission: a small loop follows the f^2 formula and even harmonics vanish at 50 %");
+    s.enclosure = true;
+    s.slitLength_m = 0.1;
+    const auto box = clockEmission(s, 9);
+    check(std::fabs(20 * std::log10(loop[2].board_uVm / box[2].board_uVm)
+                    - 20 * std::log10(c0 / 150e6 / 0.2)) < 1e-9,
+          "clockemission: the enclosure takes off the slit shielding");
+    s.cable = true;
+    const auto both = clockEmission(s, 5);
+    check(std::fabs(both[4].total_uVm - both[4].board_uVm - both[4].cable_uVm) < 1e-12
+              && std::fabs(both[4].cable_uVm / both[0].cable_uVm
+                           / (clockHarmonic(s.clock, 5) / clockHarmonic(s.clock, 1))
+                           - wireRadiationFactor(1, c0 / 250e6) / wireRadiationFactor(1, c0 / 50e6)) < 1e-9,
+          "clockemission: the cable current follows the clock spectrum");
+    s.distance_m = 0;
+    check(clockEmission(s, 5).empty(), "clockemission: no distance, no answer");
+}
+
 static void testRadiatedEmission()
 {
     using namespace ofd::em;
@@ -34665,6 +34755,7 @@ int main(int argc, char *argv[])
     testMeshAxes();
     testRefineRegions();
     testEmcStandards();
+    testClockEmission();
     testLumpedRlc();
     testReflection();
     testRadiatedEmission();

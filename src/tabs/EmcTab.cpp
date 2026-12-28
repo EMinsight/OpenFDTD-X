@@ -6,6 +6,7 @@
 #include "../widgets/SectionBox.h"
 #include "../widgets/TabReport.h"
 #include "../em/EmcStandards.h"
+#include "../em/ClockEmission.h"
 #include "../em/RadiatedEmission.h"
 #include "../io/KernelResultReader.h"
 #include "../I18n.h"
@@ -91,15 +92,76 @@ const bool s_i18n = [] {
 
     // 放射源
     I18n::reg("emc_src_section", "放射源 / Emission sources", "Emission sources");
-    I18n::reg("emc_src_switching", "基板のスイッチングノイズ (PEEC 連携は未実装)",
-              "Board switching noise (PEEC hand-off not implemented)");
+    I18n::reg("emc_src_switching", "基板の線路 (信号と戻り電流のループ)",
+              "Board trace (signal and return current loop)");
     I18n::reg("emc_src_cm", "ケーブル・コモンモード電流",
               "Cable common-mode current");
-    I18n::reg("emc_src_slit", "筐体スリット・開口",
-              "Enclosure slits and apertures");
+    I18n::reg("emc_src_slit", "基板を筐体に入れる (下の対策検討の開口から漏れる)",
+              "Board inside an enclosure (leaks through the opening set under "
+              "mitigation)");
     I18n::reg("emc_clock", "クロック", "Clock");
     I18n::reg("emc_clock_unit", "MHz (高調波 40次まで)",
               "MHz (harmonics up to the 40th)");
+
+    I18n::reg("emc_src_signal", "信号の電流", "Signal current");
+    I18n::reg("emc_src_signal_u", "mA (振れ幅)　立ち上がり [ns]　デューティ [%]",
+              "mA (swing), rise time [ns], duty [%]");
+    I18n::reg("emc_src_trace", "線路", "Trace");
+    I18n::reg("emc_src_trace_u", "mm (長さ)　戻り電流との間隔 [mm]",
+              "mm (length), distance to the return current [mm]");
+    I18n::reg("emc_src_cable", "ケーブル", "Cable");
+    I18n::reg("emc_src_cable_u", "m (長さ)　コモンモード電流 [μA、基本波の波高値]",
+              "m (length), common-mode current [μA, peak of the fundamental]");
+    I18n::reg("emc_src_bad",
+              "▸ 計算できません。数値がすべて正で、立ち上がり時間が high と low の"
+              "どちらの時間よりも短いことを確かめてください。",
+              "▸ Cannot be calculated. All numbers must be positive and the rise time "
+              "shorter than both the high and the low time.");
+    I18n::reg("emc_src_none", "▸ 放射源が 1 つも選ばれていません。",
+              "▸ No emission source is selected.");
+    I18n::reg("emc_src_worst",
+              "▸ 最も厳しいのは %1 次 (%2 MHz) で %3 dBμV/m、限度値 %4 dBμV/m まで"
+              " %5 dB の余裕があります。",
+              "▸ The most critical is harmonic %1 (%2 MHz) with %3 dBμV/m, %5 dB below "
+              "the limit of %4 dBμV/m.");
+    I18n::reg("emc_src_worst_over",
+              "▸ 最も厳しいのは %1 次 (%2 MHz) で %3 dBμV/m、限度値 %4 dBμV/m を"
+              " %5 dB 越えます。",
+              "▸ The most critical is harmonic %1 (%2 MHz) with %3 dBμV/m, %5 dB above "
+              "the limit of %4 dBμV/m.");
+    I18n::reg("emc_src_nolimit",
+              "▸ 最大は %1 次 (%2 MHz) の %3 dBμV/m です。この規格の限度値は収録して"
+              "いないか、限度値のある周波数に高調波がありません。",
+              "▸ The strongest is harmonic %1 (%2 MHz) with %3 dBμV/m. There is no limit "
+              "for this standard here, or no harmonic falls in its range.");
+    I18n::reg("emc_src_share", " 内訳は線路 %1、ケーブル %2 dBμV/m。",
+              " Trace %1, cable %2 dBμV/m.");
+    I18n::reg("emc_src_over", " 限度値を越える高調波は %1 本です。",
+              " %1 harmonics exceed the limit.");
+    I18n::reg("emc_src_allow_board",
+              " 線路だけなら、ループの面積は今の %1 倍で限度値に届きます。",
+              " The trace alone reaches the limit at %1 times its present loop area.");
+    I18n::reg("emc_src_allow_cable",
+              " ケーブルだけなら、コモンモード電流は %1 μA で限度値に届きます。",
+              " The cable alone reaches the limit at a common-mode current of %1 μA.");
+    I18n::reg("emc_src_model",
+              "▸ 台形波の高調波を、往復 2 本の電流 (線路) と 1 本の線 (ケーブル) の"
+              "遠方界の式に入れた見積りです。合計は同じ位相で足した上限で、金属床が"
+              "あるサイトではアンテナ高 1〜4 m の走査で最大になるグランド反射を足して"
+              "います。基準面の広がり、隣の配線、筐体の共振は入っていません。"
+              "コモンモード電流は電流プローブで測った値を入れてください。",
+              "▸ An estimate: the harmonics of a trapezoidal wave in the far-field "
+              "formulas of a two-wire current (trace) and a single wire (cable). The "
+              "total adds both in phase as an upper bound. On sites with a metal floor "
+              "it includes the largest ground reflection of the 1–4 m height scan. The "
+              "extent of the reference plane, neighbouring traces and enclosure "
+              "resonances are not included. Enter the common-mode current measured with "
+              "a current probe.");
+    I18n::reg("emc_src_board_s", "線路", "Trace");
+    I18n::reg("emc_src_cable_s", "ケーブル", "Cable");
+    I18n::reg("emc_src_total_s", "合計", "Total");
+    I18n::reg("emc_locate_tip", "放射源の節の内訳へ移動します",
+              "Goes to the breakdown in the emission source section");
 
     // 判定結果
     I18n::reg("emc_check_section", "判定結果 / Compliance check",
@@ -439,22 +501,13 @@ const bool s_i18n = [] {
               "setup for the field inside the enclosure plus a coupling model to "
               "the board traces. Running the kernel and importing its results is "
               "not implemented, so no verdict — and no estimate — is shown.");
-    I18n::reg("emc_uw_setup",
-              "「ケーブル配線を含む」のチェック (ケーブルの等価放射モデルが"
-              "要ります)",
-              "the \"include the cable routing\" check box (it needs an "
-              "equivalent radiating model of the cable)");
-    I18n::reg("emc_uw_setup_ok",
-              "サイト種別・測定距離・アンテナ高・両偏波の切替・金属床 (PEC) の"
-              "模擬 (限度値の距離換算と、予測のグランド反射に使われます)。"
-              "ターンテーブルは far1d.log の最大利得が方位の最大に当たります",
-              "the site type, the measurement distance, the antenna height, "
-              "the both-polarisations switch and the metal-floor (PEC) option "
-              "(used for the limit conversion and for the ground reflection in "
-              "the prediction above). The turntable corresponds to using the "
-              "peak gain in far1d.log, i.e. the maximum over azimuth");
-    I18n::reg("emc_uw_src", "放射源のチェックとクロック周波数",
-              "the emission-source check boxes and the clock frequency");
+    I18n::reg("emc_setup_use",
+              "▸ この節の設定は、限度値の距離換算、予測のグランド反射、放射源の見積り"
+              "に使います。ターンテーブルは far1d.log の最大利得が方位の最大に当たります。",
+              "▸ These settings are used for the distance conversion of the limits, the "
+              "ground reflection in the prediction and the estimate of the emission "
+              "sources. The turntable corresponds to the peak gain in far1d.log, the "
+              "maximum over azimuth.");
     I18n::reg("emc_uw_cond", "伝導エミッションの設定 (LISN / プローブ・検波器)",
               "the conducted-emission settings (LISN / probe, detectors)");
     I18n::reg("emc_uw_imm", "電界分布の可視化と誘導電圧のチェック",
@@ -733,10 +786,7 @@ QWidget *EmcTab::buildEmissionPage()
     m_gndCable = makeCheck(I18n::tr("emc_gnd_cable"), true, ss);
     ss->form()->addRow(I18n::tr("emc_gnd"),
                        checkRow({ m_gndPec, m_gndCable }));
-    // EUT 回転・偏波・グランドプレーンの詳細は未反映。サイト種別・距離・
-    // アンテナ高は上の予測のグランド反射に効く
-    ss->vbox()->addWidget(ofd::tabhelp::unwiredNote(ss, I18n::tr("emc_uw_setup"),
-                                                    I18n::tr("emc_uw_setup_ok")));
+    ss->vbox()->addWidget(makeHint(I18n::tr("emc_setup_use"), ss));
     connect(m_antHeight, &QLineEdit::textChanged,
             this, &EmcTab::updateCompliance);
     connect(m_site, &QButtonGroup::idClicked, this, &EmcTab::updateCompliance);
@@ -755,8 +805,42 @@ QWidget *EmcTab::buildEmissionPage()
     m_clock = numEdit("100", se);
     se->form()->addRow(I18n::tr("emc_clock"),
                        unitRow(m_clock, I18n::tr("emc_clock_unit"), se));
-    // 放射源フォームはどこにも読まれていない (未実装)
-    se->vbox()->addWidget(ofd::tabhelp::unwiredNote(se, I18n::tr("emc_uw_src")));
+    const auto row = [se](const char *key, const QVector<QLineEdit *> &edits, const char *unit) {
+        auto *h = new QHBoxLayout();
+        for (QLineEdit *e : edits) h->addWidget(e);
+        h->addWidget(new QLabel(I18n::tr(unit), se));
+        h->addStretch(1);
+        se->form()->addRow(I18n::tr(key), h);
+    };
+    m_srcCurrent = numEdit("20", se, 60);
+    m_srcRise = numEdit("1", se, 60);
+    m_srcDuty = numEdit("50", se, 60);
+    row("emc_src_signal", { m_srcCurrent, m_srcRise, m_srcDuty }, "emc_src_signal_u");
+    m_srcTraceLen = numEdit("50", se, 60);
+    m_srcTraceGap = numEdit("0.2", se, 60);
+    row("emc_src_trace", { m_srcTraceLen, m_srcTraceGap }, "emc_src_trace_u");
+    m_srcCableLen = numEdit("1", se, 60);
+    m_srcCableCur = numEdit("5", se, 60);
+    row("emc_src_cable", { m_srcCableLen, m_srcCableCur }, "emc_src_cable_u");
+    m_srcCurrent->setObjectName("emc_src_current");
+    m_srcCableCur->setObjectName("emc_src_cable_current");
+    m_srcSlit->setChecked(false);
+    m_srcOut = makeHint(QString(), se);
+    m_srcOut->setObjectName("emc_src_out");
+    se->vbox()->addWidget(m_srcOut);
+    m_srcPlot = new MiniPlot(se);
+    m_srcPlot->setMinimumSize(360, 170);
+    se->vbox()->addWidget(m_srcPlot);
+    se->vbox()->addWidget(makeHint(I18n::tr("emc_src_model"), se));
+    m_srcBox = se;
+    for (QLineEdit *e : { m_clock, m_srcCurrent, m_srcRise, m_srcDuty, m_srcTraceLen,
+                          m_srcTraceGap, m_srcCableLen, m_srcCableCur })
+        connect(e, &QLineEdit::textChanged, this, &EmcTab::updateSources);
+    for (QCheckBox *c : { m_srcSwitching, m_srcCommonMode, m_srcSlit })
+        connect(c, &QCheckBox::toggled, this, &EmcTab::updateSources);
+    // 試験配置の「ケーブル配線を含む」は、放射源のケーブルと同じ設定
+    connect(m_gndCable, &QCheckBox::toggled, m_srcCommonMode, &QCheckBox::setChecked);
+    connect(m_srcCommonMode, &QCheckBox::toggled, m_gndCable, &QCheckBox::setChecked);
     v->addWidget(se);
 
     // FDTD 結果からの予測 (far1d.log + 放射電力 → 電界強度)
@@ -793,11 +877,12 @@ QWidget *EmcTab::buildEmissionPage()
     connect(m_distance, &QLineEdit::textChanged,
             this, &EmcTab::updateCompliance);
 
-    // 放射源特定のボタンは未配線 (絶対規則 5)
     auto *cb = new QHBoxLayout();
     auto *locateBtn = new QPushButton(I18n::tr("emc_btn_locate"), sc);
     auto *reportBtn = new QPushButton(I18n::tr("emc_btn_report"), sc);
-    ofd::tabhelp::markNotImplemented(locateBtn, I18n::tr(tabhelp::notimpl::kEngine));
+    locateBtn->setToolTip(I18n::tr("emc_locate_tip"));
+    connect(locateBtn, &QPushButton::clicked, this,
+            [this] { ensureWidgetVisible(m_srcPlot, 0, 200); });
     reportBtn->setToolTip(I18n::tr("emc_rep_tip"));
     connect(reportBtn, &QPushButton::clicked, this, [this] {
         tabreport::exportTab(this, *m_p, I18n::tr("emc_rep_title"),
@@ -871,6 +956,8 @@ QWidget *EmcTab::buildEmissionPage()
     sm->vbox()->addWidget(makeHint(I18n::tr("emc_shield_src"), sm));
     v->addWidget(sm);
 
+    for (QLineEdit *e : { m_apLen, m_apCount })
+        connect(e, &QLineEdit::textChanged, this, &EmcTab::updateSources);
     for (QLineEdit *e : { m_mitFreq, m_mitZc, m_shieldThick, m_apLen, m_apCount })
         connect(e, &QLineEdit::textChanged, this, &EmcTab::updateMitigation);
     connect(m_shieldMat, &QComboBox::currentIndexChanged,
@@ -1131,6 +1218,7 @@ void EmcTab::updateCompliance()
     const double dist = m_distance->text().toDouble(&okDist);
     const double d = (okDist && dist > 0) ? dist : 0.0;
 
+    updateSources();
     // far1d.log からの予測を先に求める (判定表と曲線の両方が使う)
     rebuildPrediction(seg, n, d);
 
@@ -1209,6 +1297,127 @@ void EmcTab::updateCompliance()
                                        .arg(g.f1max * 1e-6, 0, 'g', 4)
         : QStringLiteral("—");
     m_projFreqNote->setText(I18n::tr("emc_proj_freq").arg(band));
+}
+
+// ── 放射源: クロックの高調波 → 線路とケーブルの放射の見積り ────────────────
+void EmcTab::updateSources()
+{
+    using namespace ofd::em;
+    if (!m_srcOut || !m_class || !m_apLen || !m_apCount) return;   // 組み立て中
+    const bool board = m_srcSwitching->isChecked(), cable = m_srcCommonMode->isChecked();
+    m_srcSlit->setEnabled(board);
+    m_srcPlot->setSeries({});
+    m_srcPlot->setLabels("f [MHz]", QStringLiteral("dBμV/m"));
+    if (!board && !cable) {
+        m_srcOut->setText(I18n::tr("emc_src_none"));
+        return;
+    }
+    ClockEmissionSetup s;
+    s.clock.freq_Hz = m_clock->text().toDouble() * 1e6;
+    s.clock.current_A = m_srcCurrent->text().toDouble() * 1e-3;
+    s.clock.rise_s = m_srcRise->text().toDouble() * 1e-9;
+    s.clock.duty = m_srcDuty->text().toDouble() / 100.0;
+    s.board = board;
+    s.traceLength_m = m_srcTraceLen->text().toDouble() * 1e-3;
+    s.traceGap_m = m_srcTraceGap->text().toDouble() * 1e-3;
+    s.enclosure = m_srcSlit->isChecked();
+    s.slitLength_m = m_apLen->text().toDouble() * 1e-3;
+    s.slitCount = m_apCount->text().toInt();
+    s.cable = cable;
+    s.cableLength_m = m_srcCableLen->text().toDouble();
+    s.cableCurrent_A = m_srcCableCur->text().toDouble() * 1e-6;
+    s.distance_m = m_distance->text().toDouble();
+    const std::vector<HarmonicLevel> levels = clockEmission(s, 40);
+    if (levels.empty()) {
+        m_srcOut->setText(I18n::tr("emc_src_bad"));
+        return;
+    }
+
+    emc::LimitSegment seg[emc::kMaxLimitSegments];
+    const int n = emc::radiatedLimits(
+        standardFromIndex(m_standard->currentIndex()),
+        m_class->currentIndex() == 0 ? emc::EmClass::A : emc::EmClass::B,
+        seg, emc::kMaxLimitSegments);
+    const auto dB = [](double uVm) { return 20.0 * std::log10(uVm); };
+    MiniSeries lim, sb, sc, st;
+    for (int i = 0; i < n; ++i) {
+        const double y = emc::limitAtDistance(seg[i], s.distance_m);
+        lim.pts.push_back({ seg[i].f1_MHz, y });
+        lim.pts.push_back({ seg[i].f2_MHz, y });
+    }
+    const HarmonicLevel *worst = nullptr, *top = nullptr;
+    double worstMargin = 1e300, worstLimit = 0, marginBoard = 1e300, marginCable = 1e300;
+    double worstGround = 0, topLevel = -1e300, topGround = 0;
+    int over = 0;
+    for (const HarmonicLevel &h : levels) {
+        // デューティ 50 % の偶数次のように、振幅が消える次数は載せない
+        if (!(h.total_uVm > 1e-9)) continue;
+        const double f = h.freq_Hz * 1e-6;
+        const GroundEnhancement g = groundEnhancement(
+            static_cast<EmcSite>(m_site->checkedId()), s.distance_m, 1.0, h.freq_Hz, 0.8,
+            m_bothPol->isChecked() ? EmcPolarization::Both : EmcPolarization::Horizontal,
+            m_gndPec->isChecked());
+        const double add = g.valid && g.applies ? g.scanMaxDb : 0.0;
+        const double total = dB(h.total_uVm) + add;
+        if (h.board_uVm > 0) sb.pts.push_back({ f, dB(h.board_uVm) + add });
+        if (h.cable_uVm > 0) sc.pts.push_back({ f, dB(h.cable_uVm) + add });
+        st.pts.push_back({ f, total });
+        if (total > topLevel) { topLevel = total; top = &h; topGround = add; }
+        const int k = emc::limitSegmentIndex(seg, n, f);
+        if (k < 0) continue;
+        const double limit = emc::limitAtDistance(seg[k], s.distance_m);
+        if (total > limit) ++over;
+        if (limit - total < worstMargin) {
+            worstMargin = limit - total;
+            worstLimit = limit;
+            worst = &h;
+            worstGround = add;
+        }
+        if (h.board_uVm > 0) marginBoard = std::min(marginBoard, limit - dB(h.board_uVm) - add);
+        if (h.cable_uVm > 0) marginCable = std::min(marginCable, limit - dB(h.cable_uVm) - add);
+    }
+    if (!top) {
+        m_srcOut->setText(I18n::tr("emc_src_bad"));
+        return;
+    }
+    const HarmonicLevel &w = worst ? *worst : *top;
+    const double add = worst ? worstGround : topGround;
+    QString text = worst
+        ? I18n::tr(worstMargin < 0 ? "emc_src_worst_over" : "emc_src_worst").arg(w.n).arg(w.freq_Hz * 1e-6, 0, 'g', 5)
+              .arg(dB(w.total_uVm) + add, 0, 'f', 1).arg(worstLimit, 0, 'f', 1)
+              .arg(std::fabs(worstMargin), 0, 'f', 1)
+        : I18n::tr("emc_src_nolimit").arg(w.n).arg(w.freq_Hz * 1e-6, 0, 'g', 5)
+              .arg(topLevel, 0, 'f', 1);
+    if (board && cable)
+        text += I18n::tr("emc_src_share").arg(dB(w.board_uVm) + add, 0, 'f', 1)
+                                         .arg(dB(w.cable_uVm) + add, 0, 'f', 1);
+    if (worst) {
+        text += I18n::tr("emc_src_over").arg(over);
+        if (marginBoard < 1e299)
+            text += I18n::tr("emc_src_allow_board")
+                        .arg(std::pow(10.0, marginBoard / 20.0), 0, 'g', 3);
+        if (marginCable < 1e299)
+            text += I18n::tr("emc_src_allow_cable")
+                        .arg(1e6 * s.cableCurrent_A * std::pow(10.0, marginCable / 20.0), 0, 'g', 3);
+    }
+    m_srcOut->setText(text);
+
+    lim.color = QColor(kErr);
+    lim.label = I18n::tr("emc_col_limit");
+    sb.color = QColor("#D08020");
+    sb.label = I18n::tr("emc_src_board_s");
+    sc.color = QColor("#2E8B57");
+    sc.label = I18n::tr("emc_src_cable_s");
+    st.color = QColor(kAcc);
+    st.label = I18n::tr("emc_src_total_s");
+    QVector<MiniSeries> series;
+    for (MiniSeries *q : { &lim, &sb, &sc, &st }) {
+        if (q->pts.isEmpty()) continue;
+        q->markers = q != &lim;
+        series.push_back(*q);
+    }
+    m_srcPlot->setSeries(series);
+    m_srcPlot->setLabels("f [MHz]", QStringLiteral("dBμV/m @%1m").arg(s.distance_m, 0, 'g', 3));
 }
 
 // ── 対策検討: 行 (チェック / 名称 / パラメータ / 改善量 / コスト) を作る ─────

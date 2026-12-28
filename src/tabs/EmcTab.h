@@ -12,6 +12,8 @@
 //     与えた放射電力 P_t から予測値を出せるときだけ埋まる。far1d.log が無い
 //     か P_t が未入力なら「—」のまま (`em/RadiatedEmission` 参照)。
 //     予測であって実測ではないことを画面に明示する。
+//   - **放射源の見積り** は入力した電流と寸法から教科書の式で出す値で、
+//     判定結果の表には入れない (em/ClockEmission)。
 //   - **対策検討の改善量** と **シールド SE** は入力値から古典式で実計算する
 //     (挿入損失 / 開口 SE / SE = A+R+B)。
 //   - **イミュニティ** は試験レベルから規格の定義どおり決まる量 (電力密度・
@@ -50,6 +52,7 @@ private slots:
     void updateMitigation();       // 対策パラメータ → 改善量とシールド SE
     void updateImmunity();         // 試験レベル → 規格の定義値
     void browseFar1d();            // far1d.log を選ぶ
+    void updateSources();          // 放射源の設定 → 高調波の見積り
     void reloadFar1d();            // パスが変わったら読み直して再計算
 
 private:
@@ -85,6 +88,13 @@ private:
     QCheckBox    *m_srcSwitching = nullptr;
     QCheckBox    *m_srcCommonMode = nullptr;
     QCheckBox    *m_srcSlit = nullptr;
+    // クロックの高調波の見積り (em/ClockEmission)
+    QLineEdit    *m_srcCurrent = nullptr, *m_srcRise = nullptr, *m_srcDuty = nullptr;
+    QLineEdit    *m_srcTraceLen = nullptr, *m_srcTraceGap = nullptr;
+    QLineEdit    *m_srcCableLen = nullptr, *m_srcCableCur = nullptr;
+    QLabel       *m_srcOut = nullptr;
+    MiniPlot     *m_srcPlot = nullptr;
+    QWidget      *m_srcBox = nullptr;
     // 判定結果 (限度値 = 実データ / 被測定値 = 未取得)
     QComboBox    *m_class = nullptr;        // Class A / B
     QLabel       *m_compNote = nullptr;     // 何が実データで何が未取得か

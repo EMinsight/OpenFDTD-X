@@ -248,6 +248,8 @@ set(CORE_SOURCES
     # EMC 規格の公表限度値 (CISPR 32 / FCC §15.109) とシールド遮蔽効果・
     # 挿入損失・ESD 電流の古典式 — Qt 非依存。EmcTab の数値の実体で、
     # selftest から規格値・定義式と照合する
+    src/em/ClockEmission.cpp
+    src/em/ClockEmission.h
     src/em/EmcStandards.cpp
     src/em/EmcStandards.h
 
