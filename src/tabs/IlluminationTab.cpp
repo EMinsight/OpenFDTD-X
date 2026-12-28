@@ -4,6 +4,7 @@
 #include "../core/Project.h"
 #include "../io/PhotometricIO.h"
 #include "../core/IlluminationScene.h"
+#include "../io/RayFileIO.h"
 #include "../optics/IlluminationTrace.h"
 #include "../optics/SourceSpectrum.h"
 #include "../widgets/FieldHeatmap.h"
@@ -65,14 +66,27 @@ const bool s_i18n = [] {
     I18n::reg("ilm_raydata", "レイデータ", "Ray data");
     I18n::reg("ilm_browse", "📁 参照…", "📁 Browse…");
     I18n::reg("ilm_ray_filter",
-              "レイデータ (*.ray *.dat *.txt);;すべてのファイル (*)",
-              "Ray data (*.ray *.dat *.txt);;All files (*)");
+              "レイデータ (*.dat *.sdf *.txt *.DAT *.SDF *.TXT);;すべてのファイル (*)",
+              "Ray data (*.dat *.sdf *.txt *.DAT *.SDF *.TXT);;All files (*)");
     I18n::reg("ilm_formats",
-              "▸ 対応予定形式: .ray (LightTools), .dat (ASAP), IES TM-25, .txt (Radiant) "
-              "(取込は未実装 — ファイル名の記録のみ)",
-              "▸ Planned formats: .ray (LightTools), .dat (ASAP), IES TM-25, "
-              ".txt (Radiant) (import is not implemented — only the file name is "
-              "recorded)");
+              "▸ Zemax の光源ファイル (バイナリの .DAT / .SDF とテキスト) を読みます。"
+              "IES TM-25、ASAP、LightTools の形式は読めません。光軸は +z、原点は下の"
+              "光学系の焦点・中心に置かれます。",
+              "▸ Reads Zemax source files (binary .DAT / .SDF and text). IES TM-25, ASAP and "
+              "LightTools files are not supported. The optical axis is +z and the origin is "
+              "placed at the focus / center of the optics below.");
+    I18n::reg("ilm_ray_info",
+              "%1 本。出発点は中心から半径 %2 mm 以内、z = %3〜%4 mm。",
+              "%1 rays. Starting points: within %2 mm of the axis, z = %3 to %4 mm.");
+    I18n::reg("ilm_ray_flux", "ファイルの光束 %1 lm (計算には下の「光束」を使います)。",
+              "Flux in the file: %1 lm (the calculation uses the flux below).");
+    I18n::reg("ilm_ray_thin", "追跡には %1 本に間引いて使います。",
+              "Thinned to %1 rays for tracing.");
+    I18n::reg("ilm_ray_color",
+              "波長つき: CCT %1 K (Duv %2)。下の表の CCT などは「スペクトル」の欄の値です。",
+              "With wavelengths: CCT %1 K (Duv %2). The CCT and related rows in the table "
+              "come from the spectrum below.");
+    I18n::reg("ilm_ray_err", "読めません: %1", "Cannot read: %1");
     I18n::reg("ilm_spectrum", "スペクトル", "Spectrum");
     I18n::reg("ilm_sp_white", "白色LED (青LED + 蛍光体)",
               "White LED (blue LED + phosphor)");
@@ -309,14 +323,14 @@ const bool s_i18n = [] {
               "レイトレース — 中心光度の半分へ落ちる角度が無い (視野内に半値点なし)",
               "Ray trace — the intensity never falls to half of its axial value");
     I18n::reg("ilm_b_needwl",
-              "蛍光体層を入れたときに計算します。レンズの分散による色のずれは光タブの"
+              "蛍光体層か、波長つきのレイデータを使うときに計算します。レンズの分散による色のずれは光タブの"
               "「分散」で見られます",
-              "Computed when the phosphor layer is on. The color shift from lens "
+              "Computed with the phosphor layer or ray data with wavelengths. The color shift from lens "
               "dispersion is available under “Dispersion” in the optical tab");
     I18n::reg("ilm_b_uvspread",
-              "ビームの半値の内と外の色の差。蛍光体層から出る色の、角度による違いだけによる",
+              "ビームの半値の内と外の色の差。光源から出る色の、角度と位置による違いだけによる",
               "Color difference between inside and outside the half-intensity beam. Only "
-              "from how the phosphor layer's color changes with angle");
+              "from how the color of the source varies with angle and position");
     I18n::reg("ilm_ly_row1", "蛍光体層 屈折率 / 厚さ / 散乱係数 / 異方性 g",
               "Phosphor layer index / thickness / scattering / anisotropy g");
     I18n::reg("ilm_ly_row2", "蛍光体層 青の吸収係数 / 量子効率 / 下面の反射率",
@@ -344,10 +358,20 @@ const bool s_i18n = [] {
               "related rows in the table use the ratio in the spectrum section.");
     // 追跡できない理由 (絶対規則 5: 値を出さずに理由を出す)
     I18n::reg("ilm_no_raydata",
-              "光源モデル「レイデータ (実測)」— ファイル取込が未実装。"
-              "「ランバート面」か「LEDチップ」なら追跡します",
-              "Source model “ray data (measured)” — the file import is not "
-              "implemented. “Lambertian surface” or “LED chip” will trace");
+              "光源モデル「レイデータ (実測)」— ファイルを読めません (理由は光源の欄)",
+              "Source model “ray data (measured)” — the file cannot be read (see the "
+              "light source section)");
+    I18n::reg("ilm_no_raystart",
+              "レイデータの出発点が、レンズの空洞・リフレクタ・拡散板・導光板とのすき間の"
+              "いずれかに収まっていない (光源の欄の範囲と寸法を比べてください)",
+              "Some ray-data starting points lie outside the lens cavity, the reflector, the "
+              "diffuser side or the gap to the light guide (compare the range shown in the "
+              "light source section)");
+    I18n::reg("ilm_no_phosray",
+              "レイデータには蛍光体の光が含まれているので、蛍光体層とは同時に使えません "
+              "(蛍光体層のチェックを外すと追跡します)",
+              "Ray data already contains the phosphor light and cannot be combined with the "
+              "phosphor layer (clear the phosphor layer to trace)");
     I18n::reg("ilm_no_bsdf",
               "面の反射モデル「BSDF実測」— 測定データが無い。"
               "「鏡面 / 拡散 / ABGモデル」なら追跡します",
@@ -627,7 +651,7 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
     auto *rayRow = new QHBoxLayout();
     m_rayFile = new QLineEdit(sSrc);
     rayRow->addWidget(m_rayFile, 1);
-    // 参照: ファイル選択のみ実配線 (取込パーサは未実装 — ファイル名の記録のみ)
+    // 参照: 読み込みは io/RayFileIO (選んだときに系を組む側が読む)
     auto *rayBrowse = new QPushButton(I18n::tr("ilm_browse"), sSrc);
     connect(rayBrowse, &QPushButton::clicked, this, [this] {
         const QString f = QFileDialog::getOpenFileName(
@@ -638,6 +662,9 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
     rayRow->addWidget(rayBrowse);
     sSrc->form()->addRow(I18n::tr("ilm_raydata"), rayRow);
 
+    m_rayInfo = noteLabel(QString(), sSrc);
+    m_rayInfo->setObjectName("ilm_ray_info");
+    sSrc->form()->addRow(m_rayInfo);
     sSrc->form()->addRow(hintLabel(I18n::tr("ilm_formats"), sSrc));
 
     m_spectrum = new QComboBox(sSrc);
@@ -1057,6 +1084,8 @@ static const char *buildTraceScene(const IlluminationOpts &o,
     const char *b = ofd::illum::sceneFromOpts(o, sc, nRays);
     if (b == nullptr) return nullptr;
     if (std::strcmp(b, "raydata") == 0) return "ilm_no_raydata";
+    if (std::strcmp(b, "raystart") == 0) return "ilm_no_raystart";
+    if (std::strcmp(b, "phosphor_ray") == 0) return "ilm_no_phosray";
     if (std::strcmp(b, "bsdf") == 0)    return "ilm_no_bsdf";
     if (std::strcmp(b, "phosphor_led") == 0) return "ilm_no_elem";
     if (std::strcmp(b, "phosphor") == 0) return "ilm_no_layer";
@@ -1086,6 +1115,28 @@ void IlluminationTab::recompute()
         : I18n::tr("ilm_tr_lens_out").arg(fmt(2.0 * shape.aperture_mm(), 2),
               fmt(shape.height_mm(), 2), fmt(shape.edgeAngle_rad() * 180.0 / M_PI, 1)));
 
+    m_rayInfo->setVisible(o.srcModel == 1);
+    if (o.srcModel == 1) {
+        RayFileInfo fi;
+        QString err;
+        if (const illum::RaySetPtr set = RayFileIO::cached(o.rayFile, &fi, &err)) {
+            QString t = I18n::tr("ilm_ray_info").arg(fi.raysInFile)
+                .arg(fmt(set->radius, 3), fmt(set->zMin, 3), fmt(set->zMax, 3));
+            if (fi.raysInFile > RayFileIO::kMaxRays)
+                t += QLatin1Char(' ') + I18n::tr("ilm_ray_thin").arg(set->rays.size());
+            if (fi.lumens)
+                t += QLatin1Char(' ') + I18n::tr("ilm_ray_flux").arg(fmt(fi.totalFlux, 1));
+            const auto cct = colorimetry::correlatedColorTemperature(
+                colorimetry::chromaticity(set->color));
+            if (cct.valid)
+                t += QLatin1Char(' ') + I18n::tr("ilm_ray_color")
+                                            .arg(fmt(cct.cct_K, 0), fmt(cct.duv, 4));
+            if (!fi.description.isEmpty()) t += QStringLiteral("\n「%1」").arg(fi.description);
+            m_rayInfo->setText(t);
+        } else {
+            m_rayInfo->setText(I18n::tr("ilm_ray_err").arg(err));
+        }
+    }
     for (QWidget *w : m_layerRow) w->setEnabled(o.phosphor);
     m_layerOut->setVisible(o.phosphor);
     m_layerCopy->setEnabled(o.phosphor && o.spectrum == 0);

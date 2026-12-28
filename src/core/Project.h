@@ -388,7 +388,7 @@ struct DisplayOpticsOpts {
 struct IlluminationOpts {
     int     app = 0;            // 0=LED照明 1=車載 2=バックライト 3=太陽光集光
     int     srcModel = 1;       // 0=ランバート 1=レイデータ 2=LEDチップ
-    QString rayFile = QStringLiteral("CREE_XPG3_5000K.ray");
+    QString rayFile = QStringLiteral("CREE_XPG3_5000K.ray");  // 例の名前 (実ファイルは無い)
     // スペクトルモデル: 0=白色LED(青+蛍光体) 1=RGB3チップ
     //                   2=フルスペクトル(黒体) 3=単色
     int     spectrum = 0;

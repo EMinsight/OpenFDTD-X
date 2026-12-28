@@ -16,7 +16,8 @@ struct IlluminationOpts;
 namespace illum {
 
 // 追跡できない理由の識別子 (成り立つときは nullptr):
-//   "raydata" 実測レイデータ  / "bsdf" 実測 BSDF
+//   "raydata" レイデータのファイルが読めない / "bsdf" 実測 BSDF
+//   "phosphor_ray" レイデータと蛍光体層は同時に使えない
 //   "phosphor_led" 蛍光体層は白色 LED の分光分布でだけ使える
 //   "phosphor" 蛍光体層の値が範囲の外
 //   ほかは traceBlocker と同じ

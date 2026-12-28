@@ -1,6 +1,7 @@
 #include "IlluminationScene.h"
 
 #include "Project.h"
+#include "../io/RayFileIO.h"
 
 #include <algorithm>
 #include <array>
@@ -39,8 +40,10 @@ const char *sceneFromOpts(const IlluminationOpts &o, Scene *sc, long long *nRays
                           long long maxRays)
 {
     // 追跡モデルに入っていない選択 — 値を出さずに理由を返す (絶対規則 5)
-    if (o.srcModel == 1) return "raydata";      // レイデータ (実測)
+    RaySetPtr rays;
+    if (o.srcModel == 1 && !(rays = RayFileIO::cached(o.rayFile))) return "raydata";
     if (o.surface == 2)  return "bsdf";         // BSDF 実測
+    if (o.phosphor && rays) return "phosphor_ray";
     if (o.phosphor && o.spectrum != 0) return "phosphor_led";
 
     Scatter model = Scatter::Specular;
@@ -48,7 +51,8 @@ const char *sceneFromOpts(const IlluminationOpts &o, Scene *sc, long long *nRays
     else if (o.surface == 3) model = Scatter::ABG;
 
     Scene &s = *sc;
-    s.source.kind = (o.srcModel == 2) ? Source::Chip : Source::Point;
+    s.source.kind = rays ? Source::Rays : o.srcModel == 2 ? Source::Chip : Source::Point;
+    s.source.raySet = rays;
     s.source.size_mm = o.chipSize_mm;
     s.source.flux_lm = o.flux_lm;
     s.source.phosphor = {};
@@ -83,6 +87,9 @@ const char *sceneFromOpts(const IlluminationOpts &o, Scene *sc, long long *nRays
     *nRays = (maxRays > 0)
            ? static_cast<long long>(std::min(want, static_cast<double>(maxRays)))
            : static_cast<long long>(want);
+
+    // 同じ光線を何度も使って、本数を多く見せない
+    if (rays) *nRays = std::min(*nRays, static_cast<long long>(rays->rays.size()));
 
     return traceBlocker(s, *nRays);
 }

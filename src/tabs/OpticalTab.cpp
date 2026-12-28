@@ -104,19 +104,22 @@ const bool s_i18nOptRay = [] {
               "反射モデルを 1 つ以上選んでください (鏡面か拡散)。",
               "Select at least one reflection model (specular or diffuse).");
     I18n::reg("optray_no_raydata",
-              "実測レイデータの光源は追跡モデルに入っていません。",
-              "A measured ray-data source is not part of the trace model.");
+              "照明/測色タブで選んだレイデータのファイルを読めません。",
+              "The ray data file selected in the illumination tab cannot be read.");
     I18n::reg("optray_no_bsdf",
               "実測 BSDF は測定データが無いので追跡できません。",
               "A measured BSDF cannot be traced — there is no measurement data.");
     I18n::reg("optray_no_elem",
-              "照明/測色タブの蛍光体層が計算できません。分光分布を白色LEDにし、層の値を"
+              "照明/測色タブの蛍光体層が計算できません (レイデータの光源とは同時に使えません)。"
+              "分光分布を白色LEDにし、層の値を"
               "確認してください。",
-              "The phosphor layer in the illumination tab cannot be computed. Use the white "
+              "The phosphor layer in the illumination tab cannot be computed (it cannot be "
+              "combined with ray data). Use the white "
               "LED spectrum and check the layer values.");
     I18n::reg("optray_no_geom",
               "照明/測色タブの系が追跡できる形になっていません "
-              "(光束・焦点距離・開口半径・レンズや導光板の寸法と重なり・評価面の距離を"
+              "(光束・焦点距離・開口半径・レンズや導光板の寸法と重なり・レイデータの出発点・"
+              "評価面の距離を"
               "確認してください)。",
               "The system in the illumination tab cannot be traced — check the "
               "flux, focal length, aperture radius, the lens or light guide sizes "

@@ -343,6 +343,8 @@ set(CORE_SOURCES
     src/io/SpiceNetlist.cpp
     src/io/SpiceNetlist.h
     src/io/BathymetryIO.cpp
+    src/io/RayFileIO.cpp
+    src/io/RayFileIO.h
     src/io/BathymetryIO.h
     # 配布ページ (HTML) からデータファイルへのリンクを抜き出す (Qt Core のみ)。
     # OeDownloadManager と selftest が共有する

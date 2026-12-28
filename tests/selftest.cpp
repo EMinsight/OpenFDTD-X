@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <limits>
 #include <numeric>
+#include <random>
 #include <cmath>
 #include <functional>
 #include <cstdio>
@@ -56,6 +57,7 @@
 #include "io/SpiceNetlist.h"
 #include "optics/PhotonicCircuit.h"
 #include "io/BathymetryIO.h"
+#include "io/RayFileIO.h"
 #include "io/PageLinkScanner.h"
 #include "io/H5Reader.h"
 #include "io/MeshAxes.h"
@@ -188,6 +190,7 @@
 #include <QStandardPaths>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include "../src/io/OfdPreview.h"
 #include "../src/io/RefractiveIndexDb.h"
 #include <QImage>
@@ -32602,6 +32605,148 @@ static void testLightPhysics()
               .arg(diff(flat.colorInside, flat.colorOutside)).toUtf8().constData());
 }
 
+// 光源のレイデータ (io/RayFileIO) の読み込みと追跡
+static void testRayFile()
+{
+    g_file = "rayfile";
+    namespace il = ofd::illum;
+    const QTemporaryDir dir;
+    const auto put = [&](const QString &name, const QByteArray &b) {
+        QFile f(dir.filePath(name));
+        if (f.open(QIODevice::WriteOnly)) f.write(b);
+        return dir.filePath(name);
+    };
+    const auto binary = [](quint32 id, quint32 unit, quint32 format, quint32 flux, quint32 n,
+                           const QVector<float> &rays) {
+        QByteArray b(208, '\0');
+        const auto u32 = [&](int off, quint32 v) { qToLittleEndian(v, b.data() + off); };
+        u32(0, id); u32(4, n); u32(136, unit); u32(192, format); u32(196, flux);
+        std::memcpy(b.data() + 8, "LED sample", 10);
+        for (float v : rays) {
+            char c[4];
+            qToLittleEndian(v, c);
+            b.append(c, 4);
+        }
+        return b;
+    };
+    ofd::RayFileInfo fi;
+    QString err;
+
+    // 1 行の光線: 位置は単位から mm へ、向きは単位ベクトルへ。強度 0 は捨てる
+    const QVector<float> two{ 0.1f, 0.2f, 0.3f, 0, 0, 2, 3,   0, 0, 0, 0, 1, 0, 0,   0, 0, 0, 0.6f, 0, 0.8f, 1 };
+    for (quint32 id : { 1010u, 8675309u }) {
+        const auto set = ofd::RayFileIO::read(put("a.dat", binary(id, 2, 0, 1, 3, two)), &fi, &err);
+        check(set && set->rays.size() == 2 && std::fabs(set->rays[0].x - 1) < 1e-6
+                  && std::fabs(set->rays[0].y - 2) < 1e-6 && std::fabs(set->rays[0].z - 3) < 1e-6
+                  && set->rays[0].n == 1.0f && set->rays[1].l == 0.6f && set->rays[0].weight == 3.0f
+                  && fi.lumens && !fi.spectral && fi.totalFlux == 4.0 && fi.raysInFile == 3
+                  && fi.description == "LED sample",
+              "rayfile: a binary file");
+    }
+    check(!ofd::RayFileIO::read(put("b.dat", binary(1010, 4, 0, 0, 4, two)), nullptr, &err) && !err.isEmpty(),
+          "rayfile: a truncated file is refused");
+    check(!ofd::RayFileIO::read(put("c.dat", binary(1010, 9, 0, 0, 3, two)), nullptr, &err) && !err.isEmpty(),
+          "rayfile: an unknown unit is refused");
+    check(!ofd::RayFileIO::read(put("d.ray", "TM25 something"), nullptr, &err) && !err.isEmpty()
+              && !ofd::RayFileIO::read(dir.filePath("none"), nullptr, &err) && !err.isEmpty(),
+          "rayfile: other formats and missing files are refused");
+    {
+        const auto set = ofd::RayFileIO::read(
+            put("e.txt", "2 1\r\n1 0 0  0 0 1  5 0.45\r\n\r\n0\t0 0 0 1 0 1 0.63\r\n"), &fi, &err);
+        check(set && set->rays.size() == 2 && std::fabs(set->rays[0].x - 25.4f) < 1e-4f && fi.spectral
+                  && std::fabs(set->rays[1].lambda_nm - 630) < 1e-3 && set->rays[1].m == 1.0f,
+              "rayfile: a text file with wavelengths");
+        check(!ofd::RayFileIO::read(put("f.txt", "2 1\n1 0 0 0 0 1 5\n1 0 x 0 0 1 5\n"), nullptr, &err)
+                  && err.contains("3"), "rayfile: the bad line is named");
+        check(!ofd::RayFileIO::read(put("g.txt", "3 1\n1 0 0 0 0 1 5\n"), nullptr, &err),
+              "rayfile: missing lines are refused");
+    }
+
+    // ランバート分布から作った一覧 (強度はわざと不揃いにする) は、点光源の追跡と同じ配光になる
+    const double kPi = 3.14159265358979;
+    QVector<float> lamb;
+    const int n = 200000;
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(0, 1);
+    for (int i = 0; i < n; ++i) {
+        const double q = u(rng), a = 2 * kPi * u(rng), w = i % 4 == 0 ? 2.5 : 0.5;
+        lamb << float(0.2 * u(rng) - 0.1) << float(0.2 * u(rng) - 0.1) << 0.0f
+             << float(std::sqrt(q) * std::cos(a)) << float(std::sqrt(q) * std::sin(a))
+             << float(std::sqrt(1 - q)) << float(w);
+    }
+    const QString file = put("lamb.dat", binary(1010, 4, 0, 0, quint32(n), lamb));
+    il::Scene s;
+    s.source.kind = il::Source::Rays;
+    s.source.raySet = ofd::RayFileIO::read(file, &fi, &err);
+    il::Result r = il::trace(s, 100000);
+    check(r.valid && std::fabs(r.fluxEmitted_lm - 1000) < 1e-6
+              && std::fabs(r.intensity_cd[45] / (1000 / kPi * std::cos(45.5 * kPi / 180)) - 1) < 0.05
+              && std::fabs(r.beamAngleFwhm_deg - 120) < 5,
+          QStringLiteral("rayfile: a Lambertian list traces like a Lambertian source (%1, %2)")
+              .arg(r.intensity_cd[45]).arg(r.beamAngleFwhm_deg).toUtf8().constData());
+    const auto thin = ofd::RayFileIO::read(file, &fi, &err, 30000);
+    check(thin && thin->rays.size() > 25000 && thin->rays.size() <= 30000 && fi.raysInFile == n
+              && std::fabs(fi.totalFlux / n - 1) < 0.02,
+          "rayfile: a large file is thinned evenly");
+
+    // 重み: 3:1 の 2 本は光束を 3:1 に分ける
+    s.source.raySet = ofd::RayFileIO::read(dir.filePath("a.dat"), &fi, &err);
+    r = il::trace(s, 1000);
+    const double omega = 2 * kPi * (1 - std::cos(kPi / 180));
+    check(std::fabs(r.intensity_cd[0] * omega - 750) < 1e-6, "rayfile: the weights split the flux");
+
+    // 出発点が光学系からはみ出すときは追跡しない
+    s.diffuser.enabled = true;
+    s.diffuser.z_mm = 3.5;
+    check(il::traceBlocker(s, 10) == nullptr, "rayfile: the start points are inside");
+    s.diffuser.z_mm = 2.9;
+    check(std::strcmp(il::traceBlocker(s, 10), "raystart") == 0, "rayfile: a start point beyond the diffuser");
+    s.diffuser.enabled = false;
+    s.lens.enabled = true;
+    s.lens.cavityRadius_mm = 2.0;
+    check(std::strcmp(il::traceBlocker(s, 10), "raystart") == 0, "rayfile: a start point outside the cavity");
+    s.lens.enabled = false;
+    s.reflector.enabled = true;
+    s.reflector.focal_mm = 0.1; s.reflector.radius_mm = 20;
+    check(std::strcmp(il::traceBlocker(s, 10), "raystart") == 0, "rayfile: a start point outside the reflector");
+    s.reflector.enabled = false;
+
+    // 波長: 正面が青、斜めが黄色。明るさは V(λ) で重み付けし、色は光線ごと
+    {
+        const auto set = ofd::RayFileIO::read(
+            put("h.sdf", binary(1010, 4, 2, 0, 2, { 0, 0, 0, 0, 0, 1, 1, 0.45f,
+                                                    0, 0, 0, 0.6f, 0, 0.8f, 1, 0.58f })), &fi, &err);
+        s.source.raySet = set;
+        r = il::trace(s, 100000);
+        const double b = ofd::colorimetry::cieYbar(450), y = ofd::colorimetry::cieYbar(580);
+        const auto c1 = ofd::colorimetry::chromaticity({ ofd::colorimetry::cieXbar(450), b, ofd::colorimetry::cieZbar(450) });
+        const auto c2 = ofd::colorimetry::chromaticity({ ofd::colorimetry::cieXbar(580), y, ofd::colorimetry::cieZbar(580) });
+        check(std::fabs(r.intensity_cd[0] * omega / 1000 - b / (b + y)) < 1e-3
+                  && ofd::colorimetry::deltaUV(r.colorInside, c1) < 1e-3
+                  && ofd::colorimetry::deltaUV(r.colorOutside, c2) < 1e-3,
+              "rayfile: each ray keeps its own color");
+    }
+
+    // 設定からの組み立て
+    ofd::IlluminationOpts o;
+    o.surface = 0;
+    o.rayFile = file;
+    long long rays = 0;
+    il::Scene sc;
+    check(std::strcmp(il::sceneFromOpts(o, &sc, &rays), "phosphor_ray") == 0,
+          "rayfile: ray data and the phosphor layer exclude each other");
+    o.phosphor = o.reflector = o.diffuser = false;
+    check(il::sceneFromOpts(o, &sc, &rays) == nullptr && sc.source.raySet
+              && sc.source.raySet->rays.size() == size_t(n),
+          "rayfile: the options load the file");
+    const auto before = sc.source.raySet;
+    il::sceneFromOpts(o, &sc, &rays);
+    check(sc.source.raySet == before, "rayfile: an unchanged file is not read again");
+    o.rayFile = dir.filePath("a.dat");
+    check(il::sceneFromOpts(o, &sc, &rays) == nullptr && rays == 2,
+          "rayfile: no more rays are traced than the file has");
+}
+
 // 蛍光体層 (optics/PhosphorLayer) と、それを光源にした追跡
 static void testPhosphorLayer()
 {
@@ -35172,6 +35317,7 @@ int main(int argc, char *argv[])
     testGaussianBeam();
     testParetoFront();
     testPhosphorLayer();
+    testRayFile();
     testIlluminationScene();
     testLightBody();
     testLightPhysics();

@@ -46,7 +46,7 @@
 //     再サンプリングで押し戻すと分布が歪むため、こちらを選んだ。
 //   - 蛍光体は光源の上の層として扱う (optics/PhosphorLayer が角度分布と色を出す)。
 //     系から層へ戻った光がもう一度散乱・変換されることは入れない。
-//   - 実測 BSDF・実測レイデータは**未実装**。
+//   - 実測 BSDF は**未実装**。
 //     Scene に入れる形が無いので、呼び出し側は該当する選択のときに
 //     「この要素は追跡モデルに入っていない」と明示すること。
 //   - 波長は既定では追わない (分光量は optics/Colorimetry が別に担当する)。
@@ -63,6 +63,7 @@
 #include "LightBody.h"
 
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "Colorimetry.h"
@@ -98,14 +99,35 @@ private:
     bool   m_valid = false;
 };
 
+// 光線の一覧で与える光源 (io/RayFileIO が読む)。光軸は +z
+struct SourceRay {
+    float x = 0, y = 0, z = 0;      // 出発点 [mm]
+    float l = 0, m = 0, n = 1;      // 向き (単位ベクトル)
+    float weight = 1;               // 光束の相対値。波長があれば放射束の相対値
+    float lambda_nm = 0;            // spectral のときだけ
+};
+struct RaySet {
+    std::vector<SourceRay> rays;
+    bool   spectral = false;
+    // 以下は finish() が埋める
+    std::vector<double> cumulative; // 光束 (明るさ) の累積
+    double zMin = 0, zMax = 0, radius = 0, half = 0;  // 出発点の範囲 (half = |x|, |y| の最大)
+    colorimetry::XYZ color;         // 全体の三刺激値 (spectral のとき)
+    bool finish();                  // 明るさの合計が正なら true
+};
+using RaySetPtr = std::shared_ptr<const RaySet>;
+
 struct Source {
-    enum Kind { Point = 0, Chip = 1 };
+    enum Kind { Point = 0, Chip = 1, Rays = 2 };
     Kind   kind = Point;
     double size_mm = 1.0;      // Chip の一辺
     double flux_lm = 1000.0;   // 全光束 Φ
     // 有効なら、ランバートの代わりにこの角度分布と、角度ごとの色で放射する。
     // 光線の重みで分布を表すので、放射した光束の合計は Φ からごくわずかにずれる
     PhosphorEmission phosphor;
+    // kind = Rays のとき。明るさの累積を nRays 等分した位置の光線を使うので、
+    // どの光線も同じ重み Φ/N を持つ (TraceOptions::sampling は使わない)
+    RaySetPtr raySet;
 };
 
 struct Reflector {
@@ -235,7 +257,7 @@ struct Result {
 
     // 出た光のうち、電界が光軸を含む面の中にある割合 (polarization のとき。無偏光 = 0.5)
     double meridionalShare = 0.0;
-    // ビームの半値の内と外の色 (spectrum か光源の蛍光体層があるとき。どちらかに光が無ければ valid = false)
+    // ビームの半値の内と外の色 (spectrum か、光源に蛍光体層か光線ごとの波長があるとき。どちらかに光が無ければ valid = false)
     colorimetry::Chromaticity colorInside, colorOutside;
 
     // 記録した経路 (TraceOptions::recordPaths が 0 なら空)。

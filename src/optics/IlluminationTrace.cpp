@@ -250,12 +250,54 @@ double AbgSampler::sample(double u) const
     return m_step * (static_cast<double>(lo) + t);
 }
 
+bool RaySet::finish()
+{
+    cumulative.clear();
+    cumulative.reserve(rays.size());
+    color = {};
+    zMin = zMax = radius = half = 0.0;
+    double sum = 0.0;
+    for (size_t i = 0; i < rays.size(); ++i) {
+        const SourceRay &q = rays[i];
+        const double y = spectral ? colorimetry::cieYbar(q.lambda_nm) : 1.0;
+        sum += q.weight * y;
+        cumulative.push_back(sum);
+        if (spectral) {
+            color.X += q.weight * colorimetry::cieXbar(q.lambda_nm);
+            color.Y += q.weight * y;
+            color.Z += q.weight * colorimetry::cieZbar(q.lambda_nm);
+        }
+        zMin = i ? std::min(zMin, double(q.z)) : q.z;
+        zMax = i ? std::max(zMax, double(q.z)) : q.z;
+        radius = std::max(radius, std::hypot(double(q.x), double(q.y)));
+        half = std::max({ half, std::fabs(double(q.x)), std::fabs(double(q.y)) });
+    }
+    return sum > 0.0 && std::isfinite(sum);
+}
+
 // ── 追跡が成り立つかの判定 ─────────────────────────────────────────────────
 const char *traceBlocker(const Scene &s, long long nRays)
 {
     if (nRays <= 0) return "rays";
     if (!(s.source.flux_lm > 0.0)) return "flux";
     if (s.source.kind == Source::Chip && !(s.source.size_mm > 0.0)) return "flux";
+    const RaySet *set = s.source.kind == Source::Rays ? s.source.raySet.get() : nullptr;
+    if (s.source.kind == Source::Rays) {
+        if (!set || set->cumulative.empty()) return "raydata";
+        // 光線の出発点が、使う面の光源側にすべて入っていること
+        if (s.reflector.enabled) {
+            const double f = s.reflector.focal_mm;
+            for (const SourceRay &q : set->rays)
+                if (!(q.z > (double(q.x) * q.x + double(q.y) * q.y) / (4.0 * f) - f))
+                    return "raystart";
+        }
+        if ((s.diffuser.enabled && !(set->zMax < s.diffuser.z_mm))
+            || (s.lens.enabled && !(set->radius < s.lens.cavityRadius_mm
+                                    && set->zMax < s.lens.cavityHeight_mm && set->zMin >= 0.0))
+            || (s.guide.enabled && !(set->zMax < s.guide.gap_mm))
+            || !(set->zMax < s.target.distance_mm))
+            return "raystart";
+    }
     if (s.reflector.enabled) {
         if (!(s.reflector.focal_mm > 0.0)) return "focal";
         // R ≤ 2f では開口の縁が焦点より下に来て、光線を 1 本も捕まえられない
@@ -384,11 +426,16 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
         if (!(phY > 0.0)) return r;
         for (colorimetry::XYZ &c : phXyz) { c.X /= phY; c.Y /= phY; c.Z /= phY; }
     }
-    const bool colored = ph.valid || opt.spectrum;
+    const RaySet *set = s.source.kind == Source::Rays ? s.source.raySet.get() : nullptr;
+    // 光線ごとの波長は、その光線の色と、分散を追うときの屈折率に使う
+    const bool rayColor = set && set->spectral;
+    const bool sampleLambda = opt.spectrum && !rayColor;
+    const bool colored = ph.valid || opt.spectrum || rayColor;
+    size_t setAt = 0;
     double lumWeight = 0.0;             // 平均の重みを 1 にする係数
     std::vector<double> lamCdf;
     std::vector<double> binX, binZ;
-    if (opt.spectrum) {
+    if (sampleLambda) {
         double sum = 0.0;
         for (double l = colorimetry::kLambdaMin; l < colorimetry::kLambdaMax;
              l += colorimetry::kLambdaStep) {
@@ -413,7 +460,13 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
                       + 0xBF58476D1CE4E5B9ull;
         double u1 = halton(i, 2), u2 = halton(i, 3);
         Emission em{ V3{ 0.0, 0.0, 1.0 }, w0 };
-        switch (opt.sampling) {
+        const SourceRay *ray = nullptr;
+        if (set) {
+            const double want = (double(i) + 0.5) / double(nRays) * set->cumulative.back();
+            while (setAt + 1 < set->cumulative.size() && set->cumulative[setAt] <= want) ++setAt;
+            ray = &set->rays[setAt];
+            em.d = V3{ ray->l, ray->m, ray->n };
+        } else switch (opt.sampling) {
             case Sampling::Qmc:
                 em.d = dirFrom(u1, 2.0 * kPi * u2);
                 break;
@@ -458,7 +511,11 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
         const int phBin = std::min(kPh - 1, static_cast<int>((1.0 - d.z * d.z) * kPh));
 
         double lambda_nm = 0.0, bodyIndex = s.lens.enabled ? s.lens.index : s.guide.index;
-        if (opt.spectrum) {
+        if (rayColor) {
+            lambda_nm = ray->lambda_nm;
+            if (opt.spectrum) bodyIndex = cauchyIndex(bodyIndex, opt.abbe, lambda_nm);
+        }
+        if (sampleLambda) {
             const double u = halton(i, 11) * lamCdf.back();
             const size_t k = std::min(lamCdf.size() - 1, static_cast<size_t>(
                 std::upper_bound(lamCdf.begin(), lamCdf.end(), u) - lamCdf.begin()));
@@ -480,13 +537,15 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
             const double h = 0.5 * s.source.size_mm;
             o.x = (2.0 * halton(i, 5) - 1.0) * h;
             o.y = (2.0 * halton(i, 7) - 1.0) * h;
+        } else if (ray) {
+            o = V3{ ray->x, ray->y, ray->z };
         }
 
         if (s.guide.enabled) {
             // 光源は端面に並び、放射の軸は +x (チップの面は y–z)
             const LightGuide &g = s.guide;
             d = { d.z, d.x, d.y };
-            o = { -0.5 * g.length_mm - g.gap_mm,
+            o = { -0.5 * g.length_mm - g.gap_mm + o.z,
                   o.x + g.width_mm * ((i % g.leds + 0.5) / g.leds - 0.5),
                   o.y + 0.5 * g.thickness_mm };
         }
@@ -659,7 +718,7 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
         int k = static_cast<int>(th / kPi * bins);
         k = std::min(bins - 1, std::max(0, k));
         binFlux[static_cast<size_t>(k)] += w;
-        if (opt.spectrum) {
+        if (opt.spectrum || rayColor) {
             const double y = colorimetry::cieYbar(lambda_nm);
             binX[static_cast<size_t>(k)] += w * colorimetry::cieXbar(lambda_nm) / y;
             binZ[static_cast<size_t>(k)] += w * colorimetry::cieZbar(lambda_nm) / y;
