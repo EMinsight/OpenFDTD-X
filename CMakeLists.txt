@@ -941,6 +941,7 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/ParabolicEquation.cpp
     src/acoustics/core/SeaSurface.cpp
     src/acoustics/core/CavityResponse.cpp
+    src/acoustics/core/CalibratorTone.cpp
     # 直方体の室の鏡像法と、来る向きを保った多チャネル (両耳・Ambisonics・5.1/22.2) の RIR
     src/acoustics/core/ImageSource.cpp
     src/acoustics/core/SphericalHead.cpp
@@ -1058,6 +1059,7 @@ if(BUILD_TESTS)
         ultrasound_heat
         sea_surface
         cavity
+        calibrator
         spatial
         speaker_polar
         arrival_channel
@@ -1323,6 +1325,20 @@ if(BUILD_TESTS)
     add_test(NAME gui.worker COMMAND ofdx_test_worker)
     if(UNIX)
         set_tests_properties(acoustics.ultrasound_tab PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 実測 RIR 分析タブの、校正器の録音からの校正
+    qt_add_executable(ofdx_test_rir_calibration tests/test_rir_calibration.cpp)
+    target_include_directories(ofdx_test_rir_calibration PRIVATE src)
+    target_link_libraries(ofdx_test_rir_calibration PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_rir_calibration PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.rir_calibration COMMAND ofdx_test_rir_calibration)
+    if(UNIX)
+        set_tests_properties(acoustics.rir_calibration PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
