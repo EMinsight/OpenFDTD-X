@@ -17,6 +17,13 @@ namespace ofd {
 
 class Project;
 
+// 測定した頭 (SOFA)。file が空なら剛な球。計算の初めに読む
+struct HeadChoice {
+    QString file;
+    int     directions = 0, skipped = 0;            // 読んだ向きの数、ほかの距離で使わなかった数
+    double  gap_deg = 0.0;                          // 測った向きから最も離れた向き
+};
+
 struct SpatialRirJob {
     acoustics::ShoeboxRoom room;
     std::vector<acoustics::IsmSource> sources;
@@ -24,9 +31,7 @@ struct SpatialRirJob {
     acoustics::SpatialRirConfig config;
     int    objects = 0;            // 計算に入らない室内の物の数
     int    number = 0;             // エラーになった音源・受音点の番号 (1 起点)。BadHead なら SofaProblem
-    QString hrtf;                  // 測定した頭 (SOFA)。空なら剛な球。計算の初めに読む
-    int    headDirections = 0, headSkipped = 0;       // 読んだ向きの数、ほかの距離で使わなかった数
-    double headGap_deg = 0.0;      // 測った向きから最も離れた向き
+    HeadChoice head;
     double predictedRt[6] = { 0, 0, 0, 0, 0, 0 };   // 面の吸音率から Eyring の式 [s]
 };
 
@@ -59,12 +64,15 @@ struct SeatMapJob {
     std::vector<acoustics::IsmSource> sources;
     std::vector<std::array<double, 3>> seats;
     std::size_t lateFrom = 0;      // この番号からの席は、80 ms〜1 s の量 (IACC_L・G) も計算する
+    HeadChoice head;
 };
 SpatialRirStatus prepareSeatMap(const Project &p, const double size[3], const double source[3],
                                 const std::vector<std::array<double, 3>> &seats, std::size_t lateFrom, SeatMapJob *job);
 struct SeatMapResult {
     SpatialRirStatus status = SpatialRirStatus::Failed;
     std::vector<acoustics::SpatialMetrics> seats;
+    HeadChoice head;
+    int number = 0;                // BadHead の SofaProblem
 };
 SeatMapResult runSeatMap(const SeatMapJob &job, const std::atomic<bool> *cancel = nullptr,
                          const std::function<void(double)> &progress = nullptr);

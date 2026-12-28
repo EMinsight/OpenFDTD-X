@@ -32,6 +32,7 @@ public:
 
     void start();                                  // 計算中なら中止
     bool running() const { return m_cancel != nullptr; }
+    bool measuredHead() const { return m_used.directions > 0; }     // 結果が SOFA の頭によるものか
     // 代表の受音点 i の結果。無ければ nullptr
     const acoustics::SpatialMetrics *receiver(int i) const;
     const std::vector<acoustics::SpatialMetrics> &seats() const { return m_seats; }   // 格子 (前の列から) と受音点
@@ -54,6 +55,7 @@ private:
     QLabel *m_status;
     std::shared_ptr<std::atomic<bool>> m_cancel;
     QString m_key;
+    HeadChoice m_used;
     std::vector<acoustics::SpatialMetrics> m_seats;
 };
 

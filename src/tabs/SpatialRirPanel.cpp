@@ -173,8 +173,7 @@ QString inputKey(const ofd::SpatialRirJob &j)
     add(j.objects);
     add(int(j.config.format)); add(j.config.maxOrder); add(j.config.durationSeconds); add(j.config.facing_deg);
     add(j.config.sampleRateHz);
-    if (!j.hrtf.isEmpty()) k += j.hrtf + QString::number(QFileInfo(j.hrtf).lastModified().toMSecsSinceEpoch());
-    return k;
+    return k + ofd::SpatialRirPanel::headKey(j.head.file);
 }
 
 } // namespace
@@ -213,17 +212,53 @@ QString SpatialRirPanel::warnings(const SpatialRirResult &r)
     QStringList w;
     if (r.rir.shortened) w << I18n::tr("srir_w_short").arg(num(r.rir.rir.durationSeconds(), 2));
     if (r.job.objects > 0) w << I18n::tr("srir_w_objects").arg(r.job.objects);
-    if (r.job.config.measured) {
-        w << I18n::tr("srir_h_used").arg(r.job.headDirections);
-        if (r.job.headSkipped > 0) w << I18n::tr("srir_h_skip");
-        if (r.job.headGap_deg > 20.0) w << I18n::tr("srir_h_gap").arg(num(r.job.headGap_deg, 0));
-    }
+    w << headNotes(r.job.head);
     return w.join(QLatin1Char('\n'));
 }
 
 QString SpatialRirPanel::askHead(QWidget *parent, const QString &now)
 {
     return QFileDialog::getOpenFileName(parent, I18n::tr("srir_h_pick"), now, QStringLiteral("SOFA (*.sofa)"));
+}
+
+QString SpatialRirPanel::headKey(const QString &file)
+{
+    return file.isEmpty() ? file : file + QString::number(QFileInfo(file).lastModified().toMSecsSinceEpoch());
+}
+
+QStringList SpatialRirPanel::headNotes(const HeadChoice &h)
+{
+    QStringList w;
+    if (h.directions == 0) return w;
+    w << I18n::tr("srir_h_used").arg(h.directions);
+    if (h.skipped > 0) w << I18n::tr("srir_h_skip");
+    if (h.gap_deg > 20.0) w << I18n::tr("srir_h_gap").arg(num(h.gap_deg, 0));
+    return w;
+}
+
+QComboBox *SpatialRirPanel::headBox(Project *project, QWidget *parent)
+{
+    auto *box = new QComboBox(parent);
+    box->addItems({ I18n::tr("srir_h_sphere"), I18n::tr("srir_h_pick") });
+    box->setToolTip(I18n::tr("srir_h_tip"));
+    const auto show = [box, project] {
+        const QString &file = project->acoustic().imageSource.hrtf;
+        box->setItemText(1, file.isEmpty() ? I18n::tr("srir_h_pick") : I18n::tr("srir_h_file").arg(QFileInfo(file).fileName()));
+        box->setCurrentIndex(file.isEmpty() ? 0 : 1);
+    };
+    // 2 番目をもう一度選ぶと、別のファイルに替えられる
+    connect(box, &QComboBox::activated, box, [box, project, show](int i) {
+        const QString file = i == 1 ? askHead(box, project->acoustic().imageSource.hrtf) : QString();
+        if (i == 0 || !file.isEmpty()) {
+            project->acoustic().imageSource.hrtf = file;
+            project->touch();
+        }
+        show();
+    });
+    connect(project, &Project::changed, box, show);
+    connect(project, &Project::loaded, box, show);
+    show();
+    return box;
 }
 
 SpatialRirPanel::SpatialRirPanel(Project *project, QWidget *parent)
@@ -250,20 +285,9 @@ SpatialRirPanel::SpatialRirPanel(Project *project, QWidget *parent)
     m_format->addItems(formatNames());
     m_format->setToolTip(I18n::tr("srir_format_tip"));
     form->addRow(I18n::tr("srir_format"), m_format);
-    m_head = new QComboBox(this);
-    m_head->setObjectName(QStringLiteral("spatialHead"));
-    m_head->addItems({ I18n::tr("srir_h_sphere"), I18n::tr("srir_h_pick") });
-    m_head->setToolTip(I18n::tr("srir_h_tip"));
-    connect(m_head, &QComboBox::activated, this, [this](int i) {
-        AcousticOpts::ImageSource &s = m_p->acoustic().imageSource;
-        const QString file = i == 1 ? askHead(this, s.hrtf) : QString();
-        if (i == 0 || !file.isEmpty()) {
-            s.hrtf = file;
-            m_p->touch();
-        }
-        refresh();
-    });
-    form->addRow(I18n::tr("srir_head"), m_head);
+    QComboBox *head = headBox(m_p, this);
+    head->setObjectName(QStringLiteral("spatialHead"));
+    form->addRow(I18n::tr("srir_head"), head);
     m_face = new QCheckBox(I18n::tr("srir_face"), this);
     m_facing = new QDoubleSpinBox(this);
     m_facing->setRange(-360.0, 360.0);
@@ -370,8 +394,6 @@ void SpatialRirPanel::refresh()
     if (shown != names) { m_probe->clear(); m_probe->addItems(names); }
     m_probe->setCurrentIndex(qBound(0, s.probe, int(names.size()) - 1));
     m_format->setCurrentIndex(s.format);
-    m_head->setItemText(1, s.hrtf.isEmpty() ? I18n::tr("srir_h_pick") : I18n::tr("srir_h_file").arg(QFileInfo(s.hrtf).fileName()));
-    m_head->setCurrentIndex(s.hrtf.isEmpty() ? 0 : 1);
     m_order->setValue(s.maxOrder);
     m_duration->setValue(s.duration_s);
     m_face->setChecked(s.faceSource);

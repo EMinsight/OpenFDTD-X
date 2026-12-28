@@ -70,6 +70,22 @@ double bearing_deg(const double from[3], const double to[3])
     return std::hypot(dx, dy) > 1e-9 ? qRadiansToDegrees(std::atan2(dy, dx)) : 0.0;
 }
 
+// 頭のファイルを読んで config に入れる。戻り値は SofaProblem (0 = 使える、またはファイルの指定なし)
+int loadHead(HeadChoice *h, acoustics::SpatialRirConfig *config)
+{
+    if (h->file.isEmpty()) return 0;
+    SofaHead head;
+    const SofaProblem why = readSofaHead(h->file, &head);
+    if (why != SofaProblem::None) return int(why);
+    const auto table = acoustics::MeasuredHead::build(head.impulses, config->sampleRateHz);
+    if (!table.success()) return int(SofaProblem::Unusable);
+    config->measured = table.value();
+    h->directions = int(table.value()->directions());
+    h->skipped = head.skipped;
+    h->gap_deg = table.value()->widestGap_deg();
+    return 0;
+}
+
 } // namespace
 
 QString spatialFormatTag(acoustics::SpatialFormat f)
@@ -139,7 +155,7 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job)
 
     SpatialRirConfig &c = job->config;
     c.sampleRateHz = std::max(a.sampleRate, 32000);
-    job->hrtf = o.hrtf;
+    job->head.file = o.hrtf;
     c.format = SpatialFormat(qBound(0, o.format, int(SpatialFormat::Surround222)));
     c.maxOrder = o.maxOrder > 0 ? o.maxOrder : -1;
     c.durationSeconds = o.duration_s;
@@ -188,6 +204,7 @@ SpatialRirStatus prepareSeatMap(const Project &p, const double size[3], const do
     if (!fillRoom(p, &job->room)) return St::NoAbsorption;
     job->sources.push_back(s);
     job->seats = seats;
+    job->head.file = p.acoustic().imageSource.hrtf;
     return St::Ok;
 }
 
@@ -198,6 +215,14 @@ SeatMapResult runSeatMap(const SeatMapJob &job, const std::atomic<bool> *cancel,
     SeatMapResult out;
     const std::size_t n = job.seats.size();
     out.seats.resize(n);
+    out.head = job.head;
+    SpatialRirConfig common;
+    common.maxPaths = 200000;                      // 小さな室で、後期の鏡像が増えすぎないように
+    out.number = loadHead(&out.head, &common);
+    if (out.number) {
+        out.status = SpatialRirStatus::BadHead;
+        return out;
+    }
     std::atomic<std::size_t> next(0), done(0);
     std::atomic<bool> bad(false);
     std::mutex lock;
@@ -206,9 +231,8 @@ SeatMapResult runSeatMap(const SeatMapJob &job, const std::atomic<bool> *cancel,
     const auto work = [&] {
         for (std::size_t k = next++; k < n && !stop(); k = next++) {
             const std::size_t i = n - 1 - k;       // 時間のかかる後ろの席 (後期も計算) から
-            SpatialRirConfig c;
+            SpatialRirConfig c = common;
             c.facing_deg = bearing_deg(job.seats[i].data(), job.sources[0].pos);
-            c.maxPaths = 200000;                   // 小さな室で、後期の鏡像が増えすぎないように
             try {
                 const AcousticResult<SpatialMetrics> m =
                     spatialMetrics(job.room, job.sources, job.seats[i].data(), c, i >= job.lateFrom ? 0.92 : 0.0,
@@ -236,22 +260,9 @@ SpatialRirResult runSpatialRir(const SpatialRirJob &job, bool metrics, const std
     typedef SpatialRirStatus St;
     SpatialRirResult out;
     out.job = job;
-    if (!job.hrtf.isEmpty() && (metrics || job.config.format == SpatialFormat::Binaural)) {
-        SofaHead head;
-        SofaProblem why = readSofaHead(job.hrtf, &head);
-        if (why == SofaProblem::None) {
-            const auto table = MeasuredHead::build(head.impulses, job.config.sampleRateHz);
-            if (table.success()) {
-                out.job.config.measured = table.value();
-                out.job.headDirections = int(table.value()->directions());
-                out.job.headSkipped = head.skipped;
-                out.job.headGap_deg = table.value()->widestGap_deg();
-            } else {
-                why = SofaProblem::Unusable;
-            }
-        }
-        if (why != SofaProblem::None) {
-            out.job.number = int(why);
+    if (metrics || job.config.format == SpatialFormat::Binaural) {
+        out.job.number = loadHead(&out.job.head, &out.job.config);
+        if (out.job.number) {
             out.status = St::BadHead;
             return out;
         }

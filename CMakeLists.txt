@@ -1201,6 +1201,8 @@ if(BUILD_TESTS)
     qt_add_executable(ofdx_test_seat_spatial tests/test_seat_spatial.cpp)
     target_include_directories(ofdx_test_seat_spatial PRIVATE src)
     target_link_libraries(ofdx_test_seat_spatial PRIVATE ofdx_gui)
+    target_compile_definitions(ofdx_test_seat_spatial PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     set_target_properties(ofdx_test_seat_spatial PROPERTIES
         WIN32_EXECUTABLE OFF
         MACOSX_BUNDLE    OFF

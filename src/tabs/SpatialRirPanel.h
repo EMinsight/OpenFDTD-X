@@ -20,6 +20,7 @@ namespace ofd {
 
 class MiniPlot;
 class Project;
+struct HeadChoice;
 struct SpatialRirJob;
 struct SpatialRirResult;
 enum class SpatialRirStatus;
@@ -42,6 +43,9 @@ public:
     static QString statusText(SpatialRirStatus s, int number);
     // SOFA ファイルを選ぶ窓。取り消したら空
     static QString askHead(QWidget *parent, const QString &now);
+    static QComboBox *headBox(Project *project, QWidget *parent);       // 頭の選択。設定はほかの画面と共通
+    static QString headKey(const QString &file);                        // ファイルを上書きしたら変わる文字列
+    static QStringList headNotes(const HeadChoice &h);                  // 使った頭と、その注意
     static QString warnings(const SpatialRirResult &r);
 
 private:
@@ -57,7 +61,6 @@ private:
     QComboBox       *m_probe, *m_format;
     QSpinBox        *m_order;
     QDoubleSpinBox  *m_duration, *m_facing, *m_scatter;
-    QComboBox       *m_head;
     QCheckBox       *m_face;
     QPushButton     *m_run, *m_save, *m_use;
     QLabel          *m_status;

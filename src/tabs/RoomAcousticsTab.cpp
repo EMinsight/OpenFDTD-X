@@ -758,12 +758,14 @@ const bool s_i18n = [] {
               "IACC metrics come from “Compute seat by seat” below. %1");
     I18n::reg("rah_spatial_ism",
               "▸ LF/LFC/IACC は「席ごとに計算」の結果 (直方体の室の鏡像法、頭は"
-              "剛な球)。IACC_L は 80 ms〜1 s。G_late は Barron 修正理論の 80 ms "
+              "%2)。IACC_L は 80 ms〜1 s。G_late は Barron 修正理論の 80 ms "
               "以降エネルギー。%1",
               "▸ LF, LFC and IACC are the results of “Compute seat by seat” "
-              "(image sources in a box-shaped room, rigid-sphere head). IACC_L "
+              "(image sources in a box-shaped room, %2). IACC_L "
               "covers 80 ms to 1 s. G_late is the post-80 ms energy of Barron's "
               "revised theory. %1");
+    I18n::reg("rah_head_sphere", "剛な球", "rigid-sphere head");
+    I18n::reg("rah_head_sofa", "選んだ SOFA の測定", "head from the chosen SOFA file");
     I18n::reg("rah_on_centre",
               " · この受音点は音源と同じく室の中心線の上にあり、左右の反射が"
               "そろって届くため、LF と BQI は低く、IACC_L は高く出ます。横へずれた"
@@ -3372,7 +3374,9 @@ void RoomAcousticsTab::refreshSpatialPage()
          I18n::tr(m.Glate >= 0 ? "rah_ok" : "ra_check"),
          m.Glate >= 0 ? kOk : kWarn);
 
-    m_spatialNote->setText(I18n::tr(ism ? "rah_spatial_ism" : "rah_spatial_method")
+    QString how = I18n::tr(ism ? "rah_spatial_ism" : "rah_spatial_method");
+    if (ism) how.replace(QStringLiteral("%2"), I18n::tr(m_seatPanel->measuredHead() ? "rah_head_sofa" : "rah_head_sphere"));
+    m_spatialNote->setText(how
         .arg(I18n::tr("rah_rcv_shared").arg(I18n::tr(kReceiverKey[rcvIdx]))
              + (bqiPub ? " · BQI: " + I18n::tr("rah_bqi_pub")
                 : ism  ? QString() : " · " + I18n::tr("rah_bqi_none")))

@@ -46,12 +46,18 @@ const bool s_i18n = [] {
         "Balconies, splayed walls and other departures from a box have no effect.");
     I18n::reg("ssp_head", "\n頭は剛な球で計算しているので、ダミーヘッドの測定値とは一致しません。",
               "\nThe head is a rigid sphere, so the values differ from dummy-head measurements.");
+    I18n::reg("ssp_headbox", "頭 (BQI):", "Head (BQI):");
     I18n::reg("ssp_e_size", "室の寸法が 0 です。「残響計算」で室の寸法を入れてください。",
               "The room has no size. Enter its dimensions on the Reverberation tab.");
     I18n::reg("ssp_e_out", "音源 (高さ 1.5 m) か席 (高さ 1.2 m) が、室の高さ %1 m を超えています。",
               "The source (1.5 m high) or the seats (1.2 m) are above the room height of %1 m.");
     return true;
 }();
+
+QString keyOf(const ofd::SeatMapJob &j)
+{
+    return ofd::spatialInputKey(j.room, j.sources) + ofd::SpatialRirPanel::headKey(j.head.file);
+}
 
 double value(const ofd::acoustics::SpatialMetrics &m, int what)
 {
@@ -77,6 +83,10 @@ SeatSpatialPanel::SeatSpatialPanel(Project *project, const Point &source, const 
     m_what->addItems({ I18n::tr("ssp_bqi"), I18n::tr("ssp_lf"), I18n::tr("ssp_lfc") });
     row->addWidget(m_run);
     row->addWidget(m_what);
+    row->addWidget(new QLabel(I18n::tr("ssp_headbox"), this));
+    QComboBox *head = SpatialRirPanel::headBox(m_p, this);
+    head->setObjectName(QStringLiteral("seatHead"));
+    row->addWidget(head);
     row->addStretch(1);
     v->addLayout(row);
     m_view = new SeatMapView(this);
@@ -120,7 +130,7 @@ void SeatSpatialPanel::refresh()
 {
     if (m_key.isEmpty()) return;
     SeatMapJob job;
-    if (prepare(&job) != SpatialRirStatus::Ok || spatialInputKey(job.room, job.sources) != m_key) clear(I18n::tr("ssp_idle"));
+    if (prepare(&job) != SpatialRirStatus::Ok || keyOf(job) != m_key) clear(I18n::tr("ssp_idle"));
 }
 
 void SeatSpatialPanel::clear(const QString &status)
@@ -129,6 +139,7 @@ void SeatSpatialPanel::clear(const QString &status)
     m_run->setText(I18n::tr("ssp_run"));
     m_key.clear();
     m_seats.clear();
+    m_used = HeadChoice();
     showResult();
     m_status->setText(status);
     emit resultChanged();
@@ -146,7 +157,7 @@ void SeatSpatialPanel::start()
         return;
     }
     clear(I18n::tr("ssp_running").arg(0));
-    m_key = spatialInputKey(job.room, job.sources);
+    m_key = keyOf(job);
     auto out = std::make_shared<SeatMapResult>();
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     m_cancel = cancel;
@@ -170,8 +181,9 @@ void SeatSpatialPanel::start()
         if (m_cancel != cancel) return;            // 中止したか、設定が変わった
         m_cancel.reset();
         m_run->setText(I18n::tr("ssp_run"));
-        if (out->status != SpatialRirStatus::Ok) { clear(SpatialRirPanel::statusText(out->status, 0)); return; }
+        if (out->status != SpatialRirStatus::Ok) { clear(SpatialRirPanel::statusText(out->status, out->number)); return; }
         m_seats = out->seats;
+        m_used = out->head;
         showResult();
         emit resultChanged();
     });
@@ -200,7 +212,8 @@ void SeatSpatialPanel::showResult()
     const auto num = [](double v) { return QString::number(v, 'f', 2); };
     m_status->setText(I18n::tr("ssp_done")
         .arg(num(sum / double(cells.size())), num(low), num(high), num(scaleLow(what)), num(scaleHigh(what)))
-        .arg(a.roomL).arg(a.roomW).arg(a.roomH) + (what == 0 ? I18n::tr("ssp_head") : QString()));
+        .arg(a.roomL).arg(a.roomW).arg(a.roomH) + (what != 0 ? QString()
+            : measuredHead() ? QLatin1Char('\n') + SpatialRirPanel::headNotes(m_used).join(QLatin1Char('\n')) : I18n::tr("ssp_head")));
 }
 
 } // namespace ofd

@@ -2,6 +2,7 @@
 #include "I18n.h"
 #include "core/Project.h"
 #include "core/RoomAcoustics.h"
+#include "io/H5Reader.h"
 #include "kernel/SpatialRirJob.h"
 #include "tabs/RoomAcousticsTab.h"
 #include "tabs/SeatSpatialPanel.h"
@@ -122,6 +123,45 @@ int main(int argc, char **argv)
     what->setCurrentIndex(1);
     check(status->text().contains(two(mean[1])) && !status->text().contains(I18n::tr("ssp_head")), "the mean of LF");
     std::printf("BQI %.3f LF %.3f / P1 BQI %.3f LF %.3f IACC_L %.3f\n", mean[0], mean[1], m->bqi(), m->lf, m->iaccLate);
+    // 測定した頭を選ぶと、結果を捨てて、その頭で計算し直す。1 席の計算と一致する
+    const auto noteHas = [&](const char *key) {
+        for (QLabel *l : tab.findChildren<QLabel *>()) if (l->text().contains(I18n::tr(key))) return true;
+        return false;
+    };
+    check(noteHas("rah_head_sphere"), "the note names the sphere");
+    auto *head = tab.findChild<QComboBox *>("seatHead");
+    check(head && head->currentIndex() == 0, "a rigid sphere at first");
+    if (!head) return 1;
+    const std::vector<acoustics::SpatialMetrics> before = panel->seats();
+    a.imageSource.hrtf = QStringLiteral(OFDX_TEST_DATA "/sofa/plain.sofa");
+    p.touch();
+    check(!panel->receiver(0) && head->currentIndex() == 1, "choosing a measured head drops the result");
+    run->click();
+    what->setCurrentIndex(0);
+    std::printf("%lld ms with the measured head\n", (long long)wait());
+    if (H5Reader::available()) {
+        m = panel->receiver(1);
+        double apart = 0, lfApart = 0;
+        for (std::size_t i = 0; m && i < 192; ++i) {
+            apart = std::max(apart, std::fabs(panel->seats()[i].bqi() - before[i].bqi()));
+            lfApart = std::max(lfApart, std::fabs(panel->seats()[i].lf - before[i].lf));
+        }
+        std::printf("BQI changes by up to %.3f\n", apart);
+        check(m && apart > 0.05 && lfApart < 1e-12, "BQI follows the head; LF does not depend on it");
+        check(panel->measuredHead() && noteHas("rah_head_sofa") && !noteHas("rah_head_sphere")
+                  && status->text().contains(I18n::tr("srir_h_used").arg(61)) && !status->text().contains(I18n::tr("ssp_head")), "and the screen says so");
+    }
+    a.imageSource.hrtf = QStringLiteral("none.sofa");
+    p.touch();
+    run->click();
+    wait();
+    check(!panel->receiver(0) && status->text() == I18n::tr(H5Reader::available() ? "srir_h_e2" : "srir_h_e1"), "a missing file is reported");
+    a.imageSource.hrtf.clear();
+    p.touch();
+    run->click();
+    wait();
+    check(panel->receiver(0) && panel->seats()[5].bqi() == before[5].bqi() && !panel->measuredHead(), "the sphere again");
+    what->setCurrentIndex(1);
     // 別の席を選ぶと、その席の値
     QComboBox *seat = nullptr;
     for (QComboBox *b : tab.findChildren<QComboBox *>())
