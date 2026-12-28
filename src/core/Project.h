@@ -1082,12 +1082,12 @@ struct UnderwaterOpts {
     int     numRcvRange = 501;        // NR
 
     // ── 海面 (.ofdx "underwater.surface" — 追加キー) ────────────────────────
-    // BELLHOP の海面粗さ σ [m] は SSP 行の SIGMA。有義波高 Hs との関係は
-    // レイリー海面で σ = Hs/4。**既定は鏡面 (σ = 0) = 従来の .env と一致**で、
-    // 「Bragg 散乱」を明示的に選んだときだけ粗さが入る。
+    // 海面の粗さ σ [m] = Hs/4 (Hs は有義波高)。**既定は鏡面 (σ = 0) = 従来の .env と
+    // 一致**で、「粗さによる損失」を選んだときだけ、反射係数の表 (.trc) として入る
+    // (.env の SIGMA は bellhopcxx が読み捨てる)。
     double  waveHeight_m = 1.5;       // 有義波高 Hs
     bool    surfSpecular = true;      // 鏡面として扱う (σ = 0)
-    bool    surfBragg = false;        // 粗さによる散乱を含む (σ = Hs/4)
+    bool    surfBragg = false;        // 粗さによる損失を入れる (σ = Hs/4)
 
     // ── 伝搬損失の項と距離範囲 (.ofdx "underwater.tl" — 追加キー) ───────────
     // 幾何拡散は BELLHOP の解に内在するので切り替えられない。体積吸収

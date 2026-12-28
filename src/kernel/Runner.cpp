@@ -395,58 +395,15 @@ void Runner::start(Project *project, const RunConfig &cfg)
             return;
         }
         m_ofdPath = QDir(m_cfg.workingDir).filePath(baseName + ".env");
-        QFile env(m_ofdPath);
-        if (!env.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            emit logLine("error: cannot write .env: " + env.errorString());
+        m_cfg.bellhopDims = BellhopIO::propagation(project->underwater());
+        QString err;
+        QStringList log;
+        const bool ok = BellhopIO::writeCase(project->underwater(), m_cfg.workingDir, baseName, nullptr, true, &err, &log);
+        for (const QString &l : log) emit logLine(l);
+        if (!ok) {
+            emit logLine("error: " + err);
             finish(false);
             return;
-        }
-        m_cfg.bellhopDims = BellhopIO::propagation(project->underwater());
-        env.write(BellhopIO::envText(*project).toUtf8());
-        env.close();
-        // 海底地形 (BTYFIL)。断面が無ければ書かず、前回実行の残骸も消す
-        // (残っていると .env 側が 'A~' でなくても紛らわしいうえ、次回
-        //  地形を外した実行で古い地形を拾う事故になる)。
-        const QString btyPath =
-            QDir(m_cfg.workingDir).filePath(baseName + ".bty");
-        const QString bty = BellhopIO::btyText(*project);
-        if (bty.isEmpty()) {
-            QFile::remove(btyPath);
-        } else {
-            QFile f(btyPath);
-            if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                emit logLine("error: cannot write .bty: " + f.errorString());
-                finish(false);
-                return;
-            }
-            f.write(bty.toUtf8());
-            f.close();
-            const QStringList lines = bty.split('\n');
-            QString count = lines.value(1);
-            if (m_cfg.bellhopDims > 0)
-                count += QStringLiteral(" x ") + lines.value(3);
-            emit logLine(QStringLiteral("bathymetry: %1 (%2 points)")
-                             .arg(QFileInfo(btyPath).fileName(), count));
-        }
-        // 音源ビームパターン (SBPFIL)。.bty と同じ理由で、無効なときは
-        // 前回実行の残骸を消す (.env 側が '*' でなくても紛らわしい)。
-        const QString sbpPath =
-            QDir(m_cfg.workingDir).filePath(baseName + ".sbp");
-        const QString sbp = BellhopIO::sbpText(*project);
-        if (sbp.isEmpty()) {
-            QFile::remove(sbpPath);
-        } else {
-            QFile f(sbpPath);
-            if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                emit logLine("error: cannot write .sbp: " + f.errorString());
-                finish(false);
-                return;
-            }
-            f.write(sbp.toUtf8());
-            f.close();
-            emit logLine(QStringLiteral("source beam pattern: %1 (%2 points)")
-                             .arg(QFileInfo(sbpPath).fileName())
-                             .arg(sbp.split('\n').value(0).section('\t', 0, 0)));
         }
         m_totalSteps = 1;
         m_postPending = false;

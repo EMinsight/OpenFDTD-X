@@ -1205,6 +1205,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 海洋環境タブの .env の書き出しと、海面の粗さの表示
+    qt_add_executable(ofdx_test_ocean_export tests/test_ocean_export.cpp)
+    target_include_directories(ofdx_test_ocean_export PRIVATE src)
+    target_link_libraries(ofdx_test_ocean_export PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_ocean_export PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.ocean_export COMMAND ofdx_test_ocean_export)
+    if(UNIX)
+        set_tests_properties(underwater.ocean_export PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 日本語表示の画面に英語の説明が残っていないこと
     qt_add_executable(ofdx_test_japanese_ui tests/test_japanese_ui.cpp)
     target_include_directories(ofdx_test_japanese_ui PRIVATE src)

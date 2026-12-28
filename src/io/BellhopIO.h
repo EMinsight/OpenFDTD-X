@@ -17,8 +17,14 @@
 // 角度ごとの相対レベル [dB] の表を書き出し、.env の RunType 3 文字目を '*'
 // にして読ませる (bellhopcuda src/module/sbp.hpp)。**既定は無効**で、その
 // ときの .env は従来とバイト一致する。
+//
+// 海面の粗さ (.trc): .env の SIGMA は bellhopcxx が**読み捨てる**
+// (include/bhc/structs.hpp "Read and echoed but never used")。粗さがあるときは、
+// 角度ごとの反射係数の表を .trc に書き、SSPOPT の 2 文字目を 'F' にして読ませる。
+// 粗さが無ければ書かず、.env は従来とバイト一致する。
 #pragma once
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include "../core/SourceDirectivity.h"
@@ -34,6 +40,15 @@ public:
     // .env テキストを生成する。設定が不足していても実行可能な既定値で
     // 埋める (SSP が 2 点未満なら等速 1500 m/s の 2 点プロファイル)。
     static QString envText(const Project &p);
+    // rx を渡すと、受波器をその 1 点だけにする (到達の計算をやり直すとき)
+    struct Receiver { double depth_m = 0.0, range_km = 0.0; };
+    static QString envText(const UnderwaterOpts &u, const Receiver *rx = nullptr);
+
+    // <dir>/<base>.env と、それが参照する .bty / .sbp / .trc を書く。
+    // removeStale なら、要らない付随ファイルが残っていれば消す (実行フォルダー用)。
+    // log には書いた付随ファイルを 1 行ずつ足す
+    static bool writeCase(const UnderwaterOpts &u, const QString &dir, const QString &base,
+                          const Receiver *rx, bool removeStale, QString *err, QStringList *log = nullptr);
 
     // ── 方位方向の広がり (Nx2D / 3D) ────────────────────────────────────
     // カーネルへ渡す次元。0=2D 1=Nx2D 2=3D。TL を計算しないモード (射線・
@@ -54,13 +69,21 @@ public:
 
     // .sbp (音源ビームパターン) テキスト。無効なら空文字列を返す。
     static QString sbpText(const Project &p);
+    static QString btyText(const UnderwaterOpts &u);
+    static QString sbpText(const UnderwaterOpts &u);
+
+    // .trc (海面の反射係数の表) テキスト。粗さが無ければ空文字列を返す。
+    static QString trcText(const UnderwaterOpts &u);
+    // 粗い海面の、鏡面方向へそろって返る反射の大きさ exp(−2 (kσ sin θ)²)。
+    // θ は海面から測った角度、k = 2πf/c (c は海面の音速)。Rayleigh / Kirchhoff の近似
+    static double surfaceReflection(const UnderwaterOpts &u, double grazing_deg);
 
     // 実行ケース名 (FILEROOT)。.env / .bty / .prt / .shd の共通ベース名。
     static QString caseName(const Project &p);
 
     // ── 設定 → .env の値 (タブの表示と selftest が共有する純関数) ─────────
-    // 海面の RMS 粗さ σ [m] = SSP 行の SIGMA。レイリー海面で σ = Hs/4。
-    // 「鏡面」を選んでいる (既定) か「Bragg 散乱」が外れていれば 0。
+    // 海面の RMS 粗さ σ [m] = 有義波高 Hs / 4。
+    // 「鏡面」を選んでいる (既定) か「粗さによる損失」が外れていれば 0。
     static double surfaceSigma(const UnderwaterOpts &u);
     // 射出角の扇 [deg]。指向性を選ぶと ±ビーム幅/2 と交差させる。
     // ただし .sbp を渡すときは**絞らない** (パターンが重み付けを持つ)。
@@ -69,7 +92,8 @@ public:
     static bool patternEnabled(const UnderwaterOpts &u);
     // 指向性の選択 → パターンの形 (1=ガウス開口 2=一様励振の直線開口)。
     static dir::Shape patternShape(const UnderwaterOpts &u);
-    // SSPOPT 文字列。体積吸収 (Thorp) を選ぶと 4 文字目 'T' が付く。
+    // SSPOPT 文字列。体積吸収 (Thorp) を選ぶと 4 文字目 'T' が付き、
+    // 海面に粗さがあると 2 文字目が 'V' (真空) から 'F' (.trc の表) になる。
     static QString sspOption(const UnderwaterOpts &u);
     // 底の深さ [m] — SSP の最深点 (2 点未満なら既定 100 m) と地形断面の
     // 最深点の大きい方。.env の RD / 底面層 / ZBOX と 3D シーンの海が

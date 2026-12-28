@@ -188,6 +188,8 @@ const bool s_i18n = [] {
     I18n::reg("oe_apply_btn", "✓ 環境を適用 (SSP + 地形 + 底質)",
               "✓ Apply environment (SSP + bathymetry + sediment)");
     I18n::reg("oe_export_btn", "📄 .env 書出し", "📄 Export .env");
+    I18n::reg("oe_export_ok", "書き出しました: %1", "Written: %1");
+    I18n::reg("oe_export_ng", "書き出せませんでした: %1", "Could not be written: %1");
     I18n::reg("oe_apply_note",
               "▸ 適用: SSP・底質・伝搬距離を水中音響タブへ反映。Bellhop "
               "環境ファイル (.env) と地形 (.bty) は計算実行時にも自動生成"
@@ -1277,22 +1279,24 @@ OceanEnvironmentTab::OceanEnvironmentTab(Project *project, QWidget *parent)
     sa->vbox()->addLayout(chkRow);
     auto *btnRow = new QHBoxLayout();
     auto *applyBtn = new QPushButton(I18n::tr("oe_apply_btn"), sa);
-    // .env は実際に書出せる (計算実行時と同じ BellhopIO::envText)。
-    // .bty / .ssp は未実装のためボタン名から外す
+    // 計算実行時と同じ .env と付随ファイルを書く (BellhopIO::writeCase)
     auto *exportBtn = new QPushButton(I18n::tr("oe_export_btn"), sa);
     connect(exportBtn, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getSaveFileName(
             this, I18n::tr("oe_export_btn"),
             QStringLiteral("underwater.env"), "BELLHOP env (*.env)");
         if (path.isEmpty()) return;
-        QFile f(path);
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
-        f.write(BellhopIO::envText(*m_p).toUtf8());
+        exportEnv(path);
     });
     btnRow->addWidget(applyBtn);
     btnRow->addWidget(exportBtn);
     btnRow->addStretch(1);
     sa->vbox()->addLayout(btnRow);
+    m_exportNote = new QLabel(sa);
+    m_exportNote->setObjectName(QStringLiteral("oe_export_note"));
+    m_exportNote->setWordWrap(true);
+    m_exportNote->hide();
+    sa->vbox()->addWidget(m_exportNote);
     sa->vbox()->addWidget(m_planNote);
     auto *applyNote = new QLabel(I18n::tr("oe_apply_note"), sa);
     applyNote->setWordWrap(true);
@@ -1397,6 +1401,23 @@ void OceanEnvironmentTab::computeSsp()
     m_cMinIdx = 0;
     for (int i = 1; i < m_ssp.size(); ++i)
         if (m_ssp[i].c < m_ssp[m_cMinIdx].c) m_cMinIdx = i;
+}
+
+bool OceanEnvironmentTab::exportEnv(const QString &path)
+{
+    const QFileInfo fi(path);
+    // 「a.b.env」の名前は a.b。拡張子が違うときは、そのまま名前に使う
+    const QString base = fi.suffix().compare(QLatin1String("env"), Qt::CaseInsensitive) == 0 ? fi.completeBaseName() : fi.fileName();
+    const UnderwaterOpts &u = m_p->underwater();
+    QString err;
+    const bool ok = BellhopIO::writeCase(u, fi.path(), base, nullptr, false, &err);
+    QStringList names{ base + QStringLiteral(".env") };
+    if (!BellhopIO::btyText(u).isEmpty()) names << base + QStringLiteral(".bty");
+    if (!BellhopIO::sbpText(u).isEmpty()) names << base + QStringLiteral(".sbp");
+    if (!BellhopIO::trcText(u).isEmpty()) names << base + QStringLiteral(".trc");
+    m_exportNote->setText(ok ? I18n::tr("oe_export_ok").arg(names.join(QStringLiteral(", "))) : I18n::tr("oe_export_ng").arg(err));
+    m_exportNote->show();
+    return ok;
 }
 
 void OceanEnvironmentTab::requery()

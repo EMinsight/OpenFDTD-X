@@ -13063,8 +13063,8 @@ static void testUnderwaterBathymetry()
         check(env.contains("\n0 0.8 1200\t"),
               "bathy: bottom depth is extended to the deepest bathymetry point, "
               "and SIGMA comes from the wave height");
-        check(env.split('\n')[3].startsWith("'CVWT'"),
-              "bathy: volume absorption reaches SSPOPT");
+        check(env.split('\n')[3].startsWith("'CFWT'"),
+              "bathy: volume absorption and the rough surface reach SSPOPT");
         check(env.contains(QStringLiteral("\n0.75 ")
                            + QString::number(u.rangeMax_km) + " /"),
               "bathy: the lower range bound reaches the receiver-range line");
@@ -13405,10 +13405,70 @@ static void testBellhop()
               "bellhop: Bragg scattering turns a 2 m sea into sigma = Hs/4");
         check(BellhopIO::envText(p).split('\n')[4].startsWith("0 0.5 3000"),
               "bellhop: sigma is written as SIGMA on the SSP line");
+        // カーネルは SIGMA を読み捨てるので、粗さは反射係数の表 (.trc) で渡す
+        check(BellhopIO::sspOption(u) == QStringLiteral("CFW"),
+              "bellhop: a rough surface is read from a reflection table");
+        {
+            const double f0 = u.sonarFreq_kHz;
+            u.sonarFreq_kHz = 1.0;
+            double cTop = u.ssp.first().c_mps;
+            const double g = 2.0 * 3.14159265358979323846 * 1000.0 / cTop * 0.5 * std::sin(3.14159265358979323846 / 18.0);
+            check(std::fabs(BellhopIO::surfaceReflection(u, 10.0) - std::exp(-2.0 * g * g)) < 1e-12
+                      && BellhopIO::surfaceReflection(u, 0.0) == 1.0,
+                  "bellhop: coherent reflection exp(-2 (k sigma sin theta)^2)");
+            const auto table = [&] {
+                QVector<QVector<double>> rows;
+                const QStringList lines = BellhopIO::trcText(u).split('\n', Qt::SkipEmptyParts);
+                for (int i = 1; i < lines.size(); ++i) {
+                    QVector<double> row;
+                    for (const QString &c : lines[i].split(' ')) row << c.toDouble();
+                    rows << row;
+                }
+                return qMakePair(lines.value(0).section('\t', 0, 0).toInt(), rows);
+            };
+            for (const double khz : { 0.05, 1.0, 50.0 }) {
+                u.sonarFreq_kHz = khz;
+                const auto t = table();
+                bool order = t.second.size() == t.first && t.first >= 100 && t.first < 400
+                             && t.second.first()[0] == 0.0 && t.second.last()[0] == 90.0;
+                double worst = 0.0;
+                for (int i = 0; order && i + 1 < t.second.size(); ++i) {
+                    const QVector<double> &a = t.second[i], &b = t.second[i + 1];
+                    order = b[0] > a[0] && a[2] == 180.0;
+                    worst = std::max(worst, std::fabs(0.5 * (a[1] + b[1]) - BellhopIO::surfaceReflection(u, 0.5 * (a[0] + b[0]))));
+                }
+                check(order, "bellhop: the table runs from 0 to 90 degrees in increasing order");
+                check(worst < 3e-4, "bellhop: straight lines between the rows follow the formula");
+            }
+            u.sonarFreq_kHz = f0;
+        }
+        // .env と付随ファイルをまとめて書く
+        {
+            QTemporaryDir dir;
+            QString err;
+            QStringList log;
+            const auto has = [&](const char *ext) { return QFile::exists(dir.filePath(QStringLiteral("c") + ext)); };
+            check(BellhopIO::writeCase(u, dir.path(), "c", nullptr, true, &err, &log) && has(".env") && has(".trc") && !has(".bty")
+                      && log.size() == 1 && log[0].contains("c.trc"),
+                  "bellhop: a rough case is written with its table");
+            u.surfSpecular = true;
+            check(BellhopIO::writeCase(u, dir.path(), "c", nullptr, false, &err) && has(".trc")
+                      && BellhopIO::writeCase(u, dir.path(), "c", nullptr, true, &err) && !has(".trc"),
+                  "bellhop: a table left from the last run is removed only in the run folder");
+            u.surfSpecular = false;
+            const BellhopIO::Receiver rx{ 42.0, 7.5 };
+            const QString one = BellhopIO::envText(u, &rx);
+            check(one.contains("1\t\t\t! NRD\n42 /") && one.contains("1\t\t\t! NR\n7.5 /") && !one.contains("! NRD\n201"),
+                  "bellhop: a single receiver can be asked for");
+            check(!BellhopIO::writeCase(u, dir.filePath("missing"), "c", nullptr, true, &err) && err.contains(".env"),
+                  "bellhop: a folder that is not there is reported");
+        }
         // 鏡面が優先 (両方チェックされても粗さは入らない)
         u.surfSpecular = true;
         check(BellhopIO::surfaceSigma(u) == 0.0,
               "bellhop: specular wins over Bragg when both are set");
+        check(BellhopIO::sspOption(u) == QStringLiteral("CVW") && BellhopIO::trcText(u).isEmpty(),
+              "bellhop: and no table is written");
         u.surfBragg = false;
         u.waveHeight_m = UnderwaterOpts{}.waveHeight_m;
 

@@ -3,6 +3,8 @@
 #include "BeamPatternCsv.h"
 #include "../core/Project.h"
 
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QTextStream>
 #include <algorithm>
@@ -222,9 +224,12 @@ void BellhopIO::beamAngles(const UnderwaterOpts &u, double *a1, double *a2)
     if (a2) *a2 = hi;
 }
 
-QString BellhopIO::sbpText(const Project &p)
+QString BellhopIO::sbpText(const Project &p) { return sbpText(p.underwater()); }
+QString BellhopIO::btyText(const Project &p) { return btyText(p.underwater()); }
+QString BellhopIO::envText(const Project &p) { return envText(p.underwater()); }
+
+QString BellhopIO::sbpText(const UnderwaterOpts &u)
 {
-    const UnderwaterOpts &u = p.underwater();
     if (!patternEnabled(u)) return QString();
 
     // 表は射出角の扇を必ず内側に含める幅にする。BELLHOP は表の外を
@@ -273,15 +278,91 @@ QString BellhopIO::sbpText(const Project &p)
 
 QString BellhopIO::sspOption(const UnderwaterOpts &u)
 {
-    // C = SSP 区分線形, V = 海面は真空 (完全反射), W = 減衰は dB/波長。
+    // C = SSP 区分線形, V = 海面は真空 (完全反射) / F = 反射係数の表 (.trc), W = 減衰は dB/波長。
     // 4 文字目 'T' で Thorp の体積吸収が加わる (BELLHOP の SSPOPT)。
-    return u.tlAbsorb ? QStringLiteral("CVWT") : QStringLiteral("CVW");
+    const QString top = surfaceSigma(u) > 0.0 ? QStringLiteral("CFW") : QStringLiteral("CVW");
+    return u.tlAbsorb ? top + QLatin1Char('T') : top;
 }
 
-QString BellhopIO::btyText(const Project &p)
+// kσ — 海面の音速は、SSP が 2 点未満なら envText の既定と同じ 1500 m/s
+static double surfaceRoughness(const UnderwaterOpts &u)
 {
-    if (propagation(p.underwater()) > 0) return planBtyText(p.underwater());
-    const QVector<BathyPoint> b = cleanBathymetry(p.underwater().bathymetry);
+    double c = 1500.0, top = 1.0e300;
+    if (u.ssp.size() >= 2)
+        for (const SSPPoint &s : u.ssp)
+            if (s.depth_m < top) { top = s.depth_m; c = s.c_mps; }
+    const double sigma = BellhopIO::surfaceSigma(u);
+    return c > 0.0 ? 2.0 * 3.14159265358979323846 * u.sonarFreq_kHz * 1000.0 / c * sigma : 0.0;
+}
+
+double BellhopIO::surfaceReflection(const UnderwaterOpts &u, double grazing_deg)
+{
+    const double g = surfaceRoughness(u) * std::sin(grazing_deg * 3.14159265358979323846 / 180.0);
+    return std::exp(-2.0 * g * g);
+}
+
+QString BellhopIO::trcText(const UnderwaterOpts &u)
+{
+    if (!(surfaceSigma(u) > 0.0)) return QString();
+    // カーネルは表の間を直線で補う。kσ sin θ が 0.02 ずつ増える角度に置くと、直線との差は
+    // 2e-4 以下になる。kσ sin θ = 4 (反射 1e-14) から先は 90° までまとめてよい
+    const double g = std::max(surfaceRoughness(u), 1e-9);
+    const double step = std::min(0.02 / g, 1.0 / 180.0);
+    QString rows;
+    QTextStream out(&rows);
+    int n = 0;
+    const auto row = [&](double deg) {
+        out << num(deg) << " " << num(surfaceReflection(u, deg)) << " 180\n";      // 圧力が逆向きになる
+        ++n;
+    };
+    for (int i = 0; i * step < 1.0 && (i - 1) * step * g < 4.0; ++i)
+        row(std::asin(i * step) * 180.0 / 3.14159265358979323846);
+    row(90.0);
+    out.flush();
+    return QStringLiteral("%1\t! NTHETA — rough surface, RMS height %2 m, %3 Hz: angle (deg), |R|, phase (deg)\n")
+               .arg(QString::number(n), num(surfaceSigma(u)), num(u.sonarFreq_kHz * 1000.0)) + rows;
+}
+
+bool BellhopIO::writeCase(const UnderwaterOpts &u, const QString &dir, const QString &base,
+                          const Receiver *rx, bool removeStale, QString *err, QStringList *log)
+{
+    const auto write = [&](const QString &ext, const QString &text) {
+        QFile f(QDir(dir).filePath(base + ext));
+        const QByteArray data = text.toUtf8();
+        if (f.open(QIODevice::WriteOnly | QIODevice::Text) && f.write(data) == data.size() && f.flush()) return true;
+        if (err) *err = QStringLiteral("cannot write %1: %2").arg(ext, f.errorString());
+        return false;
+    };
+    if (!write(QStringLiteral(".env"), envText(u, rx))) return false;
+    const struct { const char *ext; QString text; const char *what; } side[] = {
+        { ".bty", btyText(u), "bathymetry" },
+        { ".sbp", sbpText(u), "source beam pattern" },
+        { ".trc", trcText(u), "sea-surface reflection" },
+    };
+    for (const auto &s : side) {
+        const QString ext = QLatin1String(s.ext);
+        if (s.text.isEmpty()) {
+            // 前回の残骸を消す (残っていると、次に設定を外した実行で紛らわしい)
+            if (removeStale) QFile::remove(QDir(dir).filePath(base + ext));
+            continue;
+        }
+        if (!write(ext, s.text)) return false;
+        if (!log) continue;
+        const QStringList lines = s.text.split('\n');
+        QString count = lines.value(0).section('\t', 0, 0);
+        if (ext == QLatin1String(".bty")) {
+            count = lines.value(1);
+            if (propagation(u) > 0) count += QStringLiteral(" x ") + lines.value(3);
+        }
+        *log << QStringLiteral("%1: %2 (%3 points)").arg(QLatin1String(s.what), base + ext, count);
+    }
+    return true;
+}
+
+QString BellhopIO::btyText(const UnderwaterOpts &u)
+{
+    if (propagation(u) > 0) return planBtyText(u);
+    const QVector<BathyPoint> b = cleanBathymetry(u.bathymetry);
     if (b.size() < 2) return QString();
 
     QString text;
@@ -294,10 +375,8 @@ QString BellhopIO::btyText(const Project &p)
     return text;
 }
 
-QString BellhopIO::envText(const Project &p)
+QString BellhopIO::envText(const UnderwaterOpts &u, const Receiver *rx)
 {
-    const UnderwaterOpts &u = p.underwater();
-
     // ── SSP: 深度昇順に整列。2 点未満なら等速 1500 m/s の既定プロファイル ──
     QVector<SSPPoint> ssp = u.ssp;
     std::sort(ssp.begin(), ssp.end(),
@@ -335,9 +414,11 @@ QString BellhopIO::envText(const Project &p)
     out << num(u.sonarFreq_kHz * 1000.0) << "\t\t\t! FREQ (Hz)\n";
     out << "1\t\t\t! NMEDIA\n";
     out << "'" << sspOption(u)
-        << "'\t\t\t! SSPOPT (C-linear, vacuum surface, dB/wavelength"
+        << (surfaceSigma(u) > 0.0 ? "'\t\t\t! SSPOPT (C-linear, surface reflection table, dB/wavelength"
+                                  : "'\t\t\t! SSPOPT (C-linear, vacuum surface, dB/wavelength")
         << (u.tlAbsorb ? ", Thorp volume attenuation" : "") << ")\n";
-    // SIGMA = 海面の RMS 粗さ [m] (有義波高から。既定は鏡面 = 0)
+    // SIGMA = 海面の RMS 粗さ [m] (有義波高から。既定は鏡面 = 0)。bellhopcxx は読み捨てるので、
+    // 効くのは .trc のほう。ほかの BELLHOP 系の入力と見比べられるように値は書いておく
     // 0 は "0.0" と書く — 従来の .env と 1 バイトも変えないため (絶対規則 2)
     const double sigma = surfaceSigma(u);
     out << "0 " << (sigma > 0.0 ? num(sigma) : QStringLiteral("0.0"))
@@ -363,11 +444,17 @@ QString BellhopIO::envText(const Project &p)
                "1\t\t\t! NSY\n0.0 /\t\t\t! SY (km)\n";
     out << "1\t\t\t! NSD\n";
     out << num(srcDepth) << " /\t\t\t! SD (m)\n";
-    out << num(u.numRcvDepth) << "\t\t\t! NRD\n";
-    out << "0.0 " << num(bottomDepth) << " /\t\t! RD (m)\n";
-    out << num(u.numRcvRange) << "\t\t\t! NR\n";
+    if (rx) {
+        out << "1\t\t\t! NRD\n" << num(rx->depth_m) << " /\t\t\t! RD (m)\n"
+            << "1\t\t\t! NR\n" << num(rx->range_km) << " /\t\t\t! R (km)\n";
+    } else {
+        out << num(u.numRcvDepth) << "\t\t\t! NRD\n";
+        out << "0.0 " << num(bottomDepth) << " /\t\t! RD (m)\n";
+        out << num(u.numRcvRange) << "\t\t\t! NR\n";
+    }
     // 受波器距離の下限 (既定 0 = 従来どおり) と上限
-    out << (u.tlRangeMin_km > 0.0 ? num(u.tlRangeMin_km)
+    if (!rx)
+        out << (u.tlRangeMin_km > 0.0 ? num(u.tlRangeMin_km)
                                   : QStringLiteral("0.0"))
         << " " << num(u.rangeMax_km) << " /\t\t! R (km)\n";
 

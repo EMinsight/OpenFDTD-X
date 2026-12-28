@@ -149,7 +149,7 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_surface_section", "海面", "Sea surface");
     I18n::reg("uwx_wave_height", "波高 [m]", "Wave height [m]");
     I18n::reg("uwx_specular", "鏡面反射", "Specular reflection");
-    I18n::reg("uwx_bragg", "散乱モデル (Bragg)", "Scattering model (Bragg)");
+    I18n::reg("uwx_bragg", "粗さによる損失", "Loss due to roughness");
     // ソナー
     I18n::reg("uwx_sonar_dir", "ソナー指向性", "Sonar directivity");
     I18n::reg("uwx_dir_omni", "全方位", "Omni");
@@ -263,15 +263,20 @@ const bool s_i18nUnderwater = [] {
               " Note: the WAV is peak-normalised (it is not an absolute "
               "pressure level)");
     I18n::reg("uwx_surf_note",
-              "▸ 有義波高から海面の RMS 粗さ σ = Hs/4 を作り、BELLHOP の "
-              "SIGMA として .env へ渡します。「鏡面」(既定) では σ = 0 で "
-              "従来と同じ計算になり、「Bragg 散乱」を選んだときだけ粗さが"
-              "入ります。現在: σ = %1 m",
-              "▸ The sea-surface RMS roughness sigma = Hs/4 is derived from the "
-              "significant wave height and passed to BELLHOP as SIGMA. With "
-              "“specular” (the default) sigma = 0 and the run is unchanged; "
-              "roughness only enters when “Bragg scattering” is selected. "
-              "Now: sigma = %1 m");
+              "▸ 「粗さによる損失」を選ぶと、有義波高 Hs から海面の粗さ σ = Hs/4 を作り、海面で反射するたびに音圧を "
+              "exp(−2 (kσ sinθ)²) 倍にします (θ は海面から測った角度)。角度ごとの表を .trc に書いて BELLHOP に読ませます。"
+              "鏡面の方向へそろって返る成分だけの式なので、あちこちへ散った音は入りません。"
+              "「鏡面反射」を選んでいるときは損失なしです。",
+              "▸ With “Loss due to roughness”, the sea-surface roughness sigma = Hs/4 is derived from the significant wave "
+              "height Hs, and each surface reflection multiplies the pressure by exp(-2 (k sigma sin(theta))^2), theta being "
+              "the angle from the surface. The table over angle is written to a .trc file that BELLHOP reads. The formula "
+              "covers only the part returned coherently in the specular direction; scattered sound is not included. With "
+              "“Specular reflection” there is no loss.");
+    I18n::reg("uwx_surf_now",
+              "現在: σ = %1 m。反射 1 回の損失は 5° で %2 dB、15° で %3 dB、45° で %4 dB (%5 kHz)",
+              "Now: sigma = %1 m. Loss per reflection: %2 dB at 5°, %3 dB at 15°, %4 dB at 45° (%5 kHz)");
+    I18n::reg("uwx_surf_flat", "現在: 損失なし (σ = 0)", "Now: no loss (sigma = 0)");
+    I18n::reg("uwx_over", "%1 以上", "over %1");
     I18n::reg("uwx_beam_note",
               "▸ 指向性を選ぶと射出角の扇を ±ビーム幅/2 と交差させます "
               "(現在: %1° 〜 %2°)。ビーム内の重み付けは一様です。",
@@ -934,8 +939,9 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     surfRow->addWidget(m_surfBragg);
     surfRow->addStretch(1);
     ssf->vbox()->addLayout(surfRow);
-    // 波高と鏡面 / Bragg の選択は σ (BELLHOP の SIGMA) になって .env へ渡る
+    // 波高と鏡面 / 粗さの選択は、海面の反射係数の表 (.trc) になって BELLHOP へ渡る
     m_surfNote = mutedLabel(QString(), ssf);
+    m_surfNote->setObjectName("uwx_surf_note");
     m_surfNote->setWordWrap(true);
     ssf->vbox()->addWidget(m_surfNote);
     v->addWidget(ssf);
@@ -1323,9 +1329,17 @@ void UnderwaterTab::updateDerived()
     updateTlCurve();
     // 海面の粗さ σ と射出角の扇は .env へ渡る導出量。画面にも出して、
     // どの設定がどう効いたかを数字で見えるようにする。
-    if (m_surfNote)
-        m_surfNote->setText(I18n::tr("uwx_surf_note")
-            .arg(QString::number(BellhopIO::surfaceSigma(u), 'f', 3)));
+    if (m_surfNote) {
+        const auto loss = [&](double deg) {
+            const double db = -20.0 * std::log10(std::max(1e-10, BellhopIO::surfaceReflection(u, deg)));
+            return db > 100.0 ? I18n::tr("uwx_over").arg(100) : QString::number(db, 'f', 1);
+        };
+        const double sigma = BellhopIO::surfaceSigma(u);
+        m_surfNote->setText(I18n::tr("uwx_surf_note") + QLatin1Char('\n')
+            + (sigma > 0.0 ? I18n::tr("uwx_surf_now").arg(QString::number(sigma, 'f', 3), loss(5), loss(15), loss(45))
+                                 .arg(u.sonarFreq_kHz, 0, 'g', 6)
+                           : I18n::tr("uwx_surf_flat")));
+    }
     if (m_beamNote) {
         double a1 = 0.0, a2 = 0.0;
         BellhopIO::beamAngles(u, &a1, &a2);
