@@ -152,6 +152,7 @@
 #include "em/LumpedRlc.h"
 #include "em/Reflection.h"
 #include "em/ClockEmission.h"
+#include "em/ConductedEmission.h"
 #include "em/RadiatedEmission.h"
 #include "em/MieSphere.h"
 #include "em/PatternMetrics.h"
@@ -20085,6 +20086,61 @@ static void testReflection()
     }
 }
 
+// 電源線の伝導雑音 (em/ConductedEmission)。2 線の回路を節点方程式で解いた値と比べる
+static void testConductedEmission()
+{
+    g_file = "conducted";
+    using namespace ofd::em;
+    typedef std::complex<double> C;
+    const double PI = 3.14159265358979323846;
+    ConverterNoise s;
+    s.ldm_H = 47e-6;
+    s.lcm_H = 3e-3;
+    s.cy_F = 2.2e-9;
+    // 節点 p, n (電源側の 2 線)。各線は結合したチョークと AMN を通って大地へ
+    const auto solve = [&](double f, bool cm) {
+        const C jw(0, 2 * PI * f), zl = 50.0 * (jw * 50e-6) / (50.0 + jw * 50e-6);
+        // 線ごとの枝: 自己 L = Lcm + Ldm/2、相互 M = Lcm。電流 = Y V
+        const C z = jw * (s.lcm_H + 0.5 * s.ldm_H) + zl, m = jw * s.lcm_H, det = z * z - m * m;
+        const C cx = 1.0 / (s.esr_ohm + jw * s.esl_H + 1.0 / (jw * s.cx_F));
+        const C cp = cm ? 0.5 * jw * s.strayC_F : C(0);          // 浮遊容量は 2 線に半分ずつ
+        const C a = z / det + cx + jw * s.cy_F + cp, b = -m / det - cx;
+        ClockSource w;
+        w.freq_Hz = s.freq_Hz; w.rise_s = s.rise_s; w.duty = s.duty;
+        w.current_A = cm ? s.voltage_V : s.current_A;
+        const C src = clockHarmonic(w, int(std::lround(f / s.freq_Hz)));
+        const C ip = cm ? src * cp : src, in = cm ? src * cp : -src;
+        const C d = a * a - b * b, vp = (a * ip - b * in) / d, vn = (a * in - b * ip) / d;
+        return std::abs((z * vp - m * vn) / det * zl) * std::sqrt(0.5) * 1e6;
+    };
+    double worst = 0;
+    const std::vector<ConductedLevel> l = conductedEmission(s, 150e3);
+    for (const ConductedLevel &r : l)
+        worst = std::max({ worst, std::fabs(r.dm_uV / solve(r.freq_Hz, false) - 1),
+                           std::fabs(r.cm_uV / solve(r.freq_Hz, true) - 1) });
+    check(l.size() == 299 && l.front().n == 2 && l.back().n == 300 && worst < 1e-7,
+          QStringLiteral("conducted: matches the nodal solution of the two-wire circuit (%1)")
+              .arg(worst).toUtf8().constData());
+    check(std::fabs(l[5].cmCurrent_uA * std::abs(amnImpedance(l[5].freq_Hz)) / 2 / l[5].cm_uV - 1) < 1e-12
+              && l[5].total_uV == l[5].dm_uV + l[5].cm_uV,
+          "conducted: probe current and total");
+    check(std::fabs(std::abs(amnImpedance(150e3)) - 34.28) < 0.05 && std::abs(amnImpedance(30e6)) > 49.9,
+          "conducted: AMN impedance");
+    s.freq_Hz = 5e3;
+    check(!s.valid() && conductedEmission(s, 150e3).empty(), "conducted: slow switching is refused");
+
+    double qp = 0, av = 0;
+    const auto is = [&](emc::EmClass c, double f, double q, double a) {
+        return conductedLimits(c, f, &qp, &av) && std::fabs(qp - q) < 1e-9 && std::fabs(av - a) < 1e-9;
+    };
+    using emc::EmClass;
+    check(is(EmClass::B, 0.15, 66, 56) && is(EmClass::B, std::sqrt(0.075), 61, 51) && is(EmClass::B, 0.5, 56, 46)
+              && is(EmClass::B, 5, 56, 46) && is(EmClass::B, 5.01, 60, 50) && is(EmClass::B, 30, 60, 50)
+              && is(EmClass::A, 0.15, 79, 66) && is(EmClass::A, 0.5, 73, 60) && is(EmClass::A, 30, 73, 60)
+              && !conductedLimits(EmClass::A, 0.14, &qp, &av) && !conductedLimits(EmClass::A, 30.1, &qp, &av),
+          "conducted: CISPR 32 mains limits");
+}
+
 // ── 遠方界 → 放射妨害波レベル (em/RadiatedEmission) ─────────────────────────
 // 判定値は EIRP からの標準式 E = √(30·G·P)/d を手計算したもの。
 // クロックの高調波の放射 (教科書の数値と、波形・電流分布の数値積分)
@@ -35384,6 +35440,7 @@ int main(int argc, char *argv[])
     testRefineRegions();
     testEmcStandards();
     testClockEmission();
+    testConductedEmission();
     testLumpedRlc();
     testReflection();
     testRadiatedEmission();

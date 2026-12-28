@@ -250,6 +250,8 @@ set(CORE_SOURCES
     # selftest から規格値・定義式と照合する
     src/em/ClockEmission.cpp
     src/em/ClockEmission.h
+    src/em/ConductedEmission.cpp
+    src/em/ConductedEmission.h
     src/em/EmcStandards.cpp
     src/em/EmcStandards.h
 

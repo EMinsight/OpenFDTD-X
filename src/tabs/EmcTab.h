@@ -65,6 +65,7 @@ private:
     // far1d.log の自動探索 (プロジェクトの隣)。見つからなければ空。
     QString guessFar1dPath() const;
     QWidget *buildConductedPage();
+    void updateConducted();
     QWidget *buildImmunityPage();
     void buildMitigationRows();    // 対策表の行を作る (初回のみ)
 
@@ -128,6 +129,11 @@ private:
     QWidget      *m_conductedPage = nullptr;
     QButtonGroup *m_condSetup = nullptr;
     QLineEdit    *m_condFreq = nullptr;
+    // スイッチング電源の雑音の見積り (em/ConductedEmission)
+    QLineEdit    *m_cnSw[3] = {}, *m_cnDm[4] = {}, *m_cnCm[2] = {}, *m_cnFl[3] = {};
+    QComboBox    *m_condClass = nullptr;
+    QLabel       *m_condOut = nullptr;
+    MiniPlot     *m_condPlot = nullptr;
     QCheckBox    *m_detQp = nullptr;
     QCheckBox    *m_detAv = nullptr;
 

@@ -7,6 +7,7 @@
 #include "../widgets/TabReport.h"
 #include "../em/EmcStandards.h"
 #include "../em/ClockEmission.h"
+#include "../em/ConductedEmission.h"
 #include "../em/RadiatedEmission.h"
 #include "../io/KernelResultReader.h"
 #include "../I18n.h"
@@ -436,10 +437,55 @@ const bool s_i18n = [] {
     I18n::reg("emc_det_qp", "準尖頭値 (QP) 検波", "Quasi-peak (QP) detection");
     I18n::reg("emc_det_av", "平均値 (AV) 検波", "Average (AV) detection");
     I18n::reg("emc_cond_hint",
-              "▸ PEEC抽出した基板寄生+電源フィルタ回路のSPICE共シミュレーションに"
-              "よる算出は未実装です (PEEC 連携は未実装)。",
-              "▸ Computation by SPICE co-simulation of the PEEC-extracted board "
-              "parasitics plus the power-line filter is not implemented yet.");
+              "▸ スイッチング電源の台形波を、AMN とフィルタの回路で解いた見積りです。フィルタの部品は"
+              "理想で、巻線の容量や部品どうしの結合を含まないので、数 MHz より上は実際より小さく出ます。"
+              "高調波が 1 本ずつ受信機の帯域 (9 kHz) に入るので、準尖頭値と平均値の読みは同じです。",
+              "▸ An estimate that solves the trapezoidal converter waveforms with the AMN and filter "
+              "circuit. The filter parts are ideal, without winding capacitance or coupling between "
+              "parts, so the real level is higher above a few MHz. Each harmonic falls alone in the "
+              "9 kHz receiver bandwidth, so quasi-peak and average read the same.");
+    I18n::reg("emc_cond_nocdn", "CDN / AAN は通信線などのポート用で、その経路のモデルがありません",
+              "CDN / AAN networks are for telecom and similar ports, whose path is not modelled");
+    I18n::reg("emc_cn_sw", "スイッチング", "Switching");
+    I18n::reg("emc_cn_sw_u", "kHz / 立ち上がり ns / デューティ %", "kHz / rise ns / duty %");
+    I18n::reg("emc_cn_dm", "入力コンデンサ", "Input capacitor");
+    I18n::reg("emc_cn_dm_u", "パルス電流 A / µF / ESR mΩ / ESL nH",
+              "pulse current A / µF / ESR mΩ / ESL nH");
+    I18n::reg("emc_cn_cm", "スイッチ節点", "Switch node");
+    I18n::reg("emc_cn_cm_u", "電圧の振れ幅 V / 大地との容量 pF", "voltage swing V / capacitance to earth pF");
+    I18n::reg("emc_cn_fl", "フィルタ (0 = 無し)", "Filter (0 = none)");
+    I18n::reg("emc_cn_fl_u", "ノーマル µH / コモン mH / Y コンデンサ nF (1 線)",
+              "differential µH / common mode mH / Y capacitor nF (per line)");
+    I18n::reg("emc_cn_class", "限度値のクラス", "Limit class");
+    I18n::reg("emc_cn_bad",
+              "⚠ 入力が範囲外です (スイッチング周波数は 10 kHz 以上、立ち上がりはパルスの幅より短く、"
+              "入力コンデンサは 0 より大きく)",
+              "⚠ An input is out of range (switching at 10 kHz or more, a rise time shorter than the "
+              "pulse, an input capacitor above 0)");
+    I18n::reg("emc_cn_worst", "余裕が最小なのは %1 次 (%2 MHz): %3 dBµV、限度値 %4 dBµV (%5) に対して余裕 %6 dB。",
+              "The smallest margin is at harmonic %1 (%2 MHz): %3 dBµV against the %4 dBµV (%5) limit, "
+              "%6 dB of margin.");
+    I18n::reg("emc_cn_over", "%1 次 (%2 MHz) で %3 dBµV になり、限度値 %4 dBµV (%5) を %6 dB 越えます。",
+              "Harmonic %1 (%2 MHz) reaches %3 dBµV and exceeds the %4 dBµV (%5) limit by %6 dB.");
+    I18n::reg("emc_cn_share", " 内訳はノーマルモード %1 dBµV、コモンモード %2 dBµV。",
+              " Differential mode is %1 dBµV and common mode %2 dBµV.");
+    I18n::reg("emc_cn_count", " 限度値を越える高調波は %1 本。", " %1 harmonics exceed a limit.");
+    I18n::reg("emc_cn_nolimit",
+              "最大は %1 次 (%2 MHz) の %3 dBµV。この規格の電源線の限度値は入っていません。",
+              "The highest level is %3 dBµV at harmonic %1 (%2 MHz). The mains limits of this standard "
+              "are not included.");
+    I18n::reg("emc_cn_nodet", "最大は %1 次 (%2 MHz) の %3 dBµV。検波器を選ぶと限度値と比べます。",
+              "The highest level is %3 dBµV at harmonic %1 (%2 MHz). Select a detector to compare with "
+              "the limit.");
+    I18n::reg("emc_cn_probe",
+              "コモンモード電流の最大は %1 次 (%2 MHz) の %3 dBµA。電源線の限度値は AMN の電圧で決まって"
+              "いるので、電流では判定しません。",
+              "The highest common-mode current is %3 dBµA at harmonic %1 (%2 MHz). The mains limits are "
+              "defined for the AMN voltage, so the current is not judged.");
+    I18n::reg("emc_cn_none", "この周波数範囲に入る高調波がありません", "No harmonic falls in this range");
+    I18n::reg("emc_cn_dml", "ノーマル", "Differential");
+    I18n::reg("emc_cn_cml", "コモン", "Common");
+    I18n::reg("emc_cn_limit", "限度値", "limit");
 
     // イミュニティ
     I18n::reg("emc_imm_section", "イミュニティ / Immunity", "Immunity");
@@ -508,8 +554,6 @@ const bool s_i18n = [] {
               "ground reflection in the prediction and the estimate of the emission "
               "sources. The turntable corresponds to the peak gain in far1d.log, the "
               "maximum over azimuth.");
-    I18n::reg("emc_uw_cond", "伝導エミッションの設定 (LISN / プローブ・検波器)",
-              "the conducted-emission settings (LISN / probe, detectors)");
     I18n::reg("emc_uw_imm", "電界分布の可視化と誘導電圧のチェック",
               "the field-visualisation and induced-voltage check boxes");
     I18n::reg("emc_uw_imm_ok", "下の「試験レベルから決まる量」(電力密度・ESD 電流)",
@@ -1543,12 +1587,142 @@ QWidget *EmcTab::buildConductedPage()
     m_detQp = makeCheck(I18n::tr("emc_det_qp"), true, s);
     m_detAv = makeCheck(I18n::tr("emc_det_av"), true, s);
     s->vbox()->addLayout(checkRow({ m_detQp, m_detAv }));
+    tabhelp::markNotImplemented(m_condSetup->button(2), I18n::tr("emc_cond_nocdn"));
+    m_condClass = new QComboBox(s);
+    m_condClass->addItem(I18n::tr("emc_class_a"));
+    m_condClass->addItem(I18n::tr("emc_class_b"));
+    m_condClass->setCurrentIndex(1);
+    s->form()->addRow(I18n::tr("emc_cn_class"), m_condClass);
+    const auto row = [&](const char *label, const char *unit, QLineEdit **e,
+                         std::initializer_list<const char *> values) {
+        auto *h = new QHBoxLayout();
+        h->setSpacing(4);
+        for (const char *value : values) {
+            *e = numEdit(value, s, 60);
+            (*e)->setObjectName(QStringLiteral("%1_%2").arg(QLatin1String(label)).arg(h->count()));
+            h->addWidget(*e);
+            connect(*e, &QLineEdit::textChanged, this, &EmcTab::updateConducted);
+            ++e;
+        }
+        h->addWidget(new QLabel(I18n::tr(unit), s));
+        h->addStretch(1);
+        s->form()->addRow(I18n::tr(label), h);
+    };
+    row("emc_cn_sw", "emc_cn_sw_u", m_cnSw, { "100", "50", "40" });
+    row("emc_cn_dm", "emc_cn_dm_u", m_cnDm, { "1", "0.47", "20", "10" });
+    row("emc_cn_cm", "emc_cn_cm_u", m_cnCm, { "325", "50" });
+    row("emc_cn_fl", "emc_cn_fl_u", m_cnFl, { "0", "0", "0" });
+    m_condOut = makeHint(QString(), s);
+    m_condOut->setObjectName("emc_cond_out");
+    s->vbox()->addWidget(m_condOut);
+    m_condPlot = new MiniPlot(s);
+    m_condPlot->setMinimumSize(360, 220);
+    m_condPlot->setXTickPow10(true);
+    s->vbox()->addWidget(m_condPlot);
     s->vbox()->addWidget(makeHint(I18n::tr("emc_cond_hint"), s));
-    // 伝導エミッションのフォームはどこにも読まれていない (未実装)
-    s->vbox()->addWidget(ofd::tabhelp::unwiredNote(s, I18n::tr("emc_uw_cond")));
+    connect(m_condFreq, &QLineEdit::textChanged, this, &EmcTab::updateConducted);
+    connect(m_condSetup, &QButtonGroup::idToggled, this, &EmcTab::updateConducted);
+    connect(m_condClass, &QComboBox::currentIndexChanged, this, &EmcTab::updateConducted);
+    connect(m_standard, &QComboBox::currentIndexChanged, this, &EmcTab::updateConducted);
+    for (QCheckBox *c : { m_detQp, m_detAv })
+        connect(c, &QCheckBox::toggled, this, &EmcTab::updateConducted);
     v->addWidget(s);
+    updateConducted();
 
     return page;
+}
+
+void EmcTab::updateConducted()
+{
+    using namespace ofd::em;
+    if (!m_condOut || !m_condPlot) return;           // 組み立て中
+    const auto val = [](const QLineEdit *e, double scale) {
+        bool ok = false;
+        const double v = e->text().trimmed().toDouble(&ok);
+        return ok ? v * scale : -1.0;                // 数でなければ範囲外にする
+    };
+    ConverterNoise s;
+    s.freq_Hz = val(m_cnSw[0], 1e3);
+    s.rise_s = val(m_cnSw[1], 1e-9);
+    s.duty = val(m_cnSw[2], 0.01);
+    s.current_A = val(m_cnDm[0], 1.0);
+    s.cx_F = val(m_cnDm[1], 1e-6);
+    s.esr_ohm = val(m_cnDm[2], 1e-3);
+    s.esl_H = val(m_cnDm[3], 1e-9);
+    s.voltage_V = val(m_cnCm[0], 1.0);
+    s.strayC_F = val(m_cnCm[1], 1e-12);
+    s.ldm_H = val(m_cnFl[0], 1e-6);
+    s.lcm_H = val(m_cnFl[1], 1e-3);
+    s.cy_F = val(m_cnFl[2], 1e-9);
+    const double fMin = val(m_condFreq, 1e6);
+    const bool probe = m_condSetup->checkedId() == 1;
+    m_condPlot->setSeries({});
+    m_condPlot->setLabels("f [MHz]", probe ? QStringLiteral("dBµA") : QStringLiteral("dBµV"));
+    if (!s.valid() || !(fMin > 0.0)) { m_condOut->setText(I18n::tr("emc_cn_bad")); return; }
+    const std::vector<ConductedLevel> levels = conductedEmission(s, fMin);
+
+    const emc::EmClass cls = m_condClass->currentIndex() == 0 ? emc::EmClass::A : emc::EmClass::B;
+    const bool hasLimit = !probe
+        && standardFromIndex(m_standard->currentIndex()) != emc::Standard::None;
+    const auto dB = [](double u) { return 20.0 * std::log10(std::max(u, 1e-3)); };
+    const auto limit = [&](double fMHz, double *value) {     // 選んだ検波器のうち厳しい方
+        double qp = 0, av = 0;
+        if (!hasLimit || !conductedLimits(cls, fMHz, &qp, &av)) return false;
+        if (!m_detQp->isChecked() && !m_detAv->isChecked()) return false;
+        *value = m_detAv->isChecked() ? av : qp;
+        return true;
+    };
+    MiniSeries all, dm, cm, lim;
+    const ConductedLevel *top = nullptr, *worst = nullptr;
+    double margin = 1e300, worstLimit = 0.0;
+    int over = 0;
+    for (const ConductedLevel &r : levels) {
+        const double level = probe ? r.cmCurrent_uA : r.total_uV;
+        if (!(level > 1e-3)) continue;               // 振幅が消える次数
+        const double f = r.freq_Hz * 1e-6, x = std::log10(f);
+        all.pts.append({ x, dB(level) });
+        if (!probe && r.dm_uV > 1e-3) dm.pts.append({ x, dB(r.dm_uV) });
+        if (!probe && r.cm_uV > 1e-3) cm.pts.append({ x, dB(r.cm_uV) });
+        if (!top || level > (probe ? top->cmCurrent_uA : top->total_uV)) top = &r;
+        double y = 0.0;
+        if (!limit(f, &y)) continue;
+        if (dB(level) > y) ++over;
+        if (y - dB(level) < margin) { margin = y - dB(level); worst = &r; worstLimit = y; }
+    }
+    if (!top) { m_condOut->setText(I18n::tr("emc_cn_none")); return; }
+    const ConductedLevel &r = worst ? *worst : *top;
+    const QString f = QString::number(r.freq_Hz * 1e-6, 'g', 4);
+    const auto num = [](double v) { return QString::number(v, 'f', 1); };
+    QString text;
+    if (worst) {
+        text = I18n::tr(margin < 0 ? "emc_cn_over" : "emc_cn_worst")
+                   .arg(QString::number(r.n), f, num(dB(r.total_uV)), num(worstLimit),
+                        m_detAv->isChecked() ? QStringLiteral("AV") : QStringLiteral("QP"),
+                        num(std::fabs(margin)));
+    } else {
+        text = I18n::tr(probe ? "emc_cn_probe" : hasLimit ? "emc_cn_nodet" : "emc_cn_nolimit")
+                   .arg(QString::number(r.n), f, num(dB(probe ? r.cmCurrent_uA : r.total_uV)));
+    }
+    if (!probe) text += I18n::tr("emc_cn_share").arg(num(dB(r.dm_uV)), num(dB(r.cm_uV)));
+    if (worst) text += I18n::tr("emc_cn_count").arg(over);
+    m_condOut->setText(text);
+
+    for (int i = 0; i <= 230; ++i) {
+        const double x = std::log10(0.15) + (std::log10(30.0) - std::log10(0.15)) * i / 230;
+        double y = 0.0;
+        if (limit(std::min(30.0, std::max(0.15, std::pow(10.0, x))), &y)) lim.pts.append({ x, y });
+    }
+    QVector<MiniSeries> series;
+    lim.color = QColor("#B45309");
+    lim.label = I18n::tr("emc_cn_limit");
+    dm.color = QColor("#107C10");
+    dm.label = I18n::tr("emc_cn_dml");
+    cm.color = QColor("#7A3E9D");
+    cm.label = I18n::tr("emc_cn_cml");
+    for (MiniSeries *p : { &dm, &cm }) p->dashed = true;
+    for (const MiniSeries &p : { all, dm, cm, lim })
+        if (!p.pts.isEmpty()) series.append(p);
+    m_condPlot->setSeries(series);
 }
 
 // ── イミュニティ ────────────────────────────────────────────────────────────
