@@ -245,6 +245,10 @@ MetaObliqueCheck metaObliqueEfficiency(const MetaDesignSpec &s, double axis,
                                        const QVector<MetaSteeringCell> &cells,
                                        const QVector<double> &t);
 
+// 垂直入射の渦光で、解いた値のない所の割合 (gentle / steep / center)。縦横と対角は
+// 解けた範囲が違うので、それぞれ数えて平均する
+MetaObliqueCheck metaVortexGaps(const MetaDesignSpec &s, const QVector<MetaSteeringCell> &cells);
+
 // 配置を GDS の多角形にする (図形 = ε1 の領域。円は面積の等しい正 32 角形)。
 GdsLibrary metaDesignToGds(const MetaDesign &d, int metaShape, double crossW_nm);
 

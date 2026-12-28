@@ -937,15 +937,18 @@ void MetaDesignPanel::showAveraged()
         QString text = I18n::tr("mdg_vortex_verified")
                            .arg(pc(efficiency),
                                 pc(m_design.efficiency), each.join(QStringLiteral(", ")));
-        const double between = 1.0 - metaVortexShare(s, m_cells.first().sizes_nm.size());
-        const double center = metaVortexShare(s, m_cells[straight - 1].sizes_nm.size());
-        if (between >= 5e-4)
+        const MetaObliqueCheck gap = metaVortexGaps(s, m_cells);
+        if (gap.gentle >= 5e-4)            // 対角も解くと、境目の角度は向きごとに違う
             text += QLatin1Char('\n')
-                    + I18n::tr("mdg_vortex_between")
-                          .arg(pc(between), QString::number(std::fabs(m_cells.first().angle_deg),
-                                                            'f', 1));
-        if (center >= 5e-4)
-            text += QLatin1Char('\n') + I18n::tr("mdg_vortex_center").arg(pc(center));
+                    + (straight < m_cells.size()
+                           ? I18n::tr("mdg_obl_gentle").arg(pc(gap.gentle))
+                           : I18n::tr("mdg_vortex_between")
+                                 .arg(pc(gap.gentle),
+                                      QString::number(std::fabs(m_cells.first().angle_deg), 'f', 1)));
+        if (gap.steep >= 5e-4)
+            text += QLatin1Char('\n') + I18n::tr("mdg_obl_steep").arg(pc(gap.steep));
+        if (gap.center >= 5e-4)
+            text += QLatin1Char('\n') + I18n::tr("mdg_vortex_center").arg(pc(gap.center));
         setStatus(m_verifyStatus, text + axes, false);
         return;
     }

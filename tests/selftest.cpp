@@ -8070,6 +8070,25 @@ static void testMetaDesign()
                 if (lens) ok = ok && std::fabs(less - 0.5 * (a + solo)) < 1e-12;
             }
             check(ok, "meta-design: the diagonal periods at normal incidence carry half the weight");
+            // 解いた範囲の外の割合: 縁の 1 周期が 10p の渦光で、縦横は 3〜8p、対角は 6〜10 個
+            // (4.24〜7.07p) を解いたとき
+            MetaDesignSpec g = vx;
+            g.charge = 1;
+            g.aperture_um = 10.0 * g.period_nm * 1e-3 / pi;
+            auto cell = [](int n, double az) {
+                MetaSteeringCell q;
+                q.sizes_nm = QVector<double>(n, 200.0);
+                q.azimuth_deg = az;
+                return q;
+            };
+            const QVector<MetaSteeringCell> ax = { cell(8, 0), cell(3, 0) };
+            const MetaObliqueCheck g1 = metaVortexGaps(g, ax);
+            const MetaObliqueCheck g2 = metaVortexGaps(g, ax + QVector<MetaSteeringCell>{
+                                                              cell(10, 45), cell(6, 45) });
+            check(std::fabs(g1.gentle - 0.36) < 1e-9 && g1.steep == 0.0
+                      && std::fabs(g1.center - 0.09) < 1e-9 && std::fabs(g2.gentle - 0.43) < 1e-9
+                      && std::fabs(g2.steep - 0.045) < 1e-9 && std::fabs(g2.center - 0.09) < 1e-9,
+                  "meta-design: the unsolved share of a vortex counts both kinds of direction");
         }
 
         // 斜め入射でのレンズと渦光の検証: 構造が曲げる向きごとに解く

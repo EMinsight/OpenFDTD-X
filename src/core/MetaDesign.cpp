@@ -817,6 +817,25 @@ double MetaSteeringCell::span() const
     return sizes_nm.size() * (diagonal() ? std::sqrt(0.5) : 1.0);
 }
 
+MetaObliqueCheck metaVortexGaps(const MetaDesignSpec &s, const QVector<MetaSteeringCell> &cells)
+{
+    MetaObliqueCheck out;
+    double shortest[2] = {}, longest[2] = {};              // 縦横、対角の周期 / p
+    for (const MetaSteeringCell &c : cells) {
+        const int d = c.diagonal();
+        longest[d] = std::max(longest[d], c.span());
+        shortest[d] = shortest[d] > 0.0 ? std::min(shortest[d], c.span()) : c.span();
+    }
+    // 縦横で解いた最も短い周期より内側は、どの向きも透過 0 と数えている
+    out.center = metaVortexShare(s, shortest[0]);
+    const int n = longest[1] > 0.0 ? 2 : 1;
+    for (int d = 0; d < n; ++d) {
+        out.gentle += (1.0 - metaVortexShare(s, longest[d])) / n;
+        out.steep += std::max(0.0, metaVortexShare(s, shortest[d]) - out.center) / n;
+    }
+    return out;
+}
+
 QVector<MetaSteeringCell> metaObliqueCells(const MetaDesignSpec &s, const MetaPhaseLibrary &lib,
                                            int maxCells, int maxExtra, int maxDiagonal,
                                            int maxDiagonalExtra)
