@@ -734,6 +734,10 @@ set(GUI_SOURCES
     src/tabs/HeatingPanel.h
     src/tabs/SeatMapView.cpp
     src/tabs/SeatMapView.h
+    src/kernel/BellhopSweep.cpp
+    src/kernel/BellhopSweep.h
+    src/tabs/ReceptionPanel.cpp
+    src/tabs/ReceptionPanel.h
     src/tabs/SeatSpatialPanel.cpp
     src/tabs/SeatSpatialPanel.h
     src/tabs/SpatialRirPanel.cpp
@@ -932,6 +936,8 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/SpatialRir.cpp
     # スピーカーの指向性 (水平・垂直の測定値と公称の指向角)
     src/acoustics/core/SpeakerPolar.cpp
+    # 射線の到達から受信波形を作る (水中音響)
+    src/acoustics/core/ArrivalChannel.cpp
     src/acoustics/io/WavReader.cpp
     src/acoustics/io/WavWriter.cpp
 )
@@ -1039,6 +1045,7 @@ if(BUILD_TESTS)
         ultrasound
         spatial
         speaker_polar
+        arrival_channel
     )
     foreach(_t IN LISTS OFDX_ACOUSTIC_TESTS)
         add_executable(ofdx_test_${_t} tests/acoustics/test_${_t}.cpp)
@@ -1216,6 +1223,27 @@ if(BUILD_TESTS)
     add_test(NAME underwater.ocean_export COMMAND ofdx_test_ocean_export)
     if(UNIX)
         set_tests_properties(underwater.ocean_export PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 受信波形パネル。BELLHOP の代わりに mock_bellhop を起動する
+    add_executable(ofdx_mock_bellhop tests/mock_bellhop.c)
+    set_target_properties(ofdx_mock_bellhop PROPERTIES
+        AUTOMOC OFF
+        OUTPUT_NAME bellhopcxx
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/mock_bellhop
+    )
+    qt_add_executable(ofdx_test_reception_panel tests/test_reception_panel.cpp)
+    target_include_directories(ofdx_test_reception_panel PRIVATE src)
+    target_link_libraries(ofdx_test_reception_panel PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_reception_panel PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.reception_panel COMMAND ofdx_test_reception_panel $<TARGET_FILE:ofdx_mock_bellhop>)
+    add_dependencies(ofdx_test_reception_panel ofdx_mock_bellhop)
+    if(UNIX)
+        set_tests_properties(underwater.reception_panel PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

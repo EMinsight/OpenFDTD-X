@@ -761,8 +761,7 @@ void MainWindow::buildLeftNav(QWidget *parent)
                     rirTab, &RirAnalysisTab::applySolverRir);
         }
     }
-    // 水中音響で合成した受信インパルス応答 (WAV) を「音響編集・解析」へ渡す。
-    // 合成 → そのまま畳み込み (リバーブ) へ、が 1 手で繋がるようにする。
+    // 水中音響で保存した受信波形・インパルス応答 (WAV) を「音響編集・解析」で開く。
     if (auto *uwTab = qobject_cast<UnderwaterTab *>(m_tabUnderwater)) {
         if (auto *aeTab = qobject_cast<AudioEditorTab *>(m_tabAudioEdit)) {
             connect(uwTab, &UnderwaterTab::receivedIrExported, this,
@@ -1823,8 +1822,7 @@ void MainWindow::onRunnerFinished(bool ok)
                                            m_runLength_m);
     // 水中音響 (bellhopcxx): 結果は .prt (ログ) と .shd (TL 音場) に出る。
     // .prt の先頭行と .shd の生成有無・サイズを計算コンソールへ出す。
-    // .shd (SHDFIL) のバイナリ読解・TL 図化は未実装 (外部の可視化ツールを
-    // 案内する — 未実装機能を動作済みと表示しない)。
+    // TL は水中音響タブの断面と結果ペインへ、到達 (.arr) は受信波形の欄へ渡す。
     if (ok && m_runner->config().kernel == Kernel::Bellhop) {
         const QDir wd(m_runner->workingDir());
         const QString base = BellhopIO::caseName(*m_project);
@@ -1845,7 +1843,7 @@ void MainWindow::onRunnerFinished(bool ok)
         // (この実行が生成した .shd だけを対象にする)
         auto *uwTab = qobject_cast<UnderwaterTab *>(m_tabUnderwater);
         // 到達ファイル (.arr) — 「計算モード = 到達時間」のときに出る。
-        // 受信インパルス応答の作成欄をこの実行の結果で更新する。
+        // 受信波形の欄をこの実行の結果で更新する。
         if (uwTab) uwTab->showArrivalResult(m_runner->workingDir(), base);
         {
             const QFileInfo arr(wd.filePath(base + ".arr"));

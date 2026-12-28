@@ -109,8 +109,7 @@ const bool s_i18n = [] {
     // ── 水中音響ドメインの手順 (uwh_) ────────────────────────────────────
     // 室内音響の手順 (残響時間・ホール解析) は水中では意味を持たないので、
     // ドメインごとに別の表を出す。ここに書くのは **このタブで実際にできる
-    // こと** だけ (Bellhop の到達 (.arr) からの受信波形合成は未実装なので
-    // 「外部で用意した IR」と明記する)。
+    // こと** だけ。
     I18n::reg("ae_u1g", "🔊 送信波形をつくる", "🔊 Build a transmit waveform");
     I18n::reg("ae_u1s",
         "①「信号生成」で送信信号を選ぶ (探信音は線形/指数スイープ = LFM チャープ、"
@@ -124,15 +123,13 @@ const bool s_i18n = [] {
     I18n::reg("ae_u2g", "🌊 伝搬後の受信波形をつくる",
               "🌊 Synthesise a received waveform");
     I18n::reg("ae_u2s",
-        "①「📁 WAV読込」で送信波形 (または任意の音源) を開く → "
-        "②「エフェクト > リバーブ」で「外部で用意した水中インパルス応答 WAV」を"
-        "指定 → ③「畳み込み適用」。※ Bellhop の到達 (.arr) から IR を合成する"
-        "機能は未実装なので、IR は計測値か外部ツールの出力を使うこと",
-        "\u2460 Load the transmit waveform (or any source) \u2192 \u2461 in Effects > Reverb "
-        "point at an externally prepared underwater impulse response WAV \u2192 "
-        "\u2462 apply the convolution. Note: synthesising an IR from Bellhop "
-        "arrivals (.arr) is not implemented, so the IR must come from a "
-        "measurement or an external tool");
+        "①「水中音響」タブの「受信波形」で受波器の到達を計算し、インパルス応答を WAV で保存 → "
+        "②「📁 WAV読込」で送信波形 (または任意の音源) を開く → "
+        "③「エフェクト > リバーブ」で保存した WAV を指定し、「畳み込み適用」。"
+        "インパルス応答は、選んだ帯域の中だけで正しいこと",
+        "\u2460 Compute the arrivals under Received waveform on the Underwater tab and save the impulse response as WAV "
+        "\u2192 \u2461 load the transmit waveform (or any source) \u2192 \u2462 point at the saved WAV in Effects > "
+        "Reverb and apply the convolution. The impulse response is only valid inside the band chosen there");
     I18n::reg("ae_u3g", "📡 ハイドロフォン録音の帯域解析",
               "📡 Band analysis of a hydrophone recording");
     I18n::reg("ae_u3s",

@@ -1123,6 +1123,15 @@ struct UnderwaterOpts {
     double  bearingHalf_deg = 60.0;   // 受波する方位の範囲 (伝搬方位の左右)
     int     numBearings = 37;         // 奇数に丸める (中央が伝搬方位)
     int     numBearingRays = 0;       // 3D の方位方向の射線 (0 = 自動)
+    // ── 受信波形 (.ofdx "underwater.reception" — 追加キー) ──────────────────
+    // 0 は「自動」: 深度は音源と同じ、距離は最大距離、帯域は周波数の 0.75〜1.25 倍、
+    // 計算する周波数の数と標本化周波数は設定から決める (tabs/ReceptionPanel)
+    double  rxDepth_m = 0.0, rxRange_km = 0.0;
+    double  rxLow_kHz = 0.0, rxHigh_kHz = 0.0;
+    int     rxPulse = 0;              // 0=インパルス応答だけ 1=単一周波数のバースト 2=周波数掃引
+    double  rxPulse_ms = 20.0;
+    int     rxRuns = 0;
+    int     rxSampleRate = 0;         // [Hz]
     // ── PE (.ofdx "underwater.pe" — 追加キー) ───────────────────────────────
     double  peAngle_deg = 30.0;       // 水平から何度までの波を計算するか
     bool    peFine = false;           // 刻みを半分にする

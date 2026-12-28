@@ -234,8 +234,10 @@ GUI 側でハイブリッド (近傍 FDTD + 遠方 Bellhop) に繋ぐ計画で�
 | `src/io/BellhopIO` | `UnderwaterOpts` → `.env` / `.bty` の生成 |
 | `src/io/BathymetryIO` | 緯度経度 + 方位 → 大圏サンプリング → 地形断面 |
 | `src/io/ShdReader` | SHDFIL の読み取り (`TL = -20 log10\|p\|`) |
-| `src/io/ArrReader` | BELLHOP の到達 (`.arr`) → 受信インパルス応答 → WAV |
-| `src/tabs/UnderwaterTab` | TL 断面ヒートマップ、受信波形の書き出し |
+| `src/io/ArrReader` | BELLHOP の到達 (`.arr`) の読み取り |
+| `src/acoustics/core/ArrivalChannel` | 到達 → 広い帯域の受信波形・インパルス応答・遅延の広がり |
+| `src/tabs/UnderwaterTab` | TL 断面ヒートマップ |
+| `src/tabs/ReceptionPanel` | 受信波形 (受波器 1 点の計算・図・WAV) |
 | `src/CenterPane` | 結果ペインの 2D 断面へ TL を表示 |
 | `src/kernel/Runner` | `bellhopcxx <FILEROOT>` 起動、`.env`/`.bty` の書き出し |
 

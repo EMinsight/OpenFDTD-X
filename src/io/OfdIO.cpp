@@ -1291,6 +1291,16 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     {"absorption", u.tlAbsorb},
                     {"range_min_km", u.tlRangeMin_km} };
             }
+            if (u.rxDepth_m != d.rxDepth_m || u.rxRange_km != d.rxRange_km || u.rxLow_kHz != d.rxLow_kHz
+                || u.rxHigh_kHz != d.rxHigh_kHz || u.rxPulse != d.rxPulse || u.rxPulse_ms != d.rxPulse_ms
+                || u.rxRuns != d.rxRuns || u.rxSampleRate != d.rxSampleRate) {
+                static const char *const kPulse[] = { "impulse", "tone", "chirp" };
+                uwObj["reception"] = QJsonObject{
+                    {"depth_m", u.rxDepth_m}, {"range_km", u.rxRange_km},
+                    {"low_khz", u.rxLow_kHz}, {"high_khz", u.rxHigh_kHz},
+                    {"pulse", kPulse[qBound(0, u.rxPulse, 2)]}, {"pulse_ms", u.rxPulse_ms},
+                    {"runs", u.rxRuns}, {"sample_rate_hz", u.rxSampleRate} };
+            }
             const bool sbpDefault = (u.sbpPattern == d.sbpPattern
                                      && u.sbpFloor_dB == d.sbpFloor_dB
                                      && u.sbpMeasured.isEmpty()
@@ -2526,6 +2536,18 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             const QJsonObject tl = uw["tl"].toObject();
             u.tlAbsorb = tl.value("absorption").toBool(u.tlAbsorb);
             u.tlRangeMin_km = tl.value("range_min_km").toDouble(u.tlRangeMin_km);
+        }
+        if (uw.contains("reception")) {
+            const QJsonObject rx = uw["reception"].toObject();
+            u.rxDepth_m = qMax(0.0, rx.value("depth_m").toDouble(u.rxDepth_m));
+            u.rxRange_km = qMax(0.0, rx.value("range_km").toDouble(u.rxRange_km));
+            u.rxLow_kHz = qMax(0.0, rx.value("low_khz").toDouble(u.rxLow_kHz));
+            u.rxHigh_kHz = qMax(0.0, rx.value("high_khz").toDouble(u.rxHigh_kHz));
+            const QString pulse = rx.value("pulse").toString();
+            u.rxPulse = pulse == QLatin1String("tone") ? 1 : pulse == QLatin1String("chirp") ? 2 : 0;
+            u.rxPulse_ms = rx.value("pulse_ms").toDouble(u.rxPulse_ms);
+            u.rxRuns = qBound(0, rx.value("runs").toInt(u.rxRuns), 33);
+            u.rxSampleRate = qMax(0, rx.value("sample_rate_hz").toInt(u.rxSampleRate));
         }
         if (uw.contains("beam")) {
             const QJsonObject bm = uw["beam"].toObject();

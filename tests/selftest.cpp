@@ -12909,63 +12909,25 @@ static void testArrivalIr()
     check(!ArrReader::readArrivals(path, 5, 0, h, a, &err),
           "arr: an out-of-grid receiver is refused");
 
-    // ── IR 合成 ────────────────────────────────────────────────────────────
-    // 単一到達: t=0 に振幅そのまま (直接波が原点)
+    // ── 受信波形の計算へ渡す ──────────────────────────────────────────────
     {
-        QVector<ArrArrival> one(1);
-        one[0].amp = 0.5;
-        one[0].delayS = 3.25;      // 絶対時刻は関係ない (原点は最初の到達)
-        IrSynthInfo nfo;
-        const QVector<double> ir = synthesizeIr(one, 1000.0, 0.0, &nfo);
-        check(nfo.arrivals == 1 && std::fabs(nfo.peak - 0.5) < 1e-9,
-              "ir: a single arrival keeps its amplitude");
-        check(std::fabs(nfo.firstDelayS - 3.25) < 1e-12,
-              "ir: the absolute arrival time is reported");
-        // ピークは先頭 (kHalf のオフセット位置)
-        int arg = 0;
-        for (int i = 0; i < ir.size(); ++i)
-            if (std::fabs(ir[i]) > std::fabs(ir[arg])) arg = i;
-        check(arg <= 8, "ir: t=0 is the first arrival");
-    }
-    // 位相 180° は符号反転として入る (海面反射)
-    {
-        QVector<ArrArrival> two(2);
-        two[0].amp = 1.0; two[0].phaseDeg = 0.0;   two[0].delayS = 0.0;
-        two[1].amp = 1.0; two[1].phaseDeg = 180.0; two[1].delayS = 0.010;
-        IrSynthInfo nfo;
-        const QVector<double> ir = synthesizeIr(two, 1000.0, 0.0, &nfo);
-        double lo = 0.0, hi = 0.0;
-        for (const double v : ir) { lo = std::min(lo, v); hi = std::max(hi, v); }
-        check(hi > 0.9 && lo < -0.9,
-              "ir: a 180-degree arrival goes in with the opposite sign");
-        // 遅延 10 ms = 10 サンプル @1 kHz 離れている
-        int iP = 0, iN = 0;
-        for (int i = 0; i < ir.size(); ++i) {
-            if (ir[i] > ir[iP]) iP = i;
-            if (ir[i] < ir[iN]) iN = i;
-        }
-        check(iN - iP == 10, "ir: the delay difference lands on the right sample");
-    }
-    // 分数遅延: 半サンプルずれた 2 本の重心が 0.25 サンプルに来る
-    {
-        QVector<ArrArrival> two(2);
-        two[0].amp = 1.0; two[0].delayS = 0.0;
-        two[1].amp = 1.0; two[1].delayS = 0.5 / 1000.0;
-        const QVector<double> ir = synthesizeIr(two, 1000.0, 0.0, nullptr);
-        double num = 0.0, den = 0.0;
-        for (int i = 0; i < ir.size(); ++i) { num += i * ir[i]; den += ir[i]; }
-        check(std::fabs(num / den - 8.0 - 0.25) < 0.02,
-              "ir: a half-sample arrival is interpolated, not snapped");
-    }
-    // 空入力・不正 fs
-    {
-        IrSynthInfo nfo;
-        check(synthesizeIr({}, 48000.0, 0.05, &nfo).isEmpty() && nfo.length == 0,
-              "ir: no arrivals -> empty");
-        QVector<ArrArrival> one(1);
-        one[0].amp = 1.0;
-        check(synthesizeIr(one, 0.0, 0.0, nullptr).isEmpty(),
-              "ir: a non-positive sample rate is refused");
+        QVector<ArrArrival> in(2);
+        in[0].amp = 0.5; in[0].phaseDeg = 90.0; in[0].delayS = 3.25; in[0].delayImagS = -2.0e-5;
+        in[0].srcAngleDeg = 4.0; in[0].rcvAngleDeg = -5.0; in[0].nTop = 2; in[0].nBot = 1;
+        in[1].amp = 0.25; in[1].delayS = 3.5;
+        const acoustics::ChannelRun run = ArrReader::channelRun(h, in);
+        check(run.freq_Hz == 200.0 && run.paths.size() == 2, "arr: a run carries its frequency and arrivals");
+        const acoustics::ChannelPath &p = run.paths[0];
+        check(p.amplitude == 0.5 && std::fabs(p.phase_rad - 1.5707963267949) < 1e-12 && p.delay_s == 3.25,
+              "arr: amplitude, phase and delay");
+        check(p.launch_deg == 4.0 && p.arrival_deg == -5.0 && p.surface == 2 && p.bottom == 1, "arr: angles and bounces");
+        // 吸収 = ω |Im τ| = 2π·200·2e-5
+        check(std::fabs(p.loss_np - 0.025132741228718) < 1e-12 && run.paths[1].loss_np == 0.0,
+              "arr: the absorption comes from the imaginary part of the delay");
+        check(std::abs(acoustics::channelResponse({ run }, 200.0) - 0.25 * std::polar(1.0, -2.0 * 3.14159265358979 * 700.0)
+                       - 0.5 * std::exp(-0.025132741228718) * std::polar(1.0, 1.5707963267949 - 2.0 * 3.14159265358979 * 650.0)) < 1e-9,
+              "arr: a 90-degree arrival is kept");
+        check(ArrReader::channelRun(h, {}).paths.empty(), "arr: no arrivals");
     }
     // 3D の .arr は未対応 (黙って誤読しない)
     {
@@ -13021,6 +12983,8 @@ static void testUnderwaterBathymetry()
         u.waveHeight_m = 3.2; u.surfSpecular = false; u.surfBragg = true;
         u.tlAbsorb = true; u.tlRangeMin_km = 0.75;
         u.sonarDir = 2; u.beamWidth_deg = 40.0;
+        u.rxDepth_m = 42.5; u.rxRange_km = 1.75; u.rxLow_kHz = 2.0; u.rxHigh_kHz = 6.0;
+        u.rxPulse = 2; u.rxPulse_ms = 12.5; u.rxRuns = 9; u.rxSampleRate = 96000;
         const QString j = btyTmpPath("uw_rt.ofdx");
         OfdxIO::save(j, p);
         Project q;
@@ -13047,6 +13011,10 @@ static void testUnderwaterBathymetry()
                   && qFuzzyCompare(r.tlRangeMin_km, 0.75)
                   && r.sonarDir == 2 && qFuzzyCompare(r.beamWidth_deg, 40.0),
               "bathy: sea surface / loss / directivity round-trip");
+        check(r.rxDepth_m == 42.5 && r.rxRange_km == 1.75 && r.rxLow_kHz == 2.0 && r.rxHigh_kHz == 6.0,
+              "bathy: receiver and band round-trip");
+        check(r.rxPulse == 2 && r.rxPulse_ms == 12.5 && r.rxRuns == 9 && r.rxSampleRate == 96000,
+              "bathy: pulse and sampling round-trip");
 
         // (c) .env / .bty への反映
         const QString env = BellhopIO::envText(p);

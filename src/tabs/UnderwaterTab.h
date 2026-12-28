@@ -21,6 +21,7 @@ class QTimer;
 namespace ofd {
 
 class MiniPlot;
+class ReceptionPanel;
 
 // 伝搬損失 (TL) 断面のヒートマップ。bellhopcxx の <ケース名>.shd を
 // ShdReader で読んだ結果を、距離 (横) × 深度 (縦) で描く。
@@ -93,12 +94,12 @@ public:
     // .shd が読めなければ理由を表示する。
     void showTlResult(const QString &workingDir, const QString &caseName);
     // 同上 — 「計算モード = 到達時間」で出る <ケース名>.arr を受け取り、
-    // 受信インパルス応答を作れる状態にする。無ければ欄を伏せる。
+    // 受信波形を作る。無ければ、受波器を 1 点ずつ計算する側へ戻る。
     void showArrivalResult(const QString &workingDir, const QString &caseName);
 
 signals:
-    // 受信 IR を WAV へ書き出した直後に発行する。MainWindow が可聴化タブへ
-    // 橋渡しして「ウェット音を作る」まで繋げる (タブ間の直接依存を作らない)。
+    // 受信波形かインパルス応答を WAV に保存した直後に出す。MainWindow が音響編集タブで
+    // 開く (タブ間の直接依存を作らない)。
     void receivedIrExported(const QString &wavPath);
 
 public:
@@ -168,15 +169,7 @@ private:
     void updatePropagation();                // 本数と注意書き
     void showPlan();
 
-    // ── 受信インパルス応答 (.arr → IR → WAV) ─────────────────────────────
-    QWidget        *m_irBox = nullptr;       // 到達が無いときは隠す
-    QComboBox      *m_irDepth = nullptr;     // 受波器 深度
-    QComboBox      *m_irRange = nullptr;     // 受波器 距離
-    QComboBox      *m_irFs = nullptr;        // 書き出す fs
-    QPushButton    *m_irExport = nullptr;
-    QLabel         *m_irNote = nullptr;
-    QString         m_arrPath;               // 直近の実行の .arr
-    void exportReceivedIr();
+    ReceptionPanel *m_reception = nullptr;   // 受信波形 (到達 → 波形 → WAV)
 
     QLabel         *m_c0;                 // 基準音速 c₀ (計算値)
     QLabel         *m_sofarHint;          // → SOFARチャネル深度 ~1200m
