@@ -8,6 +8,7 @@
 //   両端の幅が同じ円錐台          = 楕円柱 (軸の向きから見ると直方体の π/4 の面積)
 #include <QApplication>
 #include <QImage>
+#include <QRect>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -74,6 +75,7 @@ static bool same(const QImage &a, const QImage &b)
 struct Outline {
     QVector<int> left, right;
     double area = 0;
+    QRect extent;                                 // 描かれた範囲
     Outline(const Geometry &g, Camera cam)
     {
         const QImage img = draw({ g }, ViewStyle::Wireframe, cam);
@@ -88,9 +90,17 @@ struct Outline {
             left << l;
             right << r;
             area += std::max(0, r - l + 1);
+            if (r >= l) extent |= QRect(QPoint(l, y), QPoint(r, y));
         }
     }
 };
+
+// 描かれた範囲が同じか (仰角 89 度の傾きと線の太さで、2 画素ほど違うことがある)
+static bool sameExtent(const QRect &a, const QRect &b)
+{
+    return std::max({ std::abs(a.left() - b.left()), std::abs(a.right() - b.right()),
+                      std::abs(a.top() - b.top()), std::abs(a.bottom() - b.bottom()) }) <= 3;
+}
 
 // 2 つの輪郭の食い違う面積の割合
 static double mismatch(const Outline &a, const Outline &b)
@@ -155,6 +165,12 @@ int main(int argc, char **argv)
                       axis + "a wedge is the same prism about another axis");
             check(mismatch(Outline(con, along[k]), Outline(pri, along[k])) < 0.1,
                   axis + "a cone tapers the same way as the wedge");
+
+            // どれも直方体 box にぴったり収まる
+            for (const Geometry &g : { pri, fru, con })
+                for (Camera cam : along)
+                    check(sameExtent(Outline(g, cam).extent, Outline(box, cam).extent),
+                          axis + QString("shape %1 spans its bounding box").arg(g.shape));
         }
     }
 
