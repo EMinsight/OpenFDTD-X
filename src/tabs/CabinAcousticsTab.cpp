@@ -1,6 +1,7 @@
 // CabinAcousticsTab.cpp
 #include "CabinAcousticsTab.h"
 #include "CabinResponsePanel.h"
+#include "TransferPathPanel.h"
 #include "../core/Project.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
@@ -219,8 +220,7 @@ const bool s_i18n = [] {
               "fills in once a coupled analysis or a calibrated measurement "
               "provides results.");
     I18n::reg("cab_aural_btn", "🎧 車内音の可聴化", "🎧 Auralize cabin sound");
-    I18n::reg("cab_tpa_btn", "📊 寄与度分析 (TPA)",
-              "📊 Contribution analysis (TPA)");
+    I18n::reg("cab_tpa_section", "伝達経路解析 (TPA)", "Transfer path analysis (TPA)");
     // 対策検討
     I18n::reg("cab_meas_section", "対策検討", "Countermeasures");
     I18n::reg("cab_h_meas", "対策", "Countermeasure");
@@ -547,14 +547,16 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     se->vbox()->addWidget(makeHint(I18n::tr("cab_metrics_note"), se));
     auto *hBtn = new QHBoxLayout();
     auto *auralBtn = new QPushButton(I18n::tr("cab_aural_btn"), se);
-    auto *tpaBtn   = new QPushButton(I18n::tr("cab_tpa_btn"), se);
     tabhelp::markNotImplemented(auralBtn, I18n::tr(tabhelp::notimpl::kEngine));
-    tabhelp::markNotImplemented(tpaBtn, I18n::tr(tabhelp::notimpl::kEngine));
     hBtn->addWidget(auralBtn);
-    hBtn->addWidget(tpaBtn);
     hBtn->addStretch(1);
     se->vbox()->addLayout(hBtn);
     v->addWidget(se);
+
+    // ── 伝達経路解析 (CSV から) ─────────────────────────────────────────────
+    auto *stp = new SectionBox(I18n::tr("cab_tpa_section"), body);
+    stp->vbox()->addWidget(new TransferPathPanel(stp));
+    v->addWidget(stp);
 
     // ── 対策検討 ────────────────────────────────────────────────────────────
     auto *sw = new SectionBox(I18n::tr("cab_meas_section"), body);

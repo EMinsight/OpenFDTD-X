@@ -688,6 +688,8 @@ set(GUI_SOURCES
     src/tabs/OutdoorNoiseTab.h
     src/tabs/CabinAcousticsTab.cpp
     src/tabs/CabinAcousticsTab.h
+    src/tabs/TransferPathPanel.cpp
+    src/tabs/TransferPathPanel.h
     src/tabs/CabinResponsePanel.cpp
     src/tabs/CabinResponsePanel.h
     src/tabs/UltrasoundTab.cpp
@@ -941,6 +943,7 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/ParabolicEquation.cpp
     src/acoustics/core/SeaSurface.cpp
     src/acoustics/core/CavityResponse.cpp
+    src/acoustics/core/TransferPath.cpp
     src/acoustics/core/CalibratorTone.cpp
     # 直方体の室の鏡像法と、来る向きを保った多チャネル (両耳・Ambisonics・5.1/22.2) の RIR
     src/acoustics/core/ImageSource.cpp
@@ -1060,6 +1063,7 @@ if(BUILD_TESTS)
         sea_surface
         cavity
         calibrator
+        transfer_path
         spatial
         speaker_polar
         arrival_channel
@@ -1339,6 +1343,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.rir_calibration COMMAND ofdx_test_rir_calibration)
     if(UNIX)
         set_tests_properties(acoustics.rir_calibration PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 車内音響タブの伝達経路解析 (CSV から)
+    qt_add_executable(ofdx_test_transfer_path_panel tests/test_transfer_path_panel.cpp)
+    target_include_directories(ofdx_test_transfer_path_panel PRIVATE src)
+    target_link_libraries(ofdx_test_transfer_path_panel PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_transfer_path_panel PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.transfer_path_panel COMMAND ofdx_test_transfer_path_panel)
+    if(UNIX)
+        set_tests_properties(acoustics.transfer_path_panel PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
