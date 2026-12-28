@@ -1479,8 +1479,24 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             return a;
         };
         const QJsonArray cur = toJson(p.photonicNetlist());
-        if (cur != toJson(defaultPhotonicNetlist()))
-            root["schematic"] = QJsonObject{ {"netlist", cur} };
+        QJsonObject sj;
+        if (cur != toJson(defaultPhotonicNetlist())) sj["netlist"] = cur;
+        // 素子の種類と寸法。未入力 (NaN) の値はキーを書かない
+        QJsonArray el;
+        for (const PhotonicElementRow &r : p.photonicElements()) {
+            QJsonObject o{ {"name", r.name}, {"type", r.type} };
+            const auto num = [&o](const char *key, double v) {
+                if (std::isfinite(v)) o[QLatin1String(key)] = v;
+            };
+            num("length_um", r.length_um);
+            num("ratio", r.ratio);
+            num("loss_db", r.loss_dB);
+            num("phase_rad", r.phase_rad);
+            if (!r.ports.isEmpty()) o["ports"] = r.ports;
+            el.append(o);
+        }
+        if (!el.isEmpty()) sj["elements"] = el;
+        if (!sj.isEmpty()) root["schematic"] = sj;
     }
 
     // ── モニター定義 (.ofdx "monitors") — 追加キーのみ ──────────────────────
@@ -2480,6 +2496,20 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 r.wavelength = o.value("wavelength").toString();
                 net.push_back(r);
             }
+        }
+        p.photonicElements().clear();
+        for (const QJsonValue &v : sj["elements"].toArray()) {
+            const QJsonObject o = v.toObject();
+            PhotonicElementRow r;
+            const double none = std::numeric_limits<double>::quiet_NaN();
+            r.name = o.value("name").toString();
+            r.type = o.value("type").toString();
+            r.length_um = o.value("length_um").toDouble(none);
+            r.ratio = o.value("ratio").toDouble(none);
+            r.loss_dB = o.value("loss_db").toDouble(none);
+            r.phase_rad = o.value("phase_rad").toDouble(none);
+            r.ports = o.value("ports").toString();
+            if (!r.name.isEmpty()) p.photonicElements().push_back(r);
         }
     }
     // モニター定義 — キーが無い旧ファイルは *読み込んだドメイン* の既定行。

@@ -389,6 +389,7 @@ void Project::clear()
     // ポート定義 / フォトニックネットリストは既定行に戻す
     m_circuitPorts = defaultCircuitPorts();
     m_photonicNet = defaultPhotonicNetlist();
+    m_photonicElems.clear();
     // 抽出設定・基板・散乱スイープ・モニター一覧も持ち越さない
     m_circuit = CircuitOpts{};
     m_circuitBoard = CircuitBoard{};

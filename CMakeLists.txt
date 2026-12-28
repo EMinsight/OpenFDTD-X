@@ -445,6 +445,10 @@ set(CORE_SOURCES
     src/optics/PhaseNoise.cpp
     src/optics/PhotonicCircuit.cpp
     src/optics/PhotonicCircuit.h
+    src/optics/PhotonicNetwork.cpp
+    src/optics/PhotonicNetwork.h
+    src/core/PhotonicElements.cpp
+    src/core/PhotonicElements.h
 
     # 曲がり導波路の共形変換と重なり積分 (Heiblum-Harris / Marcuse) —
     # Qt 非依存。ModeSolverTab の曲げ節の計算実体

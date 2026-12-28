@@ -167,7 +167,7 @@ macOS で Homebrew の HDF5 が見つからない場合は
 | KiCad 基板 `.kicad_pcb` / Gerber + ドリル | 回路系電磁解析 → モデル/ポート | FDTD: 選んだネットの導体・ビア・誘電体 (直方体)。PEEC: パッド間の抵抗・インダクタンスを基板から直接抽出 (KiCad のみ) |
 | SPICE ネットリスト `.cir` `.sp` `.net` | 回路系電磁解析 → SPICE連成 | R / L / C (集中定数の負荷) |
 | GDSII `.gds` | レイアウト GDS (光ドメイン) | 選んだレイヤー (直方体) |
-| gdsfactory `.yml` `.json` / SiEPIC `.spi` | フォトニック回路 (光ドメイン) | 素子どうしの接続 (表のみ) |
+| gdsfactory `.yml` `.json` / SiEPIC `.spi` | フォトニック回路 (光ドメイン) | 素子どうしの接続、導波路の長さ → 回路全体の応答 |
 
 ODB++ と OASIS は読めない。ODB++ は Gerber、OASIS は KLayout などで GDSII に
 書き出してから読み込む。

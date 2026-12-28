@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <limits>
 #include "Domain.h"
 #include "Material.h"
 #include "Geometry.h"
@@ -1219,13 +1220,24 @@ struct ScatteringOpts {
 
 // ── フォトニック回路のネットリスト (.ofdx "schematic.netlist") ──────────────
 // SchematicTab「ネットリスト」表の 1 行。要素間の接続 (from/to) と、その
-// 接続で想定する波長範囲の自由記述。回路シミュレータは未実装なので、
-// この表は接続の *記録* であり計算には渡されない (タブに注記あり)。
+// 接続で想定する波長範囲の自由記述 (計算には使わない)。
 struct PhotonicNetRow {
     bool    enabled = true;
     QString from;         // 例 "LASER1.out"
     QString to;           // 例 "MZI1.in1"
     QString wavelength;   // 例 "1530~1570nm" / "—"
+};
+
+// 光回路の素子 1 個の種類と寸法 (.ofdx "schematic.elements")。利用者が入力するか
+// ファイルから読んだものだけを持つ (意味は core/PhotonicElements)。NaN = 未入力
+struct PhotonicElementRow {
+    QString name;                 // ネットリストの素子名 "MZI1"
+    QString type;                 // "waveguide" など。空 = 不明
+    double  length_um = std::numeric_limits<double>::quiet_NaN();
+    double  ratio = std::numeric_limits<double>::quiet_NaN();    // パワーの割合
+    double  loss_dB = 0.0;
+    double  phase_rad = 0.0;
+    QString ports;                // 端子の割り当て "in=o1, out1=o2" (空 = 自動)
 };
 
 // 新規プロジェクト / .ofdx 欠落時の既定 5 行 (初期値)。
@@ -1427,6 +1439,7 @@ public:
     CircuitSpice &circuitSpice() { return m_circuitSpice; }
     ScatteringOpts &scattering() { return m_scattering; }
     QVector<PhotonicNetRow> &photonicNetlist() { return m_photonicNet; }
+    QVector<PhotonicElementRow> &photonicElements() { return m_photonicElems; }
     QVector<MonitorRow>     &monitors()       { return m_monitors; }
     QVector<AnalysisGroupRow> &analysisGroups() { return m_analysisGroups; }
 
@@ -1454,6 +1467,7 @@ public:
     const CircuitSpice &circuitSpice() const { return m_circuitSpice; }
     const ScatteringOpts &scattering() const { return m_scattering; }
     const QVector<PhotonicNetRow> &photonicNetlist() const { return m_photonicNet; }
+    const QVector<PhotonicElementRow> &photonicElements() const { return m_photonicElems; }
     const QVector<MonitorRow>     &monitors()       const { return m_monitors; }
     const QVector<AnalysisGroupRow> &analysisGroups() const { return m_analysisGroups; }
 
@@ -1535,6 +1549,7 @@ private:
     CircuitSpice m_circuitSpice;
     ScatteringOpts m_scattering;
     QVector<PhotonicNetRow> m_photonicNet = defaultPhotonicNetlist();
+    QVector<PhotonicElementRow> m_photonicElems;
     // モニター定義 / 解析グループも既定のままなら .ofdx へキーを書かない。
     // 既定は「新規プロジェクトのドメイン (EM)」のもので、ドメイン切替時に
     // 既定のままなら各タブが新ドメインの既定へ差し替える。

@@ -19,6 +19,7 @@ class QLabel;
 class QDoubleSpinBox;
 class QSpinBox;
 class QLineEdit;
+class QPushButton;
 class QTableWidget;
 class QTableWidgetItem;
 
@@ -45,9 +46,16 @@ private slots:
     void updateNoiseBudget();   // 雑音項のチェック + 温度 → 雑音収支        // 素子 S 行列 → 波長掃引 → 指標
     void refreshNetlist();                        // model → widgets
     void refreshNetPath();                        // 経路表示を更新
+    void refreshElements();                       // 素子の表 (model → widgets)
+    void onElementChanged(int row);               // 素子の表 (widgets → model)
+    void runNetwork();                            // 回路全体の応答
     void onNetItemChanged(QTableWidgetItem *it);  // widgets → model
 
 private:
+    void clearNetwork();       // 入力が変わったら前の結果を消す
+    // 画面の neff / ng / 損失と熱光学シフト (shift_nm に共振のずれを返す)
+    optics::Waveguide currentWaveguide(double *shift_nm = nullptr) const;
+
     Project      *m_p;
     bool          m_updating = false;   // refresh 中の itemChanged 再入ガード
 
@@ -58,6 +66,12 @@ private:
     QTableWidget *m_net = nullptr;
     QLabel       *m_netStatus = nullptr;   // 取り込みの結果
     QFont         m_netFont;            // 波長列の等幅フォント
+    // 回路全体の応答 (optics/PhotonicNetwork)
+    QTableWidget *m_elems = nullptr;
+    QComboBox    *m_netInput = nullptr;
+    QLabel       *m_netProblems = nullptr, *m_netResult = nullptr;
+    QPushButton  *m_netRun = nullptr;
+    MiniPlot     *m_netPlot = nullptr;
 
     // 回路シミュレーション (optics/PhotonicCircuit)
     QComboBox      *m_device = nullptr;    // リング (全域通過/アドドロップ) / MZI

@@ -2,6 +2,7 @@
 #include "SchematicTab.h"
 #include "../io/PhotonicNetlistIO.h"
 #include "../core/Project.h"
+#include "../core/PhotonicElements.h"
 #include "../core/ReceiverNoise.h"
 #include "../optics/PhotonicCircuit.h"
 #include "../optics/CircuitImpulse.h"
@@ -21,6 +22,7 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -32,9 +34,11 @@
 #include <QMessageBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace ofd;
 
@@ -93,15 +97,14 @@ const bool s_i18n = [] {
     I18n::reg("sch_pc_note",
               "▸ 素子は解析形の S 行列です。実素子の κ・neff は FDTD / FDE で"
               "求めた値を入れてください。熱光学シフトは「ノイズ・温度効果」の"
-              "温度から自動で効きます。ネットリストは経路まで解きますが、"
-              "経路上の素子を直列に掛け合わせる回路レベル解析は未対応で、"
-              "上の応答は選択した 1 素子ぶんです。",
+              "温度から自動で効きます。上の応答は選択した 1 素子ぶんです。"
+              "ネットリストの回路全体は「回路全体の応答」で計算します。",
               "\u25b8 The elements use closed-form S-matrices. Take the real "
               "kappa / neff from an FDTD / FDE run. The thermo-optic shift is "
               "applied automatically from the temperature under \"Noise and "
-              "temperature\". The netlist is resolved into a path, but "
-              "cascading the elements along it is not supported yet — the "
-              "response above is for the single selected element.");
+              "temperature\". The response above is for the single selected "
+              "element; the whole netlist is computed under \"Response of the "
+              "whole circuit\".");
     I18n::reg("sch_to_applied",
               "熱光学シフト適用: %1 ℃ → 共振 %2 nm ずれ (dn/dT = 1.86e-4 /K, Si)",
               "Thermo-optic shift applied: %1 degC -> resonance moved %2 nm "
@@ -162,13 +165,87 @@ const bool s_i18n = [] {
     I18n::reg("sch_net_hint",
               "接続は編集でき、プロジェクト (.ofdx) に保存されます。"
               "チェックを外した行は無効な接続として保存されます。"
-              "回路図キャンバスからの自動生成と回路シミュレーションは未実装のため、"
-              "この表は接続の記録であり計算には渡されません。",
+              "下の「回路全体の応答」はこの接続で計算します (波長依存の列は"
+              "メモで、計算には使いません)。回路図キャンバスからの自動生成は"
+              "未実装です。",
               "The connections are editable and saved with the project (.ofdx); "
-              "unchecked rows are stored as disabled. Generating the list from a "
-              "schematic canvas and the circuit simulation itself are not "
-              "implemented, so this table records connectivity only and is not "
-              "passed to any computation.");
+              "unchecked rows are stored as disabled. \"Response of the whole "
+              "circuit\" below uses these connections (the wavelength column is a "
+              "note and is not used). Generating the list from a schematic canvas "
+              "is not implemented.");
+    I18n::reg("sch_nw_section", "回路全体の応答", "Response of the whole circuit");
+    I18n::reg("sch_nw_hint",
+              "上の接続どおりに全部の素子をつなぎ、1 つの端子から光を入れたときに"
+              "ほかの端子へ出るパワーを求めます。分岐・合流・リング・反射を含みます。"
+              "種類は素子の名前からの推測です。違うときは選び直し、「未入力」の値を"
+              "入れてください。",
+              "Connects every element as listed above and computes the power that "
+              "reaches each terminal when light enters one of them, including "
+              "branches, loops and reflections. Element types are guessed from the "
+              "names: correct them where needed and fill in the missing values.");
+    I18n::reg("sch_nw_name", "素子", "Element");
+    I18n::reg("sch_nw_type", "種類", "Type");
+    I18n::reg("sch_nw_len", "長さ [μm]", "Length [um]");
+    I18n::reg("sch_nw_ratio", "割合", "Ratio");
+    I18n::reg("sch_nw_loss", "損失 [dB]", "Loss [dB]");
+    I18n::reg("sch_nw_phase", "位相 [rad]", "Phase [rad]");
+    I18n::reg("sch_nw_ports", "端子の割り当て", "Ports");
+    I18n::reg("sch_nw_len_tip",
+              "導波路の長さ / リングの周長 / MZI のアーム長差",
+              "Waveguide length / ring circumference / MZI arm difference");
+    I18n::reg("sch_nw_ratio_tip",
+              "パワーの割合 0〜1。分岐: out1 へ行く分、結合器: 反対側へ移る分、"
+              "リング: 結合器 1 個で移る分、部分反射: 反射する分",
+              "Power fraction, 0 to 1. Splitter: share of out1. Coupler: share "
+              "crossing over. Ring: share coupled at one coupler. Reflector: "
+              "reflectance");
+    I18n::reg("sch_nw_loss_tip",
+              "過剰損失。導波路の伝搬損失は「素子応答」の dB/cm から別に入ります",
+              "Excess loss. Propagation loss is added separately from the dB/cm "
+              "value under element response");
+    I18n::reg("sch_nw_ports_tip",
+              "例: in1=o1, in2=o2, out1=o4, out2=o3。消すと自動に戻ります",
+              "Example: in1=o1, in2=o2, out1=o4, out2=o3. Clear it to go back to "
+              "automatic");
+    I18n::reg("sch_nw_k_unknown", "(選んでください)", "(choose)");
+    I18n::reg("sch_nw_k_terminal", "光源・受光器・外部端子", "Source / detector / port");
+    I18n::reg("sch_nw_k_waveguide", "導波路", "Waveguide");
+    I18n::reg("sch_nw_k_phase", "移相器", "Phase shifter");
+    I18n::reg("sch_nw_k_loss", "損失 (入出力結合など)", "Loss (fibre coupling etc.)");
+    I18n::reg("sch_nw_k_reflector", "部分反射", "Partial reflector");
+    I18n::reg("sch_nw_k_splitter", "1×2 分岐", "1x2 splitter");
+    I18n::reg("sch_nw_k_coupler", "2×2 結合器", "2x2 coupler");
+    I18n::reg("sch_nw_k_mzi", "MZI (等分の結合器)", "MZI (50:50 couplers)");
+    I18n::reg("sch_nw_k_ring_allpass", "リング (結合器 1 個)", "Ring, all-pass");
+    I18n::reg("sch_nw_k_ring_adddrop", "リング (アド・ドロップ)", "Ring, add-drop");
+    I18n::reg("sch_nw_unset", "未入力", "not set");
+    I18n::reg("sch_nw_input", "光を入れる端子", "Launch into");
+    I18n::reg("sch_nw_run", "回路全体を計算", "Compute the circuit");
+    I18n::reg("sch_nw_todo", "計算する前に:", "Before computing:");
+    I18n::reg("sch_nw_more", "ほか %1 件", "and %1 more");
+    I18n::reg("sch_nw_res", "%1 nm での出力: %2。合計 %3 %",
+              "Output at %1 nm: %2. Total %3 %");
+    I18n::reg("sch_nw_res_peak", "%1: 最大 %2 dB (%3 nm)、最小 %4 dB (%5 nm)",
+              "%1: max %2 dB (%3 nm), min %4 dB (%5 nm)");
+    I18n::reg("sch_nw_refl", "%1 (反射)", "%1 (reflection)");
+    I18n::reg("sch_nw_open",
+              "どこにもつながっていない端子が %1 個あり、そこへ出た光は失われます。",
+              "%1 ports are not connected; light leaving through them is lost.");
+    I18n::reg("sch_nw_fail",
+              "解けませんでした (損失の無い共振にちょうど乗っています。損失を"
+              "入れるか、波長範囲を少しずらしてください)",
+              "No solution (exactly on a lossless resonance; add some loss or shift "
+              "the wavelength range)");
+    I18n::reg("sch_nw_big", "素子の端子が %1 個あり、多すぎて計算できません (上限 %2)",
+              "The circuit has %1 ports, more than the limit of %2");
+    I18n::reg("sch_nw_note",
+              "▸ neff・ng・伝搬損失・波長範囲・点数・熱光学シフトは「素子応答」の値を"
+              "全部の導波路に使います。割合と損失は波長に依らず一定です。1 つの偏波・"
+              "1 つのモードの計算です。",
+              "▸ neff, ng, propagation loss, wavelength range, points and the "
+              "thermo-optic shift come from the element response section and apply to "
+              "every waveguide. Ratios and losses do not depend on wavelength. One "
+              "polarisation and one mode are modelled.");
     I18n::reg("sch_net_add",   "＋ 接続を追加", "+ Add connection");
     I18n::reg("sch_net_load", "ファイルから読み込む…", "Load from file…");
     I18n::reg("sch_net_load_tip",
@@ -298,6 +375,15 @@ const bool s_i18n = [] {
               "gain and amplifier noise are not included.");
     return true;
 }();
+
+// 表の中の種類の選択。スクロールのつもりのホイールで種類が変わると、入れた
+// 寸法が消えるので、ホイールは表へ渡す
+class KindCombo : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+protected:
+    void wheelEvent(QWheelEvent *e) override { e->ignore(); }
+};
 
 // muted text-sm 相当
 QLabel *mutedLabel(const QString &text, QWidget *parent)
@@ -475,6 +561,63 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
         refreshNetlist();
     });
     connect(m_net, &QTableWidget::itemChanged, this, &SchematicTab::onNetItemChanged);
+
+    // ── 回路全体の応答 (optics/PhotonicNetwork) ────────────────────────────
+    {
+        auto *sNw = new SectionBox(I18n::tr("sch_nw_section"), body);
+        sNw->vbox()->addWidget(mutedLabel(I18n::tr("sch_nw_hint"), sNw));
+        m_elems = new QTableWidget(0, 7, sNw);
+        m_elems->setObjectName(QStringLiteral("sch_nw_elems"));
+        const char *const head[] = { "sch_nw_name", "sch_nw_type", "sch_nw_len",
+                                     "sch_nw_ratio", "sch_nw_loss", "sch_nw_phase",
+                                     "sch_nw_ports" };
+        for (int c = 0; c < 7; ++c)
+            m_elems->setHorizontalHeaderItem(c, new QTableWidgetItem(I18n::tr(head[c])));
+        m_elems->horizontalHeaderItem(2)->setToolTip(I18n::tr("sch_nw_len_tip"));
+        m_elems->horizontalHeaderItem(3)->setToolTip(I18n::tr("sch_nw_ratio_tip"));
+        m_elems->horizontalHeaderItem(4)->setToolTip(I18n::tr("sch_nw_loss_tip"));
+        m_elems->horizontalHeaderItem(6)->setToolTip(I18n::tr("sch_nw_ports_tip"));
+        m_elems->verticalHeader()->setVisible(false);
+        m_elems->setColumnWidth(1, 170);
+        for (int c = 2; c < 6; ++c) m_elems->setColumnWidth(c, 80);
+        m_elems->horizontalHeader()->setStretchLastSection(true);
+        m_elems->setMinimumHeight(230);
+        sNw->vbox()->addWidget(m_elems);
+        connect(m_elems, &QTableWidget::itemChanged, this,
+                [this](QTableWidgetItem *it) { onElementChanged(it->row()); });
+        m_netProblems = new QLabel(sNw);
+        m_netProblems->setObjectName(QStringLiteral("sch_nw_problems"));
+        m_netProblems->setWordWrap(true);
+        m_netProblems->setStyleSheet("color:#D13438; font-size:11px;");
+        sNw->vbox()->addWidget(m_netProblems);
+        auto *run = new QHBoxLayout();
+        run->addWidget(new QLabel(I18n::tr("sch_nw_input"), sNw));
+        m_netInput = new QComboBox(sNw);
+        m_netInput->setObjectName(QStringLiteral("sch_nw_input"));
+        m_netInput->setMinimumWidth(120);
+        run->addWidget(m_netInput);
+        m_netRun = new QPushButton(I18n::tr("sch_nw_run"), sNw);
+        m_netRun->setObjectName(QStringLiteral("sch_nw_run"));
+        run->addWidget(m_netRun);
+        run->addStretch(1);
+        sNw->vbox()->addLayout(run);
+        connect(m_netRun, &QPushButton::clicked, this, &SchematicTab::runNetwork);
+        connect(m_netInput, QOverload<int>::of(&QComboBox::activated), this,
+                [this](int) { clearNetwork(); });
+        m_netPlot = new MiniPlot(sNw);
+        m_netPlot->setObjectName(QStringLiteral("sch_nw_plot"));
+        m_netPlot->setMinimumHeight(200);
+        m_netPlot->setLabels(I18n::tr("sch_pc_x"), I18n::tr("sch_pc_y"));
+        m_netPlot->setVisible(false);
+        sNw->vbox()->addWidget(m_netPlot);
+        m_netResult = new QLabel(sNw);
+        m_netResult->setObjectName(QStringLiteral("sch_nw_result"));
+        m_netResult->setWordWrap(true);
+        m_netResult->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        sNw->vbox()->addWidget(m_netResult);
+        sNw->vbox()->addWidget(mutedLabel(I18n::tr("sch_nw_note"), sNw));
+        v->addWidget(sNw);
+    }
 
     // ── 素子応答 (S 行列) ──────────────────────────────────────────────────
     {
@@ -689,6 +832,7 @@ bool SchematicTab::loadNetlistFile(const QString &path)
         return false;
     }
     m_p->photonicNetlist() = n.rows;
+    m_p->photonicElements() = n.elements;
     m_p->touch();
     refreshNetlist();
     QString msg = I18n::tr("sch_net_loaded").arg(name).arg(n.instances)
@@ -703,7 +847,10 @@ bool SchematicTab::loadNetlistFile(const QString &path)
 void SchematicTab::refreshNetlist()
 {
     // 表を作り直したら経路表示も更新する (呼び忘れを作らない)
-    struct PathSync { SchematicTab *t; ~PathSync() { t->refreshNetPath(); } } sync{ this };
+    struct PathSync {
+        SchematicTab *t;
+        ~PathSync() { t->refreshNetPath(); t->refreshElements(); }
+    } sync{ this };
     m_updating = true;
     const QVector<PhotonicNetRow> &net = m_p->photonicNetlist();
     m_net->setRowCount(net.size());
@@ -739,6 +886,225 @@ void SchematicTab::onNetItemChanged(QTableWidgetItem *item)
     default: return;
     }
     m_p->touch();
+    refreshNetPath();
+    refreshElements();
+}
+
+optics::Waveguide SchematicTab::currentWaveguide(double *shift_nm) const
+{
+    using namespace ofd::optics;
+    Waveguide wg;
+    wg.neff = m_neff->value();
+    wg.ng = m_ng->value();
+    wg.lambda0_nm = 0.5 * (m_lam1->value() + m_lam2->value());
+    wg.loss_dBcm = m_loss->value();
+    if (shift_nm) *shift_nm = 0.0;
+
+    // 熱光学シフト — 「ノイズ・温度効果」の温度と有効化チェックを実際に読む。
+    // neff(T) = neff + (dn/dT)(T − 25 ℃)。Si の dn/dT = 1.86e-4 /K。
+    // 共振は Δλ = λ·Δn/ng だけ長波長側へ動く (掃引結果に現れる)。
+    if (m_toShift && m_toShift->isChecked() && m_temp) {
+        bool tok = false;
+        const double tC = m_temp->text().trimmed().toDouble(&tok);
+        if (tok) {
+            const double dT = tC - kToRefTemp_C;
+            wg.neff = thermoOpticNeff(wg.neff, kToDnDt_Si, tC, kToRefTemp_C);
+            if (shift_nm)
+                *shift_nm = thermoOpticShift_nm(wg.lambda0_nm, kToDnDt_Si, dT, wg.ng);
+        }
+    }
+    return wg;
+}
+
+// ── 回路全体の応答 ─────────────────────────────────────────────────────────
+void SchematicTab::clearNetwork()
+{
+    if (!m_netPlot) return;
+    m_netPlot->setVisible(false);
+    m_netResult->clear();
+}
+
+void SchematicTab::refreshElements()
+{
+    if (!m_elems) return;
+    clearNetwork();
+    const bool was = m_updating;
+    m_updating = true;
+    const QVector<PhotonicElementRow> rows = pelem::elements(*m_p);
+    m_elems->setRowCount(0);
+    m_elems->setRowCount(rows.size());
+    for (int i = 0; i < rows.size(); ++i) {
+        const PhotonicElementRow &r = rows[i];
+        const optics::PartKind kind = pelem::kindOf(r.type);
+        m_elems->setItem(i, 0, tabhelp::roItem(r.name));
+        auto *type = new KindCombo(m_elems);
+        for (int k = 0; k <= int(optics::PartKind::RingAddDrop); ++k) {
+            const QString key = pelem::kindKey(optics::PartKind(k));
+            type->addItem(I18n::tr(("sch_nw_k_" + (key.isEmpty() ? QStringLiteral("unknown")
+                                                                 : key)).toUtf8()), key);
+        }
+        type->setCurrentIndex(type->findData(r.type) < 0 ? 0 : type->findData(r.type));
+        connect(type, QOverload<int>::of(&QComboBox::activated), this,
+                [this, i](int) { onElementChanged(i); });
+        m_elems->setCellWidget(i, 1, type);
+        const bool body = kind != optics::PartKind::Unknown
+                          && kind != optics::PartKind::Terminal;
+        const auto cell = [&](int col, bool used, double v) {
+            const QString text = !used ? QStringLiteral("—")
+                                 : std::isfinite(v) ? QString::number(v, 'g', 8)
+                                                    : I18n::tr("sch_nw_unset");
+            auto *it = used ? new QTableWidgetItem(text) : tabhelp::roItem(text);
+            if (used && !std::isfinite(v)) it->setForeground(QColor("#D13438"));
+            m_elems->setItem(i, col, it);
+        };
+        cell(2, optics::partUsesLength(kind), r.length_um);
+        cell(3, optics::partUsesRatio(kind), r.ratio);
+        cell(4, body, r.loss_dB);
+        cell(5, optics::partUsesPhase(kind), r.phase_rad);
+        const QString ports = pelem::portText(*m_p, r);
+        m_elems->setItem(i, 6, optics::partPortCount(kind) > 2
+                                   ? new QTableWidgetItem(ports)
+                                   : tabhelp::roItem(QStringLiteral("—")));
+    }
+
+    const pelem::Circuit c = pelem::circuit(*m_p);
+    const QString keep = m_netInput->currentText();
+    m_netInput->clear();
+    m_netInput->addItems(c.terminals);
+    if (c.terminals.contains(keep)) m_netInput->setCurrentText(keep);
+    m_netRun->setEnabled(c.problems.isEmpty());
+    QStringList todo = c.problems.mid(0, 6);
+    if (c.problems.size() > todo.size())
+        todo << I18n::tr("sch_nw_more").arg(c.problems.size() - todo.size());
+    m_netProblems->setVisible(!todo.isEmpty());
+    m_netProblems->setText(I18n::tr("sch_nw_todo") + '\n' + todo.join('\n'));
+    m_updating = was;
+}
+
+void SchematicTab::onElementChanged(int row)
+{
+    if (m_updating || row < 0 || row >= m_elems->rowCount()) return;
+    const QVector<PhotonicElementRow> shown = pelem::elements(*m_p);
+    if (row >= shown.size()) return;
+    PhotonicElementRow r = shown[row];
+    const QString type = qobject_cast<QComboBox *>(m_elems->cellWidget(row, 1))
+                             ->currentData().toString();
+    if (type != r.type) {
+        // 種類を替えたら、その種類で意味の変わる値は持ち越さない
+        const QString name = r.name;
+        r = PhotonicElementRow();
+        r.name = name;
+        r.type = type;
+    } else {
+        const auto read = [&](int col, double &to) {
+            bool ok = false;
+            const QTableWidgetItem *it = m_elems->item(row, col);
+            const double v = it ? it->text().trimmed().toDouble(&ok) : 0.0;
+            if (it && (it->flags() & Qt::ItemIsEditable))
+                to = ok ? v : std::numeric_limits<double>::quiet_NaN();
+        };
+        read(2, r.length_um);
+        read(3, r.ratio);
+        read(4, r.loss_dB);
+        read(5, r.phase_rad);
+        const QString ports = m_elems->item(row, 6)->text().trimmed();
+        if ((m_elems->item(row, 6)->flags() & Qt::ItemIsEditable)
+            && ports != pelem::portText(*m_p, shown[row]))
+            r.ports = ports;
+    }
+    QVector<PhotonicElementRow> &all = m_p->photonicElements();
+    const auto at = std::find_if(all.begin(), all.end(),
+                                 [&](const PhotonicElementRow &e) { return e.name == r.name; });
+    if (at != all.end()) *at = r; else all.push_back(r);
+    m_p->touch();
+    // 編集中のセルを作り直さないよう、イベントの処理が終わってから更新する
+    QMetaObject::invokeMethod(this, [this] { refreshElements(); }, Qt::QueuedConnection);
+}
+
+void SchematicTab::runNetwork()
+{
+    using namespace ofd::optics;
+    clearNetwork();
+    const pelem::Circuit c = pelem::circuit(*m_p);
+    if (!c.problems.isEmpty()) { refreshElements(); return; }
+    PhotonicNetwork net;
+    net.build(c.parts, c.joints);
+    const int kMaxPorts = 600;
+    if (net.ports() > kMaxPorts) {
+        m_netResult->setText(I18n::tr("sch_nw_big").arg(net.ports()).arg(kMaxPorts));
+        return;
+    }
+    const double l1 = m_lam1->value(), l2 = m_lam2->value();
+    if (!(l2 > l1)) { m_netResult->setText(QStringLiteral("λ1 < λ2")); return; }
+    int input = -1;
+    bool mirror = false;
+    QVector<int> outs;
+    for (size_t i = 0; i < c.parts.size(); ++i) {
+        mirror = mirror || c.parts[i].kind == PartKind::Reflector;
+        if (c.parts[i].kind != PartKind::Terminal) continue;
+        if (QString::fromStdString(c.parts[i].name) == m_netInput->currentText())
+            input = int(i);
+        else outs << int(i);
+    }
+    if (input < 0) return;
+    if (mirror) outs << input;              // 反射が起こり得る回路だけ
+    const Waveguide wg = currentWaveguide();
+    const int n = m_points->value();
+
+    struct Out { double max = -1e300, min = 1e300, atMax = 0, atMin = 0; };
+    QVector<Out> stat(outs.size());
+    QVector<MiniSeries> lines(outs.size());
+    static const char *const colors[] = { "#0078D4", "#D13438", "#107C10", "#8764B8",
+                                          "#CA5010", "#038387" };
+    QStringList names;
+    for (int k = 0; k < outs.size(); ++k) {
+        const QString name = QString::fromStdString(c.parts[size_t(outs[k])].name);
+        names << (outs[k] == input ? I18n::tr("sch_nw_refl").arg(name) : name);
+        lines[k].label = names[k];
+        lines[k].color = QColor(colors[k % 6]);
+        lines[k].dashed = k >= 6;
+    }
+    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+    bool ok = true;
+    for (int i = 0; ok && i < n; ++i) {
+        const double lam = l1 + (l2 - l1) * i / (n - 1);
+        const std::vector<cplx> b = net.solve(wg, lam, input);
+        ok = !b.empty();
+        for (int k = 0; ok && k < outs.size(); ++k) {
+            const double p = std::norm(b[size_t(outs[k])]);
+            const double db = std::max(-100.0, p > 0 ? 10.0 * std::log10(p) : -100.0);
+            lines[k].pts.append(QPointF(lam, db));
+            if (db > stat[k].max) { stat[k].max = db; stat[k].atMax = lam; }
+            if (db < stat[k].min) { stat[k].min = db; stat[k].atMin = lam; }
+        }
+    }
+    const double mid = 0.5 * (l1 + l2);
+    const std::vector<cplx> centre = ok ? net.solve(wg, mid, input) : std::vector<cplx>();
+    QGuiApplication::restoreOverrideCursor();
+    if (centre.empty()) { m_netResult->setText(I18n::tr("sch_nw_fail")); return; }
+
+    double total = 0.0;
+    QStringList at, text;
+    for (int k = 0; k < outs.size(); ++k) {
+        const double p = std::norm(centre[size_t(outs[k])]);
+        total += p;
+        at << QStringLiteral("%1 %2 dB").arg(names[k],
+              p > 1e-10 ? QString::number(10.0 * std::log10(p), 'f', 2)
+                        : QStringLiteral("< -100"));
+    }
+    text << I18n::tr("sch_nw_res").arg(mid, 0, 'f', 3).arg(at.join(QStringLiteral(", ")))
+                .arg(total * 100.0, 0, 'f', 1);
+    const auto db = [](double v) {
+        return v <= -100.0 ? QStringLiteral("< -100") : QString::number(v, 'f', 2);
+    };
+    for (int k = 0; k < outs.size(); ++k)
+        text << I18n::tr("sch_nw_res_peak")
+                    .arg(names[k], db(stat[k].max), QString::number(stat[k].atMax, 'f', 3),
+                         db(stat[k].min), QString::number(stat[k].atMin, 'f', 3));
+    if (net.openPorts() > 0) text << I18n::tr("sch_nw_open").arg(net.openPorts());
+    m_netResult->setText(text.join('\n'));
+    m_netPlot->setSeries(lines);
+    m_netPlot->setVisible(true);
 }
 
 // 素子の S 行列 → 波長掃引 → 指標。数字が読めないときは理由を出す。
@@ -750,26 +1116,9 @@ void SchematicTab::runCircuitSim()
     const int n = m_points->value();
     if (!(l2 > l1)) { m_simResult->setText(QStringLiteral("λ1 < λ2")); return; }
 
-    Waveguide wg;
-    wg.neff = m_neff->value();
-    wg.ng = m_ng->value();
-    wg.lambda0_nm = 0.5 * (l1 + l2);
-    wg.loss_dBcm = m_loss->value();
-
-    // 熱光学シフト — 「ノイズ・温度効果」の温度と有効化チェックを実際に読む。
-    // neff(T) = neff + (dn/dT)(T − 25 ℃)。Si の dn/dT = 1.86e-4 /K。
-    // 共振は Δλ = λ·Δn/ng だけ長波長側へ動く (掃引結果に現れる)。
     double shift_nm = 0.0;
-    if (m_toShift && m_toShift->isChecked() && m_temp) {
-        bool tok = false;
-        const double tC = m_temp->text().trimmed().toDouble(&tok);
-        if (tok) {
-            const double dT = tC - kToRefTemp_C;
-            wg.neff = thermoOpticNeff(wg.neff, kToDnDt_Si, tC, kToRefTemp_C);
-            shift_nm = thermoOpticShift_nm(wg.lambda0_nm, kToDnDt_Si, dT,
-                                           wg.ng);
-        }
-    }
+    const Waveguide wg = currentWaveguide(&shift_nm);
+    clearNetwork();          // 回路全体の結果も同じ設定から作っている
 
     std::vector<SweepPoint> sweep;
     double length_um = 0.0;
@@ -990,9 +1339,7 @@ void SchematicTab::showTimeDomain(const ofd::optics::Waveguide &wg,
 }
 
 // ── ネットリストから素子のつながりを辿る ───────────────────────────────────
-// 表は「接続の記録」だったが、辿った結果を出すようにする。回路レベルの
-// 掛け算はまだ 1 素子ぶんなので、経路が出せることと、その経路がどの素子を
-// 通るかまでを示す (掛け算の自動化は未対応であることも併せて出す)。
+// 始点から順に辿った経路を示す。分岐や閉路を含む計算は runNetwork()。
 void SchematicTab::refreshNetPath()
 {
     using namespace ofd::optics;

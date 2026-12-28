@@ -19,6 +19,7 @@ namespace ofd {
 
 struct PhotonicNetlist {
     QVector<PhotonicNetRow> rows;
+    QVector<PhotonicElementRow> elements;   // 種類と、ファイルにある寸法
     QString     cell;             // 読んだ回路の名前 (無ければ空)
     QString     input;            // 入力とみなした外部端子 (無ければ空)
     int         instances = 0;
