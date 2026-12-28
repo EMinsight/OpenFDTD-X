@@ -1046,6 +1046,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 3D 表示の選択欄に出ている形式と、実際の描画が、起動直後から合うこと
+    qt_add_executable(ofdx_test_viewport_style tests/test_viewport_style.cpp)
+    target_include_directories(ofdx_test_viewport_style PRIVATE src)
+    target_link_libraries(ofdx_test_viewport_style PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_viewport_style PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.viewport_style COMMAND ofdx_test_viewport_style)
+    if(UNIX)
+        set_tests_properties(gui.viewport_style PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 回路・光回路のファイル (GDS 階層 / KiCad / Gerber / ネットリスト) の取込
     qt_add_executable(ofdx_test_circuit_files tests/test_circuit_files.cpp)
     target_include_directories(ofdx_test_circuit_files PRIVATE src)

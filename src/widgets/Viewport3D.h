@@ -1,5 +1,5 @@
 // Viewport3D.h — central 3D view of the project (mesh region, geometry
-// units, feeds, probes). QPainter-based orthographic wireframe so that no
+// units, feeds, probes). QPainter-based orthographic drawing so that no
 // OpenGL context is required (works in headless / remote sessions too).
 //
 // Mouse: left-drag = orbit, middle-drag = pan, wheel = zoom, double = fit.
@@ -68,8 +68,6 @@ public:
     // 正面に見る向き) へ倒す — 解が y = 0 の 1 枚の面なので、斜めから見ると
     // 線にしか見えないため。既に水中音響なら視点は触らない。
     void setDomain(Domain d);
-    void setSolidMode(bool solid) { m_solid = solid; update(); }
-    bool solidMode() const { return m_solid; }
 
     void setViewStyle(ViewStyle s);
     ViewStyle viewStyle() const { return m_viewStyle; }
@@ -219,7 +217,6 @@ private:
 
     Project *m_project;
     Domain   m_domain = Domain::EM;
-    bool     m_solid = false;
     bool     m_showGrid = true;
     bool     m_showBoundary = false;
     bool     m_dark = false;
