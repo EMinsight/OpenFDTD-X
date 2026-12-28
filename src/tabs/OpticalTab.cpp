@@ -110,8 +110,10 @@ const bool s_i18nOptRay = [] {
               "実測 BSDF は測定データが無いので追跡できません。",
               "A measured BSDF cannot be traced — there is no measurement data.");
     I18n::reg("optray_no_elem",
-              "蛍光体散乱は追跡モデルに入っていません。",
-              "Phosphor scattering is not part of the trace model.");
+              "照明/測色タブの蛍光体層が計算できません。分光分布を白色LEDにし、層の値を"
+              "確認してください。",
+              "The phosphor layer in the illumination tab cannot be computed. Use the white "
+              "LED spectrum and check the layer values.");
     I18n::reg("optray_no_geom",
               "照明/測色タブの系が追跡できる形になっていません "
               "(光束・焦点距離・開口半径・レンズや導光板の寸法と重なり・評価面の距離を"
@@ -2364,7 +2366,7 @@ void OpticalTab::runRaycast()
     if (why != nullptr && std::strcmp(why, "rays") != 0) {
         if (std::strcmp(why, "raydata") == 0)   m_rayResult->setText(I18n::tr("optray_no_raydata"));
         else if (std::strcmp(why, "bsdf") == 0) m_rayResult->setText(I18n::tr("optray_no_bsdf"));
-        else if (std::strcmp(why, "elem") == 0) m_rayResult->setText(I18n::tr("optray_no_elem"));
+        else if (std::strncmp(why, "phosphor", 8) == 0) m_rayResult->setText(I18n::tr("optray_no_elem"));
         else                                    m_rayResult->setText(I18n::tr("optray_no_geom"));
         return;
     }
@@ -2425,7 +2427,7 @@ void OpticalTab::runRaycast()
         text += I18n::tr("optray_res_pol").arg(100.0 * r.meridionalShare, 0, 'f', 1);
     if (sc.guide.enabled && m_rayDispersion->isChecked())
         text += I18n::tr("optray_res_nodisp");
-    if (r.colorInside.valid && r.colorOutside.valid) {
+    if (!sc.guide.enabled && r.colorInside.valid && r.colorOutside.valid) {
         const auto &a = r.colorInside, &b = r.colorOutside;
         text += I18n::tr("optray_res_col")
                     .arg(a.up, 0, 'f', 4).arg(a.vp, 0, 'f', 4)

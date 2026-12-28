@@ -12,6 +12,7 @@
 #include <QSet>
 #include <algorithm>
 #include <limits>
+#include <numeric>
 #include <cmath>
 #include <functional>
 #include <cstdio>
@@ -32601,6 +32602,157 @@ static void testLightPhysics()
               .arg(diff(flat.colorInside, flat.colorOutside)).toUtf8().constData());
 }
 
+// 蛍光体層 (optics/PhosphorLayer) と、それを光源にした追跡
+static void testPhosphorLayer()
+{
+    g_file = "phosphor";
+    {   // 層の値は既定から変えたときだけ .ofdx に書く
+        const QTemporaryDir dir;
+        const QString path = dir.path() + "/p.ofdx";
+        const auto saved = [&](const Project &p) {
+            OfdxIO::save(path, p);
+            QFile f(path);
+            f.open(QIODevice::ReadOnly);
+            return f.readAll();
+        };
+        Project a, b;
+        a.illumination().flux_lm = 777;
+        check(!saved(a).contains("phosphor_layer"), "phosphor: default layer writes no key");
+        ofd::IlluminationOpts &o = a.illumination();
+        o.phLayerIndex = 1.41; o.phThick_mm = 0.11; o.phScatter_mm = 12; o.phAniso = 0.5;
+        o.phAbsorb_mm = 7; o.phYield = 0.8; o.phFloorRefl = 0.7;
+        saved(a);
+        check(OfdxIO::load(path, b), "phosphor: load");
+        const ofd::IlluminationOpts &r = b.illumination();
+        check(r.phLayerIndex == 1.41 && r.phThick_mm == 0.11 && r.phScatter_mm == 12
+                  && r.phAniso == 0.5 && r.phAbsorb_mm == 7 && r.phYield == 0.8
+                  && r.phFloorRefl == 0.7, "phosphor: the layer round-trips");
+    }
+    namespace il = ofd::illum;
+    il::PhosphorLayer p;
+    p.blue = { 450, 20, 1 };
+    p.converted = { 570, 100, 1 };
+    const auto sum = [](const il::PhosphorEmission &e) {
+        return e.blue + e.converted + e.floorLoss + e.heat + e.trapped;
+    };
+
+    // 等方散乱だけの板: 透過率を平板の積分方程式の数値解と比べる
+    il::PhosphorLayer q = p;
+    q.index = 1; q.anisotropy = 0; q.absorb_per_mm = 0; q.floorReflectance = 0;
+    q.scatter_per_mm = 1;
+    const double ref[4][2] = { { 0.1, 0.91570 }, { 1, 0.55341 }, { 2, 0.39006 }, { 10, 0.11675 } };
+    for (const auto &r : ref) {
+        q.thickness_mm = r[0];
+        const auto e = il::phosphorEmission(q);
+        check(std::fabs(e.blue - r[1]) < 4.0 * std::sqrt(r[1] * (1 - r[1]) / 2e5) + 1e-5
+                  && std::fabs(sum(e) - 1) < 1e-9 && e.converted == 0,
+              "phosphor: transmission of an isotropically scattering slab");
+    }
+    // 前方散乱が強くても、床が全部返せば吸収の無い光はすべて出る
+    q = p; q.absorb_per_mm = 0; q.floorReflectance = 1;
+    {
+        const auto e = il::phosphorEmission(q, 20000);
+        check(std::fabs(e.blue + e.trapped - 1) < 1e-9 && e.trapped < 1e-4,
+              "phosphor: nothing is lost without absorption");
+    }
+    // 散乱の無い吸収: 上面を 1 回で抜ける光の積分 ∫ 2c T(c) exp(-αt/c) dc
+    q = p; q.scatter_per_mm = 0; q.floorReflectance = 0; q.quantumYield = 0;
+    {
+        double exact = 0;
+        const int n = 200000;
+        for (int i = 0; i < n; ++i) {
+            const double c = (i + 0.5) / n;
+            exact += 2 * c * (1 - il::fresnelUnpolarized(c, q.index, 1.0))
+                   * std::exp(-q.absorb_per_mm * q.thickness_mm / c) / n;
+        }
+        const auto e = il::phosphorEmission(q);
+        check(std::fabs(e.blue - exact) < 0.005 && e.converted == 0,
+              "phosphor: absorption alone follows the path length");
+    }
+    // 異方性: 光学的に厚い板では μs(1 - g) が同じなら透過率がほぼ同じ (相似則)
+    {
+        q = p; q.index = 1; q.absorb_per_mm = 0; q.floorReflectance = 0; q.thickness_mm = 1;
+        q.anisotropy = 0; q.scatter_per_mm = 10;
+        const double a = il::phosphorEmission(q).blue;
+        q.anisotropy = 0.8; q.scatter_per_mm = 50;
+        const double b = il::phosphorEmission(q).blue;
+        q.anisotropy = 0.8; q.scatter_per_mm = 10;
+        const double c = il::phosphorEmission(q).blue;
+        check(std::fabs(a - b) < 0.012 && c > 2.5 * a,
+              QStringLiteral("phosphor: similarity of anisotropic scattering (%1, %2, %3)")
+                  .arg(a).arg(b).arg(c).toUtf8().constData());
+    }
+    // 変換: 光子の数で量子効率、エネルギーでは波長の比が掛かる
+    q = p; q.index = 1; q.absorb_per_mm = 400; q.scatter_per_mm = 0; q.floorReflectance = 1;
+    {
+        const auto e = il::phosphorEmission(q, 20000);
+        check(e.blue < 1e-6 && std::fabs(e.converted - 0.9 * 450 / 570) < 2e-3
+                  && std::fabs(sum(e) - 1) < 1e-9,
+              "phosphor: quantum yield and Stokes shift");
+        check(!il::phosphorValid([&] { auto x = q; x.absorb_per_mm = 600; return x; }())
+                  && !il::phosphorValid([&] { auto x = q; x.converted.peak_nm = 400; return x; }()),
+              "phosphor: out-of-range layers are refused");
+    }
+    const auto e = il::phosphorEmission(p);
+    check(std::fabs(sum(e) - 1) < 1e-9
+              && std::fabs(std::accumulate(e.blueBin.begin(), e.blueBin.end(), 0.0) - e.blue) < 1e-9,
+          "phosphor: the energy balance and the angular bins");
+    {
+        ofd::IlluminationOpts o;
+        o.phosRatio = e.peakRatio();
+        const auto a = ofd::colorimetry::chromaticity(e.xyz());
+        check(ofd::colorimetry::deltaUV(a, ofd::optics::evaluateSource(o).chrom) < 1e-6,
+              "phosphor: the peak ratio reproduces the layer color in the spectrum model");
+    }
+
+    // 光源にした追跡: 光学系が無ければ、強度は層の分布そのもの
+    il::Scene s;
+    s.source.phosphor = e;
+    il::TraceOptions t;
+    const auto lum = [&](int k) { return e.xyz(k).Y / e.xyz().Y * il::PhosphorEmission::kBins; };
+    for (const il::Sampling m : { il::Sampling::Qmc, il::Sampling::Uniform, il::Sampling::Importance }) {
+        t.sampling = m;
+        const il::Result r = il::trace(s, 200000, t);
+        // 60° はランバートに近く、78° は全反射と層の厚みで 2 割ほど暗い
+        double ratio[2];
+        for (int j = 0; j < 2; ++j) {
+            const int deg = j ? 78 : 60;
+            const double a = (deg + 0.5) * 3.14159265358979 / 180;
+            ratio[j] = r.intensity_cd[deg] / (1000 / 3.14159265358979 * std::cos(a)
+                                              * lum(int(std::pow(std::sin(a), 2) * 32)));
+        }
+        check(std::fabs(r.fluxEmitted_lm / 1000 - 1) < 3e-3
+                  && std::fabs(ratio[0] - 1) < 0.05 && std::fabs(ratio[1] - 1) < 0.07,
+              QStringLiteral("phosphor: the traced source follows the layer (%1, %2, %3)")
+                  .arg(r.fluxEmitted_lm).arg(ratio[0]).arg(ratio[1]).toUtf8().constData());
+    }
+    // 色: ビームの内と外の平均は、角度のビンを自分で足したものと一致する
+    t.sampling = il::Sampling::Qmc;
+    const il::Result r = il::trace(s, 200000, t);
+    ofd::colorimetry::XYZ inside, outside;
+    const double edge = std::pow(std::sin(0.5 * r.beamAngleFwhm_deg * 3.14159265358979 / 180), 2);
+    for (int k = 0; k < 32; ++k) {
+        const double f = std::min(1.0, std::max(0.0, edge * 32 - k));
+        const auto c = e.xyz(k);
+        inside.X += f * c.X; inside.Y += f * c.Y; inside.Z += f * c.Z;
+        outside.X += (1 - f) * c.X; outside.Y += (1 - f) * c.Y; outside.Z += (1 - f) * c.Z;
+    }
+    const auto ci = ofd::colorimetry::chromaticity(inside), co = ofd::colorimetry::chromaticity(outside);
+    check(ofd::colorimetry::deltaUV(r.colorInside, ci) < 5e-4
+              && ofd::colorimetry::deltaUV(r.colorOutside, co) < 5e-4
+              && ofd::colorimetry::deltaUV(ci, co) > 3e-3,
+          "phosphor: the color inside and outside the beam");
+    // 波長を引く追跡でも同じ色になる
+    t.spectrum = [](double) { return 1.0; };
+    const il::Result w = il::trace(s, 200000, t);
+    check(std::fabs(w.fluxEmitted_lm / 1000 - 1) < 3e-3
+              && ofd::colorimetry::deltaUV(w.colorInside, ci) < 2e-3
+              && ofd::colorimetry::deltaUV(w.colorOutside, co) < 2e-3,
+          QStringLiteral("phosphor: the same color with sampled wavelengths (%1, %2)")
+              .arg(ofd::colorimetry::deltaUV(w.colorInside, ci))
+              .arg(ofd::colorimetry::deltaUV(w.colorOutside, co)).toUtf8().constData());
+}
+
 static void testIlluminationScene()
 {
     g_file = "illumscene";
@@ -32617,8 +32769,16 @@ static void testIlluminationScene()
     check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "bsdf") == 0,
           "illumscene: a measured BSDF is reported as bsdf");
     o.surface = 1;
-    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "elem") == 0,
-          "illumscene: phosphor scattering is reported as elem");
+    o.spectrum = 1;
+    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "phosphor_led") == 0,
+          "illumscene: the phosphor layer needs the white LED spectrum");
+    o.spectrum = 0;
+    o.phThick_mm = 0.0;
+    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "phosphor") == 0,
+          "illumscene: a phosphor layer without thickness is refused");
+    o.phThick_mm = 0.2;
+    check(il::sceneFromOpts(o, &sc, &n) == nullptr && sc.source.phosphor.valid,
+          "illumscene: a valid layer becomes the source");
     o.phosphor = false;
     o.lightGuide = true;
     check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "overlap") == 0,
@@ -35011,6 +35171,7 @@ int main(int argc, char *argv[])
     testRcwaEfficiency();
     testGaussianBeam();
     testParetoFront();
+    testPhosphorLayer();
     testIlluminationScene();
     testLightBody();
     testLightPhysics();

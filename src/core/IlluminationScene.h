@@ -16,11 +16,17 @@ struct IlluminationOpts;
 namespace illum {
 
 // 追跡できない理由の識別子 (成り立つときは nullptr):
-//   "raydata" 実測レイデータ  / "bsdf" 実測 BSDF / "elem" 蛍光体散乱
+//   "raydata" 実測レイデータ  / "bsdf" 実測 BSDF
+//   "phosphor_led" 蛍光体層は白色 LED の分光分布でだけ使える
+//   "phosphor" 蛍光体層の値が範囲の外
 //   ほかは traceBlocker と同じ
 // maxRays は「編集のたびに追跡する」画面向けの本数上限 (0 以下で無制限)。
 const char *sceneFromOpts(const IlluminationOpts &o, Scene *sc, long long *nRays,
                           long long maxRays = 200000);
+
+// 蛍光体層から出る光 (o.phosphor の設定にかかわらず計算する)。値が範囲の外か、
+// 分光分布が白色 LED でなければ valid = false。直前と同じ層なら計算し直さない
+PhosphorEmission phosphorFromOpts(const IlluminationOpts &o);
 
 } // namespace illum
 } // namespace ofd

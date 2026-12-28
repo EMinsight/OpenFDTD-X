@@ -44,11 +44,13 @@
 //     すれば実質的に鏡面へ漸近する。
 //   - **地平線を越える散乱 (|β| ≥ 1) は吸収として計上**する (BSDF の切り捨て)。
 //     再サンプリングで押し戻すと分布が歪むため、こちらを選んだ。
-//   - 蛍光体散乱・実測 BSDF・実測レイデータは**未実装**。
+//   - 蛍光体は光源の上の層として扱う (optics/PhosphorLayer が角度分布と色を出す)。
+//     系から層へ戻った光がもう一度散乱・変換されることは入れない。
+//   - 実測 BSDF・実測レイデータは**未実装**。
 //     Scene に入れる形が無いので、呼び出し側は該当する選択のときに
 //     「この要素は追跡モデルに入っていない」と明示すること。
-//   - 波長は追わない (分光量は optics/Colorimetry が別に担当する)。屈折率
-//     分散・蛍光変換は扱わない。
+//   - 波長は既定では追わない (分光量は optics/Colorimetry が別に担当する)。
+//     TraceOptions::spectrum を渡すと、屈折体の分散だけを追う。
 //   - 遠方界強度 I(θ) は軸対称を仮定して θ ビンへ集める。
 //
 // ── 乱数 ───────────────────────────────────────────────────────────────────
@@ -64,6 +66,7 @@
 #include <vector>
 
 #include "Colorimetry.h"
+#include "PhosphorLayer.h"
 
 namespace ofd {
 namespace illum {
@@ -100,6 +103,9 @@ struct Source {
     Kind   kind = Point;
     double size_mm = 1.0;      // Chip の一辺
     double flux_lm = 1000.0;   // 全光束 Φ
+    // 有効なら、ランバートの代わりにこの角度分布と、角度ごとの色で放射する。
+    // 光線の重みで分布を表すので、放射した光束の合計は Φ からごくわずかにずれる
+    PhosphorEmission phosphor;
 };
 
 struct Reflector {
@@ -170,6 +176,7 @@ struct TraceOptions {
     // 空でなければ分散を追う: 分光分布 S(λ) から光線ごとに波長を選び、屈折率を
     // アッベ数から決める (cauchyIndex)。S は放射量。光線の重みが波長で変わるので、
     // 放射した光束の合計は fluxIn からごくわずかに (1e-3 以下) ずれる
+    // 光源に蛍光体層があれば、渡した S の代わりに層から出る光の分光分布を使う
     std::function<double(double)> spectrum;
     double   abbe = 58.0;
 };
@@ -228,7 +235,7 @@ struct Result {
 
     // 出た光のうち、電界が光軸を含む面の中にある割合 (polarization のとき。無偏光 = 0.5)
     double meridionalShare = 0.0;
-    // ビームの半値の内と外の色 (spectrum のとき。どちらかに光が無ければ valid = false)
+    // ビームの半値の内と外の色 (spectrum か光源の蛍光体層があるとき。どちらかに光が無ければ valid = false)
     colorimetry::Chromaticity colorInside, colorOutside;
 
     // 記録した経路 (TraceOptions::recordPaths が 0 なら空)。

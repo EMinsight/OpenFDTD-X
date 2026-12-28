@@ -503,6 +503,8 @@ set(CORE_SOURCES
     src/optics/IlluminationTrace.cpp
     src/optics/IlluminationTrace.h
     src/optics/LightBody.cpp
+    src/optics/PhosphorLayer.cpp
+    src/optics/PhosphorLayer.h
     src/optics/LightBody.h
     # 波動 → 幾何 の橋渡し (ガウシアンビームの伝搬) — Qt 非依存
     src/optics/GaussianBeam.cpp

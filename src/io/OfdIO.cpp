@@ -1683,7 +1683,15 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     {"dot_reflectance", p.lgDotRefl},
                     {"sheet_reflectance", p.lgSheetRefl} };
             };
+            const auto layer = [](const IlluminationOpts &p) {
+                return QJsonObject{
+                    {"index", p.phLayerIndex}, {"thickness_mm", p.phThick_mm},
+                    {"scatter_per_mm", p.phScatter_mm}, {"anisotropy", p.phAniso},
+                    {"absorb_per_mm", p.phAbsorb_mm}, {"quantum_yield", p.phYield},
+                    {"floor_reflectance", p.phFloorRefl} };
+            };
             const IlluminationOpts def;
+            if (layer(i) != layer(def)) o["phosphor_layer"] = layer(i);
             if (lens(i) != lens(def))   o["tir_lens"] = lens(i);
             if (guide(i) != guide(def)) o["light_guide"] = guide(i);
             return o;
@@ -2741,6 +2749,14 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         i.lgDotEnd = lg.value("dot_end").toDouble(i.lgDotEnd);
         i.lgDotRefl = lg.value("dot_reflectance").toDouble(i.lgDotRefl);
         i.lgSheetRefl = lg.value("sheet_reflectance").toDouble(i.lgSheetRefl);
+        const QJsonObject pl = ij["phosphor_layer"].toObject();
+        i.phLayerIndex = pl.value("index").toDouble(i.phLayerIndex);
+        i.phThick_mm = pl.value("thickness_mm").toDouble(i.phThick_mm);
+        i.phScatter_mm = pl.value("scatter_per_mm").toDouble(i.phScatter_mm);
+        i.phAniso = pl.value("anisotropy").toDouble(i.phAniso);
+        i.phAbsorb_mm = pl.value("absorb_per_mm").toDouble(i.phAbsorb_mm);
+        i.phYield = pl.value("quantum_yield").toDouble(i.phYield);
+        i.phFloorRefl = pl.value("floor_reflectance").toDouble(i.phFloorRefl);
     }
 
     // 未知キーの保持 (ADR-0003 案B): 「ファイル − この版が書き戻すもの」の

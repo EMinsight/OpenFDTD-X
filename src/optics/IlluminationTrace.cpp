@@ -372,6 +372,19 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
     const auto matching = [](double l) {
         return colorimetry::cieXbar(l) + colorimetry::cieYbar(l) + colorimetry::cieZbar(l);
     };
+    const PhosphorEmission &ph = s.source.phosphor;
+    const auto spectrum = [&](double l) { return ph.valid ? ph.spectrum(l) : opt.spectrum(l); };
+    // 蛍光体層: 角度のビンごとの三刺激値を、全体の Y が 1 になるように揃える
+    constexpr int kPh = PhosphorEmission::kBins;
+    std::vector<colorimetry::XYZ> phXyz;
+    double phY = 0.0;
+    if (ph.valid) {
+        for (int k = 0; k < kPh; ++k) phXyz.push_back(ph.xyz(k));
+        for (const colorimetry::XYZ &c : phXyz) phY += c.Y;
+        if (!(phY > 0.0)) return r;
+        for (colorimetry::XYZ &c : phXyz) { c.X /= phY; c.Y /= phY; c.Z /= phY; }
+    }
+    const bool colored = ph.valid || opt.spectrum;
     double lumWeight = 0.0;             // 平均の重みを 1 にする係数
     std::vector<double> lamCdf;
     std::vector<double> binX, binZ;
@@ -380,13 +393,15 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
         for (double l = colorimetry::kLambdaMin; l < colorimetry::kLambdaMax;
              l += colorimetry::kLambdaStep) {
             const double m = l + 0.5 * colorimetry::kLambdaStep;
-            const double sp = std::max(0.0, opt.spectrum(m));
+            const double sp = std::max(0.0, spectrum(m));
             sum += sp * matching(m);
             lumWeight += sp * colorimetry::cieYbar(m);
             lamCdf.push_back(sum);
         }
         if (!(lumWeight > 0.0) || !std::isfinite(sum)) return r;
         lumWeight = sum / lumWeight;
+    }
+    if (colored) {
         binX.assign(static_cast<size_t>(bins), 0.0);
         binZ = binX;
     }
@@ -440,6 +455,7 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
             }
         }
         V3 d = em.d;
+        const int phBin = std::min(kPh - 1, static_cast<int>((1.0 - d.z * d.z) * kPh));
 
         double lambda_nm = 0.0, bodyIndex = s.lens.enabled ? s.lens.index : s.guide.index;
         if (opt.spectrum) {
@@ -451,6 +467,11 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
                       * (double(k) + (u - lo) / std::max(1e-300, lamCdf[k] - lo));
             bodyIndex = cauchyIndex(bodyIndex, opt.abbe, lambda_nm);
             em.w *= lumWeight * colorimetry::cieYbar(lambda_nm) / matching(lambda_nm);
+            // 波長は全体の分布から引いたので、この角度の分布との比で補う
+            if (ph.valid)
+                em.w *= kPh * ph.spectrum(lambda_nm, phBin) / ph.spectrum(lambda_nm);
+        } else if (ph.valid) {
+            em.w *= kPh * phXyz[static_cast<size_t>(phBin)].Y;
         }
         emitted += em.w;
 
@@ -642,6 +663,10 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
             const double y = colorimetry::cieYbar(lambda_nm);
             binX[static_cast<size_t>(k)] += w * colorimetry::cieXbar(lambda_nm) / y;
             binZ[static_cast<size_t>(k)] += w * colorimetry::cieZbar(lambda_nm) / y;
+        } else if (ph.valid) {
+            const colorimetry::XYZ &c = phXyz[static_cast<size_t>(phBin)];
+            binX[static_cast<size_t>(k)] += w * c.X / c.Y;
+            binZ[static_cast<size_t>(k)] += w * c.Z / c.Y;
         }
         if (opt.polarization) {
             // 光軸を含む面に垂直な単位ベクトル (−sinφ, cosφ, 0)
@@ -728,7 +753,7 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
     }
 
     if (opt.polarization && out > 0.0) r.meridionalShare = meridional / out;
-    if (opt.spectrum && r.beamValid) {
+    if (colored && r.beamValid) {
         colorimetry::XYZ in, ex;
         for (int k = 0; k < bins; ++k) {
             colorimetry::XYZ &q = 180.0 * (k + 0.5) / bins < 0.5 * r.beamAngleFwhm_deg ? in : ex;

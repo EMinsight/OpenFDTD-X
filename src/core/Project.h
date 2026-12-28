@@ -395,7 +395,7 @@ struct IlluminationOpts {
     double  flux_lm = 1200.0;
     double  rays = 5.0e6;
 
-    // 光学系 (蛍光体散乱だけは追跡モデルに無い — 記録のみ)
+    // 光学系
     bool    reflector = true, tirLens = false, diffuser = true;
     bool    lightGuide = false, phosphor = true;
     int     surface = 2;        // 0=鏡面 1=拡散 2=BSDF実測 3=ABGモデル
@@ -442,6 +442,12 @@ struct IlluminationOpts {
     int     lgLeds = 6;
     double  lgDotStart = 0.15, lgDotEnd = 0.6;      // ドットの面積率 (光源側 / 反対側)
     double  lgDotRefl = 0.95, lgSheetRefl = 0.95;   // 反射率 (ドット / 反射シート)
+
+    // 蛍光体層 (optics/PhosphorLayer)。係数は青い光に対する値で、粒径と濃度からは
+    // 求めない。既定値は計算例で、特定の製品の値ではない
+    double  phLayerIndex = 1.5, phThick_mm = 0.2;
+    double  phScatter_mm = 25.0, phAniso = 0.8, phAbsorb_mm = 2.5;   // 係数は [1/mm]
+    double  phYield = 0.9, phFloorRefl = 0.9;       // 量子効率 / 下面の反射率
 };
 
 // ── 室内音響ドメイン拡張 (.ofdx) ────────────────────────────────────────────
