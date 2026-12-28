@@ -434,12 +434,14 @@ const bool s_i18n = [] {
         "3 次・4 次の回折の 1 本の経路に含む鏡面反射の回数の上限 (稜線の前・間・後の"
         "合計。.ofdx の acoustic.ga.diffraction_reflections)。既定の 2 で、床で前後 "
         "1 回ずつ反射する経路まで入る。増やすと経路の数が急に増え、20000 本を超えると"
-        "ソルバーはエラーで止まる。",
+        "ソルバーはエラーで止まる。幅の限られた衝立が 2 枚あるときに 4 次まで計算する"
+        "なら、1 が目安。",
         "Largest number of specular reflections along one path of order 3 or 4, "
         "counted before, between and after the edges "
         "(acoustic.ga.diffraction_reflections in the .ofdx). The default of 2 "
         "includes one floor reflection on each side. More reflections multiply the "
-        "number of paths; the solver stops with an error above 20000 paths.");
+        "number of paths; the solver stops with an error above 20000 paths. For "
+        "order 4 with two screens of limited width, 1 is a good starting value.");
     I18n::reg("acs_ga_diffrgap", "別々の障害物の間の回折も計算する",
               "Also diffraction between different obstacles");
     I18n::reg("acs_ga_diffrgap_note",
@@ -1929,6 +1931,7 @@ void AcousticSolverTab::buildHybrid()
     cfg.gaValidLoHz = gaMeta.validBandLoHz;
     cfg.sourceSigmaS = meta.sourceSigmaS;
     cfg.sourceT0S = meta.sourceT0S;
+    cfg.firstSampleTimeS = meta.firstSampleTimeS;
     bool okCross = false;
     const double cross = m_hyCross->text().trimmed().toDouble(&okCross);
     if (okCross && cross > 0.0) cfg.crossoverHz = cross;

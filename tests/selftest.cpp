@@ -5732,6 +5732,80 @@ static void testRoomFill()
           && build({ Shape::CornerCut, 0, false, 4.0 }, lo, hi).isEmpty(),
           "room fill: sizes outside the room are refused");
 
+    {   // 容積・表面積。期待値は台形・三角形の面積の公式から手計算したもの
+        ofd::Project q;
+        const auto reset = [&] {
+            for (int k = 0; k < 3; ++k) {
+                q.mesh(k).nodes = { lo[k], hi[k] };
+                q.mesh(k).divs = { 20 };
+            }
+            q.geometries().clear();
+            q.acoustic().roomFills.clear();
+        };
+        const auto box = [&](double x0, double x1, double y0, double y1,
+                             double z0, double z1, int role) {
+            ofd::Geometry g;
+            const double v[6] = { x0, x1, y0, y1, z0, z1 };
+            for (int k = 0; k < 6; ++k) g.g[k] = v[k];
+            q.geometries().push_back(g);
+            if (role) q.acoustic().setRoomFill(q.geometries().size(), role);
+        };
+        const auto is = [&](const char *name, double V, double S) {
+            const Measure m = measure(q);
+            check(m.ok() && std::abs(m.volume - V) < 1e-4
+                  && std::abs(m.surface - S) < 1e-4,
+                  qPrintable(QStringLiteral("room measure %1: V %2 (%3), S %4 (%5)")
+                      .arg(QLatin1String(name)).arg(m.volume, 0, 'g', 9).arg(V)
+                      .arg(m.surface, 0, 'g', 9).arg(S)));
+        };
+        reset();
+        is("box", 400, 340);
+        box(1, 3, 4, 6, 0, 1, 0);
+        is("an ordinary obstacle is not counted", 400, 340);
+        reset(); apply(q, build({ Shape::Fan, 0, false, 4.0 }, lo, hi));
+        // 床と天井 2x60、前後 5x(4+8)、斜めの側壁 2x5xsqrt(10^2+2^2)
+        is("fan", 300, 120 + 60 + 10 * std::sqrt(104.0));
+        reset(); apply(q, build({ Shape::Gable, 0, false, 3.0 }, lo, hi));
+        // 床 80、側壁 2x10x3、妻 2x(8x4)、屋根 2x10xsqrt(4^2+2^2)
+        is("gable", 320, 80 + 60 + 64 + 20 * std::sqrt(20.0));
+        reset(); apply(q, build({ Shape::Shed, 1, true, 3.0 }, lo, hi));
+        // 床 80、高低の壁 10x(3+5)、横 2x(8x4)、屋根 10xsqrt(8^2+2^2)
+        is("shed Y flip", 320, 80 + 80 + 64 + 10 * std::sqrt(68.0));
+        reset(); apply(q, build({ Shape::CornerCut, 0, false, 2.0 }, lo, hi));
+        // 床と天井 2x72、残った壁 5x2x(6+4)、斜めの壁 4x5x2sqrt(2)
+        is("corner", 360, 144 + 100 + 40 * std::sqrt(2.0));
+        // L 字 (4x3 の角を床から天井まで除く) : 床と天井 2x68、周長は変わらず 36x5
+        reset(); box(5, 9, 7, 10, 0, 5, 2);
+        is("L shape", 340, 136 + 180);
+        reset(); box(5, 9, 7, 10, 0, 5, 2); box(5, 9, 7, 10, 0, 5, 2);
+        is("the same part twice", 340, 316);
+        reset(); box(5, 8, 7, 10, 0, 5, 2); box(6, 9, 7, 10, 0, 5, 2);
+        is("overlapping parts", 340, 316);
+        reset(); box(5, 7, 7, 10, 0, 5, 2); box(7, 9, 7, 10, 0, 5, 3);
+        is("touching parts", 340, 316);
+        reset(); box(9, 5, 7, 14, -3, 8, 2);
+        is("a part sticking out of the mesh, reversed ends", 340, 316);
+        reset(); box(2, 4, 5, 7, 1, 3, 2);
+        is("a part floating in the room", 392, 340 + 24);
+        reset(); box(20, 22, 5, 7, 1, 3, 2);
+        is("a part outside the mesh", 400, 340);
+        reset(); box(-1, 9, 2, 10, 0, 5, 1);
+        check(measure(q).status == Measure::Status::NoRoom,
+              "room measure: a fully filled room is refused");
+        reset(); box(1, 1, 2, 10, 0, 5, 1);
+        check(measure(q).status == Measure::Status::BadPart
+              && measure(q).geometry == 1,
+              "room measure: a flat part is refused and named");
+        reset(); box(0, 2, 2, 4, 0, 5, 0); box(0, 2, 2, 4, 0, 5, 1);
+        q.geometries()[1].shape = 2;
+        check(measure(q).status == Measure::Status::BadPart
+              && measure(q).geometry == 2,
+              "room measure: an ellipsoid is refused and named");
+        reset(); q.mesh(2).nodes.clear();
+        check(measure(q).status == Measure::Status::NoMesh,
+              "room measure: no mesh range, no value");
+    }
+
     // 入れ替え : 前に作った分だけを消し、手で作った物と材質の番号は残す
     ofd::Project p;
     p.geometries().clear();
@@ -6021,7 +6095,8 @@ static void testSolverMetadata()
         "  \"sample_rate\": 1201,\n"
         "  \"source\": { \"type\": \"gaussian_derivative_soft\",\n"
         "                \"fmax_hz\": 68.6, \"sigma_s\": 9.2807e-3,\n"
-        "                \"t0_s\": 4.6404e-2 },\n"
+        "                \"t0_s\": 4.6404e-2,\n"
+        "                \"first_sample_time_s\": 1.25e-3 },\n"
         "  \"t_sabine_s\": 2.1\n"
         "}\n");
     const QString metaPath = tmp.filePath("metadata.json");
@@ -6038,6 +6113,8 @@ static void testSolverMetadata()
     check(std::fabs(m.sourceSigmaS - 9.2807e-3) < 1e-12,
           "metadata source.sigma_s");
     check(std::fabs(m.sourceT0S - 4.6404e-2) < 1e-12, "metadata source.t0_s");
+    check(std::fabs(m.firstSampleTimeS - 1.25e-3) < 1e-12,
+          "metadata source.first_sample_time_s");
     check(std::fabs(m.gridDxM - 0.5) < 1e-12, "metadata grid.dx_m");
     check(std::fabs(m.tSabineS - 2.1) < 1e-12, "metadata t_sabine_s");
     check(m.solver == QLatin1String("ofdx_acoustic_fdtd"), "metadata solver");
@@ -6068,6 +6145,8 @@ static void testSolverMetadata()
         check(g.method.contains(QStringLiteral("geometric")),
               "ga metadata method");
         // 幾何音響は理想インパルス音源なので逆フィルタは行わない
+        check(g.firstSampleTimeS == 0.0,
+              "metadata without first_sample_time_s falls back to 0");
         check(g.sourceSigmaS == 0.0 && g.sourceT0S == 0.0,
               "ga metadata has no source pulse (sigma = t0 = 0)");
     }
@@ -6354,6 +6433,57 @@ static void testHybridRir()
                              (long long)std::size_t(0.03 * fs)) < 60,
                   "hybrid: direct sound lands at t = 0.03 s");
         }
+    }
+
+    // 6b) FDTD の時間軸 : 標本 n の時刻が (n + 1.5)/fs の RIR でも、直接音が
+    //     幾何音響と同じ時刻に来る。期待値は「両方とも t = 0.3 s のインパルス」
+    //     = クロスオーバーの相補性から、合成結果は幾何音響の RIR そのもの
+    //     (低域が時間も形も一致していれば LP + HP = 1)。0.3 s に置くのは、
+    //     帯域の限られた低域のインパルスの裾が t < 0 で切れないようにするため
+    //     (0.03 s だと時刻と関係なく 2 % 波打つ)。
+    {
+        const double fsL = 1201.0, fmax = 68.6;
+        const double sigma = 2.0 / (PI * fmax), t0 = 5.0 * sigma;
+        const double first = 1.5 / fsL;
+        std::vector<double> low(3600, 0.0);
+        for (std::size_t i = 0; i < low.size(); ++i) {
+            const double u = (double(i) / fsL + first - t0 - 0.3) / sigma;
+            low[i] = (u * u - 1.0) * std::exp(0.5 - 0.5 * u * u);
+        }
+        std::vector<double> high(144000, 0.0);
+        high[std::size_t(0.3 * fs + 0.5)] = 1.0;
+        const auto residual = [&](double firstTime) {
+            HybridRirConfig cfg;
+            cfg.crossoverHz = 45.0;
+            cfg.fdtdFmaxHz = fmax;
+            cfg.sourceSigmaS = sigma;
+            cfg.sourceT0S = t0;
+            cfg.firstSampleTimeS = firstTime;
+            const AcousticResult<AudioBuffer> r =
+                buildHybridRir(mono(low, fsL), mono(high, fs), cfg);
+            if (!r.success()) return 1e9;
+            // 帯域内 (20..60 Hz) の複素応答の、幾何音響からの最大のずれ
+            double worst = 0.0;
+            const std::vector<double> &y = r.value().channels[0];
+            for (double f = 20.0; f <= 60.0; f += 5.0) {
+                double re = 0.0, im = 0.0;
+                for (std::size_t i = 0; i < y.size(); ++i) {
+                    const double p = 2.0 * PI * f * (double(i) / fs - 0.3);
+                    re += y[i] * std::cos(p);
+                    im -= y[i] * std::sin(p);
+                }
+                worst = std::max(worst, std::hypot(re - 1.0, im));
+            }
+            return worst;
+        };
+        const double with = residual(first), without = residual(0.0);
+        check(with < 0.01, qPrintable(QStringLiteral(
+              "hybrid: the FDTD time axis lines up with the geometric one "
+              "(residual %1)").arg(with)));
+        // 番人が効いていること : 合わせないと 2 sin(pi f 1.5/fs) だけずれる
+        check(without > 10.0 * with && without > 0.1, qPrintable(QStringLiteral(
+              "hybrid: ignoring first_sample_time_s is detected "
+              "(residual %1)").arg(without)));
     }
 
     // 7) 両ソルバーの申告帯域からクロスオーバーを決める。
