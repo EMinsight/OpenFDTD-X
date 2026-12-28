@@ -3,6 +3,7 @@
 // 参照: ストリップラインの等角写像 (厳密)、OpenFEM の静電解析 (独立な実装)、
 // 整合した方向性結合器の閉形式、無損失回路のエネルギー保存。
 #include "core/CoupledLines.h"
+#include "core/LineJunction.h"
 #include "core/Project.h"
 #include "io/OfdIO.h"
 #include "io/Touchstone.h"
@@ -13,6 +14,9 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QFile>
+#include <QLabel>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
 
@@ -204,9 +208,101 @@ static void testTab()
     }
 }
 
+// 1 点でつないだ線路。参照は分配器の閉形式と、一様線路 1 本の S
+static void testJunction()
+{
+    using C = std::complex<double>;
+    const auto worst = [](const std::vector<C> &a, const std::vector<C> &b) {
+        double w = a.size() == b.size() && !a.empty() ? 0.0 : 1.0;
+        for (size_t i = 0; w < 1.0 && i < a.size(); ++i) w = std::max(w, std::abs(a[i] - b[i]));
+        return w;
+    };
+    const C q(0, kPi / 2);
+    // Wilkinson: 1/4 波長 √N·Z₀、共通点への抵抗 Z₀ → 全端子整合・出力どうしは分離
+    for (int n = 2; n <= 5; ++n) {
+        std::vector<JunctionArm> arms = { { 50.0, C(0, 0.3) } };
+        std::vector<C> want(size_t((n + 1) * (n + 1)));
+        for (int k = 1; k <= n; ++k) {
+            arms.push_back({ 50.0 * std::sqrt(double(n)), q });
+            want[size_t(k)] = want[size_t(k * (n + 1))]
+                = C(0, -1) * std::polar(1.0, -0.3) / std::sqrt(double(n));
+        }
+        check(worst(junctionS(arms, 50, 50), want) < 1e-12,
+              QStringLiteral("junction: %1-way Wilkinson").arg(n));
+    }
+    // 抵抗が無ければ出力側は整合しない: S22 = 1/2, S32 = −1/2 (2 分岐)
+    const std::vector<JunctionArm> plain = { { 50.0, 0.0 }, { 50 * std::sqrt(2.0), q },
+                                             { 50 * std::sqrt(2.0), q } };
+    const std::vector<C> p = junctionS(plain, 50);
+    check(std::abs(p[4] - C(0.5)) < 1e-12 && std::abs(p[5] - C(-0.5)) < 1e-12
+              && std::abs(p[0]) < 1e-12, "junction: divider without the resistor");
+    // 長さ 0 の同じ線路 N 本: S_ii = 2/N − 1, S_ij = 2/N
+    const std::vector<C> z = junctionS({ { 50.0, 0.0 }, { 50.0, 0.0 }, { 50.0, 0.0 },
+                                         { 50.0, 0.0 } }, 50);
+    check(std::abs(z[0] + 0.5) < 1e-12 && std::abs(z[6] - 0.5) < 1e-12, "junction: star");
+    // 2 本なら 1 本の線路 (損失込み)、無損失の半波長でも解ける
+    Line L = line(Kind::Microstrip, 1.0, 1.6, 4.4);
+    L.tanD = 0.02;
+    L.sigma_Sm = 5.8e7;
+    const Result r = analyze(L, 3e9);
+    const C g(r.alphaC_Npm + r.alphaD_Npm, r.beta_radm);
+    const SParam one = sParameters(r, 50, 50);
+    check(worst(junctionS({ { r.z0_ohm, g * 0.02 }, { r.z0_ohm, g * 0.03 } }, 50),
+                { one.s11, one.s21, one.s21, one.s11 }) < 1e-9, "junction: two arms are one line");
+    check(std::abs(junctionS({ { 30.0, q }, { 30.0, q } }, 50)[1] + 1.0) < 1e-12,
+          "junction: a half wave is transparent");
+    // 無損失・抵抗なしはユニタリ
+    const std::vector<C> u = junctionS({ { 40.0, C(0, 0.4) }, { 63.0, C(0, 1.1) },
+                                         { 90.0, C(0, 2.3) } }, 50);
+    double bad = 0;
+    for (int a = 0; a < 3; ++a)
+        for (int b = 0; b < 3; ++b) {
+            C sum = 0;
+            for (int k = 0; k < 3; ++k) sum += std::conj(u[size_t(k * 3 + a)]) * u[size_t(k * 3 + b)];
+            bad = std::max({ bad, std::abs(sum - (a == b ? 1.0 : 0.0)),
+                             std::abs(u[size_t(a * 3 + b)] - u[size_t(b * 3 + a)]) });
+        }
+    check(bad < 1e-12, "junction: lossless is unitary and reciprocal");
+    check(junctionS({ { 50.0, q } }, 50).empty() && junctionS(plain, 0).empty(),
+          "junction: bad input is refused");
+
+    // タブ: 2 ポートなら出さず、3 ポートで表を編集して保存・書出ができる
+    Project pr;
+    TransmissionLineTab tab(&pr);
+    auto *ports = tab.findChild<QSpinBox *>("tln_ports");
+    auto *arms = tab.findChild<QTableWidget *>("tln_arms");
+    auto *table = tab.findChild<QTableWidget *>("tln_jtable");
+    check(!arms->parentWidget()->isVisibleTo(&tab), "junction tab: hidden for two ports");
+    QTemporaryDir dir;
+    const QString file = dir.filePath("a.ofdx");
+    ports->setValue(3);
+    check(arms->parentWidget()->isVisibleTo(&tab) && arms->rowCount() == 2
+              && pr.tline().arms.isEmpty(), "junction tab: arms start as copies");
+    OfdxIO::save(file, pr);
+    QFile f(file);
+    check(f.open(QIODevice::ReadOnly) && !f.readAll().contains("junction"),
+          "junction tab: nothing is written until edited");
+    arms->item(1, 1)->setText("0.8");
+    QCoreApplication::processEvents();
+    Project back;
+    check(pr.tline().arms.size() == 2 && pr.tline().arms[1].w_mm == 0.8
+              && pr.tline().arms[0].w_mm == pr.tline().w_mm && OfdxIO::save(file, pr)
+              && OfdxIO::load(file, back) && back.tline().arms.size() == 2
+              && back.tline().arms[1].w_mm == 0.8, "junction tab: edited arms are saved");
+    const QString snp = dir.filePath("j.s3p");
+    QString err;
+    TouchstoneData d;
+    check(tab.writeJunctionTouchstone(snp, &err) == 201 && Touchstone::read(snp, &d, &err, 3)
+              && d.ports == 3, "junction tab: .s3p");
+    const double shown = table->item(2, 1)->text().toDouble();      // S31
+    check(std::fabs(20 * std::log10(std::abs(d.at(100, 3, 1))) - shown) < 0.006,
+          "junction tab: the file and the table agree");
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    testJunction();
     testStatic();
     testNetwork();
     testTab();

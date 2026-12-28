@@ -197,6 +197,8 @@ set(CORE_SOURCES
     src/core/TransmissionLine.cpp
     src/core/CoupledLines.cpp
     src/core/CoupledLines.h
+    src/core/LineJunction.cpp
+    src/core/LineJunction.h
     src/core/Discontinuity.cpp
     src/core/Discontinuity.h
     src/core/TransmissionLine.h
@@ -437,6 +439,8 @@ set(CORE_SOURCES
     # SchematicTab の計算実体で、selftest からリング共振器の閉形式・
     # FSR = λ²/(ng L) と直接突き合わせる
     src/optics/CircuitImpulse.cpp
+    src/optics/OptoLink.cpp
+    src/optics/OptoLink.h
     src/optics/DampedLeastSquares.cpp
     src/optics/DistortionGrid.cpp
     src/optics/FieldCurvature.cpp
@@ -1123,6 +1127,20 @@ if(BUILD_TESTS)
     add_test(NAME circuit.discontinuity COMMAND ofdx_test_discontinuity)
     if(UNIX)
         set_tests_properties(circuit.discontinuity PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 変調器 → 光回路 → 受光器の時間領域 (optics/OptoLink)
+    qt_add_executable(ofdx_test_opto_link tests/test_opto_link.cpp)
+    target_include_directories(ofdx_test_opto_link PRIVATE src)
+    target_link_libraries(ofdx_test_opto_link PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_opto_link PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME optics.opto_link COMMAND ofdx_test_opto_link)
+    if(UNIX)
+        set_tests_properties(optics.opto_link PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

@@ -5,6 +5,7 @@
 #include "../core/PhotonicElements.h"
 #include "../core/ReceiverNoise.h"
 #include "../optics/PhotonicCircuit.h"
+#include "../optics/OptoLink.h"
 #include "../optics/CircuitImpulse.h"
 #include "../optics/PhaseNoise.h"
 #include "../widgets/MiniPlot.h"
@@ -309,18 +310,59 @@ const bool s_i18n = [] {
     // 「動くものを未実装と書けば利用者はその機能に到達できない」)。
     I18n::reg("sch_to_shift", "熱光学シフトを自動適用",
               "Apply the thermo-optic shift automatically");
-    I18n::reg("sch_uw_sim",
-              "シミュレーションモードのうち「混合 (光電子共存)」"
-              "(電気側の回路モデルと光電変換の連成が要ります)",
-              "the “mixed” simulation mode (it needs an electrical circuit "
-              "model coupled through the opto-electronic conversion)");
-    I18n::reg("sch_uw_sim_ok",
-              "「周波数領域」— 下の「素子応答」がこのモードの計算です。"
-              "「時間領域」は同じ素子の H(λ) から複素包絡線のインパルス応答"
-              "を出します",
-              "“frequency domain” (the element response below) and "
-              "“time domain”, which turns the same element's H(lambda) into "
-              "a complex-envelope impulse response");
+    I18n::reg("sch_mode_hint",
+              "計算はどのモードも下の「素子応答」に出ます。混合は、PRBS の電圧で変調した"
+              "レーザ光を素子に通し、受光回路の出力をアイダイアグラムにします。",
+              "Every mode shows its result under the element response below. Mixed mode "
+              "sends laser light modulated by a PRBS voltage through the element and draws "
+              "the receiver output as an eye diagram.");
+    I18n::reg("sch_mx_title", "変調と駆動 (混合モード)", "Modulation and drive (mixed mode)");
+    I18n::reg("sch_mx_power", "素子へ入る光 [mW]", "Light into the element [mW]");
+    I18n::reg("sch_mx_lam", "レーザ波長 [nm]", "Laser wavelength [nm]");
+    I18n::reg("sch_mx_auto", "振幅が最大の波長を選ぶ", "Pick the wavelength with the largest swing");
+    I18n::reg("sch_mx_auto_tip",
+              "両端の電圧で止めたときの光量の差が最大になる波長を、掃引範囲の中央から"
+              "前後 1 周期の半分で探します",
+              "Searches half a period either side of the centre of the sweep range for the "
+              "wavelength where the light differs most between the two voltages");
+    I18n::reg("sch_mx_vpi", "位相シフタの VπL [V·cm]", "Phase shifter VπL [V·cm]");
+    I18n::reg("sch_mx_len", "位相シフタの長さ [mm] (リングは 1 周)",
+              "Phase shifter length [mm] (rings use the full round trip)");
+    I18n::reg("sch_mx_bias", "駆動の中心 [V]", "Drive centre [V]");
+    I18n::reg("sch_mx_vpp", "駆動振幅 [Vpp]", "Drive swing [Vpp]");
+    I18n::reg("sch_mx_rate", "ビットレート [Gbit/s]", "Bit rate [Gbit/s]");
+    I18n::reg("sch_mx_bw", "電極の帯域 [GHz] (0 = 制限なし)",
+              "Electrode bandwidth [GHz] (0 = no limit)");
+    I18n::reg("sch_mx_note",
+              "受光感度・負荷抵抗・帯域・RIN・温度と雑音のチェックは、下の節の値を使います。"
+              "位相は電圧に比例し、変調で損失は変わらないとしています。",
+              "Responsivity, load, bandwidth, RIN, temperature and the noise checks come "
+              "from the sections below. The phase is taken as proportional to voltage, with "
+              "no change in loss.");
+    I18n::reg("sch_mx_x", "時間 [UI]", "Time [UI]");
+    I18n::reg("sch_mx_y", "光電流 [µA]", "Photocurrent [µA]");
+    I18n::reg("sch_mx_res",
+              "波長 %1 nm、平均の受光パワー %2 mW。開口 %3 µA、消光比 %4 dB "
+              "(止めた電圧では %5 dB)。",
+              "At %1 nm, average received power %2 mW. Eye opening %3 µA, extinction ratio "
+              "%4 dB (%5 dB at constant voltage).");
+    I18n::reg("sch_mx_closed", "アイは閉じています。", "The eye is closed.");
+    I18n::reg("sch_mx_slow",
+              "受光回路の帯域 %1 GHz は、このビットレートには狭すぎます (目安は %2 GHz 以上)。",
+              "The receiver bandwidth of %1 GHz is too narrow for this bit rate (aim for "
+              "%2 GHz or more).");
+    I18n::reg("sch_mx_ber", "誤り率 %1 (しきい値 %2 µA)。", "Bit error rate %1 (threshold %2 µA).");
+    I18n::reg("sch_mx_nober",
+              "雑音の項が 1 つも選ばれていないので、誤り率は出しません。",
+              "No noise term is selected, so no error rate is given.");
+    I18n::reg("sch_mx_life", "リングの光子寿命 %1 ps (1 ビット %2 ps)。",
+              "Ring photon lifetime %1 ps (one bit is %2 ps).");
+    I18n::reg("sch_mx_inv", "電圧が高いと暗くなる動作点です。",
+              "At this operating point a higher voltage gives less light.");
+    I18n::reg("sch_mx_bad", "計算できません。駆動振幅・ビットレート・受光器の値は 0 より"
+              "大きくしてください。",
+              "Cannot calculate. Drive swing, bit rate and receiver values must be greater "
+              "than 0.");
     I18n::reg("sch_pn_fc", "1/f 雑音のコーナー周波数 [kHz]",
               "1/f noise corner frequency [kHz]");
     I18n::reg("sch_pn_fc_tip",
@@ -468,17 +510,11 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
     m_mode->addItem(I18n::tr("sch_mode_time"));
     m_mode->addItem(I18n::tr("sch_mode_mixed"));
     m_mode->setCurrentIndex(0);              // mock: value="freq"
-    // 時間領域は素子応答 H(λ) の複素包絡線インパルス応答として実装した
-    // (optics/CircuitImpulse)。**混合 (光電子共存) だけは実体が無い**ので
-    // 選べるように見せない (絶対規則 5)。
-    if (auto *item = qobject_cast<QStandardItemModel *>(m_mode->model())
-                         ->item(2))
-        item->setEnabled(false);
+    m_mode->setObjectName("sch_mode");
     connect(m_mode, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this](int) { runCircuitSim(); });
     sSim->form()->addRow(I18n::tr("sch_mode"), m_mode);
-    sSim->form()->addRow(tabhelp::unwiredNote(sSim, I18n::tr("sch_uw_sim"),
-                                              I18n::tr("sch_uw_sim_ok")));
+    sSim->form()->addRow(mutedLabel(I18n::tr("sch_mode_hint"), sSim));
     v->addWidget(sSim);
 
     // ── 要素ライブラリ / Element library (3列グリッドのカード) ─────────────
@@ -720,6 +756,51 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
         range->addStretch(1);
         form->addRow(I18n::tr("sch_pc_range"), range);
         sec->vbox()->addLayout(form);
+        // 混合モードの駆動 (そのモードのときだけ出す)
+        m_mxBox = new QWidget(sec);
+        m_mxBox->setObjectName("sch_mx_box");
+        auto *mx = new QFormLayout(m_mxBox);
+        mx->setContentsMargins(0, 6, 0, 0);
+        mx->setHorizontalSpacing(8);
+        mx->setVerticalSpacing(4);
+        mx->addRow(new QLabel(I18n::tr("sch_mx_title"), m_mxBox));
+        m_mxPower = spin(0.0001, 1000.0, 1.0, 4, 0.1);
+        m_mxLam = spin(200.0, 20000.0, 1550.0, 4, 0.01);
+        m_mxLam->setObjectName("sch_mx_lam");
+        m_mxLam->setEnabled(false);
+        m_mxAuto = new QCheckBox(I18n::tr("sch_mx_auto"), m_mxBox);
+        m_mxAuto->setObjectName("sch_mx_auto");
+        m_mxAuto->setToolTip(I18n::tr("sch_mx_auto_tip"));
+        m_mxAuto->setChecked(true);
+        auto *lamRow = new QHBoxLayout();
+        lamRow->addWidget(m_mxLam);
+        lamRow->addWidget(m_mxAuto);
+        lamRow->addStretch(1);
+        m_mxVpi = spin(0.001, 1000.0, 2.0, 3, 0.1);
+        m_mxLen = spin(0.001, 1000.0, 2.0, 3, 0.1);
+        m_mxBias = spin(-1000.0, 1000.0, 0.0, 3, 0.5);
+        m_mxVpp = spin(0.001, 1000.0, 4.0, 3, 0.5);
+        m_mxRate = spin(0.001, 1000.0, 1.0, 3, 1.0);   // 受光回路の既定 1 GHz に合う速さ
+        m_mxBw = spin(0.0, 10000.0, 20.0, 3, 1.0);
+        mx->addRow(I18n::tr("sch_mx_power"), m_mxPower);
+        mx->addRow(I18n::tr("sch_mx_lam"), lamRow);
+        mx->addRow(I18n::tr("sch_mx_vpi"), m_mxVpi);
+        mx->addRow(I18n::tr("sch_mx_len"), m_mxLen);
+        mx->addRow(I18n::tr("sch_mx_bias"), m_mxBias);
+        mx->addRow(I18n::tr("sch_mx_vpp"), m_mxVpp);
+        mx->addRow(I18n::tr("sch_mx_rate"), m_mxRate);
+        mx->addRow(I18n::tr("sch_mx_bw"), m_mxBw);
+        mx->addRow(mutedLabel(I18n::tr("sch_mx_note"), m_mxBox));
+        for (QDoubleSpinBox *w : { m_mxPower, m_mxLam, m_mxVpi, m_mxLen, m_mxBias,
+                                   m_mxVpp, m_mxRate, m_mxBw }) {
+            w->setKeyboardTracking(false);
+            connect(w, &QDoubleSpinBox::valueChanged, this, [this](double) { runCircuitSim(); });
+        }
+        connect(m_mxAuto, &QCheckBox::toggled, this, [this](bool on) {
+            m_mxLam->setEnabled(!on);
+            runCircuitSim();
+        });
+        sec->vbox()->addWidget(m_mxBox);
         auto *run = new QPushButton(I18n::tr("sch_pc_run"), sec);
         connect(run, &QPushButton::clicked, this, &SchematicTab::runCircuitSim);
         sec->vbox()->addWidget(run);
@@ -728,6 +809,7 @@ SchematicTab::SchematicTab(Project *project, QWidget *parent)
         m_spectrum->setMinimumHeight(180);
         sec->vbox()->addWidget(m_spectrum);
         m_simResult = new QLabel(sec);
+        m_simResult->setObjectName("sch_sim_result");
         m_simResult->setWordWrap(true);
         sec->vbox()->addWidget(m_simResult);
         auto *note = new QLabel(I18n::tr("sch_pc_note"), sec);
@@ -1209,6 +1291,12 @@ void SchematicTab::runCircuitSim()
     const Waveguide wg = currentWaveguide(&shift_nm);
     clearNetwork();          // 回路全体の結果も同じ設定から作っている
 
+    m_mxBox->setVisible(m_mode->currentIndex() == 2);
+    if (m_mode->currentIndex() == 2) {
+        showMixed(wg);
+        return;
+    }
+
     std::vector<SweepPoint> sweep;
     double length_um = 0.0;
     const int dev = m_device->currentIndex();
@@ -1255,6 +1343,7 @@ void SchematicTab::runCircuitSim()
         MiniSeries b; b.pts = drp; b.color = QColor("#E8A33D"); b.label = "drop";
         series.push_back(b);
     }
+    m_spectrum->setLabels(I18n::tr("sch_pc_x"), I18n::tr("sch_pc_y"));
     m_spectrum->setSeries(series);
 
     const ResonatorMetrics m = analyseSweep(sweep);
@@ -1427,6 +1516,76 @@ void SchematicTab::showTimeDomain(const ofd::optics::Waveguide &wg,
     m_simResult->setText(note);
 }
 
+// ── 混合モード (optics/OptoLink) ───────────────────────────────────────────
+// 素子の値は「素子応答」、受光回路と雑音は下の節と同じものを使う。
+void SchematicTab::showMixed(const ofd::optics::Waveguide &wg)
+{
+    using namespace ofd::optics;
+    if (!m_rxRin) return;                       // 下の節がまだ無い (構築の途中)
+    OptoLinkConfig c;
+    const int dev = m_device->currentIndex();
+    c.useRing = dev <= 1;
+    c.ring.wg = c.mzi.wg = wg;
+    c.ring.radius_um = m_radius->value();
+    c.ring.kappa1 = m_k1->value();
+    c.ring.kappa2 = dev == 1 ? m_k2->value() : 0.0;
+    c.mzi.length1_um = 100.0;
+    c.mzi.length2_um = 100.0 + m_dL->value();
+    c.mzi.phaseShift_rad = m_shift->value();
+    c.shifterLength_um = m_mxLen->value() * 1e3;
+    c.vpiL_Vcm = m_mxVpi->value();
+    c.laser_W = m_mxPower->value() * 1e-3;
+    c.bias_V = m_mxBias->value();
+    c.swing_Vpp = m_mxVpp->value();
+    c.bitRate_bps = m_mxRate->value() * 1e9;
+    c.driveBandwidth_Hz = m_mxBw->value() * 1e9;
+    c.rx = receiver();
+    c.lambda_nm = m_mxLam->value();
+    m_mxLen->setEnabled(!c.useRing);
+    if (m_mxAuto->isChecked() && c.valid()) {
+        const double centre = 0.5 * (m_lam1->value() + m_lam2->value());
+        const double len = c.useRing ? c.ring.circumference_um() : m_dL->value();
+        c.lambda_nm = bestWavelength_nm(c, centre, analyticFsr_nm(centre, wg.ng, len));
+        const QSignalBlocker block(m_mxLam);
+        m_mxLam->setValue(c.lambda_nm);
+        c.lambda_nm = m_mxLam->value();         // 画面に出した桁で計算する
+    }
+    const OptoLinkResult r = simulateLink(c);
+    m_spectrum->setLabels(I18n::tr("sch_mx_x"), I18n::tr("sch_mx_y"));
+    if (!r.valid) {
+        m_spectrum->setSeries({});
+        m_simResult->setText(I18n::tr("sch_mx_bad"));
+        return;
+    }
+    QVector<MiniSeries> lines;
+    for (const std::vector<double> &tr : r.traces) {
+        MiniSeries s;
+        s.color = QColor(0, 120, 212, 90);
+        for (std::size_t k = 0; k < tr.size(); ++k)
+            s.pts.append(QPointF(double(k) / c.samplesPerBit - 1.0, tr[k] * 1e6));
+        lines.push_back(s);
+    }
+    m_spectrum->setSeries(lines);
+    QStringList text;
+    text << I18n::tr("sch_mx_res").arg(c.lambda_nm, 0, 'f', 4).arg(r.average_W * 1e3, 0, 'g', 4)
+                .arg(r.opening_A * 1e6, 0, 'g', 4).arg(r.extinction_dB, 0, 'f', 2)
+                .arg(r.staticExtinction_dB, 0, 'f', 2);
+    if (r.opening_A <= 0.0) text << I18n::tr("sch_mx_closed");
+    if (c.rx.bandwidth_Hz < 0.5 * c.bitRate_bps)
+        text << I18n::tr("sch_mx_slow").arg(c.rx.bandwidth_Hz * 1e-9, 0, 'g', 4)
+                    .arg(0.7e-9 * c.bitRate_bps, 0, 'g', 3);
+    text << (r.berValid ? I18n::tr("sch_mx_ber")
+                              .arg(r.ber < 1e-30 ? QStringLiteral("< 1e-30")
+                                                 : QString::number(r.ber, 'g', 3))
+                              .arg(r.threshold_A * 1e6, 0, 'g', 4)
+                        : I18n::tr("sch_mx_nober"));
+    if (c.useRing)
+        text << I18n::tr("sch_mx_life").arg(r.photonLifetime_s * 1e12, 0, 'g', 4)
+                    .arg(1e12 / c.bitRate_bps, 0, 'g', 4);
+    if (r.inverted) text << I18n::tr("sch_mx_inv");
+    m_simResult->setText(text.join('\n'));
+}
+
 // ── ネットリストから素子のつながりを辿る ───────────────────────────────────
 // 始点から順に辿った経路を示す。分岐や閉路を含む計算は runNetwork()。
 void SchematicTab::refreshNetPath()
@@ -1467,9 +1626,8 @@ void SchematicTab::refreshNetPath()
 // ── 受光器の雑音収支 ───────────────────────────────────────────────────────
 // 「ノイズ・温度効果」のチェックと温度、下の受光器の設定から
 // core/ReceiverNoise で計算する。位相雑音だけはモデルが無いので数えない。
-void SchematicTab::updateNoiseBudget()
+rxnoise::Receiver SchematicTab::receiver() const
 {
-    if (!m_rxResult) return;
     rxnoise::Receiver rx;
     auto num = [](QLineEdit *e, double fallback) {
         bool ok = false;
@@ -1485,7 +1643,14 @@ void SchematicTab::updateNoiseBudget()
     rx.shot = m_shot->isChecked();
     rx.thermal = m_thermal->isChecked();
     rx.rin = m_rin->isChecked();
+    return rx;
+}
 
+void SchematicTab::updateNoiseBudget()
+{
+    if (!m_rxResult) return;
+    if (m_mode->currentIndex() == 2) runCircuitSim();     // 受光回路と雑音を共有する
+    const rxnoise::Receiver rx = receiver();
     const rxnoise::Noise n = rxnoise::analyze(rx);
     if (!n.valid) {
         m_rxResult->setText(I18n::tr("sch_rx_bad"));

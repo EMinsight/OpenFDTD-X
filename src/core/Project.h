@@ -1066,6 +1066,12 @@ struct TransmissionLineOpts {
     double  freq_GHz = 1.0;
     double  z0Ref_ohm = 50.0;
     int     ports = 2;
+    // ── 1 点でつないだ線路 (.ofdx "transmission_line.junction" — 追加キー) ──
+    // ports ≥ 3 のとき、この線路 (端子 1) の先で分かれる線路 (端子 2 から順に)。
+    // 行が足りない端子はこの線路と同じ寸法 (core/LineJunction)
+    struct Arm { double w_mm = 0.0, length_mm = 0.0; };
+    QVector<Arm> arms;
+    double  isolation_ohm = 0.0;      // 端子 2 以降から共通点への抵抗 (0 = 無し)
     // ── アイダイアグラム (.ofdx "transmission_line.eye" — 追加キー) ───────
     // 線路の S21(f) を掛けた受信波形を 1 UI ごとに折り返した図 (core/EyeDiagram)。
     // 既定は従来どおり計算しない (出力もバイト一致のまま)。

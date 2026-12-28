@@ -45,11 +45,15 @@ private:
 public:
     // 結合線路 2 本の 4 ポート S を書く。書けた点数 (失敗なら 0 と理由)
     int writeCoupledTouchstone(const QString &path, QString *err);
+    // 1 点でつないだ線路の N ポート S を書く (同上)
+    int writeJunctionTouchstone(const QString &path, QString *err);
 
 private slots:
     void onEdited();  // apply() + 結果表の再計算
 
 private:
+    void updateJunction();     // 3 ポート以上: 分かれる線路の S
+    void onArmEdited(int row, int column);
     void updateCrosstalk();    // 結合線路の NEXT / FEXT
     void updateDiscontinuity(); // ベンド / ステップの等価回路と |S11|
     void recompute();          // 断面 → Z₀ / γ / S の結果表
@@ -74,6 +78,13 @@ private:
     QCheckBox *m_z0FreqDep, *m_z0ReIm;
     QVector<QCheckBox *> m_gamma;       // β / v_p / v_g / α / ε_eff
     QSpinBox  *m_ports;
+    // 1 点でつないだ線路 (core/LineJunction、3 ポート以上のとき)
+    QWidget        *m_junction = nullptr;
+    QTableWidget   *m_arms = nullptr, *m_jTable = nullptr;
+    QDoubleSpinBox *m_iso = nullptr;
+    MiniPlot       *m_jPlot = nullptr;
+    QLabel         *m_jNote = nullptr;
+    QPushButton    *m_jBtn = nullptr;
     QVector<QCheckBox *> m_spara;       // S 振幅位相 / IL / RL / 群遅延 / .s2p
     QVector<QCheckBox *> m_disc;        // 不連続部: ベンド / ステップ / ギャップ
     QComboBox      *m_discMiter = nullptr;   // 直角 / 50% 留め切り

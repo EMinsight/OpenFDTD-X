@@ -25,6 +25,7 @@ class QTableWidgetItem;
 
 namespace ofd {
 namespace optics { struct Waveguide; }
+namespace rxnoise { struct Receiver; }
 
 class MiniPlot;
 
@@ -55,6 +56,8 @@ private slots:
     void onNetItemChanged(QTableWidgetItem *it);  // widgets → model
 
 private:
+    void showMixed(const optics::Waveguide &wg);   // 混合モード (optics/OptoLink)
+    rxnoise::Receiver receiver() const;             // 受光器の節とチェックの値
     void storeElement(const PhotonicElementRow &r);
     void clearNetwork();       // 入力が変わったら前の結果を消す
     // 画面の neff / ng / 損失と熱光学シフト (shift_nm に共振のずれを返す)
@@ -65,6 +68,12 @@ private:
 
     // シミュレーション設定 / Simulation
     QComboBox    *m_mode = nullptr;
+    // 混合モードの駆動
+    QWidget        *m_mxBox = nullptr;
+    QCheckBox      *m_mxAuto = nullptr;
+    QDoubleSpinBox *m_mxPower = nullptr, *m_mxLam = nullptr, *m_mxVpi = nullptr;
+    QDoubleSpinBox *m_mxLen = nullptr, *m_mxBias = nullptr, *m_mxVpp = nullptr;
+    QDoubleSpinBox *m_mxRate = nullptr, *m_mxBw = nullptr;
 
     // ネットリスト / Connections
     QTableWidget *m_net = nullptr;

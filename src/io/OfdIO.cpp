@@ -1294,6 +1294,13 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                                           {"prbs_order", t.eyePrbsOrder},
                                           {"rise_ps", t.eyeRise_ps} };
             }
+            if (!t.arms.isEmpty() || t.isolation_ohm != de.isolation_ohm) {
+                QJsonArray arms;
+                for (const TransmissionLineOpts::Arm &a : t.arms)
+                    arms.append(QJsonObject{ {"w_mm", a.w_mm}, {"length_mm", a.length_mm} });
+                cur["junction"] = QJsonObject{ {"arms", arms},
+                                               {"isolation_ohm", t.isolation_ohm} };
+            }
             if (t.xtalkShow != de.xtalkShow || t.xtalkGap_mm != de.xtalkGap_mm)
                 cur["coupled"] = QJsonObject{ {"show", t.xtalkShow},
                                               {"gap_mm", t.xtalkGap_mm} };
@@ -2324,6 +2331,11 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             t.eyeRise_ps = ej.value("rise_ps").toDouble(t.eyeRise_ps);
         }
         TransmissionLineOpts &t = p.tline();
+        const QJsonObject jj = tj["junction"].toObject();
+        t.isolation_ohm = jj.value("isolation_ohm").toDouble(t.isolation_ohm);
+        t.arms.clear();
+        for (const QJsonValue &a : jj["arms"].toArray())
+            t.arms.push_back({ a["w_mm"].toDouble(), a["length_mm"].toDouble() });
         const QJsonObject xj = tj["coupled"].toObject();
         t.xtalkShow = xj.value("show").toBool(t.xtalkShow);
         t.xtalkGap_mm = xj.value("gap_mm").toDouble(t.xtalkGap_mm);
