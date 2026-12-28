@@ -1,5 +1,6 @@
 // test_ultrasound_tab.cpp — 超音波タブの「ビームプロファイル」 (数値そのものは ctest の acoustics.ultrasound)
 #include "I18n.h"
+#include "acoustics/core/UltrasoundHeat.h"
 #include "core/Project.h"
 #include "tabs/UltrasoundImagePanel.h"
 #include "tabs/UltrasoundTab.h"
@@ -15,6 +16,7 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QTableWidget>
 #include <QThread>
 
 #include <cstdio>
@@ -69,6 +71,88 @@ int main(int argc, char **argv)
     pick("us_app_hifu");
     run->click();
     check(out->text().contains("62.1") && shown() == 1, "us tab: HIFU axial intensity");
+    {
+        // 加熱とキャビテーション: 画面の入力が計算に届き、結果の数字がそのまま出る
+        namespace us = ofd::acoustics::ultrasound;
+        const auto box = [&](const char *key) -> QCheckBox * {
+            for (QCheckBox *c : t.findChildren<QCheckBox *>())
+                if (c->text() == I18n::tr(key)) return c;
+            return nullptr;
+        };
+        const auto edit = [&](const char *name) { return t.findChild<QLineEdit *>(name); };
+        const auto num = [](double v, int d) { return QString::number(v, 'f', d); };
+        QCheckBox *dose = box("us_o_cem43"), *bubbles = box("us_o_cavitation");
+        check(dose && bubbles && dose->isEnabled() && bubbles->isEnabled(), "us tab: heating and cavitation can be chosen");
+        check(edit("us_heat_on")->isHidden() == edit("us_cav_p")->isHidden() && !edit("us_heat_on")->isVisibleTo(&t),
+              "us tab: heating inputs are hidden until needed");
+        bubbles->setChecked(true);
+        check(edit("us_cav_p")->isVisibleTo(&t) && !edit("us_heat_on")->isVisibleTo(&t), "us tab: only the threshold is asked");
+        dose->setChecked(true);
+        check(edit("us_heat_on")->isVisibleTo(&t) && edit("us_heat_dose")->isVisibleTo(&t), "us tab: exposure inputs");
+        QTableWidget *media = nullptr;
+        for (QTableWidget *w : t.findChildren<QTableWidget *>())
+            if (w->rowCount() == us::bioMediumCount()) media = w;
+        const auto row = [](const char *id) {
+            for (int i = 0; i < us::bioMediumCount(); ++i)
+                if (QLatin1String(us::bioMedium(i).id) == QLatin1String(id)) return i;
+            return -1;
+        };
+        // 媒質を選び直すと代表値が入り、同じ媒質のままなら書き換えた値を残す
+        media->selectRow(row("fat"));
+        check(edit("us_heat_k")->text() == "0.21" && edit("us_heat_flow")->text() == "33" && edit("us_cav_p")->text() == "15.4",
+              "us tab: values of fat");
+        media->selectRow(row("liver"));
+        check(edit("us_heat_c")->text() == "3540" && edit("us_cav_p")->text() == "28", "us tab: values of liver");
+        const char *names[] = { "us_heat_on", "us_heat_duty", "us_heat_off", "us_heat_k", "us_heat_c", "us_heat_flow",
+                                "us_heat_dose", "us_cav_p", "us_cav_s" };
+        const char *values[] = { "2.5", "40", "8", "0.55", "3700", "700", "120", "9", "0.5" };
+        for (int i = 0; i < 9; ++i) edit(names[i])->setText(values[i]);
+        run->click();
+        us::Sonication s;
+        s.source.power_W = 150.0;
+        s.medium = us::bioMedium(row("liver")).medium;
+        s.on_s = 2.5;
+        s.duty = 0.4;
+        s.off_s = 8.0;
+        s.conductivity = 0.55;
+        s.heat = 3700.0;
+        s.flow_mLminkg = 700.0;
+        s.dose_min = 120.0;
+        const us::SonicationResult want = us::sonicate(s);
+        check(want.ok && want.lesionLength_m > 0.0 && want.hottest_C < 100.0, "us tab: reference exposure");
+        check(out->text().contains(I18n::tr("us_r_heat").arg(num(want.hottestZ_m * 1e3, 1), num(want.hottest_C, 1)))
+                  && out->text().contains(I18n::tr("us_r_lesion").arg(num(120.0, 0), num(want.lesionLength_m * 1e3, 1),
+                                                                     num(want.lesionWidth_m * 1e3, 1), num(want.lesionVolume_m3 * 1e9, 1))),
+              "us tab: temperature and lesion size");
+        const us::FieldExtent e = us::fieldExtent(s.source, s.medium, 9.0e6);
+        check(out->text().contains(num(100.0 * us::cavitationProbability(e.peak_Pa, 9.0e6, 0.5e6), 1) + " %")
+                  && out->text().contains(I18n::tr("us_r_cav_size").arg(num(e.length_m * 1e3, 2), num(e.width_m * 1e3, 2))),
+              "us tab: cavitation");
+        check(!out->text().contains(I18n::tr("us_r_boil")) && !out->text().contains(I18n::tr("us_r_heat_near"))
+                  && out->text().contains(I18n::tr("us_r_heat_shock")) && shown() == 3, "us tab: warnings and pictures");
+        media->selectRow(row("soft_tissue"));
+        edit("us_heat_on")->setText("30");
+        edit("us_heat_duty")->setText("100");
+        run->click();
+        check(out->text().contains(I18n::tr("us_r_boil")), "us tab: boiling is pointed out");
+        media->selectRow(row("bone"));
+        run->click();
+        check(out->text().contains(I18n::tr("us_r_heat_near")), "us tab: bone is heated near the source");
+        media->selectRow(row("water"));
+        run->click();
+        check(out->text().contains(I18n::tr("us_r_heat_water")) && out->text().contains(I18n::tr("us_r_cav_few")),
+              "us tab: water is not heated");
+        edit("us_heat_on")->setText("0");
+        run->click();
+        check(out->text().contains(I18n::tr("us_heat_bad")) && shown() == 1, "us tab: a bad heating input");
+        dose->setChecked(false);
+        edit("us_cav_p")->setText("-");
+        run->click();
+        check(out->text().contains(I18n::tr("us_bad")), "us tab: a bad threshold");
+        bubbles->setChecked(false);
+        run->click();
+        check(!out->text().contains(I18n::tr("us_bad")) && shown() == 1, "us tab: without heating");
+    }
     pick("us_app_ndt");
     pick("us_probe_angle");
     run->click();

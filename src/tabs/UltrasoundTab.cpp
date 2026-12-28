@@ -1,10 +1,12 @@
 // UltrasoundTab.cpp
 #include "UltrasoundTab.h"
 #include "UltrasoundImagePanel.h"
+#include "Worker.h"
 #include "TabHelpers.h"
 #include "../acoustics/core/ArrayBeam.h"
 #include "../acoustics/core/EnvironmentalNoise.h"
 #include "../acoustics/core/FocusedField.h"
+#include "../acoustics/core/UltrasoundHeat.h"
 #include "../acoustics/core/UltrasoundProbe.h"
 #include "../core/Project.h"
 #include "../widgets/FieldHeatmap.h"
@@ -45,11 +47,11 @@ const bool s_i18n = [] {
     // 誇大ヒントの是正 (CLAUDE.md 絶対規則 5): 未実装であることを明記する
     I18n::reg("us_main_hint",
               "MHz帯の超音波伝搬。医療イメージング・HIFU治療・非破壊検査 (NDT)。\n"
-              "アレイの送受信ビームと画像、HIFU の焦点音場、探触子の近距離音場・DAC・TOFD、パラメトリックアレイの"
+              "アレイの送受信ビームと画像、HIFU の焦点音場と加熱、探触子の近距離音場・DAC・TOFD、パラメトリックアレイの"
               "差音を、線形の音場の式から計算します。時間領域の波動計算 (非線形の伝搬、不均質な媒質) は"
               "ありません。",
               "MHz-band ultrasound propagation: medical imaging, HIFU therapy and "
-              "NDT.\nPulse-echo array beams and images, the HIFU focal field, probe near field, DAC and TOFD, and "
+              "NDT.\nPulse-echo array beams and images, the HIFU focal field and heating, probe near field, DAC and TOFD, and "
               "the parametric-array difference tone are calculated from linear field formulas. There "
               "is no time-domain wave solver (nonlinear propagation, heterogeneous media).");
     I18n::reg("us_app", "用途", "Application");
@@ -191,10 +193,10 @@ const bool s_i18n = [] {
               "MI / TI (safety indices)");
     I18n::reg("us_o_ispta", "焦点音圧・音響強度 ISPTA",
               "Focal pressure and intensity ISPTA");
-    I18n::reg("us_o_cem43", "熱線量 CEM43 (BioHeat連成)",
-              "Thermal dose CEM43 (BioHeat coupling)");
-    I18n::reg("us_o_cavitation", "キャビテーション閾値評価",
-              "Cavitation threshold assessment");
+    I18n::reg("us_o_cem43", "加熱と熱線量 CEM43",
+              "Heating and thermal dose CEM43");
+    I18n::reg("us_o_cavitation", "キャビテーションの起こりやすさ",
+              "Likelihood of cavitation");
     I18n::reg("us_o_scan", "A/B/C スキャン表示", "A / B / C scan display");
     I18n::reg("us_o_dac", "欠陥エコー DAC曲線", "Flaw echo DAC curve");
     I18n::reg("us_o_saft", "SAFT / TFM 再構成画像",
@@ -237,9 +239,74 @@ const bool s_i18n = [] {
     I18n::reg("us_b_title", "B スキャン (横 ±%1 mm、深さ 0〜%2 mm)", "B-scan (lateral ±%1 mm, depth 0 to %2 mm)");
     I18n::reg("us_c_title", "C スキャン (穴の深さのエコー、縦横 ±%1 mm)",
               "C-scan (echo at the hole depth, ±%1 mm both ways)");
-    I18n::reg("us_no_heat", "生体の熱伝導の計算が未実装です",
-              "the bio-heat calculation is not implemented");
-    I18n::reg("us_no_cav", "しきい値のモデルがありません", "there is no threshold model");
+    // 加熱と熱線量、キャビテーション
+    I18n::reg("us_heat_section", "加熱と組織の値", "Heating and tissue values");
+    I18n::reg("us_heat_on", "照射時間", "Exposure time");
+    I18n::reg("us_heat_duty", "音を出している割合", "Duty cycle");
+    I18n::reg("us_heat_off", "照射のあとに追う時間", "Cooling time followed");
+    I18n::reg("us_heat_k", "熱伝導率", "Thermal conductivity");
+    I18n::reg("us_heat_c", "比熱", "Specific heat");
+    I18n::reg("us_heat_flow", "血流", "Blood flow");
+    I18n::reg("us_heat_dose", "壊死とみなす熱線量", "Dose taken as necrosis");
+    I18n::reg("us_heat_min", "分 (43 ℃ に換算)", "min (equivalent at 43 °C)");
+    I18n::reg("us_cav_p", "キャビテーションのしきい値", "Cavitation threshold");
+    I18n::reg("us_cav_s", "しきい値のばらつき", "Threshold spread");
+    I18n::reg("us_heat_note",
+              "媒質を選び直すと、熱の値にはその組織の代表値が入ります (文献で 1〜2 割、血流はもっと違います)。"
+              "壊死の目安は 240 分がよく使われます。キャビテーションのしきい値は、短いパルス 1 発で気泡ができる"
+              "確率が半分になる負圧です。水を多く含む軟組織では 26〜30 MPa、脂肪では 15 MPa ほどと"
+              "報告されています (Maxwell ほか 2013、1.1 MHz)。測った値があれば書き換えてください。",
+              "Choosing another medium fills in typical heat values for that tissue (published values differ "
+              "by 10-20 %, blood flow by more). 240 min is the usual figure for necrosis. The cavitation "
+              "threshold is the negative pressure at which a single short pulse makes a bubble half of the "
+              "time: 26-30 MPa is reported for water-rich soft tissue and about 15 MPa for fat (Maxwell et "
+              "al. 2013, 1.1 MHz). Replace it with a measured value if you have one.");
+    I18n::reg("us_heat_bad",
+              "\n⚠ 加熱の入力が範囲外です (照射 0.001〜3600 秒、割合 0〜100 %、追う時間 0〜3600 秒)",
+              "\n⚠ A heating input is out of range (exposure 0.001-3600 s, duty 0-100 %, cooling 0-3600 s)");
+    I18n::reg("us_r_heat", "\nいちばん熱くなる点は音源から %1 mm で、最高 %2 ℃ (体温 37 ℃ から)。",
+              "\nThe hottest point is %1 mm from the source and reaches %2 °C (from 37 °C).");
+    I18n::reg("us_r_lesion", "熱線量が %1 分を超える範囲は、長さ %2 mm、直径 %3 mm、体積 %4 mm³。",
+              " The dose exceeds %1 min over a length of %2 mm and a diameter of %3 mm (%4 mm³).");
+    I18n::reg("us_r_no_lesion", "熱線量が %1 分を超える点はありません (最大 %2 分)。",
+              " Nowhere does the dose exceed %1 min (highest %2 min).");
+    I18n::reg("us_r_heat_cut", "この範囲は音源の縁の高さ (そこから手前は体温のままとして計算) に近いので、大きさは下限です。",
+              " The region comes close to the rim of the source, below which body temperature is assumed, so "
+              "its size is a lower bound.");
+    I18n::reg("us_r_heat_water", "水はほとんど音を吸収しないので温まりません。媒質の表で組織を選んでください。",
+              " Water hardly absorbs sound and is not heated. Choose a tissue in the medium table.");
+    I18n::reg("us_r_heat_near", "吸収が強く、焦点に届く前に熱になるので、音源の近くのほうが熱くなります。",
+              " Absorption is strong: the sound turns into heat before the focus, so the region near the "
+              "source is hotter.");
+    I18n::reg("us_r_boil", "\n⚠ 100 ℃ を超えます。沸騰と気泡で実際の温度と形は変わります (計算に含みません)。",
+              "\n⚠ Above 100 °C boiling and bubbles change the real temperature and shape (not included).");
+    I18n::reg("us_r_heat_shock",
+              "\n⚠ Gol'dberg 数が大きく、波がひずんで発熱が増える条件です。その分は含まないので、実際はもっと熱くなります。",
+              "\n⚠ The Gol'dberg number is large: the wave distorts and heats more than calculated here.");
+    I18n::reg("us_r_heat_note",
+              "\n▸ 減衰した音は全部熱になるとみなします。血流と組織の値は温度で変わらず、皮膚や骨での反射と屈折は含みません。",
+              "\n▸ All attenuated sound is taken as heat. Blood flow and tissue values do not change with "
+              "temperature; reflection and refraction at skin and bone are not included.");
+    I18n::reg("us_r_cav",
+              "\n短いパルス 1 発でキャビテーションが起きる確率は、焦点で %1 (負圧 %2 MPa、しきい値 %3 MPa)。",
+              "\nA single short pulse causes cavitation at the focus with a probability of %1 (negative "
+              "pressure %2 MPa, threshold %3 MPa).");
+    I18n::reg("us_r_cav_few", "0.1 % 未満", "less than 0.1 %");
+    I18n::reg("us_r_cav_size", "しきい値を超える範囲は長さ %1 mm、直径 %2 mm。",
+              " The threshold is exceeded over a length of %1 mm and a diameter of %2 mm.");
+    I18n::reg("us_r_cav_note",
+              "\n▸ 負圧は線形の計算の振幅です。波がひずむと負圧はこれより小さくなります。長いパルスや繰り返しの照射では、"
+              "しきい値より低い音圧でも気泡ができます。",
+              "\n▸ The negative pressure is the amplitude of the linear calculation; distortion makes it "
+              "smaller. Long or repeated pulses make bubbles below the threshold.");
+    I18n::reg("us_x_time", "時刻 [s]", "Time [s]");
+    I18n::reg("us_y_temp", "温度 [℃]", "Temperature [°C]");
+    I18n::reg("us_heat_line", "いちばん熱くなる点の温度", "Temperature of the hottest point");
+    I18n::reg("us_dose_title", "熱線量の分布 (横: 音源から %1〜%2 mm、縦: 中心から ±%3 mm)",
+              "Thermal dose (across: %1-%2 mm from the source, up: ±%3 mm from the axis)");
+    I18n::reg("us_dose_legend", "熱線量", "Dose");
+    I18n::reg("us_dose_unit", "分", "min");
+    I18n::reg("us_dose_top", "%1 以上", "≥ %1");
     I18n::reg("us_stale", "「📊 ビームプロファイル」を押すと、いまの設定で計算します。設定はプロジェクトに"
               "保存されません。",
               "Press “📊 Beam profile” to calculate with the current settings. The settings are "
@@ -414,6 +481,7 @@ QHBoxLayout *unitRow(QWidget *w, const QString &unit, QWidget *parent)
     h->addWidget(w);
     h->addWidget(new QLabel(unit, parent));
     h->addStretch(1);
+    h->setSpacing(6);
     return h;
 }
 
@@ -500,6 +568,8 @@ UltrasoundTab::UltrasoundTab(Project *project, QWidget *parent)
     // ── 焦点音場 (HIFU のみ / 実計算) ───────────────────────────────────────
     m_focusSection = buildFocusSection(body);
     v->addWidget(m_focusSection);
+    m_heatSection = buildHeatSection(body);
+    v->addWidget(m_heatSection);
 
     // ── 媒質 (文献値データベース + プロジェクト材料への反映) ────────────────
     auto *sd = new SectionBox(I18n::tr("us_med_section"), body);
@@ -624,6 +694,8 @@ UltrasoundTab::UltrasoundTab(Project *project, QWidget *parent)
         if (!m_imagePanel->isAncestorOf(e)) connect(e, &QLineEdit::textChanged, this, &UltrasoundTab::clearResult);
     for (QCheckBox *c : body->findChildren<QCheckBox *>())
         if (!m_imagePanel->isAncestorOf(c)) connect(c, &QCheckBox::toggled, this, &UltrasoundTab::clearResult);
+    connect(m_medTable, &QTableWidget::itemSelectionChanged, this, &UltrasoundTab::fillHeat);
+    for (QCheckBox *c : { m_oCem43, m_oCavitation }) connect(c, &QCheckBox::toggled, this, &UltrasoundTab::syncInputs);
     for (QCheckBox *c : { m_oBmode, m_oSaft }) connect(c, &QCheckBox::toggled, this, &UltrasoundTab::syncImage);
     for (QComboBox *c : { m_arrayType, m_hifuType, m_probeType, m_ndtTarget })
         connect(c, &QComboBox::currentIndexChanged, this, &UltrasoundTab::syncInputs);
@@ -662,6 +734,7 @@ void UltrasoundTab::onAppChanged()
     // mock: <Check label="非線形 (B/A)" checked={app==="hifu"} />
     m_nonlinear->setChecked(hifu);
     m_nonlinear->setEnabled(hifu);     // 効くのは焦点音場の非線形の指標だけ
+    fillHeat();
     syncInputs();
     updateHifu();      // 媒質が変わったので焦点音場を再計算
 }
@@ -839,6 +912,42 @@ QWidget *UltrasoundTab::buildFocusSection(QWidget *parent)
     return s;
 }
 
+// ── HIFU: 加熱の条件と組織の熱の値 ──────────────────────────────────────────
+QWidget *UltrasoundTab::buildHeatSection(QWidget *parent)
+{
+    auto *s = new SectionBox(I18n::tr("us_heat_section"), parent);
+    const auto row = [s](QLineEdit *&e, const char *name, const char *value, const QString &unit) {
+        e = numEdit(value, s);
+        e->setObjectName(name);
+        s->form()->addRow(I18n::tr(name), unitRow(e, unit, s));
+    };
+    row(m_heatOn, "us_heat_on", "1", "s");
+    row(m_heatDuty, "us_heat_duty", "100", "%");
+    row(m_heatOff, "us_heat_off", "20", "s");
+    row(m_heatK, "us_heat_k", "0.49", "W/(m·K)");
+    row(m_heatC, "us_heat_c", "3421", "J/(kg·K)");
+    row(m_heatFlow, "us_heat_flow", "37", "mL/min/kg");
+    row(m_heatDose, "us_heat_dose", "240", I18n::tr("us_heat_min"));
+    row(m_cavP, "us_cav_p", "28", "MPa");
+    row(m_cavSigma, "us_cav_s", "1", "MPa");
+    s->vbox()->addWidget(makeHint(I18n::tr("us_heat_note"), s));
+    return s;
+}
+
+void UltrasoundTab::fillHeat()
+{
+    using namespace ofd::acoustics::ultrasound;
+    if (m_appIdx != 1 || !m_heatK || m_medTable->currentRow() < 0) return;
+    const QString id = QString::fromLatin1(bioMedium(m_medTable->currentRow()).id);
+    if (id == m_heatId) return;    // 同じ媒質のままなら、書き換えた値を残す
+    m_heatId = id;
+    const HeatValues v = typicalHeat(id.toLatin1().constData());
+    m_heatK->setText(QString::number(v.conductivity));
+    m_heatC->setText(QString::number(v.heat));
+    m_heatFlow->setText(QString::number(v.flow_mLminkg));
+    m_cavP->setText(id == QLatin1String("fat") ? QStringLiteral("15.4") : QStringLiteral("28"));
+}
+
 // 媒質表で選択されている行の物性 (文献値データベース) を返す。
 ofd::acoustics::ultrasound::Medium UltrasoundTab::currentMedium() const
 {
@@ -1002,9 +1111,7 @@ QWidget *UltrasoundTab::buildHifuOut()
     v->setContentsMargins(0, 0, 0, 0);
     m_oIspta      = makeCheck(I18n::tr("us_o_ispta"),      true,  page);
     m_oCem43      = makeCheck(I18n::tr("us_o_cem43"),      false, page);
-    tabhelp::markNotImplemented(m_oCem43, I18n::tr("us_no_heat"));
     m_oCavitation = makeCheck(I18n::tr("us_o_cavitation"), false, page);
-    tabhelp::markNotImplemented(m_oCavitation, I18n::tr("us_no_cav"));
     v->addLayout(checkRow({ m_oIspta, m_oCem43 }));
     v->addLayout(checkRow({ m_oCavitation }));
     return page;
@@ -1065,6 +1172,11 @@ void UltrasoundTab::syncInputs()
     const int probe = m_probeType->currentIndex();       // 0 垂直 1 斜角 2 PAUT 3 TOFD
     const bool ndt = m_appIdx == 2, array = m_appIdx == 0 || (ndt && probe == 2);
     m_arrayBox->setVisible(array);
+    // 加熱の入力は、使う出力を選んだときだけ見せる
+    const bool dose = m_oCem43->isChecked(), bubbles = m_oCavitation->isChecked();
+    m_heatSection->setVisible(m_appIdx == 1 && (dose || bubbles));
+    auto *hf = static_cast<SectionBox *>(m_heatSection)->form();
+    for (int i = 0; i < hf->rowCount(); ++i) hf->setRowVisible(i, i < 7 ? dose : bubbles);
     m_bfSection->setVisible(array);
     auto *af = static_cast<QFormLayout *>(m_arrayBox->layout());
     af->setRowVisible(2, m_appIdx == 0 && m_arrayType->currentIndex() == 1);
@@ -1146,7 +1258,8 @@ void UltrasoundTab::computeBeam()
         while (hi < n && pts[hi].y() > 0.25 * pts[top].y()) ++hi;
         m_result->setText(I18n::tr("us_r_hifu")
             .arg(num(pts[top].x(), 1), lo > 0 && hi < n ? num(pts[hi].x() - pts[lo].x(), 1)
-                                                        : QStringLiteral("—")));
+                                                        : QStringLiteral("—"))
+            + heatReport(src, med, r.nonlinearValid && r.regime == RegimeShock && m_nonlinear->isChecked()));
         if (m_oIspta->isChecked()) draw(m_plot, pts, "us_x_depth", "us_y_int");
         return;
     }
@@ -1313,6 +1426,109 @@ void UltrasoundTab::computeBeam()
         m_psf->setLegend(I18n::tr("us_psf_env"), "dB", "0", QStringLiteral("−60"));
         m_psf->show();
     }
+}
+
+QString UltrasoundTab::heatReport(const ofd::acoustics::ultrasound::FocusedSource &src,
+                                  const ofd::acoustics::ultrasound::Medium &med, bool shock)
+{
+    using namespace ofd::acoustics::ultrasound;
+    const auto num = [](double v, int d) { return QString::number(v, 'f', d); };
+    const auto val = [](QLineEdit *e) {
+        bool ok = false;
+        const double v = e->text().trimmed().toDouble(&ok);
+        return ok ? v : std::nan("");
+    };
+    QString t;
+    if (m_oCem43->isChecked()) {
+        Sonication s;
+        s.source = src;
+        s.medium = med;
+        s.on_s = val(m_heatOn);
+        s.duty = 0.01 * val(m_heatDuty);
+        s.off_s = val(m_heatOff);
+        s.conductivity = val(m_heatK);
+        s.heat = val(m_heatC);
+        s.flow_mLminkg = val(m_heatFlow);
+        s.dose_min = val(m_heatDose);
+        clearVectorState();        // 描画のあとの状態のままだと、下の計算が数倍遅くなる (Worker.h)
+        const SonicationResult r = sonicate(s);
+        if (!r.ok) t += I18n::tr("us_heat_bad");
+        else {
+            const double most = *std::max_element(r.dose.begin(), r.dose.end());
+            t += I18n::tr("us_r_heat").arg(num(r.hottestZ_m * 1e3, 1), num(r.hottest_C, 1));
+            if (r.lesionLength_m > 0.0)
+                t += I18n::tr("us_r_lesion").arg(num(s.dose_min, 0), num(r.lesionLength_m * 1e3, 1),
+                                                num(r.lesionWidth_m * 1e3, 1), num(r.lesionVolume_m3 * 1e9, 1));
+            else t += I18n::tr("us_r_no_lesion").arg(num(s.dose_min, 0), QString::number(most, 'g', 2));
+            if (r.lesionCut) t += I18n::tr("us_r_heat_cut");
+            if (m_heatId == QLatin1String("water")) t += I18n::tr("us_r_heat_water");
+            else if (r.hottestZ_m < 0.5 * src.focalLength_m) t += I18n::tr("us_r_heat_near");
+            if (r.hottest_C >= 100.0) t += I18n::tr("us_r_boil");
+            if (shock) t += I18n::tr("us_r_heat_shock");
+            t += I18n::tr("us_r_heat_note");
+
+            MiniSeries line;
+            for (std::size_t i = 0; i < r.time.size(); ++i) line.pts.append({ r.time[i], r.focus_C[i] });
+            line.label = I18n::tr("us_heat_line");
+            m_plot2->clearYRange();
+            m_plot2->setSeries({ line });
+            m_plot2->setLabels(I18n::tr("us_x_time"), I18n::tr("us_y_temp"));
+            m_plot2->show();
+
+            // 線量の図: 範囲 (無ければ焦点) のまわり。しきい値の 1 万分の 1 までを段階に分ける
+            const FocusedFieldResult f = evaluateFocus(src, med);
+            const bool any = r.lesionLength_m > 0.0;
+            const double long0 = any ? r.lesionLength_m : 7.0 * med.c / src.frequency_Hz * f.fNumber * f.fNumber;
+            const double wide0 = any ? r.lesionWidth_m : f.beamWidth6dB_m;
+            const double mid = any ? r.lesionZ0_m + 0.5 * long0 : r.hottestZ_m;
+            const double z0 = std::max(r.grid.z.front(), mid - 1.2 * long0), z1 = std::min(r.grid.z.back(), mid + 1.2 * long0);
+            const double side = std::min(1.5 * wide0, r.grid.r.back());
+            const int cols = 240, rows = 81;
+            QVector<double> map(cols * rows);
+            // セルの中心の間を、線量の対数で補間する (端の外は端のセルの値)
+            struct Spot { std::size_t i; double f; };
+            const auto spot = [](const std::vector<double> &edge, double v) {
+                const std::size_t n = edge.size() - 1;
+                std::size_t i = 0;
+                while (i + 2 < n && 0.5 * (edge[i + 1] + edge[i + 2]) < v) ++i;
+                const double c0 = 0.5 * (edge[i] + edge[i + 1]), c1 = 0.5 * (edge[i + 1] + edge[i + 2]);
+                return Spot{ i, std::max(0.0, std::min(1.0, (v - c0) / (c1 - c0))) };
+            };
+            std::vector<Spot> across(cols);
+            for (int c = 0; c < cols; ++c) across[std::size_t(c)] = spot(r.grid.z, z0 + (z1 - z0) * c / (cols - 1));
+            const auto level = [&](std::size_t i, std::size_t k) {
+                return std::log10(std::max(r.dose[r.grid.at(i, k)] / s.dose_min, 1e-30));
+            };
+            for (int j = 0; j < rows; ++j) {
+                const Spot q = spot(r.grid.r, std::fabs(side * (2.0 * j / (rows - 1) - 1.0)));
+                for (int c = 0; c < cols; ++c) {
+                    const Spot w = across[std::size_t(c)];
+                    const double d = (1.0 - q.f) * ((1.0 - w.f) * level(q.i, w.i) + w.f * level(q.i, w.i + 1))
+                                   + q.f * ((1.0 - w.f) * level(q.i + 1, w.i) + w.f * level(q.i + 1, w.i + 1));
+                    map[j * cols + c] = d >= 0.0 ? 1.0 : std::max(0.0, 0.8 * (1.0 + d / 4.0));
+                }
+            }
+            m_psf->setData(map, cols, rows);
+            m_psf->setTitle(I18n::tr("us_dose_title").arg(num(z0 * 1e3, 1), num(z1 * 1e3, 1), num(side * 1e3, 1)));
+            m_psf->setLegend(I18n::tr("us_dose_legend"), I18n::tr("us_dose_unit"),
+                             I18n::tr("us_dose_top").arg(QString::number(s.dose_min, 'g', 4)),
+                             QString::number(1e-4 * s.dose_min, 'g', 2));
+            m_psf->show();
+        }
+    }
+    if (m_oCavitation->isChecked()) {
+        const double limit = val(m_cavP) * 1e6, spread = val(m_cavSigma) * 1e6;
+        if (!(limit > 0.0) || !(spread >= 0.0)) return t + QLatin1Char('\n') + I18n::tr("us_bad");
+        const FieldExtent e = fieldExtent(src, med, limit);
+        const double p = 100.0 * cavitationProbability(e.peak_Pa, limit, spread);
+        t += I18n::tr("us_r_cav").arg(p > 0.0 && p < 0.1 ? I18n::tr("us_r_cav_few") : num(p, 1) + QStringLiteral(" %"),
+                                      num(e.peak_Pa * 1e-6, 1),
+                                      num(limit * 1e-6, 1));
+        if (e.length_m > 0.0)
+            t += I18n::tr("us_r_cav_size").arg(num(e.length_m * 1e3, 2), num(e.width_m * 1e3, 2));
+        t += I18n::tr("us_r_cav_note");
+    }
+    return t;
 }
 
 QString UltrasoundTab::arrayInput(ofd::acoustics::ultrasound::ArrayBeamInput *out) const

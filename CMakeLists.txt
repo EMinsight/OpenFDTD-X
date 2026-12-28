@@ -934,6 +934,7 @@ add_library(ofdx_acoustic_core STATIC
     # 超音波アレイの送受信ビームと、探触子・パラメトリックアレイの閉形式
     src/acoustics/core/ArrayBeam.cpp
     src/acoustics/core/UltrasoundImage.cpp
+    src/acoustics/core/UltrasoundHeat.cpp
     src/acoustics/core/UltrasoundProbe.cpp
     src/acoustics/core/ParabolicEquation.cpp
     # 直方体の室の鏡像法と、来る向きを保った多チャネル (両耳・Ambisonics・5.1/22.2) の RIR
@@ -1050,6 +1051,7 @@ if(BUILD_TESTS)
         statrir
         ultrasound
         ultrasound_image
+        ultrasound_heat
         spatial
         speaker_polar
         arrival_channel

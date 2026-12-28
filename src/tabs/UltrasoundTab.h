@@ -55,6 +55,11 @@ private:
     QWidget *buildArrayBox();
     QWidget *buildHifuTrans();
     QWidget *buildFocusSection(QWidget *parent);
+    QWidget *buildHeatSection(QWidget *parent);
+    void fillHeat();               // 選んだ媒質の熱の代表値を入れる
+    // 加熱・熱線量とキャビテーション。結果の文を返し、図を描く
+    QString heatReport(const ofd::acoustics::ultrasound::FocusedSource &src,
+                       const ofd::acoustics::ultrasound::Medium &med, bool shock);
     QWidget *buildNdtTrans();
     QWidget *buildSonarTrans();
     QWidget *buildMedicalOut();
@@ -98,6 +103,11 @@ private:
     QLabel *m_hifuRegime = nullptr;        // 非線形域バッジ
     QLabel *m_hifuNote = nullptr;          // 仮定と適用範囲の注記
     QWidget *m_focusSection = nullptr;     // 焦点音場セクション (HIFU のみ表示)
+    QWidget *m_heatSection = nullptr;      // 加熱と組織の値 (熱線量かキャビテーションを選んだとき)
+    QLineEdit *m_heatOn = nullptr, *m_heatDuty = nullptr, *m_heatOff = nullptr, *m_heatDose = nullptr;
+    QLineEdit *m_heatK = nullptr, *m_heatC = nullptr, *m_heatFlow = nullptr;
+    QLineEdit *m_cavP = nullptr, *m_cavSigma = nullptr;
+    QString m_heatId;                      // 熱の代表値を入れた媒質
     // NDT
     QComboBox *m_probeType, *m_ndtTarget;
     QLineEdit *m_pressure, *m_txPower;      // MI / TI の計算に使う送信の強さ

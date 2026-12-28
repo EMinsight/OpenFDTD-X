@@ -166,7 +166,9 @@ void MiniPlot::paintEvent(QPaintEvent *)
         if (v.hasY || m_fixedY)
             p.drawText(QRectF(0, Y(gy) - 6, plot.left() - 4, 12),
                        Qt::AlignRight | Qt::AlignVCenter,
-                       QString::number(gy, 'g', 3));
+                       // 4〜5 桁は指数にしない (2050 が「2.05e+03」になり、左の余白からはみ出す)
+                       std::fabs(gy) >= 999.5 && std::fabs(gy) < 99999.5 ? QString::number(gy, 'f', 0)
+                                                                         : QString::number(gy, 'g', 3));
     }
 
     // series — 拡大中は範囲外の点が枠の外へはみ出すのでクリップする
