@@ -426,17 +426,33 @@ const bool s_i18n = [] {
               "at %5 cyc/mm (%6 rays, RMS spot radius %7 mm).");
     I18n::reg("lde_mtf_note",
               " 幾何 MTF は光線の当たり方だけから出しているので回折を含みま"
-              "せん。高い空間周波数では実際より良く出るので、回折限界の曲線"
-              "と併せて読んでください (収差込みの回折 MTF は瞳での位相が要る"
-              "ため未実装)。光線本数が有限なので、幾何 MTF は細かく振動します "
+              "せん。高い空間周波数では実際より良く出ることがあります。光線本数が有限なので、幾何 MTF は細かく振動します "
               "(平滑化していません — 本数を増やすと落ち着きます)。",
               " The geometric MTF comes only from where the rays land, so it "
               "does not include diffraction and looks better than reality at "
-              "high frequencies; read it together with the diffraction-limit "
-              "curve. (A diffraction MTF including aberrations needs the pupil "
-              "phase and is not implemented.) The ray count is finite, so the "
+              "high frequencies. The ray count is finite, so the "
               "geometric curve ripples; it is not smoothed (tracing more rays "
               "settles it).");
+    I18n::reg("lde_mtf_ab",
+              "回折 MTF (収差込み) が 50 % に落ちるのは %1 です。波面収差を瞳の"
+              "位相にした自己相関で、回折と収差の両方が入ります。",
+              "The diffraction MTF with aberrations falls to 50 % at %1. It is "
+              "the autocorrelation of the pupil with the wavefront error as its "
+              "phase, so it includes both diffraction and aberrations.");
+    I18n::reg("lde_mtf_ab_dir", "%1 方向で %2 cyc/mm", "%2 cyc/mm along %1");
+    I18n::reg("lde_mtf_ab_one", "%1 cyc/mm", "%1 cyc/mm");
+    I18n::reg("lde_mtf_ab_none", "(計算した範囲では 50 % まで落ちません)",
+              "(not reached in the computed range)");
+    I18n::reg("lde_mtf_ab_cut",
+              " 収差が大きく波面の変化が細かいので、低い周波数の範囲だけ"
+              "描いています。",
+              " The aberrations are so large that the curve covers only "
+              "the low frequencies.");
+    I18n::reg("lde_mtf_ab_no",
+              "回折 MTF (収差込み) は出せません (射出瞳が無限遠にあるか、主光線が"
+              "通りません)。",
+              "The diffraction MTF with aberrations is unavailable (the exit "
+              "pupil is at infinity, or the chief ray is blocked).");
     I18n::reg("lde_mtf_bad",
               "MTF は近軸の F 値と実光線追跡が要ります。面テーブルが解けないか、"
               "追跡できた光線がありません。",
@@ -2438,7 +2454,7 @@ void LensEditorTab::runMtf()
         return;
     }
 
-    // 断面は接線方向 (x) を採る。重心を引いておく (平行移動は MTF を
+    // 幾何は x 方向 (サジタル。視野は y 方向に取っている)。重心を引いておく (平行移動は MTF を
     // 変えないが、数値の桁を落とさないため)
     std::vector<double> xs;
     xs.reserve(sp.x.size());
@@ -2457,30 +2473,71 @@ void LensEditorTab::runMtf()
     diff.label = "diffraction limit";
     MiniSeries geo;
     geo.color = QColor("#0078D4");
-    geo.label = "geometric";
+    geo.label = "geometric (x)";
     for (std::size_t i = 0; i < mc.nu.size(); ++i) {
         diff.pts.push_back(QPointF(mc.nu[i], mc.diffraction[i]));
         if (i < mc.geometric.size())
             geo.pts.push_back(QPointF(mc.nu[i], mc.geometric[i]));
     }
     m_fanPlot->setYRange(0.0, 1.05);
-    m_fanPlot->setSeries({ diff, geo });
+    QVector<MiniSeries> series = { diff, geo };
+
+    // 収差込みの回折 MTF。軸上は回転対称なので x と y が同じ (1 本だけ描く)
+    QString aberr = I18n::tr("lde_mtf_ab_no");
+    const wavefront::Reference ref = wavefront::reference(sys, epd, field);
+    double naX = 0.0, naY = 0.0;
+    if (ref.valid && wavefront::imageNa(sys, epd, field, ref, &naX, &naY)) {
+        const optics::PupilOpd opd = [&](double px, double py, double *w) {
+            return wavefront::opdAt(sys, epd, field, ref, px, py, w);
+        };
+        QStringList f50;
+        bool complete = true;
+        for (int axis = 0; axis < (field > 0.0 ? 2 : 1); ++axis) {
+            // 収差が大きいと低い周波数で落ちきる。そこを細かく見られるように、
+            // 幾何 MTF が 50 % に落ちる周波数の 8 倍までに範囲を狭める
+            const double na = axis ? naY : naX;
+            const double top = optics::mtfCutoff_cyc_per_mm(primary, 0.5 / na);
+            const double geo50 = optics::geometricFrequencyAtMtf(
+                axis ? sp.y : sp.x, top, 0.5);
+            const double fraction =
+                (geo50 > 0.0 && geo50 * 32.0 < top) ? 8.0 * geo50 / top : 1.0;
+            const optics::AberratedMtf am = optics::aberratedMtf(
+                opd, na, primary, axis == 1, 49, fraction);
+            const double f = optics::frequencyAtMtf(am.nu, am.mtf, 0.5);
+            complete = complete && am.complete && fraction == 1.0;
+            MiniSeries s;
+            s.color = QColor(axis ? "#D83B01" : "#107C10");
+            const QString dir = axis ? QStringLiteral("y") : QStringLiteral("x");
+            s.label = field > 0.0 ? QStringLiteral("diffraction (%1)").arg(dir)
+                                  : QStringLiteral("diffraction");
+            for (std::size_t i = 0; i < am.nu.size(); ++i)
+                s.pts.push_back(QPointF(am.nu[i], am.mtf[i]));
+            if (am.valid()) series.push_back(s);
+            const QString text = f > 0.0 ? QString::number(f, 'g', 3) : QString();
+            f50 << (text.isEmpty() ? dir + QLatin1Char(' ') + I18n::tr("lde_mtf_ab_none")
+                    : field > 0.0 ? I18n::tr("lde_mtf_ab_dir").arg(dir, text)
+                                  : I18n::tr("lde_mtf_ab_one").arg(text));
+        }
+        aberr = I18n::tr("lde_mtf_ab").arg(f50.join(QStringLiteral(", ")));
+        if (!complete) aberr += I18n::tr("lde_mtf_ab_cut");
+    }
+    m_fanPlot->setSeries(series);
     m_fanPlot->setLabels(I18n::tr("lde_mtf_x"), I18n::tr("lde_mtf_y"));
     m_fanPlot->setVisible(true);
     m_spotView->setVisible(false);
 
     const double nc = optics::mtfCutoff_cyc_per_mm(primary, d.fnumber);
     const double f50d = optics::frequencyAtMtf(mc.nu, mc.diffraction, 0.5);
-    const double f50g = optics::frequencyAtMtf(mc.nu, mc.geometric, 0.5);
+    const double f50g = optics::geometricFrequencyAtMtf(xs, nc, 0.5);
     m_anInfo->setText(I18n::tr("lde_mtf_res")
                           .arg(QString::number(primary, 'f', 1),
                                QString::number(d.fnumber, 'f', 2),
                                QString::number(nc, 'f', 1),
                                QString::number(f50d, 'f', 1),
-                               QString::number(f50g, 'f', 1))
+                               QString::number(f50g, 'g', 3))
                           .arg(int(sp.x.size()))
                           .arg(QString::number(sp.rmsRadius, 'f', 4))
-                      + I18n::tr("lde_mtf_note"));
+                      + I18n::tr("lde_mtf_note") + QLatin1Char('\n') + aberr);
 }
 
 void LensEditorTab::runWavefront()

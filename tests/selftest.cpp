@@ -28709,10 +28709,160 @@ static void testMtf()
               qPrintable(QString("mtf: a blurred spot loses contrast sooner "
                                  "than the diffraction limit (%1 < %2 cyc/mm)")
                              .arg(f50g, 0, 'f', 1).arg(f50d, 0, 'f', 1)));
+        // 幅 w の一様なぼけは sinc(νw) = 0.5 → ν = 0.6033545/w。表示の刻みより
+        // 低い周波数で落ちても、上限の取り方に依らず読める
+        std::vector<double> wide;
+        for (int i = 0; i < 4000; ++i) wide.push_back(2.0 * ((i + 0.5) / 4000 - 0.5));
+        const double exact = 0.6033545 / 2.0;
+        check(std::fabs(geometricFrequencyAtMtf(wide, nc, 0.5) - exact) < 1e-3 * exact
+                  && std::fabs(geometricFrequencyAtMtf(wide, 2.0, 0.5) - exact) < 1e-3 * exact
+                  && geometricFrequencyAtMtf(wide, 0.1, 0.5) == 0.0,
+              "mtf: the 50 % frequency of a heavy blur does not depend on the plot spacing");
         // 座標を渡さなければ幾何の列は空 (無いものを 0 で埋めない)
         const MtfCurve d0 = mtfCurve({}, lam, fnum, 16);
         check(d0.geometric.empty(),
               "mtf: with no ray data the geometric series stays empty");
+    }
+
+    // ⑥ 収差込みの回折 MTF: 収差なしの極限 = 回折限界
+    const double na = 0.125;                       // F/4
+    {
+        const AberratedMtf a = aberratedMtf(
+            [](double, double, double *w) { *w = 0.3; return true; }, na, lam, false, 21);
+        double worst = 0.0;
+        for (std::size_t i = 0; i < a.nu.size(); ++i)
+            worst = std::max(worst, std::fabs(
+                a.mtf[i] - diffractionLimitedMtf(a.nu[i], lam, fnum)));
+        check(a.complete && a.nu.size() == 21 && std::fabs(a.cutoff - nc) < 1e-9
+                  && worst < 1e-9,
+              "mtf: a constant wavefront reproduces the diffraction limit");
+    }
+    // ⑦ 焦点ずれ W = W20 ρ²: 位相差 4 W20 s u は v に依らないので 1 重積分になる
+    {
+        const double w20 = 0.7 * lam * 1e-6;
+        const AberratedMtf a = aberratedMtf(
+            [&](double x, double y, double *w) { *w = w20 * (x * x + y * y); return true; },
+            na, lam, true, 11);
+        double worst = 0.0;
+        for (int i = 1; i < 10; ++i) {
+            const double s = i / 10.0;
+            const int N = 200000;
+            double want = 0.0;
+            for (int k = 0; k < N; ++k) {
+                const double u = (1.0 - s) * (k + 0.5) / N;
+                want += std::cos(2 * M_PI * 0.7 * 4.0 * s * u)
+                        * std::sqrt(1.0 - (u + s) * (u + s));
+            }
+            want *= 4.0 / M_PI * (1.0 - s) / N;
+            worst = std::max(worst, std::fabs(a.mtf[i] - std::fabs(want)));
+        }
+        check(a.complete && worst < 1e-6, "mtf: defocus matches the one-dimensional integral");
+    }
+    // ⑧ 実レンズ: λ → 0 で幾何 MTF に一致する (開口・波面・軸の対応の検査)。
+    //    視野 3° で非点とコマがあり、x と y は違う曲線になる
+    {
+        std::vector<ofd::paraxial::Surface> ps(2);
+        ps[0].R = 50; ps[0].thickness = 5; ps[0].nAfter = 1.5168; ps[0].stop = true;
+        ps[1].R = -50; ps[1].thickness = 0; ps[1].nAfter = 1.0;
+        const ofd::paraxial::SystemData pd = ofd::paraxial::analyze(ps, -1, 4.0, 0.0);
+        ofd::raytrace::System sys;
+        sys.surfaces = ofd::raytrace::fromParaxial(ps);
+        sys.imageDistance = pd.bfl;
+        const double epd = 4.0, field = 3.0;
+        const ofd::wavefront::Reference ref = ofd::wavefront::reference(sys, epd, field);
+        double naX = 0, naY = 0;
+        check(ref.valid && ofd::wavefront::imageNa(sys, epd, field, ref, &naX, &naY)
+                  && naX > naY && naY > 0.98 * naX,
+              "mtf: an oblique pupil is narrower along the field");
+        const PupilOpd opd = [&](double x, double y, double *w) {
+            return ofd::wavefront::opdAt(sys, epd, field, ref, x, y, w);
+        };
+        std::vector<double> xs, ys;      // 面積の等しい輪に同じ本数
+        const int rings = 120, spokes = 240;
+        for (int i = 0; i < rings; ++i)
+            for (int k = 0; k < spokes; ++k) {
+                const double r = std::sqrt((i + 0.5) / rings), t = 2 * M_PI * k / spokes;
+                const ofd::raytrace::RayResult q = ofd::raytrace::traceRay(
+                    sys, epd, field, r * std::cos(t), r * std::sin(t));
+                xs.push_back(q.x);
+                ys.push_back(q.y);
+            }
+        const double lamS = 5.0;         // nm。カットオフの 1/100 付近を見る
+        double worst = 0.0, split = 0.0;
+        int seen = 0;
+        for (int axis = 0; axis < 2; ++axis) {
+            const AberratedMtf a = aberratedMtf(opd, axis ? naY : naX, lamS, axis == 1, 2001);
+            for (std::size_t i = 1; i < a.nu.size() && a.nu[i] < 60.0; ++i) {
+                worst = std::max(worst, std::fabs(a.mtf[i]
+                                 - geometricMtf(axis ? ys : xs, a.nu[i])));
+                split = std::max(split, std::fabs(geometricMtf(xs, a.nu[i])
+                                                  - geometricMtf(ys, a.nu[i])));
+                ++seen;
+            }
+        }
+        check(seen > 8 && split > 0.2 && worst < 0.01,
+              qPrintable(QString("mtf: short waves approach the geometric MTF in both "
+                                 "directions (%1, x-y split %2, %3 points)")
+                             .arg(worst).arg(split).arg(seen)));
+        // 像面が焦点から 20 % 手前: 周波数の目盛りは焦点ではなく像面までの距離で
+        // 決まる (光線の方向から開口数を取ると 25 % ずれて落ちる)
+        {
+            ofd::raytrace::System sd = sys;
+            sd.imageDistance = 0.8 * pd.bfl;
+            const ofd::wavefront::Reference rd = ofd::wavefront::reference(sd, epd, 0.0);
+            double nx = 0, ny = 0;
+            const bool ok = rd.valid && ofd::wavefront::imageNa(sd, epd, 0.0, rd, &nx, &ny);
+            const PupilOpd od = [&](double x, double y, double *w) {
+                return ofd::wavefront::opdAt(sd, epd, 0.0, rd, x, y, w);
+            };
+            std::vector<double> xd;
+            for (int i = 0; i < rings; ++i)
+                for (int k = 0; k < spokes; ++k) {
+                    const double r = std::sqrt((i + 0.5) / rings), t = 2 * M_PI * k / spokes;
+                    xd.push_back(ofd::raytrace::traceRay(sd, epd, 0.0, r * std::cos(t),
+                                                         r * std::sin(t)).x);
+                }
+            const double lamD = 50.0, top = mtfCutoff_cyc_per_mm(lamD, 0.5 / nx);
+            const double g50 = geometricFrequencyAtMtf(xd, top, 0.5);
+            const AberratedMtf a = aberratedMtf(od, nx, lamD, false, 41, 4.0 * g50 / top);
+            const double d50 = frequencyAtMtf(a.nu, a.mtf, 0.5);
+            check(ok && g50 > 0.0 && std::fabs(d50 - g50) < 0.01 * g50,
+                  qPrintable(QString("mtf: a strongly defocused image keeps the frequency "
+                                     "scale (%1 vs %2 cyc/mm)").arg(d50).arg(g50)));
+        }
+        // 範囲を狭めても同じ周波数の値は変わらない
+        const AberratedMtf wide = aberratedMtf(opd, naX, 550.0, false, 9);
+        const AberratedMtf part = aberratedMtf(opd, naX, 550.0, false, 3, 0.25);
+        check(part.complete && part.nu.size() == 3
+                  && std::fabs(part.nu[2] - wide.nu[2]) < 1e-9
+                  && std::fabs(part.mtf[2] - wide.mtf[2]) < 1e-12,
+              "mtf: a narrower range samples the same curve");
+        // 可視光では収差があるので回折限界を超えない
+        const AberratedMtf v = aberratedMtf(opd, naX, 550.0, false, 21);
+        bool below = v.complete;
+        for (std::size_t i = 0; i < v.nu.size(); ++i)
+            below = below && v.mtf[i] <= diffractionLimitedMtf(v.nu[i], 550.0, 0.5 / naX) + 1e-6;
+        check(below, "mtf: aberrations never beat the diffraction limit");
+    }
+    // ⑨ けられ (半分が通らない瞳) は通った光で正規化し、大きすぎる収差は打ち切る
+    {
+        const AberratedMtf h = aberratedMtf(
+            [](double x, double, double *w) { *w = 0; return x > 0; }, na, lam, false, 5);
+        // s = 0.25: 半円どうしの重なり ∫_s^{1−s} 2√(1 − (x+s)²) dx を半円の面積で割る
+        double want = 0.0;
+        const int N = 100000;
+        for (int i = 0; i < N; ++i) {
+            const double x = 0.25 + 0.5 * (i + 0.5) / N;
+            want += 2.0 * std::sqrt(1.0 - (x + 0.25) * (x + 0.25)) * 0.5 / N;
+        }
+        want /= M_PI / 2;
+        check(h.nu.size() >= 3 && h.mtf[0] == 1.0 && h.mtf[2] < 0.02
+                  && std::fabs(h.mtf[1] - want) < 0.03,
+              "mtf: a half-blocked pupil is normalised by the light that gets through");
+        const AberratedMtf big = aberratedMtf(
+            [&](double x, double y, double *w) { *w = 3e3 * lam * 1e-6 * (x * x + y * y); return true; },
+            na, lam, false, 21);
+        check(!big.complete && !big.valid(), "mtf: a hopelessly large aberration stops early");
     }
 }
 
