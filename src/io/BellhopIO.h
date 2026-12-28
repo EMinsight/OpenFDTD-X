@@ -19,6 +19,7 @@
 // ときの .env は従来とバイト一致する。
 #pragma once
 #include <QString>
+#include <QVector>
 
 #include "../core/SourceDirectivity.h"
 
@@ -26,6 +27,7 @@ namespace ofd {
 
 class Project;
 struct UnderwaterOpts;
+struct BathyPoint;
 
 class BellhopIO {
 public:
@@ -46,6 +48,9 @@ public:
     // .bty (BTYFIL) テキスト。地形断面が空なら空文字列を返す
     // (呼び出し側はその場合ファイルを書かない)。
     static QString btyText(const Project &p);
+
+    // 地形断面を距離の昇順に整え、欠測・陸域・重複を除いたもの
+    static QVector<BathyPoint> track(const UnderwaterOpts &u);
 
     // .sbp (音源ビームパターン) テキスト。無効なら空文字列を返す。
     static QString sbpText(const Project &p);

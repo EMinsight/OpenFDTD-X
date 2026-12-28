@@ -155,6 +155,7 @@
 #include "em/ClockEmission.h"
 #include "em/ConductedEmission.h"
 #include "em/LayeredTissue.h"
+#include "io/UnderwaterPe.h"
 #include "em/RadiatedEmission.h"
 #include "em/MieSphere.h"
 #include "em/PatternMetrics.h"
@@ -16978,6 +16979,238 @@ static void testPlasmaDispersion()
               "plasma: cm^-1 to dB/cm conversion");
         check(!sorefBennettSilicon(1550.0, -1.0, 0.0).valid,
               "plasma: negative carrier density is rejected");
+    }
+}
+
+// 海中の PE (acoustics/core/ParabolicEquation) と、水中音響タブの設定からの変換
+static void testParabolicEquation()
+{
+    g_file = "pe";
+    using namespace ofd::acoustics::pe;
+    typedef std::complex<double> C;
+    const double PI = 3.14159265358979323846;
+    const C I(0, 1);
+    const auto text = [](const char *what, double a, double b) {
+        return QStringLiteral("%1 (%2, %3)").arg(QString::fromUtf8(what)).arg(a).arg(b).toUtf8();
+    };
+
+    // 1 刻みの演算子: 進む波では exp(iσ(√(1+X) − 1))、どこでも増幅せず、進まない成分は減らす
+    {
+        const std::vector<Term> t = padeTerms(8 * PI, kTerms);
+        double err = 0, gain = 0, stop = 0;
+        for (double X = -0.4; X <= 0.1; X += 0.01)
+            err = std::max(err, std::abs(propagator(t, X) - std::exp(I * (8 * PI * (std::sqrt(1 + X) - 1)))));
+        for (double X = -80; X <= 0.15; X += 0.01) gain = std::max(gain, std::abs(propagator(t, X)));
+        for (double X = -80; X <= -1.1; X += 0.01) stop = std::max(stop, std::abs(propagator(t, X)));
+        check(err < 1e-3 && gain < 1 + 1e-6 && stop < 0.3, text("pe: one-step operator", err, stop).constData());
+    }
+
+    // 平らな液体の海底: モードの和。吸収がほとんど無い海底は、計算領域の底からの反射も見る
+    for (const double alpha : { 0.5, 0.01 }) {
+        const double H = 100, zs = 36, w = 2 * PI * 100, k1 = w / 1500, rho = 1.8;
+        Input in;
+        in.freq_Hz = 100;
+        in.sourceDepth_m = zs;
+        in.maxAngle_deg = 50;
+        in.speed = { { 0, 1500 } };
+        in.bottom = { { 0, H } };
+        in.bottomSpeed = 1800;
+        in.bottomDensity = rho;
+        in.bottomAttenuation = alpha;
+        in.depths = { 20, 46, 80, 98 };
+        for (int i = 40; i <= 60; ++i) in.ranges.push_back(200.0 * i);   // 海底へ抜ける波が消えた遠く
+        const Result r = solve(in);
+        const C k2 = w / 1800 * C(1, in.bottomAttenuation / (40 * PI * std::log10(std::exp(1.0))));
+        const auto disp = [&](C g, C kb) {
+            const C b = std::sqrt(k1 * k1 - g * g - kb * kb);
+            return g * std::cos(g * H) * rho + b * std::sin(g * H);
+        };
+        std::vector<C> g;                             // 吸収なしの根から、吸収ありの根へ
+        const double top = std::sqrt(k1 * k1 - std::norm(w / 1800));
+        double prev = disp(1e-9, w / 1800).real();
+        for (int i = 1; i <= 4000; ++i) {
+            const double x = top * i / 4000 * (1 - 1e-12), v = disp(x, w / 1800).real();
+            if (prev * v < 0) {
+                C q = x - top / 8000;
+                for (int it = 0; it < 60; ++it) {
+                    const C h = 1e-7 * top;
+                    q -= disp(q, k2) * 2.0 * h / (disp(q + h, k2) - disp(q - h, k2));
+                }
+                g.push_back(q);
+            }
+            prev = v;
+        }
+        double worst = 0, big = 0;
+        for (std::size_t i = 0; i < in.depths.size(); ++i)
+            for (std::size_t j = 0; j < in.ranges.size(); ++j) {
+                C sum = 0;
+                for (const C &q : g) {
+                    const C kr = std::sqrt(k1 * k1 - q * q), b = std::sqrt(kr * kr - k2 * k2);
+                    const C norm = H / 2 - std::sin(2.0 * q * H) / (4.0 * q) + std::pow(std::sin(q * H), 2) / (rho * 2.0 * b);
+                    sum += std::sin(q * zs) * std::sin(q * in.depths[i]) / norm * std::exp(I * kr * in.ranges[j]) / std::sqrt(kr);
+                }
+                sum *= I * PI * std::sqrt(2 / (PI * in.ranges[j])) * std::exp(-I * PI / 4.0);
+                worst = std::max(worst, std::abs(C(r.pressure[i * in.ranges.size() + j]) - sum));
+                big = std::max(big, std::abs(sum));
+            }
+        check(r.valid && g.size() >= 6 && worst < 0.03 * big, text("pe: lossy seabed matches the mode sum", worst / big, double(g.size())).constData());
+        if (alpha < 0.1) continue;
+        // 海水の吸収は距離に比例して効く
+        Input th = in;
+        th.freq_Hz = in.freq_Hz;
+        th.thorp = true;
+        const Result q = solve(th);
+        double loss = 0;
+        for (std::size_t i = 0; i < in.depths.size(); ++i)
+            loss += 20 * std::log10(std::abs(r.pressure[(i + 1) * in.ranges.size() - 1]) / std::abs(q.pressure[(i + 1) * in.ranges.size() - 1])) / 4;
+        check(std::fabs(loss / (12 * thorpAttenuation_dBpkm(100)) - 1) < 0.05, text("pe: Thorp loss grows with range", loss, 12 * thorpAttenuation_dBpkm(100)).constData());
+        check(std::fabs(thorpAttenuation_dBpkm(1000) - 0.0692) < 1e-3 && std::fabs(thorpAttenuation_dBpkm(10000) - 1.187) < 5e-3,
+              text("pe: Thorp formula", thorpAttenuation_dBpkm(1000), thorpAttenuation_dBpkm(10000)).constData());
+    }
+
+    // 音速が深さで変わる海: k² = k0²(1 − a²(z − zc)²) のモードはエルミート関数
+    {
+        const double f = 50, zc = 1500, width = 100, k0 = 2 * PI * f / 1500, a = 1 / (k0 * width * width);
+        Input in;
+        in.freq_Hz = f;
+        in.sourceDepth_m = zc + 60;
+        in.maxAngle_deg = 40;
+        in.bottom = { { 0, 3000 } };
+        for (int i = 0; i <= 600; ++i) {
+            const double z = 5.0 * i;
+            in.speed.push_back({ z, 1500 / std::sqrt(1 - std::pow(a * (z - zc), 2)) });
+        }
+        in.bottomSpeed = in.speed.back().second;
+        in.bottomDensity = 1;
+        in.ranges = { 5000, 20000 };
+        for (int i = 1; i < 600; ++i) in.depths.push_back(5.0 * i);
+        const Result r = solve(in);
+        const auto mode = [&](int n, double z) {
+            const double x = (z - zc) / width;
+            double h0 = std::pow(PI, -0.25) * std::exp(-x * x / 2) / std::sqrt(width), h1 = std::sqrt(2.0) * x * h0;
+            if (n == 0) return h0;
+            for (int m = 2; m <= n; ++m) {
+                const double h2 = std::sqrt(2.0 / m) * x * h1 - std::sqrt((m - 1.0) / m) * h0;
+                h0 = h1;
+                h1 = h2;
+            }
+            return h1;
+        };
+        double worst = 0;
+        for (int j = 0; j < 2; ++j)
+            for (int n = 0; n < 12; ++n) {
+                C got = 0;
+                for (std::size_t i = 0; i < in.depths.size(); ++i)
+                    got += 5.0 * mode(n, in.depths[i]) * C(r.pressure[i * 2 + std::size_t(j)]);
+                const double kr = std::sqrt(k0 * k0 - (2 * n + 1) * k0 * a), R = in.ranges[std::size_t(j)];
+                const C want = I * PI * std::sqrt(2 / (PI * kr * R)) * std::exp(I * (kr * R - PI / 4)) * mode(n, in.sourceDepth_m);
+                worst = std::max(worst, std::abs(got - want) / (std::sqrt(2 * PI / (kr * R)) / std::sqrt(width)));
+            }
+        check(r.valid && worst < 0.02, text("pe: sound channel matches its exact modes", worst, r.grid.work()).constData());
+    }
+
+    // 傾いた海底: 音源と受波点を入れ替えても、受け取る強さは同じ
+    {
+        Input up;
+        up.freq_Hz = 50;
+        up.speed = { { 0, 1520 }, { 50, 1500 }, { 200, 1490 } };
+        up.bottomSpeed = 1700;
+        up.bottomDensity = 1.5;
+        up.ranges = { 4000 };
+        Input down = up;
+        up.bottom = { { 0, 200 }, { 500, 200 }, { 3500, 100 } };
+        down.bottom = { { 0, 100 }, { 500, 100 }, { 3500, 200 } };
+        std::vector<double> deep, shallow;
+        for (int i = 1; i < 10; ++i) { deep.push_back(20.0 * i); shallow.push_back(10.0 * i); }
+        std::vector<Result> a, b;
+        for (int i = 0; i < 9; ++i) {
+            up.sourceDepth_m = deep[std::size_t(i)];
+            up.depths = shallow;
+            down.sourceDepth_m = shallow[std::size_t(i)];
+            down.depths = deep;
+            a.push_back(solve(up));
+            b.push_back(solve(down));
+        }
+        double ea = 0, eb = 0;
+        for (std::size_t i = 0; i < 9; ++i)
+            for (std::size_t j = 0; j < 9; ++j) { ea += std::norm(a[i].pressure[j]); eb += std::norm(b[i].pressure[j]); }
+        const double dB = 10 * std::log10(eb / ea);
+        check(std::fabs(dB) < 0.5, text("pe: reciprocity over a sloping seabed", dB, a[0].grid.dz).constData());
+    }
+
+    // 指向性: +20° (下向き) に向けた細い音束は、深い方へ進む
+    {
+        Input in;
+        in.freq_Hz = 200;
+        in.sourceDepth_m = 600;
+        in.maxAngle_deg = 50;
+        in.speed = { { 0, 1500 } };
+        in.bottom = { { 0, 1500 } };
+        in.pattern = [](double deg) { return std::exp(-std::pow((deg - 20) / 6, 2)); };
+        in.ranges = { 1000 };
+        for (int i = 0; i <= 150; ++i) in.depths.push_back(10.0 * i);
+        const Result r = solve(in);
+        std::size_t at = 0;
+        for (std::size_t i = 0; i < in.depths.size(); ++i)
+            if (std::abs(r.pressure[i]) > std::abs(r.pressure[at])) at = i;
+        const double z = 600 + 1000 * std::tan(20 * PI / 180), slant = 1000 / std::cos(20 * PI / 180);
+        check(std::fabs(in.depths[at] - z) <= 15 && std::fabs(std::abs(r.pressure[at]) * slant - 1) < 0.02,
+              text("pe: steered beam", in.depths[at] - z, std::abs(r.pressure[at]) * slant).constData());
+    }
+
+    // 画面の設定から
+    {
+        UnderwaterOpts u;
+        u.ssp = { { 0, 1510 }, { 60, 1490 } };
+        u.sonarFreq_kHz = 0.2;
+        u.rangeMax_km = 2;
+        u.numRcvDepth = 41;
+        u.numRcvRange = 21;
+        u.bathymetry = { { 1.0, 80 }, { 0.0, 60 }, { 2.0, 40 } };
+        u.srcDepth_m = 20;
+        Input in = underwaterPeInput(u);
+        check(in.speed.size() == 2 && in.speed[0].first == 0 && in.speed[1].second == 1490
+                  && in.bottom.size() == 3 && in.bottom[1].first == 1000 && in.bottom[1].second == 80
+                  && in.depths.back() == BellhopIO::bottomDepth(u) && in.depths.back() == 80
+                  && in.ranges.back() == 2000 && in.freq_Hz == 200 && in.sourceDepth_m == 20
+                  && std::fabs(in.bottomDensity - 1.9) < 1e-12 && !in.pattern && in.quality == 1,
+              "pe: settings of the tab reach the solver");
+        check(underwaterPeCheck(in) == PeIssue::None, "pe: settings accepted");
+        const ShdField f = underwaterPeField(in, solve(in));
+        // 2 km では水深 40 m: それより下は海底。距離 0 は音源そのもの
+        check(f.isValid() && f.tl_dB[qsizetype(20) * 21 + 20] < 200 && f.tl_dB[qsizetype(21) * 21 + 20] == ShdField::kNoField
+                  && f.tl_dB[qsizetype(10) * 21] == ShdField::kNoField && f.tl_dB[qsizetype(35) * 21 + 10] < 200
+                  && f.minTL > 20 && f.maxTL < 200, "pe: field shown above the seabed only");
+        u.sonarDir = 1;
+        u.beamWidth_deg = 20;
+        in = underwaterPeInput(u);
+        check(in.pattern && std::fabs(in.pattern(10) - std::sqrt(0.5)) < 1e-9, "pe: directivity of the tab");
+        u.sbpPattern = true;
+        u.sbpMeasured = { { -10, -20 }, { 0, 0 }, { 10, -40 } };
+        in = underwaterPeInput(u);
+        check(std::fabs(in.pattern(-5) - 0.55) < 1e-12 && std::fabs(in.pattern(30) - 0.01) < 1e-12, "pe: measured directivity");
+        u.srcDepth_m = 70;                            // 音源の真下は水深 60 m
+        check(underwaterPeCheck(underwaterPeInput(u)) == PeIssue::SourceInSeabed, "pe: source inside the seabed");
+        u.srcDepth_m = 20;
+        u.sonarFreq_kHz = 500;
+        u.rangeMax_km = 20;
+        check(underwaterPeCheck(underwaterPeInput(u)) == PeIssue::TooLarge, "pe: too large a grid is refused");
+        check(std::fabs(seabedCriticalAngle(in) - std::acos(1490.0 / 1650) * 180 / PI) < 1e-9, "pe: critical angle");
+        int calls = 0;
+        const Result stopped = solve(in, [&](double p) { ++calls; return p < 0.2; });
+        check(stopped.cancelled && !stopped.valid && calls > 0, "pe: cancel");
+    }
+    // 保存: 既定なら何も書かない
+    {
+        Project p, q;
+        p.underwater().bathymetry = { { 0, 100 }, { 1, 90 } };
+        check(!OfdxIO::serialize(p).contains("max_angle_deg"), "pe: defaults are not written");
+        p.underwater().peAngle_deg = 45;
+        p.underwater().peFine = true;
+        QTemporaryDir dir;
+        const QString f = dir.filePath("a.ofdx");
+        check(OfdxIO::save(f, p, nullptr) && OfdxIO::load(f, q, nullptr) && q.underwater().peAngle_deg == 45
+                  && q.underwater().peFine, "pe: settings survive a save");
     }
 }
 
@@ -35624,6 +35857,7 @@ int main(int argc, char *argv[])
     testPlasmaDispersion();
     testSarMetrics();
     testLayeredTissue();
+    testParabolicEquation();
     testSolverSelection();
     testRadioPropagation();
     testEmpiricalPropagation();

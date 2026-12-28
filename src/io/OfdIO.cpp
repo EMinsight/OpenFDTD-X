@@ -1203,6 +1203,8 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     {"num_bearings", u.numBearings},
                     {"num_rays", u.numBearingRays} };
             }
+            if (u.peAngle_deg != d.peAngle_deg || u.peFine != d.peFine)
+                uwObj["pe"] = QJsonObject{ {"max_angle_deg", u.peAngle_deg}, {"fine", u.peFine} };
             if (u.bathyPlan.isValid()) {
                 QJsonArray z;
                 for (const double v : u.bathyPlan.depth_m) z.append(v);
@@ -2306,6 +2308,11 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             u.bearingHalf_deg = b.value("half_width_deg").toDouble(u.bearingHalf_deg);
             u.numBearings = b.value("num_bearings").toInt(u.numBearings);
             u.numBearingRays = b.value("num_rays").toInt(u.numBearingRays);
+        }
+        if (uw.contains("pe")) {
+            const QJsonObject b = uw["pe"].toObject();
+            u.peAngle_deg = qBound(5.0, b.value("max_angle_deg").toDouble(u.peAngle_deg), 80.0);
+            u.peFine = b.value("fine").toBool(u.peFine);
         }
         u.bathyPlan = {};
         if (uw.contains("bathymetry_plan")) {

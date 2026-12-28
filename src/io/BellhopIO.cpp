@@ -120,6 +120,8 @@ char beamTypeChar(const QString &type)
 
 } // namespace
 
+QVector<BathyPoint> BellhopIO::track(const UnderwaterOpts &u) { return cleanBathymetry(u.bathymetry); }
+
 int BellhopIO::propagation(const UnderwaterOpts &u)
 {
     const char mode = runTypeChar(u.runMode);

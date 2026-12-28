@@ -4,6 +4,9 @@
 #include <QPointF>
 #include <QScrollArea>
 #include <QVector>
+#include <memory>
+
+#include "../io/ShdReader.h"
 
 class QDoubleSpinBox;
 class QCheckBox;
@@ -12,11 +15,12 @@ class QLabel;
 class QPushButton;
 class QSpinBox;
 class QTableWidget;
+class QThread;
+class QTimer;
 
 namespace ofd {
 
 class MiniPlot;
-struct ShdField;
 
 // 伝搬損失 (TL) 断面のヒートマップ。bellhopcxx の <ケース名>.shd を
 // ShdReader で読んだ結果を、距離 (横) × 深度 (縦) で描く。
@@ -78,6 +82,7 @@ class UnderwaterTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit UnderwaterTab(Project *project, QWidget *parent = nullptr);
+    ~UnderwaterTab() override;
 
 private slots:
     void refresh();
@@ -104,6 +109,10 @@ private:
     void updateSolverView();   // ソルバー切替 → 説明文と条件付きパネルの表示
     void updateDerived();      // 基準音速 c₀ / SOFAR 深度 / SSP プロファイル図
     void updateBeamPattern();  // 指向パターン b(θ) の図と数値 (.sbp と同じ式)
+    void runPe();              // PE の計算を始める / 中止する (別スレッド)
+    void finishPe();
+    void updatePe();           // PE の格子の大きさと注意書き
+    void updateTlCurve();      // 選んだ深度の TL を距離に対して描く (BELLHOP と PE)
     void loadBeamCsv();        // 計測した指向パターン (CSV) の取り込み
 
     Project        *m_p;
@@ -127,8 +136,20 @@ private:
     QComboBox      *m_beamType, *m_calcMode;
     QDoubleSpinBox *m_angMin, *m_angMax;
     QCheckBox      *m_visRay, *m_visTL, *m_visEcho;
-    QComboBox      *m_peAlgo;
     QDoubleSpinBox *m_peAngular;
+    QCheckBox      *m_peFine;
+    QLabel         *m_peNote, *m_peStatus;
+    QPushButton    *m_peRun;
+    struct PeJob;
+    std::shared_ptr<PeJob> m_peJob;       // 計算中だけ
+    QThread        *m_peThread = nullptr;
+    QTimer         *m_peTimer;
+    // 描いた TL の控え (曲線の比較用)
+    struct TlSet { ShdField field; double r0_km = 0, r1_km = 0, depth_m = 0; };
+    TlSet           m_tlBellhop, m_tlPe;
+    MiniPlot       *m_tlCurve;
+    QDoubleSpinBox *m_curveDepth;
+    QLabel         *m_curveNote;
 
     UwTlView       *m_tlView = nullptr;   // TL 断面 (.shd の可視化)
     QLabel         *m_tlNote = nullptr;

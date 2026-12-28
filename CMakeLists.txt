@@ -357,6 +357,8 @@ set(CORE_SOURCES
     src/io/PageLinkScanner.cpp
     src/io/PageLinkScanner.h
     src/io/ShdReader.cpp
+    src/io/UnderwaterPe.cpp
+    src/io/UnderwaterPe.h
     src/io/ShdReader.h
     src/io/Touchstone.cpp
     src/io/Touchstone.h
@@ -889,6 +891,7 @@ add_library(ofdx_acoustic_core STATIC
     # 超音波アレイの送受信ビームと、探触子・パラメトリックアレイの閉形式
     src/acoustics/core/ArrayBeam.cpp
     src/acoustics/core/UltrasoundProbe.cpp
+    src/acoustics/core/ParabolicEquation.cpp
     src/acoustics/io/WavReader.cpp
     src/acoustics/io/WavWriter.cpp
 )
@@ -1089,6 +1092,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.ultrasound_tab COMMAND ofdx_test_ultrasound_tab)
     if(UNIX)
         set_tests_properties(acoustics.ultrasound_tab PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 水中音響タブの PE を、ボタンから始めて中止・破棄まで動かす
+    qt_add_executable(ofdx_test_underwater_pe_tab tests/test_underwater_pe_tab.cpp)
+    target_include_directories(ofdx_test_underwater_pe_tab PRIVATE src)
+    target_link_libraries(ofdx_test_underwater_pe_tab PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_underwater_pe_tab PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.pe_tab COMMAND ofdx_test_underwater_pe_tab)
+    if(UNIX)
+        set_tests_properties(underwater.pe_tab PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
