@@ -94,16 +94,18 @@ void registerStrings()
               "harmonics.");
     I18n::reg("mdg_lens_verified",
               "orcwa の結果: 焦点へ向かう透過は開口の平均で %1 % (見積り %2 %)。角度ごとの値: %3 "
-              "(レンズの縁は %4°)。各半径を同じ角度の偏向とみなして厳密に解き、面積で平均"
+              "(レンズの縁は %4°)。各半径を同じ角度の偏向とみなして厳密に解き、向きと面積で平均"
               "しました (TE と TM の平均)。",
               "orcwa result: %1 % is sent toward the focus on average over the aperture "
               "(estimate %2 %). By angle: %3 (lens edge %4°). Each radius is solved rigorously "
-              "as steering at the same angle and averaged by area (mean of TE and TM).");
+              "as steering at the same angle and averaged by direction and area (mean of TE "
+              "and TM).");
+    I18n::reg("mdg_cell_diagonal", "45° 方向 %1° %2 %", "along 45° %1° %2 %");
     I18n::reg("mdg_lens_clamped",
-              "縁に近い急な角度は 1 周期が構造 3 個に満たず解けないため、最も急な角度の値で"
+              "縁に近い急な角度は 1 周期が短すぎて解けないため、解いた最も急な角度の値で"
               "代用しました。実際の効率はこれより低い可能性があります。",
-              "Steeper angles near the edge hold fewer than 3 structures per period and cannot "
-              "be solved, so the steepest solved value is used. The real efficiency may be "
+              "The periods of the steeper angles near the edge are too short to be "
+              "solved, so the steepest solved value is used. The real efficiency may be "
               "lower.");
     I18n::reg("mdg_verify_vortex", "渦光の効率を orcwa で検証",
               "Check vortex efficiency with orcwa");
@@ -116,10 +118,11 @@ void registerStrings()
               "long. Use a larger aperture, a smaller |ℓ| or fewer harmonics.");
     I18n::reg("mdg_vortex_verified",
               "orcwa の結果: 渦の波面への透過は開口の平均で %1 % (見積り %2 %)。角度ごとの値: %3。"
-              "各半径を円周方向の偏向とみなして厳密に解き、面積で平均しました (TE と TM の平均)。",
+              "各半径を円周方向の偏向とみなして厳密に解き、向きと面積で平均しました "
+              "(TE と TM の平均)。",
               "orcwa result: %1 % goes into the vortex wavefront on average over the aperture "
               "(estimate %2 %). By angle: %3. Each radius is solved rigorously as steering along "
-              "the circumference and averaged by area (mean of TE and TM).");
+              "the circumference and averaged by direction and area (mean of TE and TM).");
     I18n::reg("mdg_vortex_between",
               "開口の %1 % は %2° より緩く、1 周期が長すぎて解けないため、見積りとの間を直線で"
               "つないだ値です。",
@@ -650,19 +653,21 @@ void MetaDesignPanel::verifyOrStop()
     if (s.kind != MetaPhaseKind::Steering) {
         auto cells = [&](int size) { return rcwaMetaMaxCells(o, size); };
         const bool lens = s.kind == MetaPhaseKind::Lens;
+        // 格子の対角の向きは、円の柱・穴だけの構造なら解ける
+        OpticalOpts turned = o;
+        const double size = m_lib.points.isEmpty() ? 0.0 : m_lib.points.first().size_nm;
+        const bool diagonal = applyRcwaMetaSupercell(turned, m_ctx.layer, { size, size }, true) == 0;
+        auto diagonalCells = [&](int most) { return diagonal ? rcwaMetaMaxCells(o, most, true) : 0; };
         if (s.oblique()) {                 // 向きごとに数個解くので、1 個を軽くする
-            // 格子の対角の向きは、円の柱・穴だけの構造なら解ける
-            OpticalOpts turned = o;
-            const double size = m_lib.points.isEmpty() ? 0.0 : m_lib.points.first().size_nm;
-            const bool diagonal = applyRcwaMetaSupercell(turned, m_ctx.layer, { size, size },
-                                                         true) == 0;
-            m_cells = metaObliqueCells(s, m_lib, cells(1100), cells(800),
-                                       diagonal ? rcwaMetaMaxCells(o, 1100, true) : 0,
-                                       diagonal ? rcwaMetaMaxCells(o, 800, true) : 0);
+            m_cells = metaObliqueCells(s, m_lib, cells(1100), cells(800), diagonalCells(1100),
+                                       diagonalCells(800));
+        } else {
+            const auto design = lens ? metaLensCells : metaVortexCells;
+            m_cells = design(s, m_lib, cells(kMetaMaxCellMatrix), cells(1100), false);
+            if (!m_cells.isEmpty() && diagonal)
+                m_cells += design(s, m_lib, diagonalCells(kMetaMaxCellMatrix), diagonalCells(1100),
+                                  true);
         }
-        else
-            m_cells = (lens ? metaLensCells : metaVortexCells)(s, m_lib, cells(kMetaMaxCellMatrix),
-                                                           cells(1100));
         if (m_cells.isEmpty()) {
             setStatus(m_verifyStatus, I18n::tr(s.oblique() ? "mdg_obl_err" : lens ? "mdg_err_lens" : "mdg_err_vortex"), true);
             return;
@@ -891,7 +896,6 @@ void MetaDesignPanel::showAveraged()
 {
     const MetaDesignSpec s = spec();
     auto pc = [](double v) { return QString::number(100.0 * v, 'f', 1); };
-    QVector<QPointF> v;
     QStringList each;
     if (s.oblique()) {
         static const char *const dir[8] = { "+x", "45°", "+y", "135°", "−x", "225°", "−y", "315°" };
@@ -913,17 +917,28 @@ void MetaDesignPanel::showAveraged()
         setStatus(m_verifyStatus, text, false);
         return;
     }
+    // 縦横の 1 周期が先に並び、その後に対角 (45°) のもの
+    int straight = 0;
+    double steepest[2] = {};
     for (int i = 0; i < m_cells.size(); ++i) {
+        const bool diagonal = m_cells[i].diagonal();
         const double a = std::fabs(m_cells[i].angle_deg);
-        v.push_back({ std::sin(a * 3.14159265358979323846 / 180.0), m_cellT[i] });
-        each << QStringLiteral("%1° %2 %").arg(QString::number(a, 'f', 1), pc(m_cellT[i]));
+        steepest[diagonal] = std::max(steepest[diagonal],
+                                      std::sin(a * 3.14159265358979323846 / 180.0));
+        each << (diagonal ? I18n::tr("mdg_cell_diagonal") : QStringLiteral("%1° %2 %"))
+                    .arg(QString::number(a, 'f', 1), pc(m_cellT[i]));
+        if (!diagonal) ++straight;
     }
+    const double efficiency = metaAveragedEfficiency(s, m_design.efficiency, m_cells, m_cellT);
+    // 対角を解いていなければ、その重み (半分) を縦横の値で代用している
+    const QString axes = straight < m_cells.size() ? QString()
+                       : QLatin1Char('\n') + I18n::tr("mdg_obl_axes").arg(pc(0.5));
     if (s.kind == MetaPhaseKind::Vortex) {
         QString text = I18n::tr("mdg_vortex_verified")
-                           .arg(pc(metaVortexEfficiency(s, m_design.efficiency, v)),
+                           .arg(pc(efficiency),
                                 pc(m_design.efficiency), each.join(QStringLiteral(", ")));
         const double between = 1.0 - metaVortexShare(s, m_cells.first().sizes_nm.size());
-        const double center = metaVortexShare(s, m_cells.last().sizes_nm.size());
+        const double center = metaVortexShare(s, m_cells[straight - 1].sizes_nm.size());
         if (between >= 5e-4)
             text += QLatin1Char('\n')
                     + I18n::tr("mdg_vortex_between")
@@ -931,17 +946,18 @@ void MetaDesignPanel::showAveraged()
                                                             'f', 1));
         if (center >= 5e-4)
             text += QLatin1Char('\n') + I18n::tr("mdg_vortex_center").arg(pc(center));
-        setStatus(m_verifyStatus, text, false);
+        setStatus(m_verifyStatus, text + axes, false);
         return;
     }
     const double edge = metaLensEdgeSin(s);
     QString text = I18n::tr("mdg_lens_verified")
-                       .arg(pc(metaLensEfficiency(s, m_design.efficiency, v)),
+                       .arg(pc(efficiency),
                             pc(m_design.efficiency), each.join(QStringLiteral(", ")),
                             QString::number(std::asin(edge) * 180.0 / 3.14159265358979323846,
                                             'f', 1));
-    if (edge > v[0].x() * (1.0 + 1e-6))
+    if (edge > steepest[0] * (1.0 + 1e-6)
+        || (straight < m_cells.size() && edge > steepest[1] * (1.0 + 1e-6)))
         text += QLatin1Char('\n') + I18n::tr("mdg_lens_clamped");
-    setStatus(m_verifyStatus, text, false);
+    setStatus(m_verifyStatus, text + axes, false);
 }
 
