@@ -5,6 +5,8 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 
 #include "BandFilter.h"
 #include "Fft.h"
@@ -130,6 +132,23 @@ KernelTable headTable(const SphericalHead &h, double fs)
         }
     }
     return t;
+}
+
+// 直前に作った表を使い回す (席ごとの計算では、同じ頭の表を何百回も使う)
+std::shared_ptr<const KernelTable> sharedHeadTable(const SphericalHead &h, double fs)
+{
+    static std::mutex lock;
+    static std::shared_ptr<const KernelTable> last;
+    static double radius = 0.0, speed = 0.0, rate = 0.0;
+    const std::lock_guard<std::mutex> hold(lock);
+    if (!last || radius != h.radius || speed != h.soundSpeed || rate != fs) {
+        last.reset();
+        last = std::make_shared<const KernelTable>(headTable(h, fs));
+        radius = h.radius;
+        speed = h.soundSpeed;
+        rate = fs;
+    }
+    return last;
 }
 
 // 帯域の重み。中心の間は cos² でつなぎ、和は 1
@@ -415,7 +434,9 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
 
     const int nch = channelCount(c.format), order = ambisonicOrder(c.format);
     const bool ears = c.format == SpatialFormat::Binaural;
-    const KernelTable table = ears ? headTable(head, fs) : sincTable();
+    const std::shared_ptr<const KernelTable> shared =
+        ears ? sharedHeadTable(head, fs) : std::make_shared<const KernelTable>(sincTable());
+    const KernelTable &table = *shared;
     const SpeakerPanner panner(c.format);
     double ear[2][3];
     head.earDirection(0, ear[0]);

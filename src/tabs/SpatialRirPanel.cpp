@@ -138,19 +138,10 @@ QString num(double v, int digits) { return QString::number(v, 'f', digits); }
 // 計算の入力を文字列にする。変わったら結果は古い
 QString inputKey(const ofd::SpatialRirJob &j)
 {
-    QString k;
+    QString k = ofd::spatialInputKey(j.room, j.sources);
     const auto add = [&k](double v) { k += QString::number(v, 'g', 17) + QLatin1Char(' '); };
-    for (int i = 0; i < 3; ++i) { add(j.room.size[i]); add(j.receiver[i]); }
-    for (int b = 0; b < ofd::acoustics::kIsmBands; ++b) {
-        add(j.room.airDbPerM[b]); add(j.room.scatter[b]);
-        for (int w = 0; w < 6; ++w) add(j.room.alpha[w][b]);
-    }
-    add(j.room.angleDependent); add(j.room.soundSpeed); add(j.objects);
-    for (const ofd::acoustics::IsmSource &s : j.sources) {
-        for (int i = 0; i < 3; ++i) { add(s.pos[i]); add(s.aim[i]); }
-        for (double a : s.a) add(a);
-        add(s.gain); add(s.delaySeconds);
-    }
+    for (double v : j.receiver) add(v);
+    add(j.objects);
     add(int(j.config.format)); add(j.config.maxOrder); add(j.config.durationSeconds); add(j.config.facing_deg);
     add(j.config.sampleRateHz);
     return k;

@@ -373,6 +373,17 @@ void testRender()
         }
     }
     CHECK(worst < 0.006);
+    // 頭の大きさかサンプリング周波数を変えたら、使い回しの表も作り直す
+    for (int k = 0; k < 3; ++k) {
+        SpatialRirConfig v = q;
+        if (k == 1) v.head.radius = 0.06;
+        if (k == 2) v.sampleRateHz = 96000;
+        std::vector<IsmSource> one(1);
+        one[0].pos[0] = 5; one[0].pos[1] = 8; one[0].pos[2] = 5;
+        const AcousticResult<SpatialRir> x = renderSpatialRir(dead, one, mid, v);
+        const C want = v.head.response(1000, std::cos(190 * kPi / 180)) / 3.0 * std::polar(1.0, -2 * kPi * 1000 * 3 / 343.0);
+        CHECK(std::abs(transfer(x.value().rir.channels[1], 1000, v.sampleRateHz) / want - 1.0) < 0.006);
+    }
     // 直接音の時刻。遅い方の音源の遅延も入る
     c.format = SpatialFormat::Mono;
     const AcousticResult<SpatialRir> got = renderSpatialRir(r, two, at, c);
@@ -467,6 +478,12 @@ void testScattering()
     // 後期は、どの向きからも同じだけ来る: 8 の字の 3 つのチャネルは W の 1/3 ずつ
     const double e0 = energy(x, 0, 0.6 * T, 1.6 * T);
     for (std::size_t ch = 1; ch < 4; ++ch) CHECK_REL(energy(x, ch, 0.6 * T, 1.6 * T) / e0, 1.0 / 3.0, 0.06);
+    // 上下・左右・前後のどちらかに偏れば、W との積の和が 0 から離れる
+    for (std::size_t ch = 1; ch < 4; ++ch) {
+        double w = 0;
+        for (std::size_t i = std::size_t(0.6 * T * 48000); i < std::size_t(1.6 * T * 48000); ++i) w += x.channels[0][i] * x.channels[ch][i];
+        CHECK_NEAR(w / e0, 0.0, 0.04);
+    }
     // 後期の強さは拡散音場の式 p² = 4πc/V・e^{−13.8 t/T} (1 m で 1 の音源) を、帯域の重みを
     // 除いて見る。全帯域が同じ吸音なので、白色のインパルスの列のエネルギーの和になる
     const double k = 6 * std::log(10.0) / T, V = 9.7 * 7.1 * 4.3;
@@ -477,6 +494,25 @@ void testScattering()
     const double before = energy(x, 0, join - 0.1, join) / field(join - 0.1, join), after = energy(x, 0, join, join + 0.1) / field(join, join + 0.1);
     std::printf("join at %.3f s: %.3f / %.3f\n", join, before, after);
     CHECK(std::fabs(before - 1) < 0.12 && std::fabs(after - 1) < 0.12);
+    // 鏡像は、鏡面反射が 1e-4 に減るまで
+    CHECK_REL(double(some.value().paths), 4 * kPi / 3 * std::pow(343 * join, 3) / V, 0.1);
+    // カージオイドの音源が全方向に出すエネルギーは、無指向の 1/3
+    std::vector<IsmSource> card = s;
+    for (double &q : card[0].a) q = 0.5;
+    card[0].aim[0] = 1;
+    const AcousticResult<SpatialRir> half = renderSpatialRir(u, card, at, c);
+    CHECK_REL(energy(half.value().rir, 0, 0.6 * T, 1.6 * T) / e0, 1.0 / 3.0, 0.05);
+    // 経路の上限で鏡像をやめても、長さはそのままで、後期の強さも変わらない
+    c.maxPaths = 2000;
+    const AcousticResult<SpatialRir> few = renderSpatialRir(u, s, at, c);
+    CHECK(!few.value().shortened && few.value().paths < 2400 && few.value().rir.sampleCount() == x.sampleCount());
+    CHECK_REL(energy(few.value().rir, 0, 0.6 * T, 1.6 * T), field(0.6 * T, 1.6 * T), 0.10);
+    c.maxPaths = SpatialRirConfig().maxPaths;
+    // 回数で切ったら、後期は無音
+    c.maxOrder = 1;
+    const AcousticResult<SpatialRir> once = renderSpatialRir(u, s, at, c);
+    CHECK(energy(once.value().rir, 0, 0.6 * T, 1.6 * T) < 1e-9 * e0);
+    c.maxOrder = -1;
     // 直接音は変わらない
     const double d = energy(x, 0, direct - 0.0005, direct + 0.0005);
     CHECK_REL(energy(none.value().rir, 0, direct - 0.0005, direct + 0.0005), d, 1e-9);

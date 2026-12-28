@@ -728,6 +728,8 @@ set(GUI_SOURCES
     src/tabs/FloorPlanPanel.h
     src/tabs/HeatingPanel.cpp
     src/tabs/HeatingPanel.h
+    src/tabs/SeatSpatialPanel.cpp
+    src/tabs/SeatSpatialPanel.h
     src/tabs/SpatialRirPanel.cpp
     src/tabs/SpatialRirPanel.h
     src/tabs/AuralRender.cpp
@@ -1147,6 +1149,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.spatial_rir_panel COMMAND ofdx_test_spatial_rir_panel)
     if(UNIX)
         set_tests_properties(acoustics.spatial_rir_panel PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # ホール解析タブの、席ごとの空間印象の分布
+    qt_add_executable(ofdx_test_seat_spatial tests/test_seat_spatial.cpp)
+    target_include_directories(ofdx_test_seat_spatial PRIVATE src)
+    target_link_libraries(ofdx_test_seat_spatial PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_seat_spatial PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.seat_spatial COMMAND ofdx_test_seat_spatial)
+    if(UNIX)
+        set_tests_properties(acoustics.seat_spatial PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

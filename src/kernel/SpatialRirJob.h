@@ -5,6 +5,7 @@
 // 起動しない。計算は acoustics/core/SpatialRir。
 #pragma once
 #include <QString>
+#include <array>
 #include <atomic>
 #include <functional>
 #include <vector>
@@ -44,6 +45,26 @@ struct SpatialRirResult {
 };
 SpatialRirResult runSpatialRir(const SpatialRirJob &job, bool metrics, const std::atomic<bool> *cancel = nullptr,
                                const std::function<void(double)> &progress = nullptr);
+
+// 計算の入力を文字列にしたもの。変わったら結果は古い
+QString spatialInputKey(const acoustics::ShoeboxRoom &room, const std::vector<acoustics::IsmSource> &sources);
+
+// ── 客席の面の空間印象 (LF・LFC・IACC・BQI) ─────────────────────────────────
+// 室は size [m] の直方体 (ホール解析タブの寸法。メッシュは見ない)、音源は無指向 1 台。どの席も音源を向く
+struct SeatMapJob {
+    acoustics::ShoeboxRoom room;
+    std::vector<acoustics::IsmSource> sources;
+    std::vector<std::array<double, 3>> seats;
+    std::size_t lateFrom = 0;      // この番号からの席は、80 ms〜1 s の量 (IACC_L・G) も計算する
+};
+SpatialRirStatus prepareSeatMap(const Project &p, const double size[3], const double source[3],
+                                const std::vector<std::array<double, 3>> &seats, std::size_t lateFrom, SeatMapJob *job);
+struct SeatMapResult {
+    SpatialRirStatus status = SpatialRirStatus::Failed;
+    std::vector<acoustics::SpatialMetrics> seats;
+};
+SeatMapResult runSeatMap(const SeatMapJob &job, const std::atomic<bool> *cancel = nullptr,
+                         const std::function<void(double)> &progress = nullptr);
 
 // 画面とファイル名に使う短い名前 ("binaural", "5.1ch" など)
 QString spatialFormatTag(acoustics::SpatialFormat f);

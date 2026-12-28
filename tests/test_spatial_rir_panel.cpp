@@ -223,6 +223,24 @@ int main(int argc, char **argv)
     check(status->text() == I18n::tr("srir_done").arg(q->rir.paths).arg(q->rir.maxOrder).arg(QString::number(q->rir.rir.durationSeconds(), 'f', 2)).arg(2),
           "the status line has no warning");
 
+    // 指標は、書き出す RIR と同じ長さのモノラルから
+    {
+        SpatialRirJob mono = q->job;
+        mono.config.format = acoustics::SpatialFormat::Mono;
+        mono.config.durationSeconds = q->rir.rir.durationSeconds();
+        const SpatialRirResult x = runSpatialRir(mono, false);
+        const std::vector<double> &y = x.rir.rir.channels[0];
+        const auto z = acoustics::RirAnalyzer().analyze(acoustics::ArrayView<const double>(y.data(), y.size()), 48000);
+        bool same = z.success() && z.value().bands.size() == q->analysis.bands.size() && !q->analysis.bands.empty();
+        for (std::size_t i = 0; same && i < z.value().bands.size(); ++i)
+            same = near(z.value().bands[i].metrics.ts.value, q->analysis.bands[i].metrics.ts.value, 1e-12);
+        check(same, "the quantities come from a mono response of the same length");
+    }
+    SpatialRirResult cut = *q;
+    cut.rir.shortened = true;
+    check(SpatialRirPanel::warnings(*q).isEmpty() && SpatialRirPanel::warnings(cut).startsWith(I18n::tr("srir_w_short").left(8)),
+          "a response that was cut off is reported");
+
     // 関係の無い変更では残り、関係する変更では消える
     p.materials() << Material();
     p.touch();
@@ -322,6 +340,8 @@ int main(int argc, char **argv)
     check(w.success() && w.value().channelCount() == 6 && w.value().sampleRateHz == 44100 && std::abs(at - want) <= 1
               && *std::max_element(w.value().channels[3].begin(), w.value().channels[3].end()) == 0.0,
           "5.1 at another sampling rate; the LFE is silent");
+    check(!source.findChild<QLabel *>("auralStatus")->text().contains(I18n::tr("asrc_r_resampled").arg(48000).arg(44100)),
+          "computed at that rate, not converted");
     // 大きすぎる入力は黙って潰さない
     dry.channels[0][0] = 50;
     acoustics::writeWavFile(in.toStdString(), dry, acoustics::WavSampleFormat::Float32);
