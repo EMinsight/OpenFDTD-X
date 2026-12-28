@@ -85,6 +85,7 @@
 #include "io/ZipReader.h"
 #include "io/Touchstone.h"
 #include "io/Voxelizer.h"
+#include "io/MeshSdf.h"
 #include "io/H5Writer.h"
 #include "core/GlassCatalog.h"
 #include "optics/MaterialDispersion.h"
@@ -503,6 +504,79 @@ static void testVoxelizer()
         check(dw == 0, "voxel: winding number is exact even with a hole");
         check(dr > 50, "voxel: ray parity really does break on the hole");
         check(dw < dr, "voxel: winding number beats ray parity here");
+    }
+
+    // ── 符号付き距離 (io/MeshSdf) ─────────────────────────────────────────
+    {
+        const MeshSdf d(cube);                       // 半幅 0.55 の立方体
+        check(std::fabs(d.distance(0.1, 0.2, 0.0) + 0.35) < 1e-7
+                  && std::fabs(d.distance(1.55, 0.1, 0.0) - 1.0) < 1e-7
+                  && std::fabs(d.distance(1.55, 1.55, 0.0) - std::sqrt(2.0)) < 1e-7
+                  && std::fabs(d.distance(-1.55, 1.55, 1.55) - std::sqrt(3.0)) < 1e-7,
+              "sdf: distance to a face, an edge and a corner of a cube");
+        VoxelOptions so;
+        so.inside = InsideTest::SignedDistance;
+        const VoxelResult v = Voxelizer::voxelize(cube, ax, ax, ax, 2, 8'000'000, so);
+        ImportedMesh flipped = cube;
+        for (int t = 0; t < flipped.numTriangles; ++t)
+            for (int c = 0; c < 3; ++c)
+                std::swap(flipped.vertices[9 * t + 3 + c], flipped.vertices[9 * t + 6 + c]);
+        const VoxelResult f = Voxelizer::voxelize(flipped, ax, ax, ax, 2, 8'000'000, so);
+        check(v.ok && v.occupied == 216 && f.occupied == 216,
+              "sdf: same cells as ray parity on a cube, either orientation");
+
+        // 鋭い角だらけの星形 (多面体の頂点を交互に外へ出す)。レイの偶奇は閉じた形で厳密
+        const int nu = 16, nv = 8;
+        const double pi = 3.14159265358979323846;
+        const auto at = [&](int i, int j) {
+            if (j == 0 || j == nv) return std::array<float, 3>{ { 0, 0, j == 0 ? 0.9f : -0.9f } };
+            const double th = pi * j / nv, ph = 2 * pi * (i % nu) / nu;
+            const double r = (i + j) % 2 ? 0.9 : 0.25;
+            return std::array<float, 3>{ { float(r * std::sin(th) * std::cos(ph)),
+                                           float(r * std::sin(th) * std::sin(ph)), float(r * std::cos(th)) } };
+        };
+        ImportedMesh star;
+        const auto tri = [&](int i0, int j0, int i1, int j1, int i2, int j2) {
+            for (const auto &p : { at(i0, j0), at(i1, j1), at(i2, j2) })
+                for (float c : p) star.vertices.append(c);
+            ++star.numTriangles;
+        };
+        for (int j = 0; j < nv; ++j)
+            for (int i = 0; i < nu; ++i) {
+                if (j > 0) tri(i, j, i, j + 1, i + 1, j);
+                if (j < nv - 1) tri(i + 1, j, i, j + 1, i + 1, j + 1);
+            }
+        star.bbox[0] = star.bbox[1] = star.bbox[2] = -1;
+        star.bbox[3] = star.bbox[4] = star.bbox[5] = 1;
+        MeshAxis fine;
+        fine.nodes = { -1.003, 1.0 };
+        fine.divs = { 60 };
+        VoxelOptions one;
+        one.mergeRuns = false;
+        const VoxelResult a = Voxelizer::voxelize(star, fine, fine, fine, 2, 8'000'000, one);
+        one.inside = InsideTest::SignedDistance;
+        const VoxelResult b = Voxelizer::voxelize(star, fine, fine, fine, 2, 8'000'000, one);
+        bool same = a.bricks.size() == b.bricks.size();
+        for (int i = 0; same && i < a.bricks.size(); ++i)
+            for (int k = 0; k < 6; ++k) same = same && a.bricks[i].g[k] == b.bricks[i].g[k];
+        check(a.ok && b.ok && a.occupied > 5000 && same,
+              QStringLiteral("sdf: every cell of a spiky star agrees with ray parity (%1 / %2)")
+                  .arg(a.occupied).arg(b.occupied).toUtf8().constData());
+        // 総当たりと比べて距離そのものを確かめる
+        const MeshSdf sd(star);
+        double worst = 0;
+        for (int i = 0; i < 200; ++i) {
+            const double x = std::sin(1.7 * i), y = std::sin(2.9 * i + 1), z = std::sin(4.3 * i + 2);
+            double best = 1e300;
+            for (int t = 0; t < star.numTriangles; ++t) {
+                ImportedMesh tm;
+                tm.numTriangles = 1;
+                for (int c = 0; c < 9; ++c) tm.vertices.append(star.vertices[9 * t + c]);
+                best = std::min(best, std::fabs(MeshSdf(tm).distance(x, y, z)));
+            }
+            worst = std::max(worst, std::fabs(std::fabs(sd.distance(x, y, z)) - best));
+        }
+        check(worst < 1e-12, "sdf: the tree search finds the nearest triangle");
     }
 
     // ── まとめない設定: 占有セル数は同じで直方体が 1 セル 1 個になる ──────

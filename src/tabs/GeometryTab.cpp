@@ -312,24 +312,28 @@ const Tr kTr[] = {
       "▸ Vertex weld tolerance: %1 m (bbox diagonal × 1e-6)" },
     { "geoc_vox_inout_hint",
       "レイの偶奇は閉じたメッシュでは厳密で速い。巻き数は穴があっても崩れ"
-      "ませんが、法線の向きが揃っていることが前提です (揃っていなければ"
+      "ませんが、三角形が多いと遅くなります。SDF は最も近い面の法線で決めるので"
+      "速く、穴の近くだけが不確かになります。巻き数と SDF は、法線の向きが揃って"
+      "いることが前提です (揃っていなければ"
       "「ジオメトリ修復」を先に実行してください)。",
       "Ray parity is exact and fast on a closed mesh. The winding number "
-      "survives holes, but it requires consistently oriented normals — run "
-      "\"Repair geometry\" first if they are not." },
+      "survives holes but is slow with many triangles. SDF uses the normal of "
+      "the nearest face, so it is fast and only uncertain near a hole. Winding "
+      "and SDF require consistently oriented normals — run \"Repair geometry\" "
+      "first if they are not." },
     { "geoc_vox_wind_needs_normals",
-      "法線の向きが揃っていません (不一致な辺が %1 本)。一般化巻き数は"
-      "向きが揃っていることが前提で、このままでは全セルが「外」と判定されます。"
+      "法線の向きが揃っていません (不一致な辺が %1 本)。巻き数と SDF は"
+      "向きが揃っていることが前提で、このままでは内外を誤ります。"
       "「ジオメトリ修復」で法線を統一してから実行してください "
       "(またはレイの偶奇を選んでください)。",
       "The normals are not consistently oriented (%1 inconsistent edges). The "
-      "generalized winding number requires a consistent orientation; as it is, "
-      "every cell would be classified as outside. Run \"Repair geometry\" to "
+      "winding number and SDF require a consistent orientation; as it is, cells "
+      "would be misclassified. Run \"Repair geometry\" to "
       "unify the normals first (or choose ray parity)." },
     { "geoc_vox_engine_note",
-      "▸ 内外判定 (レイ/巻き数)・部分体積率・「連続セルをまとめる」・空間索引は"
+      "▸ 内外判定・部分体積率・「連続セルをまとめる」・空間索引は"
       "実際に効きます。表面処理の共形・サブセル、GPU はエンジン未実装です。",
-      "▸ The inside test (ray / winding), the partial volume fraction, "
+      "▸ The inside test, the partial volume fraction, "
       "\"merge runs\" and the spatial index really take effect. Conformal and "
       "sub-cell surface handling and the GPU are not implemented in the "
       "engine." },
@@ -2075,15 +2079,12 @@ QWidget *GeometryTab::buildVoxelSection()
                                I18n::tr("geoc_vox_delta_hint"),
                                &m_voxDeltaHint));
     // 既定はレイの偶奇 (閉じたメッシュでは厳密で速い)。巻き数は穴に強いが
-    // 法線の向きが揃っていることが前提。SDF は未実装。
+    // 法線の向きが揃っていることが前提 (SDF も同じ)。
     s->form()->addRow(I18n::tr("geoc_vox_inout"),
                       segRow(s, &m_voxInside,
                              { I18n::tr("geoc_vox_ray"),
                                I18n::tr("geoc_vox_winding"),
                                I18n::tr("geoc_vox_sdf") }, 0));
-    if (m_voxInside)
-        for (QAbstractButton *b : m_voxInside->buttons())
-            if (m_voxInside->id(b) == 2) tabhelp::markNotImplemented(b, I18n::tr(tabhelp::notimpl::kEngine));
     s->form()->addRow(makeHint(I18n::tr("geoc_vox_inout_hint"), s));
     // 実装済みの表面処理は階段近似のみ (io/Voxelizer) なので既定もそれに合わせる
     s->form()->addRow(I18n::tr("geoc_vox_surface"),
@@ -3361,10 +3362,10 @@ void GeometryTab::preview3dMesh()
 VoxelOptions GeometryTab::currentVoxelOptions() const
 {
     VoxelOptions opt;
-    // 内外判定: 0 = レイの偶奇 / 1 = 一般化巻き数 (2 = SDF は未実装)
+    // 内外判定: 0 = レイの偶奇 / 1 = 一般化巻き数 / 2 = 符号付き距離
     const int inTest = m_voxInside ? m_voxInside->checkedId() : 0;
-    opt.inside = (inTest == 1) ? InsideTest::WindingNumber
-                               : InsideTest::RayParity;
+    opt.inside = inTest == 1 ? InsideTest::WindingNumber
+               : inTest == 2 ? InsideTest::SignedDistance : InsideTest::RayParity;
     opt.mergeRuns = !m_voxMerge || m_voxMerge->isChecked();
     // 部分体積率: 境界セルだけを 4³ = 64 点で再標本化し、体積率 50% 以上を
     // 占有とする (切ると従来どおりセル中心 1 点の判定)
@@ -3381,9 +3382,9 @@ void GeometryTab::voxelizeImported()
 
     const VoxelOptions opt = currentVoxelOptions();
 
-    // 巻き数は法線の向きが揃っていることが前提。揃っていないと + と − が
-    // 打ち消し合って全セルが「外」になるので、黙って走らせず修復へ誘導する。
-    if (opt.inside == InsideTest::WindingNumber && m_diag.valid
+    // 巻き数と符号付き距離は法線の向きが揃っていることが前提。揃っていないと内外を
+    // 誤るので、黙って走らせず修復へ誘導する。
+    if (opt.inside != InsideTest::RayParity && m_diag.valid
         && m_diag.inconsistentEdges > 0) {
         QMessageBox::warning(this, I18n::tr("ge_voxelize_btn"),
                              I18n::tr("geoc_vox_wind_needs_normals")

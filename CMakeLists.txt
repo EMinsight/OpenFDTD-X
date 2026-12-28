@@ -398,6 +398,8 @@ set(CORE_SOURCES
     src/io/MeshDiagnostics.h
     src/io/Voxelizer.cpp
     src/io/Voxelizer.h
+    src/io/MeshSdf.cpp
+    src/io/MeshSdf.h
 
     # カーネルの作図出力 (.ev2) のパーサ + QPainter 描き直し。
     # 形式は post/ev2d.c の出力そのまま — selftest が parse を直接検証する
