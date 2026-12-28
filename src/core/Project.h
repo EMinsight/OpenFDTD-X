@@ -691,6 +691,34 @@ struct AcousticOpts {
         roomFills.push_back(f);
     }
 
+    // ── 三角形メッシュの室 (.ofdx "acoustic.room.mesh" — 追加キー。ADR-0019) ──
+    // 閉じた三角形メッシュを室の境界にする。このとき .ofd のメッシュ範囲は
+    // 室を囲む箱 (各方向に室より 1 セル以上広い) で、その 6 面は壁にならない。
+    // 上の roomFills とは同時に使えない。空ならキー自体を書かない
+    // (旧ファイルとバイト一致 — 絶対規則 2)。計算と点検は core/RoomMesh。
+    struct RoomMeshPart {
+        QString name;
+        int     role = 0;          // 1 天井 / 2 側壁 / 3 後壁 / 4 床 (AbsorptionRow::Role)
+        bool    smooth = false;    // 曲面を平らな三角形で近似した部位
+        bool    hasAlpha = false;  // alpha を役割の行より優先する
+        double  alpha[6] = {0, 0, 0, 0, 0, 0};   // 125 Hz .. 4 kHz
+        QVector<int> triangles;    // 0 起点の頂点番号を 3 つずつ
+        QJsonObject extra;         // 他のキー (scattering …) は保持して書き戻す
+    };
+    struct RoomMesh {
+        QVector<double> vertices;  // x, y, z の並び [m] (.ofd と同じ座標)
+        QVector<RoomMeshPart> parts;
+        QJsonObject extra;
+        // 読めない書き方 (数でない頂点など) は、直さずこのまま書き戻す。
+        // 起動前の点検が理由を出して止める (黙って直方体で計算させない)
+        QJsonValue unreadable = QJsonValue(QJsonValue::Undefined);
+        bool isEmpty() const {
+            return vertices.isEmpty() && parts.isEmpty() && extra.isEmpty()
+                && unreadable.isUndefined();
+        }
+    };
+    RoomMesh roomMesh;
+
     // ── 幾何音響ソルバーの設定 (.ofdx "acoustic.ga" — ADR-0013) ──
     // ofdx_acoustic_ga だけが読むキー (FDTD は acoustic.ga を丸ごと読み
     // 飛ばす)。各キーは「ファイルか利用者が明示した」ときだけ書く (has*)。

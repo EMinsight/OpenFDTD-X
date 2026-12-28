@@ -98,6 +98,9 @@ set(CORE_SOURCES
     # 直方体でない室 (ADR-0017) の埋め草の計算と内外判定
     src/core/RoomFill.cpp
     src/core/RoomFill.h
+    # 三角形メッシュの室 (ADR-0019) の点検・部位分け・格子合わせ
+    src/core/RoomMesh.cpp
+    src/core/RoomMesh.h
     # 左ナビのタブキー → カテゴリ対応表 (ヘッダのみ)。
     # MainWindow::buildLeftNav / selftest が共有する (二重管理の防止)
     src/core/NavCatalog.h
@@ -572,6 +575,9 @@ set(GUI_SOURCES
     src/tabs/MaterialTab.h
     src/tabs/GeometryTab.cpp
     src/tabs/GeometryTab.h
+    # 形状タブの「室をモデルから作る (音響)」(ADR-0019)
+    src/tabs/RoomMeshSection.cpp
+    src/tabs/RoomMeshSection.h
     src/tabs/SourceTab.cpp
     src/tabs/SourceTab.h
     src/tabs/Post1Tab.cpp
@@ -1129,6 +1135,22 @@ if(BUILD_TESTS)
     add_test(NAME geometry.part_assignment COMMAND ofdx_test_part_assignment)
     if(UNIX)      # 画面の無い環境でも動くように (Windows は既定のまま)
         set_tests_properties(geometry.part_assignment PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 形状タブの「室をモデルから作る」と、それを使う他のタブ (ADR-0019。タブを
+    # 実際に動かし、計算はモックソルバーで回す)
+    qt_add_executable(ofdx_test_room_mesh tests/test_room_mesh.cpp)
+    target_include_directories(ofdx_test_room_mesh PRIVATE src)
+    target_link_libraries(ofdx_test_room_mesh PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_room_mesh PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME geometry.room_mesh COMMAND ofdx_test_room_mesh
+        $<TARGET_FILE:ofdx_mock_acoustic_solver>)
+    if(UNIX)
+        set_tests_properties(geometry.room_mesh PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

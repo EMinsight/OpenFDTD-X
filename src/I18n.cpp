@@ -816,11 +816,16 @@ void I18n::loadTables() {
     add("ra_from_dims", "寸法から V,S 再計算", "Recompute V,S from dims");
     add("ra_from_model", "計算モデルから取り込む", "Take from the model");
     add("ra_from_model_tip",
-        "ジオメトリタブの室 (メッシュの範囲から「室の一部」を除いた残り) の"
-        "寸法・容積・表面積を入れます。押したときの値で、その後の変更には追随しません。",
+        "ジオメトリタブの室 (メッシュの範囲から「室の一部」を除いた残り、または"
+        "モデルから作った室) の寸法・容積・表面積を入れます。モデルから作った室の"
+        "寸法は、室を囲む箱の大きさです。押したときの値で、その後の変更には"
+        "追随しません。",
         "Fills in the size, volume and surface of the room on the Geometry tab "
-        "(the mesh range minus the parts marked as room). It is a one-time copy "
+        "(the mesh range minus the parts marked as room, or the room made from a "
+        "model, whose size is that of the box around it). It is a one-time copy "
         "and does not follow later changes.");
+    add("ra_from_model_badmesh", "モデルから作った室に問題があるので、入れていません: %1",
+        "Nothing was filled in: the room made from a model has a problem. %1");
     add("ra_from_model_vals", "%1 × %2 × %3 m、V = %4 m³、S = %5 m²",
         "%1 x %2 x %3 m, V = %4 m3, S = %5 m2");
     add("ra_from_model_ok",
