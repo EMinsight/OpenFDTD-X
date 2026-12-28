@@ -2,19 +2,18 @@
 #include "SeatSpatialPanel.h"
 
 #include "../I18n.h"
+#include "../core/PaSystem.h"
 #include "../core/Project.h"
+#include "SeatMapView.h"
 #include "SpatialRirPanel.h"
 
 #include <QApplication>
 #include <QComboBox>
 #include <QHBoxLayout>
-#include <QHelpEvent>
 #include <QLabel>
-#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
 #include <QThread>
-#include <QToolTip>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -23,7 +22,8 @@ using ofd::I18n;
 
 namespace {
 
-const int kRows = 12, kColumns = 16;               // 奥行き x 幅
+using ofd::pa::kRows;                              // 奥行き x 幅 (12 x 16)
+using ofd::pa::kColumns;
 
 const bool s_i18n = [] {
     I18n::reg("ssp_run", "席ごとに計算", "Compute seat by seat");
@@ -62,88 +62,6 @@ double scaleHigh(int what) { return what == 0 ? 0.7 : 0.35; }
 } // namespace
 
 namespace ofd {
-
-// 上から見た室。左が舞台
-class SeatMapView : public QWidget {
-public:
-    explicit SeatMapView(QWidget *parent) : QWidget(parent) { setMinimumSize(420, 220); }
-
-    struct Mark { double x, y, v; QString name; };
-    void set(double length, double width, const Mark &source, const std::vector<Mark> &cells, const std::vector<Mark> &marks,
-             double low, double high)
-    {
-        m_l = length; m_w = width; m_source = source; m_cells = cells; m_marks = marks; m_low = low; m_high = high;
-        update();
-    }
-
-protected:
-    QRectF plan() const
-    {
-        const double k = std::min((width() - 80.0) / m_l, (height() - 24.0) / m_w);
-        return QRectF(8, 12, k * m_l, k * m_w);
-    }
-    QColor colour(double v) const
-    {
-        const double g = std::min(std::max((v - m_low) / (m_high - m_low), 0.0), 1.0);
-        return QColor(int(220 - g * 180), int(60 + g * 150), 40);
-    }
-    QRectF cell(const Mark &c) const
-    {
-        const QRectF r = plan();
-        const double w = r.width() * 0.85 / kRows, h = r.height() * 0.84 / kColumns;
-        return QRectF(r.left() + c.x * r.width() - w / 2, r.bottom() - c.y * r.height() - h / 2, w - 1, h - 1);
-    }
-    void paintEvent(QPaintEvent *) override
-    {
-        if (m_cells.empty()) return;
-        QPainter p(this);
-        QFont f = p.font();
-        f.setPointSizeF(8.0);
-        p.setFont(f);
-        const QRectF r = plan();
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(palette().color(QPalette::Mid), 1));
-        p.setBrush(palette().base());
-        p.drawRect(r);
-        for (const Mark &c : m_cells) p.fillRect(cell(c), colour(c.v));
-        const auto at = [&](const Mark &c) { return QPointF(r.left() + c.x * r.width(), r.bottom() - c.y * r.height()); };
-        p.setPen(QPen(palette().color(QPalette::Text), 1));
-        p.setBrush(palette().color(QPalette::Text));
-        p.drawEllipse(at(m_source), 3, 3);
-        p.drawText(at(m_source) + QPointF(-4, -8), m_source.name);
-        p.setBrush(Qt::NoBrush);
-        for (const Mark &c : m_marks) {
-            p.setPen(QPen(Qt::white, 1.5));
-            p.drawEllipse(at(c), 4, 4);
-            p.drawText(at(c) + QPointF(6, 4), c.name);
-        }
-        const QRectF bar(r.right() + 16, r.top(), 10, r.height());
-        QLinearGradient g(bar.bottomLeft(), bar.topLeft());
-        for (int i = 0; i <= 4; ++i) g.setColorAt(i / 4.0, colour(m_low + (m_high - m_low) * i / 4.0));
-        p.fillRect(bar, g);
-        p.setPen(palette().color(QPalette::Text));
-        p.drawText(bar.topRight() + QPointF(4, 9), QString::number(m_high, 'f', 2));
-        p.drawText(bar.bottomRight() + QPointF(4, 0), QString::number(m_low, 'f', 2));
-    }
-    bool event(QEvent *e) override
-    {
-        if (e->type() != QEvent::ToolTip) return QWidget::event(e);
-        const auto *h = static_cast<QHelpEvent *>(e);
-        for (const Mark &c : m_cells) {
-            if (!cell(c).contains(h->pos())) continue;
-            QToolTip::showText(h->globalPos(), QStringLiteral("x %1 m, y %2 m: %3")
-                .arg(c.x * m_l, 0, 'f', 1).arg(c.y * m_w, 0, 'f', 1).arg(c.v, 0, 'f', 2), this);
-            return true;
-        }
-        QToolTip::hideText();
-        return true;
-    }
-
-private:
-    double m_l = 1, m_w = 1, m_low = 0, m_high = 1;
-    Mark m_source{ 0, 0, 0, QString() };
-    std::vector<Mark> m_cells, m_marks;
-};
 
 SeatSpatialPanel::SeatSpatialPanel(Project *project, const Point &source, const std::vector<Point> &receivers, QWidget *parent)
     : QWidget(parent), m_p(project), m_source(source), m_receivers(receivers)
@@ -269,14 +187,15 @@ void SeatSpatialPanel::showResult()
     double sum = 0.0, low = 1e300, high = -1e300;
     for (int r = 0; r < kRows; ++r) for (int c = 0; c < kColumns; ++c) {
         const double v = value(m_seats[std::size_t(r * kColumns + c)], what);
-        cells.push_back({ 0.10 + 0.85 * (r + 0.5) / kRows, 0.08 + 0.84 * (c + 0.5) / kColumns, v, QString() });
+        cells.push_back({ 0.10 + 0.85 * (r + 0.5) / kRows, 0.08 + 0.84 * (c + 0.5) / kColumns, v, QString(), false });
         sum += v;
         low = std::min(low, v);
         high = std::max(high, v);
     }
+    marks.push_back({ m_source[0], m_source[1], 0.0, I18n::tr("ssp_stage"), true });
     for (std::size_t i = 0; i < m_receivers.size(); ++i)
-        marks.push_back({ m_receivers[i][0], m_receivers[i][1], value(m_seats[cells.size() + i], what), QStringLiteral("P%1").arg(i + 1) });
-    m_view->set(a.roomL, a.roomW, { m_source[0], m_source[1], 0.0, I18n::tr("ssp_stage") }, cells, marks, scaleLow(what), scaleHigh(what));
+        marks.push_back({ m_receivers[i][0], m_receivers[i][1], value(m_seats[cells.size() + i], what), QStringLiteral("P%1").arg(i + 1), false });
+    m_view->set(a.roomL, a.roomW, cells, marks, scaleLow(what), scaleHigh(what));
     const auto num = [](double v) { return QString::number(v, 'f', 2); };
     m_status->setText(I18n::tr("ssp_done")
         .arg(num(sum / double(cells.size())), num(low), num(high), num(scaleLow(what)), num(scaleHigh(what)))

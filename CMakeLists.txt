@@ -116,6 +116,9 @@ set(CORE_SOURCES
     src/core/GlassCatalog.h
     src/core/RoomAcoustics.cpp
     src/core/RoomAcoustics.h
+    # 拡声用スピーカーの配置・指向性・自動エイミング
+    src/core/PaSystem.cpp
+    src/core/PaSystem.h
     # 受音点別 RIR WAV の自動割当 (可聴化タブ⑤の補助) — Qt Core のみ。
     # 対応規則 (完全一致 / rir 接頭接尾 / 唯一の rir.wav) を selftest から
     # テーブル駆動で検証する
@@ -728,9 +731,13 @@ set(GUI_SOURCES
     src/tabs/FloorPlanPanel.h
     src/tabs/HeatingPanel.cpp
     src/tabs/HeatingPanel.h
+    src/tabs/SeatMapView.cpp
+    src/tabs/SeatMapView.h
     src/tabs/SeatSpatialPanel.cpp
     src/tabs/SeatSpatialPanel.h
     src/tabs/SpatialRirPanel.cpp
+    src/tabs/SpeakerSystemPanel.cpp
+    src/tabs/SpeakerSystemPanel.h
     src/tabs/SpatialRirPanel.h
     src/tabs/AuralRender.cpp
     src/tabs/AuralRender.h
@@ -922,6 +929,8 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/ImageSource.cpp
     src/acoustics/core/SphericalHead.cpp
     src/acoustics/core/SpatialRir.cpp
+    # スピーカーの指向性 (水平・垂直の測定値と公称の指向角)
+    src/acoustics/core/SpeakerPolar.cpp
     src/acoustics/io/WavReader.cpp
     src/acoustics/io/WavWriter.cpp
 )
@@ -1028,6 +1037,7 @@ if(BUILD_TESTS)
         statrir
         ultrasound
         spatial
+        speaker_polar
     )
     foreach(_t IN LISTS OFDX_ACOUSTIC_TESTS)
         add_executable(ofdx_test_${_t} tests/acoustics/test_${_t}.cpp)
@@ -1163,6 +1173,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.seat_spatial COMMAND ofdx_test_seat_spatial)
     if(UNIX)
         set_tests_properties(acoustics.seat_spatial PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # ホール解析タブの、拡声用スピーカーの表と自動エイミング
+    qt_add_executable(ofdx_test_speaker_system tests/test_speaker_system.cpp)
+    target_include_directories(ofdx_test_speaker_system PRIVATE src)
+    target_link_libraries(ofdx_test_speaker_system PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_speaker_system PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.speaker_system COMMAND ofdx_test_speaker_system)
+    if(UNIX)
+        set_tests_properties(acoustics.speaker_system PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

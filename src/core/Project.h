@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cmath>
+#include <QMap>
 #include <QObject>
 #include <QPair>
 #include <QString>
@@ -22,6 +23,7 @@
 #include "Source.h"
 #include "MeshAxis.h"
 #include "PostOpts.h"
+#include "../acoustics/core/SpeakerPolar.h"
 
 namespace ofd {
 
@@ -760,6 +762,27 @@ struct AcousticOpts {
         }
     };
     ImageSource imageSource;
+
+    // ── 拡声用スピーカー (.ofdx "acoustic.pa" — 追加キー。既定のままならキー自体を書かない) ──
+    // GUI が計算する (core/PaSystem)。speakers のキーはスピーカーの記号 (L / R / C / F / T)
+    struct PaSettings {
+        struct Speaker {
+            int    on = -1;                             // −1 = 既定 (T は奥行 25 m 以上だけ)
+            double gainDb = 0.0;
+            double coverageH = 0.0, coverageV = 0.0;    // 公称の指向角 [°]。0 = 無指向
+            QString model;                              // models のキー。空なら指向角を使う
+            bool   aimed = false;                       // false = 設計受音点を向く
+            double az = 0.0, el = 0.0;
+            bool operator==(const Speaker &o) const {
+                return on == o.on && gainDb == o.gainDb && coverageH == o.coverageH && coverageV == o.coverageV
+                    && model == o.model && aimed == o.aimed && az == o.az && el == o.el;
+            }
+        };
+        QMap<QString, Speaker> speakers;
+        QMap<QString, acoustics::SpeakerPolar> models;  // 読み込んだ測定値 (プロジェクトに含める)
+        bool operator==(const PaSettings &o) const { return speakers == o.speakers && models == o.models; }
+    };
+    PaSettings pa;
 
     // geometries() の 0 起点 at に行を挿入した / at の行を削除した
     void geometryInserted(int at) {

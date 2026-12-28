@@ -1,6 +1,8 @@
 // RoomAcousticsTab.cpp
 #include "RoomAcousticsTab.h"
+#include "SeatMapView.h"
 #include "SeatSpatialPanel.h"
+#include "SpeakerSystemPanel.h"
 #include "TabHelpers.h"
 #include "../io/AbsorptionCsv.h"
 #include "../io/MeshImporter.h"
@@ -494,37 +496,13 @@ const bool s_i18n = [] {
               "high STI across the audience. Also evaluates the feedback margin "
               "(GBF) of the reinforcement chain.");
     I18n::reg("rah_ls_section", "スピーカーシステム", "Loudspeaker system");
-    I18n::reg("rah_col_model", "機種 (GLL)", "Model (GLL)");
     I18n::reg("rah_col_pos", "位置", "Position");
-    I18n::reg("rah_col_aim", "エイミング(方位/仰角)", "Aiming (az/el)");
-    I18n::reg("rah_col_gain", "ゲイン", "Gain");
-    I18n::reg("rah_add_speaker", "＋ スピーカーを追加…", "＋ Add loudspeaker…");
-    I18n::reg("rah_auto_aim", "🎯 自動エイミング最適化",
-              "🎯 Auto-aim optimisation");
-    I18n::reg("rah_gll_lib", "GLLライブラリ", "GLL library");
-    // 無効化の理由は「なぜできないのか」を書く (汎用の「未実装」にしない)
-    I18n::reg("rah_aim_why",
-        "指向性モデルを持たないため、エイミングを変えても計算に影響しません "
-        "(seatMetrics は距離とゲインだけの無指向近似)。最適化しても差が出ない "
-        "ので出していません。表のエイミング欄は設計受音点への方向です",
-        "There is no directivity model, so aiming cannot change any computed "
-        "figure (seatMetrics is omnidirectional, distance and gain only). "
-        "Optimising it would produce no difference. The aiming column shows "
-        "the direction to the design receiver");
-    I18n::reg("rah_gll_why",
-        "スピーカーの指向性データ (GLL) を同梱していません。無指向近似のまま "
-        "機種名だけ並べると、選んだ機種で結果が変わるように見えてしまいます",
-        "No loudspeaker directivity data (GLL) is bundled. Listing model names "
-        "while the model stays omnidirectional would suggest the choice "
-        "changes the result");
     I18n::reg("rah_delay_section", "遅延・ディレイタワー", "Delay");
     I18n::reg("rah_delay_row", "ディレイ設定", "Delay settings");
     I18n::reg("rah_haas", "距離補正を自動適用 (Haas効果)",
               "Auto distance compensation (Haas effect)");
     I18n::reg("rah_sti_section", "客席カバレッジ / STI マッピング",
               "Coverage / STI mapping");
-    I18n::reg("rah_sti_caption", "STI分布 (緑=高明瞭度)",
-              "STI map (green = high intelligibility)");
     I18n::reg("rah_gbf_section", "ハウリング余裕 (GBF)",
               "Feedback margin (GBF)");
     I18n::reg("rah_mic_pos", "マイク位置", "Mic position");
@@ -802,14 +780,6 @@ const bool s_i18n = [] {
               "BQI: no published value for this hall, and not computed yet.");
     // ── 電気音響設計 ────────────────────────────────────────────────────────
     I18n::reg("rah_sp_tower", "ディレイタワー", "Delay tower");
-    I18n::reg("rah_sp_note",
-              "▸ 位置とエイミングはホール寸法から自動配置・自動算出した既定構成 "
-              "(機種選択・指向性 GLL・個別ゲインの編集は未対応、相対ゲインは "
-              "0 dB)。ディレイタワーは奥行 25 m 以上のときだけ有効にする。",
-              "▸ Positions and aiming are auto-derived from the hall dimensions "
-              "(model/GLL directivity and per-box gain editing are not "
-              "supported; relative gain is 0 dB). The delay tower is enabled "
-              "only when the hall is at least 25 m deep.");
     I18n::reg("rah_col_designpt", "設計受音点", "Design point");
     I18n::reg("rah_col_dmain", "d(メイン) [m]", "d(main) [m]");
     I18n::reg("rah_col_dsp", "d(当該SP) [m]", "d(this SP) [m]");
@@ -826,20 +796,31 @@ const bool s_i18n = [] {
     I18n::reg("rah_sti_sd_v", "±%1 (%2)", "±%1 (%2)");
     I18n::reg("rah_sti_method",
               "▸ 客席面グリッドの各点で、有効なスピーカーまでの距離から Barron "
-              "修正理論 + MTF (Houtgast–Steeneken) の STI を算出。無指向近似・"
-              "無騒音仮定・拡声系の直接音のみ (自然音源は含まない)。",
+              "修正理論 + MTF (Houtgast–Steeneken) の STI を算出。直接音は表の"
+              "指向性と向きで、残響は指向係数 Q で減らす。帯域は表の「評価する"
+              "帯域」。無騒音仮定・拡声系の音だけ (自然音源は含まない)。",
               "▸ At each grid point of the audience area the STI is computed "
               "from the distances to the active loudspeakers using Barron's "
               "revised theory + the MTF method (Houtgast–Steeneken). "
-              "Omnidirectional approximation, no background noise, "
-              "reinforcement direct sound only.");
+              "The direct sound follows the directivity and aiming in the table, "
+              "and the reverberation is divided by the directivity factor Q, in "
+              "the band chosen there. No background noise; reinforcement sound "
+              "only.");
+    I18n::reg("rah_pa_sti", "STI", "STI");
+    I18n::reg("rah_pa_direct", "直接音のレベル (平均との差 [dB])",
+              "Direct sound level (relative to the mean [dB])");
+    I18n::reg("rah_pa_spread",
+              "低いほうから 10 % の席の STI %1 · 直接音のばらつき (標準偏差) %2 dB",
+              "STI of the worst 10 % of the seats %1 · spread of the direct "
+              "sound (standard deviation) %2 dB");
     I18n::reg("rah_spl_uncal",
               "▸ 絶対 SPL: スピーカー感度・駆動レベルの校正値がモデルに無いため"
-              "表示しない (未校正の絶対 SPL は出さない)。相対分布は STI マップを"
-              "参照。",
+              "表示しない (未校正の絶対 SPL は出さない)。相対分布は上の図で「直接音"
+              "のレベル」を選ぶ。",
               "▸ Absolute SPL is not shown: the model holds no loudspeaker "
               "sensitivity/drive calibration (uncalibrated absolute SPL is "
-              "never displayed). See the STI map for the relative distribution.");
+              "never displayed). Choose the direct sound level above for the "
+              "relative distribution.");
     I18n::reg("rah_mic_auto", "%1, %2, %3 m (演台マイク: 話者の 0.5 m 前方)",
               "%1, %2, %3 m (lectern mic: 0.5 m in front of the talker)");
     I18n::reg("rah_gbf_d0", "D0 話者→最遠聴取点", "D0 talker → farthest seat");
@@ -857,11 +838,14 @@ const bool s_i18n = [] {
     I18n::reg("rah_gbf_method",
               "▸ PAG/NAG 標準式 (D. Davis & E. Patronis, \"Sound System "
               "Engineering\", 3rd ed., Focal Press 2006)。NOM=%1, FSM=%2 dB, "
-              "EAD=%3 m。マイク (演台) とスピーカーはホール寸法からの自動配置、"
+              "EAD=%3 m。Ds と D2 は、指向性とゲインの差を同じレベルになる距離に"
+              "直した値。マイク (演台) とスピーカーはホール寸法からの自動配置、"
               "最遠聴取点は解析受音点 P1..P4 のうち話者から最も遠い点。",
               "▸ Standard PAG/NAG equations (D. Davis & E. Patronis, \"Sound "
               "System Engineering\", 3rd ed., Focal Press 2006). NOM=%1, "
-              "FSM=%2 dB, EAD=%3 m. The lectern mic and the loudspeakers are "
+              "FSM=%2 dB, EAD=%3 m. Ds and D2 are the distances that give the "
+              "same level once directivity and gain differences are included. "
+              "The lectern mic and the loudspeakers are "
               "auto-placed from the hall dimensions; the farthest seat is the "
               "analysis receiver P1..P4 farthest from the talker.");
     return true;
@@ -1031,17 +1015,11 @@ double dist3(const double p[3], const double q[3])
 }
 
 // STI マップのグリッド数 (客席面)
-const int kStiRows = 12, kStiCols = 16;
 
 } // namespace
 
 // 受音点の相対位置 (奥行き比, 幅比) — mock の P1..P4 に対応
-static const struct { double dl, dw; const char *key; } kReceivers[4] = {
-    { 0.30, 0.50, "ra_p1" },   // 中央前列
-    { 0.60, 0.20, "ra_p2" },   // 左サイド
-    { 0.60, 0.80, "ra_p3" },   // 右サイド
-    { 0.85, 0.50, "ra_p4" },   // 後方中央
-};
+static const char *const kReceiverKey[4] = { "ra_p1", "ra_p2", "ra_p3", "ra_p4" };   // 位置は pa::kReceiver
 
 // ── CoverageMap ─────────────────────────────────────────────────────────────
 CoverageMap::CoverageMap(Project *project, QWidget *parent)
@@ -1146,10 +1124,10 @@ void CoverageMap::paintEvent(QPaintEvent *)
     }
 
     // 受音点
-    for (const auto &r : kReceivers) {
-        const double t = r.dl;
+    for (const auto &r : pa::kReceiver) {
+        const double t = r[0];
         const double halfWpx = (0.13 + 0.33 * t) * W;
-        const double cx = W/2 + (r.dw - 0.5) * 2.0 * halfWpx;
+        const double cx = W/2 + (r[1] - 0.5) * 2.0 * halfWpx;
         const double cy = 34 + t * (H - 70);
         p.setPen(QPen(Qt::black, 1));
         p.setBrush(Qt::white);
@@ -1168,94 +1146,6 @@ void CoverageMap::paintEvent(QPaintEvent *)
     const bool inv = (m_metric == 3);
     p.drawText(QPointF(W - 130, H - 26), QString::number(inv ? hi : lo, 'g', 3));
     p.drawText(QPointF(W - 40, H - 26), QString::number(inv ? lo : hi, 'g', 3));
-}
-
-// ── StiMapWidget ────────────────────────────────────────────────────────────
-// 客席面 (x: 0.10L〜0.95L, y: 0.08W〜0.92W, z=1.2 m) を kStiRows×kStiCols に
-// 区切り、各点で「有効な全スピーカーまでの距離」から STI を実計算する。
-// RT は中音域 (500 Hz / 1 kHz の平均) を使う。
-StiMapWidget::StiMapWidget(Project *project, QWidget *parent)
-    : QWidget(parent), m_p(project)
-{
-    setMinimumSize(300, 160);
-    setMaximumWidth(360);
-    recompute();
-}
-
-void StiMapWidget::setSpeakers(const QVector<PaSpeaker> &sp)
-{
-    m_sp = sp;
-    recompute();
-}
-
-void StiMapWidget::recompute()
-{
-    const AcousticOpts &a = m_p->acoustic();
-    const double T = (rt60(a, 2) + rt60(a, 3)) / 2.0;   // 中音域 RT60
-
-    QVector<double> dists, gains;
-    for (const PaSpeaker &s : m_sp)
-        if (s.on) gains.push_back(s.gainDb);
-
-    m_values.clear();
-    m_valid = !gains.isEmpty() && T > 0;
-    double sum = 0, sum2 = 0;
-    int n = 0;
-    for (int r = 0; r < kStiRows; ++r) {
-        for (int c = 0; c < kStiCols; ++c) {
-            if (!m_valid) { m_values.push_back(NAN); continue; }
-            const double t = (r + 0.5) / kStiRows;
-            const double u = (c + 0.5) / kStiCols;
-            const double pos[3] = { (0.10 + 0.85 * t) * a.roomL,
-                                    (0.08 + 0.84 * u) * a.roomW, 1.2 };
-            dists.clear();
-            for (const PaSpeaker &s : m_sp)
-                if (s.on) dists.push_back(dist3(s.pos, pos));
-            const SeatMetrics m = seatMetrics(dists.constData(),
-                                              gains.constData(),
-                                              int(dists.size()), T, a.volume);
-            m_values.push_back(m.STI);
-            sum += m.STI; sum2 += m.STI * m.STI; ++n;
-        }
-    }
-    m_mean = n ? sum / n : 0;
-    m_std = n ? std::sqrt(std::max(0.0, sum2 / n - m_mean * m_mean)) : 0;
-    m_valid = m_valid && n > 0;
-    update();
-}
-
-void StiMapWidget::paintEvent(QPaintEvent *)
-{
-    QPainter p(this);
-    p.fillRect(rect(), palette().base());
-    p.setPen(QPen(palette().mid().color(), 1));
-    p.drawRect(rect().adjusted(0, 0, -1, -1));
-    p.save();
-    p.scale(width() / 300.0, height() / 160.0);
-    QFont f = p.font();
-    f.setPointSizeF(7.5);
-    p.setFont(f);
-    if (!m_valid) {
-        p.setPen(palette().text().color());
-        p.drawText(QRectF(0, 60, 300, 20), Qt::AlignCenter,
-                   ofd::I18n::tr("rah_notcomputed"));
-        p.restore();
-        return;
-    }
-    for (int r = 0; r < kStiRows; ++r) {
-        for (int c = 0; c < kStiCols; ++c) {
-            const double sti = m_values.value(r * kStiCols + c, NAN);
-            if (std::isnan(sti)) continue;
-            // STI 0.45 (可) 〜 0.75 (優) を赤→緑で表示 (IEC 60268-16 の区分)
-            const double g = qBound(0.0, (sti - 0.45) / 0.30, 1.0);
-            p.fillRect(QRectF(10 + c * 17, 10 + r * 11, 16, 10),
-                       QColor(int(220 - g * 180), int(60 + g * 150), 40));
-        }
-    }
-    p.setPen(palette().text().color());
-    p.drawText(QRectF(0, 144, 300, 14), Qt::AlignCenter,
-               ofd::I18n::tr("rah_sti_caption"));
-    p.restore();
 }
 
 // ── RoomAcousticsTab ────────────────────────────────────────────────────────
@@ -1367,7 +1257,7 @@ void RoomAcousticsTab::startSeatAuralization(const QString &dry, const QString &
     for (int i = 0; i < 4; ++i) {
         Seat st;
         st.id = QStringLiteral("P%1").arg(i + 1);
-        st.label = I18n::tr(kReceivers[i].key);
+        st.label = I18n::tr(kReceiverKey[i]);
         double rcv[3];
         receiverPos(i, rcv);
         const double dx = rcv[0] - src[0], dy = rcv[1] - src[1], dz = rcv[2] - src[2];
@@ -1499,11 +1389,7 @@ void RoomAcousticsTab::sourcePos(double out[3]) const
 
 void RoomAcousticsTab::receiverPos(int index, double out[3]) const
 {
-    const AcousticOpts &a = m_p->acoustic();
-    index = qBound(0, index, 3);
-    out[0] = kReceivers[index].dl * a.roomL;
-    out[1] = kReceivers[index].dw * a.roomW;
-    out[2] = 1.2;
+    pa::receiver(m_p->acoustic(), index, out);
 }
 
 // ── page builders ───────────────────────────────────────────────────────────
@@ -1728,8 +1614,8 @@ QWidget *RoomAcousticsTab::buildEchogramPage()
     hint->setWordWrap(true);
     s->vbox()->addWidget(hint);
     m_rcvBox = new QComboBox(s);
-    for (const auto &r : kReceivers)
-        m_rcvBox->addItem(I18n::tr(r.key));
+    for (const char *key : kReceiverKey)
+        m_rcvBox->addItem(I18n::tr(key));
     s->form()->addRow(I18n::tr("ra_receiver"), m_rcvBox);
     v->addWidget(s);
 
@@ -2080,7 +1966,7 @@ QWidget *RoomAcousticsTab::buildSpatialPage()
     auto *sm = new SectionBox(I18n::tr("rah_seatmap_section"), page);
     sm->vbox()->addWidget(makeHint(I18n::tr("rah_seatmap_hint"), sm));
     std::vector<SeatSpatialPanel::Point> at;
-    for (const auto &r : kReceivers) at.push_back({ { r.dl, r.dw, 1.2 } });
+    for (const auto &r : pa::kReceiver) at.push_back({ { r[0], r[1], 1.2 } });
     m_seatPanel = new SeatSpatialPanel(m_p, { { 0.05, 0.50, 1.5 } }, at, sm);     // sourcePos と同じ
     connect(m_seatPanel, &SeatSpatialPanel::resultChanged, this, &RoomAcousticsTab::refreshSpatialPage);
     sm->vbox()->addWidget(m_seatPanel);
@@ -2485,25 +2371,9 @@ QWidget *RoomAcousticsTab::buildReinforcePage()
 
     // ── スピーカーシステム (位置・エイミングは室寸法から自動算出)
     auto *sl = new SectionBox(I18n::tr("rah_ls_section"), page);
-    m_spTable = makeStaticTable(sl,
-        { "", "SP", I18n::tr("rah_col_model"), I18n::tr("rah_col_pos"),
-          I18n::tr("rah_col_aim"), I18n::tr("rah_col_gain") }, 5);
-    sl->vbox()->addWidget(m_spTable);
-    m_spNote = makeHint(I18n::tr("rah_sp_note"), sl);
-    sl->vbox()->addWidget(m_spNote);
-    auto *lsBtns = new QHBoxLayout();
-    // 機種追加 / 自動エイミング / GLL ライブラリは未配線 (絶対規則 5)
-    auto *addSpBtn = new QPushButton(I18n::tr("rah_add_speaker"), sl);
-    auto *aimBtn = new QPushButton(I18n::tr("rah_auto_aim"), sl);
-    auto *gllBtn = new QPushButton(I18n::tr("rah_gll_lib"), sl);
-    tabhelp::markNotImplemented(addSpBtn, I18n::tr(tabhelp::notimpl::kData));
-    tabhelp::markNotImplemented(aimBtn, I18n::tr("rah_aim_why"));
-    tabhelp::markNotImplemented(gllBtn, I18n::tr("rah_gll_why"));
-    lsBtns->addWidget(addSpBtn);
-    lsBtns->addWidget(aimBtn);
-    lsBtns->addWidget(gllBtn);
-    lsBtns->addStretch(1);
-    sl->vbox()->addLayout(lsBtns);
+    m_speakers = new SpeakerSystemPanel(m_p, sl);
+    sl->vbox()->addWidget(m_speakers);
+    connect(m_speakers, &SpeakerSystemPanel::edited, this, &RoomAcousticsTab::refreshReinforcePage);
     v->addWidget(sl);
 
     // ── 遅延・ディレイタワー (Δt = Δd/c の実計算)
@@ -2520,13 +2390,21 @@ QWidget *RoomAcousticsTab::buildReinforcePage()
 
     // ── STI マッピング (客席面グリッドで実計算)
     auto *sm = new SectionBox(I18n::tr("rah_sti_section"), page);
-    m_stiMap = new StiMapWidget(m_p, sm);
-    sm->vbox()->addWidget(m_stiMap);
+    m_paQuantity = new QComboBox(sm);
+    m_paQuantity->setObjectName(QStringLiteral("paQuantity"));
+    m_paQuantity->addItems({ I18n::tr("rah_pa_sti"), I18n::tr("rah_pa_direct") });
+    sm->vbox()->addWidget(m_paQuantity);
+    connect(m_paQuantity, &QComboBox::currentIndexChanged, this, &RoomAcousticsTab::refreshReinforcePage);
+    m_paMap = new SeatMapView(sm);
+    sm->vbox()->addWidget(m_paMap);
     auto *badges = new QHBoxLayout();
     m_stiBadge = makeBadge(QString(), kOk, sm);
     m_stiUniBadge = makeBadge(QString(), kOk, sm);
     badges->addWidget(m_stiBadge);
     badges->addWidget(m_stiUniBadge);
+    m_paSpread = makeHint(QString(), sm);
+    m_paSpread->setWordWrap(false);
+    badges->addWidget(m_paSpread);
     badges->addStretch(1);
     sm->vbox()->addLayout(badges);
     sm->vbox()->addWidget(makeHint(I18n::tr("rah_sti_method"), sm));
@@ -2538,6 +2416,7 @@ QWidget *RoomAcousticsTab::buildReinforcePage()
     // ── ハウリング余裕 (PAG/NAG)
     auto *sg = new SectionBox(I18n::tr("rah_gbf_section"), page);
     m_micPos = makeHint(QString(), sg);
+    m_micPos->setWordWrap(false);              // 折り返すとフォームの行の高さが足りず、文字が切れる
     sg->form()->addRow(I18n::tr("rah_mic_pos"), m_micPos);
     m_gbfTable = makeStaticTable(sg,
         { I18n::tr("rah_col_metric"), I18n::tr("rah_col_value") }, 8);
@@ -3332,7 +3211,7 @@ void RoomAcousticsTab::refreshIrPage()
         m_irMethodNote->setText(I18n::tr("rah_ir_method_meas"));
     } else {
         m_irMethodNote->setText(I18n::tr("rah_ir_method_stat")
-            .arg(I18n::tr("rah_rcv_shared").arg(I18n::tr(kReceivers[rcvIdx].key)),
+            .arg(I18n::tr("rah_rcv_shared").arg(I18n::tr(kReceiverKey[rcvIdx])),
                  QString::number(a.volume, 'f', 0)));
     }
 
@@ -3488,7 +3367,7 @@ void RoomAcousticsTab::refreshSpatialPage()
          m.Glate >= 0 ? kOk : kWarn);
 
     m_spatialNote->setText(I18n::tr(ism ? "rah_spatial_ism" : "rah_spatial_method")
-        .arg(I18n::tr("rah_rcv_shared").arg(I18n::tr(kReceivers[rcvIdx].key))
+        .arg(I18n::tr("rah_rcv_shared").arg(I18n::tr(kReceiverKey[rcvIdx]))
              + (bqiPub ? " · BQI: " + I18n::tr("rah_bqi_pub")
                 : ism  ? QString() : " · " + I18n::tr("rah_bqi_none")))
         + (ism && std::fabs(rcv[1] - src[1]) < 0.01 * a.roomW ? I18n::tr("rah_on_centre") : QString()));
@@ -3497,65 +3376,11 @@ void RoomAcousticsTab::refreshSpatialPage()
 // ── 電気音響設計ページ ──────────────────────────────────────────────────────
 // スピーカーは室寸法から自動配置し、ディレイは距離差から Δt = Δd/c で算出、
 // STI は客席面グリッドで実計算、ハウリング余裕は PAG/NAG 標準式で算出する。
-QVector<PaSpeaker> RoomAcousticsTab::speakerLayout() const
-{
-    const AcousticOpts &a = m_p->acoustic();
-    const double L = a.roomL, W = a.roomW, H = a.roomH;
-    QVector<PaSpeaker> sp;
-    auto add = [&](const char *id, const char *kind,
-                   double x, double y, double z, bool on) {
-        PaSpeaker s;
-        s.id = QString::fromUtf8(id);
-        s.kindKey = QString::fromUtf8(kind);
-        s.pos[0] = x; s.pos[1] = y; s.pos[2] = z;
-        s.on = on;
-        sp.push_back(s);
-    };
-    // プロセニアム両脇のメイン (L/R)、センタークラスタ (C)、
-    // フロントフィル (F, 既定 OFF)、ディレイタワー (T, 奥行 25m 以上で ON)
-    add("L", "rah_sp_line8", 0.04 * L, 0.22 * W, 0.55 * H, true);
-    add("R", "rah_sp_line8", 0.04 * L, 0.78 * W, 0.55 * H, true);
-    add("C", "rah_sp_point", 0.03 * L, 0.50 * W, 0.62 * H, true);
-    add("F", "rah_sp_front", 0.08 * L, 0.50 * W, 0.12 * H, false);
-    add("T", "rah_sp_tower", 0.60 * L, 0.50 * W, 0.35 * H, L >= 25.0);
-    for (PaSpeaker &s : sp) {   // 設計受音点 = 最も近い解析受音点 P1..P4
-        double best = 1e300;
-        for (int i = 0; i < 4; ++i) {
-            double p[3];
-            receiverPos(i, p);
-            const double d = dist3(s.pos, p);
-            if (d < best) { best = d; s.designRcv = i; }
-        }
-    }
-    return sp;
-}
-
 void RoomAcousticsTab::refreshReinforcePage()
 {
     const QString dash = QString::fromUtf8("—");
-    const QVector<PaSpeaker> sp = speakerLayout();
-
-    // ── スピーカー表 (位置・エイミングは設計受音点への方向から算出)
-    m_spTable->setRowCount(sp.size());
-    for (int i = 0; i < sp.size(); ++i) {
-        const PaSpeaker &s = sp[i];
-        double p[3];
-        receiverPos(s.designRcv, p);
-        const double dx = p[0]-s.pos[0], dy = p[1]-s.pos[1], dz = p[2]-s.pos[2];
-        const double az = std::atan2(dy, dx) * 180.0 / M_PI;   // +y 側が正
-        const double el = std::atan2(dz, std::hypot(dx, dy)) * 180.0 / M_PI;
-        m_spTable->setItem(i, 0, checkItem(s.on));
-        m_spTable->setItem(i, 1, new QTableWidgetItem(s.id));
-        m_spTable->setItem(i, 2, new QTableWidgetItem(I18n::tr(s.kindKey)));
-        m_spTable->setItem(i, 3, numItem(QStringLiteral("%1, %2, %3")
-            .arg(QString::number(s.pos[0], 'f', 1),
-                 QString::number(s.pos[1], 'f', 1),
-                 QString::number(s.pos[2], 'f', 1))));
-        m_spTable->setItem(i, 4, numItem(QStringLiteral("%1° / %2°")
-            .arg(QString::number(az, 'f', 0), QString::number(el, 'f', 0))));
-        m_spTable->setItem(i, 5, numItem(
-            QString::number(s.gainDb, 'f', 0) + " dB"));
-    }
+    m_speakers->refresh();
+    const QVector<PaSpeaker> &sp = m_speakers->speakers();
 
     // ── ディレイ (メイン L/R との距離差から Δt = Δd/c)
     const double haasMs = 10.0;   // 先行音効果のための上乗せ (慣用 10〜20 ms)
@@ -3578,7 +3403,7 @@ void RoomAcousticsTab::refreshReinforcePage()
             ? alignmentDelayMs(dMain, dSp)
               + (m_haasCheck->isChecked() ? haasMs : 0.0) : 0.0;
         setRowCells(m_delayTable, k,
-            { s.id, I18n::tr(kReceivers[s.designRcv].key),
+            { s.id, I18n::tr(kReceiverKey[s.designRcv]),
               hasMain ? QString::number(dMain, 'f', 1) : dash,
               QString::number(dSp, 'f', 1),
               hasMain ? QString::number(dt, 'f', 1) : dash });
@@ -3591,17 +3416,28 @@ void RoomAcousticsTab::refreshReinforcePage()
              QString::number(m_haasCheck->isChecked() ? haasMs : 0.0, 'f', 0)));
 
     // ── STI マップ
-    m_stiMap->setSpeakers(sp);
-    if (m_stiMap->valid()) {
-        m_stiBadge->setText(I18n::tr("rah_sti_avg_v")
-            .arg(QString::number(m_stiMap->mean(), 'f', 2)));
-        const bool uni = m_stiMap->stddev() < 0.05;
+    const pa::Seats st = pa::seats(m_p->acoustic(), sp, m_speakers->band());
+    const bool direct = m_paQuantity->currentIndex() == 1;
+    m_paMap->setVisible(st.valid);
+    if (st.valid) {
+        std::vector<SeatMapView::Mark> cells, marks;
+        for (int r = 0; r < pa::kRows; ++r) for (int c = 0; c < pa::kColumns; ++c)
+            cells.push_back({ 0.10 + 0.85 * (r + 0.5) / pa::kRows, 0.08 + 0.84 * (c + 0.5) / pa::kColumns,
+                              direct ? st.directDb[r * pa::kColumns + c] - st.directMean : st.sti[r * pa::kColumns + c], QString(), false });
+        for (const PaSpeaker &s : sp)
+            if (s.on) marks.push_back({ s.pos[0] / m_p->acoustic().roomL, s.pos[1] / m_p->acoustic().roomW, 0.0, s.id, true });
+        // STI 0.45 (可) 〜 0.75 (優) は IEC 60268-16 の区分。直接音は平均から ±6 dB
+        m_paMap->set(m_p->acoustic().roomL, m_p->acoustic().roomW, cells, marks, direct ? -6.0 : 0.45, direct ? 6.0 : 0.75);
+        m_paMap->setSuffix(direct ? QStringLiteral(" dB") : QString());
+        m_stiBadge->setText(I18n::tr("rah_sti_avg_v").arg(QString::number(st.stiMean, 'f', 2)));
+        const bool uni = st.stiStd < 0.05;
         m_stiUniBadge->setText(I18n::tr("rah_sti_sd_v")
-            .arg(QString::number(m_stiMap->stddev(), 'f', 2),
-                 I18n::tr(uni ? "ra_good" : "ra_check")));
+            .arg(QString::number(st.stiStd, 'f', 2), I18n::tr(uni ? "ra_good" : "ra_check")));
+        m_paSpread->setText(I18n::tr("rah_pa_spread").arg(QString::number(st.stiLow, 'f', 2), QString::number(st.directStd, 'f', 1)));
     } else {
         m_stiBadge->setText(I18n::tr("rah_sti_avg_v").arg(dash));
         m_stiUniBadge->setText(I18n::tr("rah_notcomputed"));
+        m_paSpread->setText(QString());
     }
 
     // ── ハウリング余裕 (PAG/NAG)
@@ -3622,11 +3458,16 @@ void RoomAcousticsTab::refreshReinforcePage()
         const double d = dist3(talker, p);
         if (d > D0) { D0 = d; far[0] = p[0]; far[1] = p[1]; far[2] = p[2]; }
     }
-    double D2 = 1e300, Ds = 1e300;
+    double D2 = 1e300, Ds = 1e300, top = -1e300;
+    for (const PaSpeaker &s : sp) if (s.on) top = std::max(top, s.gainDb);
     for (const PaSpeaker &s : sp) {
         if (!s.on) continue;
-        D2 = std::min(D2, dist3(s.pos, far));   // 最遠聴取点を受け持つ SP
-        Ds = std::min(Ds, dist3(s.pos, mic));   // 帰還は最も近い SP が支配
+        // 指向性とゲインの差は、同じレベルになる距離に直す (無指向・同じゲインなら距離そのもの)
+        const auto far_as = [&](const double q[3]) {
+            return dist3(s.pos, q) * std::pow(10.0, (top - s.gainDb - s.directivityDb(q)) / 20.0);
+        };
+        D2 = std::min(D2, far_as(far));         // 最遠聴取点を受け持つ SP
+        Ds = std::min(Ds, far_as(mic));         // 帰還は最も大きく届く SP が支配
     }
     const double D1 = dist3(talker, mic);
     const int    NOM = 1;      // 開マイク数 (演台 1 本)
@@ -3857,7 +3698,7 @@ void RoomAcousticsTab::recomputeAll()
         const double r = std::sqrt(dx*dx + dy*dy + dz*dz);
         const SeatMetrics m = seatMetrics(r, T, a.volume);
         m_seatTable->setItem(i, 0, new QTableWidgetItem(
-            I18n::tr(kReceivers[i].key)));
+            I18n::tr(kReceiverKey[i])));
         m_seatTable->setItem(i, 1, new QTableWidgetItem(QString::number(m.G, 'f', 1)));
         m_seatTable->setItem(i, 2, new QTableWidgetItem(QString::number(m.C80, 'f', 1)));
         m_seatTable->setItem(i, 3, new QTableWidgetItem(QString::number(m.D50, 'f', 2)));
@@ -4016,7 +3857,7 @@ void RoomAcousticsTab::exportReport()
         const double dx = rcv[0]-src[0], dy = rcv[1]-src[1], dz = rcv[2]-src[2];
         const SeatMetrics m = seatMetrics(std::sqrt(dx*dx+dy*dy+dz*dz), T, a.volume);
         out << QStringLiteral("| %1 | %2 | %3 | %4 | %5 | %6 |\n")
-            .arg(I18n::tr(kReceivers[i].key))
+            .arg(I18n::tr(kReceiverKey[i]))
             .arg(m.G, 0, 'f', 1).arg(m.C80, 0, 'f', 1)
             .arg(m.D50, 0, 'f', 2).arg(m.STI, 0, 'f', 2)
             .arg(m.RT, 0, 'f', 2);

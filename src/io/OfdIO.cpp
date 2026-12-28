@@ -1014,6 +1014,39 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 { "format", s.format }, { "max_order", s.maxOrder }, { "duration_s", s.duration_s },
                 { "face_source", s.faceSource }, { "facing_deg", s.facing_deg }, { "probe", s.probe } };
         }
+        if (!(a.pa == AcousticOpts::PaSettings())) {              // 拡声用スピーカー
+            QJsonObject speakers, models;
+            for (auto it = a.pa.speakers.constBegin(); it != a.pa.speakers.constEnd(); ++it) {
+                const AcousticOpts::PaSettings::Speaker &s = it.value(), d;
+                QJsonObject o;
+                if (s.on != d.on) o["on"] = s.on != 0;
+                if (s.gainDb != d.gainDb) o["gain_db"] = s.gainDb;
+                if (s.coverageH != d.coverageH || s.coverageV != d.coverageV)
+                    o["coverage_deg"] = QJsonArray{ s.coverageH, s.coverageV };
+                if (!s.model.isEmpty()) o["model"] = s.model;
+                if (s.aimed) o["aim_deg"] = QJsonArray{ s.az, s.el };
+                speakers[it.key()] = o;
+            }
+            const auto list = [](const std::vector<double> &v) {
+                QJsonArray out;
+                for (double x : v) out.append(x);
+                return out;
+            };
+            for (auto it = a.pa.models.constBegin(); it != a.pa.models.constEnd(); ++it) {
+                const acoustics::SpeakerPolar &m = it.value();
+                QJsonObject o{ { "freq_hz", list(m.freqHz) }, { "h_angle_deg", list(m.horizontal.angle_deg) },
+                               { "h_db", list(m.horizontal.db) } };
+                if (!m.vertical.angle_deg.empty()) {
+                    o["v_angle_deg"] = list(m.vertical.angle_deg);
+                    o["v_db"] = list(m.vertical.db);
+                }
+                models[it.key()] = o;
+            }
+            QJsonObject po;
+            if (!speakers.isEmpty()) po["speakers"] = speakers;
+            if (!models.isEmpty()) po["models"] = models;
+            ac["pa"] = po;
+        }
         // 障害物の材質 (ADR-0012) — 行が無ければキー自体を書かない
         // (旧ファイルとバイト一致。絶対規則 2)。acoustic 直下 = 両ソルバーが
         // 読む。各行の他のキー (name / scattering 等) はそのまま書き戻す。
@@ -2054,6 +2087,43 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.faceSource = o.value("face_source").toBool(s.faceSource);
             s.facing_deg = qBound(-360.0, o.value("facing_deg").toDouble(s.facing_deg), 360.0);
             s.probe = qMax(0, o.value("probe").toInt(s.probe));
+        }
+        if (ac.value("pa").isObject()) {
+            const QJsonObject po = ac["pa"].toObject(), speakers = po.value("speakers").toObject(),
+                              models = po.value("models").toObject();
+            for (auto it = speakers.constBegin(); it != speakers.constEnd(); ++it) {
+                const QJsonObject o = it.value().toObject();
+                AcousticOpts::PaSettings::Speaker s;
+                if (o.value("on").isBool()) s.on = o.value("on").toBool() ? 1 : 0;
+                s.gainDb = qBound(-60.0, o.value("gain_db").toDouble(), 60.0);
+                const QJsonArray c = o.value("coverage_deg").toArray(), aim = o.value("aim_deg").toArray();
+                if (c.size() == 2) {
+                    s.coverageH = qBound(0.0, c[0].toDouble(), 360.0);
+                    s.coverageV = qBound(0.0, c[1].toDouble(), 360.0);
+                }
+                s.model = o.value("model").toString();
+                if (aim.size() == 2) {
+                    s.aimed = true;
+                    s.az = qBound(-180.0, aim[0].toDouble(), 180.0);
+                    s.el = qBound(-90.0, aim[1].toDouble(), 90.0);
+                }
+                a.pa.speakers.insert(it.key(), s);
+            }
+            const auto list = [](const QJsonValue &v) {
+                std::vector<double> out;
+                for (const QJsonValue &x : v.toArray()) out.push_back(x.toDouble());
+                return out;
+            };
+            for (auto it = models.constBegin(); it != models.constEnd(); ++it) {
+                const QJsonObject o = it.value().toObject();
+                acoustics::SpeakerPolar m;
+                m.freqHz = list(o.value("freq_hz"));
+                m.horizontal.angle_deg = list(o.value("h_angle_deg"));
+                m.horizontal.db = list(o.value("h_db"));
+                m.vertical.angle_deg = list(o.value("v_angle_deg"));
+                m.vertical.db = list(o.value("v_db"));
+                if (acoustics::polarProblem(m).empty()) a.pa.models.insert(it.key(), m);
+            }
         }
         // 幾何音響ソルバーの設定 (ADR-0013) — 欠落キーは未設定 (ソルバー既定)。
         // scattering がバンド別の配列なら GUI では編集せず、未知キー保持で

@@ -63,6 +63,9 @@ SeatMetrics seatMetrics(double r, double T, double V);
 SeatMetrics seatMetrics(const double *r, const double *gainDb, int n,
                         double T, double V);
 
+// 直接音と残響のエネルギー (基準音源の 10 m の直接音が 1) から。指向性のある音源の席の指標に使う
+SeatMetrics seatMetricsFromEnergies(double direct, double reverb, double T);
+
 // ── Schroeder 減衰曲線と ISO 3382-1 の減衰時間 ──────────────────────────
 // 統計モデルの逆積分曲線 L(t) = 10·log₁₀(E(t)/E(0)):
 //   E(t) = D·1{t≤0} + R·exp(−13.8·t/T)     (D = 直接音, R = 残響の全エネルギー)

@@ -171,6 +171,11 @@ static SeatMetrics metricsFromEnergies(double d, double rev, double T)
     return m;
 }
 
+SeatMetrics seatMetricsFromEnergies(double direct, double reverb, double T)
+{
+    return metricsFromEnergies(direct, reverb, std::max(0.1, T));
+}
+
 SeatMetrics seatMetrics(double r, double T, double V)
 {
     r = std::max(1.0, r);

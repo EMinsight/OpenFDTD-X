@@ -96,6 +96,7 @@
 #include "optics/NeedleDesign.h"
 #include "io/CadConverter.h"
 #include "core/RirAutoAssign.h"
+#include "core/PaSystem.h"
 #include "core/RoomAcoustics.h"
 #include "core/FdtdVerification.h"
 #include "core/ToleranceStats.h"
@@ -2073,6 +2074,132 @@ static void testRoomAcoustics()
         const SeatMetrics near2 = seatMetrics(rn, gg, 2, 1.5, 8000);
         check(near2.C80 > one.C80 && near2.STI > one.STI,
               "a nearer loudspeaker raises C80/STI");
+    }
+
+    // 拡声用スピーカーの配置・指向性・自動エイミング (core/PaSystem)
+    {
+        AcousticOpts a;
+        a.roomL = 30; a.roomW = 20; a.roomH = 12; a.volume = 7200; a.surface = 2400;
+        a.absorption.clear();
+        AbsorptionRow r;
+        r.area = 2400;
+        for (double &al : r.alpha) al = 0.2;
+        r.alpha[5] = 0.4;
+        a.absorption << r;
+        const double T = (rt60(a, 2) + rt60(a, 3)) / 2.0;
+        QVector<PaSpeaker> sp = pa::layout(a);
+        check(sp.size() == 5 && sp[0].id == "L" && sp[4].id == "T" && sp[0].on && !sp[3].on && sp[4].on && !sp[0].directional,
+              "pa: five loudspeakers, the front fill off");
+        double p1[3];
+        pa::receiver(a, 0, p1);
+        check(sp[2].designRcv == 0 && std::fabs(sp[2].az) < 1e-9
+                  && std::fabs(std::tan(sp[2].el * M_PI / 180) - (1.2 - 0.62 * 12) / (0.27 * 30)) < 1e-9,
+              "pa: the centre loudspeaker points to P1");
+        a.roomL = 24;
+        check(!pa::layout(a)[4].on, "pa: no delay tower below 25 m");
+        a.roomL = 30;
+        // 無指向なら、距離とゲインだけの式と同じ
+        const double q[3] = { 17, 6, 1.2 };
+        double dist[4], gain[4] = { 0, 0, 0, 0 };
+        int n = 0;
+        for (const PaSpeaker &s : sp)
+            if (s.on) dist[n++] = std::sqrt(std::pow(s.pos[0] - q[0], 2) + std::pow(s.pos[1] - q[1], 2) + std::pow(s.pos[2] - q[2], 2));
+        const SeatMetrics omni = seatMetrics(dist, gain, n, T, a.volume), same = pa::seat(sp, q, T, a.volume);
+        check(n == 4 && std::fabs(same.STI - omni.STI) < 1e-12 && std::fabs(same.G - omni.G) < 1e-12, "pa: omnidirectional = distance and gain only");
+        const pa::Seats all = pa::seats(a, sp);
+        QVector<double> sorted = all.sti;
+        std::sort(sorted.begin(), sorted.end());
+        double low = 0, mean = 0;
+        for (int i = 0; i < 19; ++i) low += sorted[i] / 19;
+        for (double v : sorted) mean += v / 192;
+        check(all.valid && all.sti.size() == 192 && std::fabs(all.stiLow - low) < 1e-12 && std::fabs(all.stiMean - mean) < 1e-12 && all.directStd > 0,
+              "pa: the mean and the worst tenth of the seats");
+        const double q0[3] = { (0.10 + 0.85 * 2.5 / 12) * 30, (0.08 + 0.84 * 3.5 / 16) * 20, 1.2 };
+        check(std::fabs(all.sti[2 * 16 + 3] - pa::seat(sp, q0, T, a.volume).STI) < 1e-12, "pa: the grid runs from the stage, row by row");
+        check(pa::optimiseAim(a, &sp) == 0, "pa: nothing to aim without a directivity");
+
+        // 指向性: 正面は同じ、残響は Q 分の 1。左と右、上と下を取り違えない
+        for (const char *id : { "R", "T" }) a.pa.speakers[id].on = 0;
+        a.pa.speakers["C"].on = 0;
+        AcousticOpts::PaSettings::Speaker &l = a.pa.speakers["L"];
+        acoustics::SpeakerPolar m;
+        m.freqHz = { 2000, 2800 };                   // 1 kHz 帯域より上、4 kHz 帯域より下
+        for (int d = -180; d <= 180; d += 10) {
+            m.horizontal.angle_deg.push_back(d);
+            m.vertical.angle_deg.push_back(d);
+            for (int k = 1; k <= 2; ++k) {
+                m.horizontal.db.push_back(d > 0 ? -0.1 * k * d : 0.05 * k * d);
+                m.vertical.db.push_back(d > 0 ? -0.2 * k * d : 0.02 * k * d);
+            }
+        }
+        a.pa.models["m"] = m;
+        l.model = "m";
+        l.aimed = true; l.az = 30; l.el = -10; l.gainDb = 6;
+        sp = pa::layout(a);
+        const PaSpeaker &s = sp[0];
+        const auto ahead = [&](double az, double el, double *out) {
+            const double e = el * M_PI / 180, z = az * M_PI / 180, d[3] = { std::cos(e) * std::cos(z), std::cos(e) * std::sin(z), std::sin(e) };
+            for (int k = 0; k < 3; ++k) out[k] = s.pos[k] + 20 * d[k];
+        };
+        double front[3], up[3], down[3];
+        ahead(30, -10, front); ahead(30, 15, up); ahead(30, -40, down);
+        check(s.on && s.directional && s.band.q > 1 && std::fabs(s.directivityDb(front)) < 1e-9
+                  && std::fabs(s.directivityDb(up) + 5.0) < 1e-6 && std::fabs(s.directivityDb(down) + 0.6) < 1e-6,
+              "pa: up is up");
+        // 正面から左右へ 20° (傾いた軸のまわり)
+        double left[3], right[3];
+        for (int k = 0; k < 3; ++k) {
+            const double c = std::cos(20 * M_PI / 180), sn = std::sin(20 * M_PI / 180);
+            const double side[3] = { -0.5, std::sqrt(0.75), 0.0 };       // 方位 30° の左
+            left[k] = s.pos[k] + c * (front[k] - s.pos[k]) + 20 * sn * side[k];
+            right[k] = s.pos[k] + c * (front[k] - s.pos[k]) - 20 * sn * side[k];
+        }
+        check(std::fabs(s.directivityDb(left) + 2.0) < 1e-6 && std::fabs(s.directivityDb(right) + 1.0) < 1e-6, "pa: left is left");
+        double direct = 0;
+        const double w = std::pow(10.0, 0.6);
+        const SeatMetrics on = pa::seat(sp, front, T, a.volume, &direct),
+            want = seatMetricsFromEnergies(w * 100 / 400, w / s.band.q * 31200 * T / a.volume * std::exp(-0.04 * 20 / T), T);
+        check(std::fabs(on.STI - want.STI) < 1e-12 && std::fabs(direct - (6 + 10 * std::log10(0.25))) < 1e-9,
+              "pa: the axis keeps its level and the reverberation is divided by Q");
+        // 帯域: 中音域と 1 kHz は 1 列目、4 kHz は傾きが 2 倍の 2 列目
+        check(std::fabs(pa::layout(a, 5)[0].band.h[180 + 100] + 20) < 1e-9 && std::fabs(pa::layout(a, 3)[0].band.h[180 + 100] + 10) < 1e-9
+                  && std::fabs(s.band.h[180 + 100] + 10) < 1e-9
+                  && pa::layout(a, 5)[0].band.q > s.band.q,
+              "pa: the directivity of the chosen band");
+        check(pa::seats(a, pa::layout(a, 5), 5).stiMean > pa::seats(a, sp, 3).stiMean, "pa: and its reverberation time");
+
+        // 自動エイミング: 1 台なら総当たりと比べられる
+        a.pa = AcousticOpts::PaSettings();
+        for (const char *id : { "L", "R", "T" }) a.pa.speakers[id].on = 0;
+        a.pa.speakers["C"].coverageH = 70;
+        a.pa.speakers["C"].coverageV = 40;
+        sp = pa::layout(a);
+        const double before = pa::seats(a, sp).stiLow;
+        double best = 0;
+        QVector<PaSpeaker> t = sp;
+        for (int az = -30; az <= 30; az += 3) for (int el = -40; el <= 10; el += 2) {
+            t[2].az = az; t[2].el = el;
+            best = std::max(best, pa::seats(a, t).stiLow);
+        }
+        check(pa::optimiseAim(a, &sp) == 1, "pa: one loudspeaker aimed");
+        const double after = pa::seats(a, sp).stiLow;
+        std::printf("pa: worst tenth %.3f -> %.3f (grid search %.3f), az %.0f el %.0f\n", before, after, best, sp[2].az, sp[2].el);
+        check(after > before + 0.005 && after > best - 0.002 && std::fabs(sp[2].az) <= 2 && sp[2].el == std::round(sp[2].el),
+              "pa: as good as an exhaustive search");
+        QVector<PaSpeaker> again = sp;
+        pa::optimiseAim(a, &again);
+        check(pa::seats(a, again).score() >= pa::seats(a, sp).score() - 1e-12, "pa: never worse than before");
+        // 同じ設定の L と R は左右対称。違えば別々に
+        a.pa.speakers.clear();
+        for (const char *id : { "L", "R" }) { a.pa.speakers[id].coverageH = 60; a.pa.speakers[id].coverageV = 40; }
+        a.pa.speakers["C"].on = 0;
+        sp = pa::layout(a);
+        check(pa::optimiseAim(a, &sp) == 2 && sp[0].az == -sp[1].az && sp[0].el == sp[1].el, "pa: left and right stay mirrored");
+        check(sp[4].on && !sp[4].directional && sp[4].az == pa::layout(a)[4].az, "pa: the omnidirectional tower is left alone");
+        a.pa.speakers["R"].coverageH = 90;
+        sp = pa::layout(a);
+        pa::optimiseAim(a, &sp);
+        check(sp[0].az != -sp[1].az || sp[0].el != sp[1].el, "pa: unlike pairs move on their own");
     }
 
     // 初期側方エネルギー比 LF / LFC (1次鏡像法 + ISO 3382-1 A.2.6)
@@ -4273,6 +4400,39 @@ static void testAudioEditEngine()
             const AcousticOpts::ImageSource &s6 = rd6.acoustic().imageSource;
             check(read6 && s6.format == 6 && s6.maxOrder == 0 && s6.duration_s == 10.0 && s6.probe == 0 && s6.faceSource,
                   "ism-ofdx: values out of range are limited");
+
+            // 拡声用スピーカーの設定 (acoustic.pa) も同じ約束
+            check(!base4.contains("\"pa\""), "pa-ofdx: defaults write no pa key");
+            AcousticOpts::PaSettings pa7;
+            AcousticOpts::PaSettings::Speaker l7, t7;
+            l7.gainDb = -3.5; l7.model = QString::fromUtf8("箱 1"); l7.aimed = true; l7.az = 12; l7.el = -8;
+            t7.on = 0; t7.coverageH = 90; t7.coverageV = 40;
+            pa7.speakers = { { "L", l7 }, { "T", t7 } };
+            acoustics::SpeakerPolar m7;
+            m7.freqHz = { 500, 1000.5 };
+            m7.horizontal.angle_deg = { -90, 0, 90 };
+            m7.horizontal.db = { -12.25, -10, 1, 0, -12, -9 };
+            m7.vertical = m7.horizontal;
+            m7.vertical.db[1] = -20;
+            pa7.models.insert(l7.model, m7);
+            rd4.acoustic().pa = pa7;
+            rd4.acoustic().imageSource = AcousticOpts::ImageSource();
+            ofd::Project rd7;
+            check(rd4.save(p4, &e4) && rd7.load(p4, &e4) && rd7.acoustic().pa == pa7, "pa-ofdx: the settings survive a round trip");
+            rd7.acoustic().pa = AcousticOpts::PaSettings();
+            check(rd7.save(p4, &e4) && bytes4() == base4, "pa-ofdx: back to the defaults, the file is the same again");
+            QByteArray bad7 = base4;
+            bad7.insert(at4, "\"pa\": { \"speakers\": { \"L\": { \"gain_db\": 900, \"coverage_deg\": [-5, 999], \"aim_deg\": [500, -500] } }, "
+                             "\"models\": { \"x\": { \"freq_hz\": [500], \"h_angle_deg\": [0], \"h_db\": [0] } } }, ");
+            QFile f7(sc4);
+            check(f7.open(QIODevice::WriteOnly) && f7.write(bad7) == bad7.size(), "pa-ofdx: a file with values out of range");
+            f7.close();
+            ofd::Project rd8;
+            check(rd8.load(p4, &e4), "pa-ofdx: it can still be opened");
+            const AcousticOpts::PaSettings::Speaker l8 = rd8.acoustic().pa.speakers.value("L");
+            check(l8.gainDb == 60 && l8.coverageH == 0 && l8.coverageV == 360 && l8.aimed && l8.az == 180 && l8.el == -90 && l8.on == -1
+                      && rd8.acoustic().pa.models.isEmpty(),
+                  "pa-ofdx: values out of range are limited, broken directivity data are dropped");
         }
 
         // ── 角度依存吸音 (.ofdx acoustic.angle_dependent_absorption —
