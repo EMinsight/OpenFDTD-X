@@ -1084,9 +1084,14 @@ struct TransmissionLineOpts {
     // 対称ギャップ (間隔 discGapS_mm) — 追加キー gap / gap_s_mm (既定なら書かない)
     bool    discGap = false;
     double  discGapS_mm = 0.2;
+    // ギャップの先の線路幅 (0 = この線路と同じ幅の対称ギャップ) — 追加キー gap_w2_mm
+    // (0 なら書かない)
+    double  discGapW2_mm = 0.0;
     // T 分岐 (主線路は幅 w_mm のまま、分岐の幅 discTeeW3_mm) — 追加キー tee / tee_w3_mm
     bool    discTee = false;
     double  discTeeW3_mm = 1.0;
+    // T 分岐の主線路の反対側 (ポート 2) の幅 (0 = この線路と同じ幅) — 追加キー tee_wb_mm
+    double  discTeeWb_mm = 0.0;
     // クロス (この線路と幅 discCrossW2_mm の線路が交差) — 追加キー cross / cross_w2_mm
     bool    discCross = false;
     double  discCrossW2_mm = 1.0;
