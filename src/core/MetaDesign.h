@@ -191,8 +191,9 @@ int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &siz
 // 構造が前提)。
 //   返り値: 縁より急な角度から順に最大 3 個。空 = 縁の角度でも 1 周期が
 //   maxCells 個を超える。2 個目以降は maxExtra 個以下のものだけ。
+// diagonal = 格子の対角 (45°) に並べた 1 周期 (下の metaAveragedEfficiency で使う)
 QVector<MetaSteeringCell> metaLensCells(const MetaDesignSpec &s, const MetaPhaseLibrary &lib,
-                                        int maxCells, int maxExtra);
+                                        int maxCells, int maxExtra, bool diagonal = false);
 // samples = (sinθ, 透過率)。θ → 0 では axis (局所周期近似の見積り。寸法が場所で
 // 変わらない極限なので厳密) につなぐ。試料より急な角度は端の値で代用する。
 double metaLensEfficiency(const MetaDesignSpec &s, double axis, QVector<QPointF> samples);
@@ -205,12 +206,19 @@ double metaLensEdgeSin(const MetaDesignSpec &s);      // 縁の sinθ (出射側
 //   返り値: 緩い (N が大きい) 順に最大 3 個。空 = 縁でも 1 周期が構造 3 個に
 //   満たない (または伝搬しない)、もしくは解ける大きさの 1 周期が無い
 QVector<MetaSteeringCell> metaVortexCells(const MetaDesignSpec &s, const MetaPhaseLibrary &lib,
-                                          int maxCells, int maxExtra);
+                                          int maxCells, int maxExtra, bool diagonal = false);
 // 1 周期が構造 n 個になる半径より内側が開口に占める面積の割合 (0〜1)
 double metaVortexShare(const MetaDesignSpec &s, double n);
 // samples = (sinθ, 透過率)。解いた最も急な角度より内側は、向きを決められないので
 // 透過 0 と数える (控えめな側)。
 double metaVortexEfficiency(const MetaDesignSpec &s, double axis, QVector<QPointF> samples);
+
+// 垂直入射のレンズ・渦光の効率。cells = 縦横の向きの 1 周期と、あれば対角のもの、
+// t = それぞれの透過 (TE と TM の平均)。曲げる向きは全方位に一様に散らばり、45° ごとに
+// cos² でつなぐと縦横と対角の重みは半分ずつになるので、両者の平均を返す。対角が
+// 無ければ縦横だけの値 (縦横より対角の透過が低いことが多く、高めに出る)。
+double metaAveragedEfficiency(const MetaDesignSpec &s, double axis,
+                              const QVector<MetaSteeringCell> &cells, const QVector<double> &t);
 
 // 斜め入射でのレンズ・渦光の検証。構造が与える位相の傾き G = n ŝ − n_i ŝ_i (ŝ は
 // 進む向きの面内成分、k0 = 1 の単位) は大きさも向きも場所で変わる。格子に沿う
@@ -236,6 +244,10 @@ struct MetaObliqueCheck {
 MetaObliqueCheck metaObliqueEfficiency(const MetaDesignSpec &s, double axis,
                                        const QVector<MetaSteeringCell> &cells,
                                        const QVector<double> &t);
+
+// 垂直入射の渦光で、解いた値のない所の割合 (gentle / steep / center)。縦横と対角は
+// 解けた範囲が違うので、それぞれ数えて平均する
+MetaObliqueCheck metaVortexGaps(const MetaDesignSpec &s, const QVector<MetaSteeringCell> &cells);
 
 // 配置を GDS の多角形にする (図形 = ε1 の領域。円は面積の等しい正 32 角形)。
 GdsLibrary metaDesignToGds(const MetaDesign &d, int metaShape, double crossW_nm);
