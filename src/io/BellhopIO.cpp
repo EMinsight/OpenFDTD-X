@@ -280,7 +280,9 @@ QString BellhopIO::sspOption(const UnderwaterOpts &u)
 {
     // C = SSP 区分線形, V = 海面は真空 (完全反射) / F = 反射係数の表 (.trc), W = 減衰は dB/波長。
     // 4 文字目 'T' で Thorp の体積吸収が加わる (BELLHOP の SSPOPT)。
-    const QString top = surfaceSigma(u) > 0.0 ? QStringLiteral("CFW") : QStringLiteral("CVW");
+    // 距離で変わる音速は 1 文字目が Q (距離 × 深さの表) か H (3 次元の格子)、値は .ssp から。
+    QString top = surfaceSigma(u) > 0.0 ? QStringLiteral("CFW") : QStringLiteral("CVW");
+    if (sspField(u).isValid()) top[0] = QLatin1Char(propagation(u) > 0 ? 'H' : 'Q');
     return u.tlAbsorb ? top + QLatin1Char('T') : top;
 }
 
@@ -338,6 +340,7 @@ bool BellhopIO::writeCase(const UnderwaterOpts &u, const QString &dir, const QSt
         { ".bty", btyText(u), "bathymetry" },
         { ".sbp", sbpText(u), "source beam pattern" },
         { ".trc", trcText(u), "sea-surface reflection" },
+        { ".ssp", sspText(u), "range-dependent sound speed" },
     };
     for (const auto &s : side) {
         const QString ext = QLatin1String(s.ext);
@@ -354,9 +357,107 @@ bool BellhopIO::writeCase(const UnderwaterOpts &u, const QString &dir, const QSt
             count = lines.value(1);
             if (propagation(u) > 0) count += QStringLiteral(" x ") + lines.value(3);
         }
+        if (ext == QLatin1String(".ssp")) {
+            const SspField f = sspField(u);
+            count = QStringLiteral("%1 profiles x %2").arg(f.range_km.size()).arg(f.depth_m.size());
+        }
         *log << QStringLiteral("%1: %2 (%3 points)").arg(QLatin1String(s.what), base + ext, count);
     }
     return true;
+}
+
+// 深さの昇順に整え、同じ深さは後の値を採った断面
+static QVector<SSPPoint> cleanProfile(QVector<SSPPoint> p)
+{
+    std::stable_sort(p.begin(), p.end(), [](const SSPPoint &a, const SSPPoint &b) { return a.depth_m < b.depth_m; });
+    QVector<SSPPoint> out;
+    for (const SSPPoint &s : p) {
+        if (!std::isfinite(s.depth_m) || !(s.depth_m >= 0.0) || !std::isfinite(s.c_mps) || !(s.c_mps > 0.0)) continue;
+        if (!out.isEmpty() && s.depth_m - out.last().depth_m < 1e-3) out.last().c_mps = s.c_mps;
+        else out.push_back(s);
+    }
+    return out;
+}
+
+static double speedAt(const QVector<SSPPoint> &p, double z)
+{
+    if (z <= p.first().depth_m) return p.first().c_mps;
+    for (qsizetype i = 1; i < p.size(); ++i)
+        if (z <= p[i].depth_m)
+            return p[i - 1].c_mps + (p[i].c_mps - p[i - 1].c_mps)
+                                        * (z - p[i - 1].depth_m) / (p[i].depth_m - p[i - 1].depth_m);
+    return p.last().c_mps;
+}
+
+BellhopIO::SspField BellhopIO::sspField(const UnderwaterOpts &u)
+{
+    SspField f;
+    QVector<SspSection> s;
+    for (const SspSection &q : u.sspSections) {
+        const QVector<SSPPoint> p = cleanProfile(q.points);
+        if (std::isfinite(q.range_km) && q.range_km > 0.0 && !p.isEmpty()) s.push_back({ q.range_km, p });
+    }
+    if (s.isEmpty()) return f;
+    std::stable_sort(s.begin(), s.end(), [](const SspSection &a, const SspSection &b) { return a.range_km < b.range_km; });
+    QVector<SSPPoint> first = cleanProfile(u.ssp);
+    if (first.size() < 2) first = { { 0.0, 1500.0 }, { 100.0, 1500.0 } };      // envText の既定と同じ
+    s.prepend({ 0.0, first });
+
+    const double bottom = bottomDepth(u);
+    QVector<double> z{ 0.0, bottom };
+    for (const SspSection &q : s)
+        for (const SSPPoint &p : q.points)
+            if (p.depth_m > 1e-3 && p.depth_m < bottom - 1e-3) z.push_back(p.depth_m);
+    std::sort(z.begin(), z.end());
+    for (const double d : z)
+        if (f.depth_m.isEmpty() || d - f.depth_m.last() >= 1e-3) f.depth_m.push_back(d);
+    f.depth_m.last() = bottom;
+    for (const SspSection &q : s) {
+        // 同じ距離が 2 つあれば後のほうを採る。1 m より近い距離は同じとみなす
+        if (!f.range_km.isEmpty() && q.range_km - f.range_km.last() < 1e-3) {
+            f.c_mps.resize(f.c_mps.size() - f.depth_m.size());
+            f.range_km.removeLast();
+        }
+        f.range_km.push_back(f.range_km.isEmpty() ? 0.0 : q.range_km);
+        for (const double d : f.depth_m) f.c_mps.push_back(speedAt(q.points, d));
+    }
+    return f;
+}
+
+QString BellhopIO::sspText(const UnderwaterOpts &u)
+{
+    const SspField f = sspField(u);
+    if (!f.isValid()) return QString();
+    // カーネルは表の外へ出た射線で止まる。後ろ向きに返る射線もあるので、計算する範囲より
+    // 先まで両側に同じ値を延ばす
+    const double need = 2.0 * (u.rangeMax_km + 1.0) + f.range_km.last();
+    QVector<double> x{ -need };
+    x += f.range_km;
+    x.push_back(need);
+    const auto column = [&](qsizetype i) { return qBound(qsizetype(0), i - 1, f.range_km.size() - 1); };
+    QString text;
+    QTextStream out(&text);
+    const auto line = [&out](const QVector<double> &v) {
+        for (qsizetype i = 0; i < v.size(); ++i) out << (i ? " " : "") << num(v[i]);
+        out << "\n";
+    };
+    const bool grid = propagation(u) > 0;
+    out << x.size() << "\t! ranges (km), then the sound speed (m/s): one line per depth\n";
+    line(x);
+    if (grid) {
+        // 横方向には一様とみなす
+        out << "2\n";
+        line({ -need, need });
+        out << f.depth_m.size() << "\n";
+        line(f.depth_m);
+    }
+    for (qsizetype iz = 0; iz < f.depth_m.size(); ++iz) {
+        QVector<double> row;
+        for (qsizetype i = 0; i < x.size(); ++i) row.push_back(f.at(column(i), iz));
+        line(row);
+        if (grid) line(row);
+    }
+    return text;
 }
 
 QString BellhopIO::btyText(const UnderwaterOpts &u)
@@ -404,6 +505,13 @@ QString BellhopIO::envText(const UnderwaterOpts &u, const Receiver *rx)
     if (useBty && bottomDepth > ssp.last().depth_m)
         ssp.push_back({ bottomDepth, ssp.last().c_mps });
 
+    // 距離で変わるときは、.ssp と同じ深さの並びにする (音速は .ssp の値で上書きされる)
+    const SspField field = sspField(u);
+    if (field.isValid()) {
+        ssp.clear();
+        for (qsizetype i = 0; i < field.depth_m.size(); ++i) ssp.push_back({ field.depth_m[i], field.at(0, i) });
+    }
+
     // ── 音源深度: 既定 0 なら従来どおり自動 (最大深度の 10%、1 m 以上・底より上) ──
     const double srcDepth = BellhopIO::sourceDepth(u);
 
@@ -413,9 +521,8 @@ QString BellhopIO::envText(const UnderwaterOpts &u, const Receiver *rx)
     out << "'OpenFDTD-X underwater (" << u.bottomType << " bottom)'\t! TITLE\n";
     out << num(u.sonarFreq_kHz * 1000.0) << "\t\t\t! FREQ (Hz)\n";
     out << "1\t\t\t! NMEDIA\n";
-    out << "'" << sspOption(u)
-        << (surfaceSigma(u) > 0.0 ? "'\t\t\t! SSPOPT (C-linear, surface reflection table, dB/wavelength"
-                                  : "'\t\t\t! SSPOPT (C-linear, vacuum surface, dB/wavelength")
+    out << "'" << sspOption(u) << "'\t\t\t! SSPOPT (" << (field.isValid() ? "range-dependent" : "C-linear")
+        << (surfaceSigma(u) > 0.0 ? ", surface reflection table, dB/wavelength" : ", vacuum surface, dB/wavelength")
         << (u.tlAbsorb ? ", Thorp volume attenuation" : "") << ")\n";
     // SIGMA = 海面の RMS 粗さ [m] (有義波高から。既定は鏡面 = 0)。bellhopcxx は読み捨てるので、
     // 効くのは .trc のほう。ほかの BELLHOP 系の入力と見比べられるように値は書いておく

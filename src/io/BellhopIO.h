@@ -22,6 +22,10 @@
 // (include/bhc/structs.hpp "Read and echoed but never used")。粗さがあるときは、
 // 角度ごとの反射係数の表を .trc に書き、SSPOPT の 2 文字目を 'F' にして読ませる。
 // 粗さが無ければ書かず、.env は従来とバイト一致する。
+//
+// 距離で変わる音速 (.ssp): UnderwaterOpts::sspSections があるとき、SSPOPT の 1 文字目を
+// 'Q' (Nx2D / 3D では 'H') にして、距離 × 深さの音速の表を .ssp に書く。.env の断面は
+// 深さの並びとして要るだけで、音速は .ssp の値で上書きされる。無ければ従来とバイト一致する。
 #pragma once
 #include <QString>
 #include <QStringList>
@@ -44,7 +48,7 @@ public:
     struct Receiver { double depth_m = 0.0, range_km = 0.0; };
     static QString envText(const UnderwaterOpts &u, const Receiver *rx = nullptr);
 
-    // <dir>/<base>.env と、それが参照する .bty / .sbp / .trc を書く。
+    // <dir>/<base>.env と、それが参照する .bty / .sbp / .trc / .ssp を書く。
     // removeStale なら、要らない付随ファイルが残っていれば消す (実行フォルダー用)。
     // log には書いた付随ファイルを 1 行ずつ足す
     static bool writeCase(const UnderwaterOpts &u, const QString &dir, const QString &base,
@@ -71,6 +75,18 @@ public:
     static QString sbpText(const Project &p);
     static QString btyText(const UnderwaterOpts &u);
     static QString sbpText(const UnderwaterOpts &u);
+
+    // 距離ごとの断面を、共通の深さ (海面〜海底の最深点) にそろえた表。断面が無ければ空
+    struct SspField {
+        QVector<double> range_km;                  // 先頭は 0
+        QVector<double> depth_m;                   // 先頭は 0、末尾は bottomDepth()
+        QVector<double> c_mps;                     // [距離 × 深さ]
+        bool isValid() const { return range_km.size() >= 2; }
+        double at(qsizetype ir, qsizetype iz) const { return c_mps[ir * depth_m.size() + iz]; }
+    };
+    static SspField sspField(const UnderwaterOpts &u);
+    // .ssp テキスト。距離で変わらなければ空文字列を返す
+    static QString sspText(const UnderwaterOpts &u);
 
     // .trc (海面の反射係数の表) テキスト。粗さが無ければ空文字列を返す。
     static QString trcText(const UnderwaterOpts &u);

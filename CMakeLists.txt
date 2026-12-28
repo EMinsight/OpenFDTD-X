@@ -372,6 +372,8 @@ set(CORE_SOURCES
     src/io/ShdReader.cpp
     src/io/UnderwaterPe.cpp
     src/io/UnderwaterPe.h
+    src/io/SoundSpeedCsv.cpp
+    src/io/SoundSpeedCsv.h
     src/io/ShdReader.h
     src/io/Touchstone.cpp
     src/io/Touchstone.h
@@ -1223,6 +1225,20 @@ if(BUILD_TESTS)
     add_test(NAME underwater.ocean_export COMMAND ofdx_test_ocean_export)
     if(UNIX)
         set_tests_properties(underwater.ocean_export PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 水中音響タブの、距離ごとの音速の断面
+    qt_add_executable(ofdx_test_ssp_sections tests/test_ssp_sections.cpp)
+    target_include_directories(ofdx_test_ssp_sections PRIVATE src)
+    target_link_libraries(ofdx_test_ssp_sections PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_ssp_sections PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.ssp_sections COMMAND ofdx_test_ssp_sections)
+    if(UNIX)
+        set_tests_properties(underwater.ssp_sections PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

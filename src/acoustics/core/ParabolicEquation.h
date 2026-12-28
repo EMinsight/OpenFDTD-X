@@ -14,6 +14,7 @@
 // 深さ方向は密度と音速の段差を要素の途中に置ける 2 次精度の差分、距離方向は split-step
 // Padé。海面は圧力 0。海底は液体の半無限層で、下の方で音を吸収させて打ち切る (横波は扱わない)。
 // 海底が傾く所は、区間ごとに平らな海底で置き換え、段差で √(1/ρc)·p を保つ [2]。
+// 音速が距離で変わる所も同じで、区間の真ん中の音速で一様とみなす。
 #pragma once
 
 #include <complex>
@@ -25,11 +26,18 @@ namespace ofd {
 namespace acoustics {
 namespace pe {
 
+// 音源から離れた位置の音速の断面。speed[i] は Input::speed[i] の深さの音速
+struct Profile {
+    double range_m = 0.0;
+    std::vector<double> speed;
+};
+
 struct Input {
     double freq_Hz = 100.0;
     double sourceDepth_m = 50.0;
     double maxAngle_deg = 40.0;                       // 初期場に含める角度 (水平から)
     std::vector<std::pair<double, double>> speed;     // (深さ m, 音速 m/s)、深さの昇順。区分線形
+    std::vector<Profile> along;                       // 距離 (> 0) の昇順。空なら speed を全部の距離で使う
     std::vector<std::pair<double, double>> bottom;    // (距離 m, 水深 m)、距離の昇順。区分線形
     double bottomSpeed = 1650.0, bottomDensity = 1.9; // m/s、水に対する比
     double bottomAttenuation = 0.5;                   // dB/λ
@@ -68,6 +76,8 @@ std::complex<double> propagator(const std::vector<Term> &terms, double X);
 
 double thorpAttenuation_dBpkm(double freq_Hz);
 double seabedDepth(const Input &in, double range_m);
+// 距離 range_m の音速の断面 (深さは in.speed と同じ)。断面の間は距離で直線、端の外は端の値
+std::vector<std::pair<double, double>> speedProfile(const Input &in, double range_m);
 
 } // namespace pe
 } // namespace acoustics

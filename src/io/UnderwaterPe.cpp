@@ -42,6 +42,17 @@ acoustics::pe::Input underwaterPeInput(const UnderwaterOpts &u)
         if (!in.speed.empty() && !(s.depth_m > in.speed.back().first)) in.speed.back().second = s.c_mps;
         else in.speed.push_back({ s.depth_m, s.c_mps });
     }
+    const BellhopIO::SspField field = BellhopIO::sspField(u);
+    if (field.isValid()) {
+        in.speed.clear();
+        for (qsizetype i = 0; i < field.depth_m.size(); ++i) in.speed.push_back({ field.depth_m[i], field.at(0, i) });
+        for (qsizetype r = 1; r < field.range_km.size(); ++r) {
+            acoustics::pe::Profile p;
+            p.range_m = field.range_km[r] * 1000.0;
+            for (qsizetype i = 0; i < field.depth_m.size(); ++i) p.speed.push_back(field.at(r, i));
+            in.along.push_back(p);
+        }
+    }
     const double deepest = BellhopIO::bottomDepth(u);
     const QVector<BathyPoint> track = BellhopIO::track(u);
     if (track.size() >= 2)
@@ -104,6 +115,8 @@ double seabedCriticalAngle(const acoustics::pe::Input &in)
 {
     double slowest = in.speed.empty() ? 1500.0 : in.speed.front().second;
     for (const auto &s : in.speed) slowest = std::min(slowest, s.second);
+    for (const acoustics::pe::Profile &p : in.along)
+        for (const double c : p.speed) slowest = std::min(slowest, c);
     return in.bottomSpeed > slowest ? std::acos(slowest / in.bottomSpeed) * 180.0 / 3.14159265358979323846 : 0.0;
 }
 

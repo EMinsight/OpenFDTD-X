@@ -193,11 +193,14 @@ const bool s_i18n = [] {
     I18n::reg("oe_apply_note",
               "▸ 適用: SSP・底質・伝搬距離を水中音響タブへ反映。Bellhop "
               "環境ファイル (.env) と地形 (.bty) は計算実行時にも自動生成"
-              "される。SSP ファイル (.ssp) の書出しは未実装。",
+              "される。適用する音速は、どの距離でも同じ断面。距離で変わる音速は"
+              "水中音響タブで断面を足す (前に足した断面は、適用すると消える)。",
               "▸ Apply transfers the SSP, sediment and range to the "
               "underwater acoustics tab. The Bellhop environment file (.env) "
               "and the bathymetry (.bty) are generated automatically when a "
-              "run starts. Writing an SSP (.ssp) file is not implemented.");
+              "run starts. The applied profile is the same at every range; add "
+              "profiles in the underwater acoustics tab for a sea that changes "
+              "with range (applying removes profiles added before).");
     I18n::reg("oe_bty_note",
               "▸ 海域水深から合成した参考断面です (実地形データ未使用)。",
               "▸ Synthetic reference section derived from the area depth "
@@ -1569,6 +1572,7 @@ void OceanEnvironmentTab::applyToSolver()
 
     if (m_chkSsp->isChecked()) {
         u.ssp.clear();
+        u.sspSections.clear();            // 前の海域の、離れた位置の断面は使えない
         u.ssp.reserve(m_ssp.size());
         for (const OeSspPoint &p : m_ssp)
             u.ssp.push_back({ double(p.z), p.c });

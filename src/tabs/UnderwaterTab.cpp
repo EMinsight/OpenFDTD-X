@@ -6,6 +6,7 @@
 #include "../io/BeamPatternCsv.h"
 #include "../io/BellhopIO.h"
 #include "../io/ShdReader.h"
+#include "../io/SoundSpeedCsv.h"
 #include "../io/UnderwaterPe.h"
 #include "../core/SourceDirectivity.h"
 #include "../widgets/MiniPlot.h"
@@ -131,6 +132,43 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_calc_value", "(計算値)", "(computed)");
     I18n::reg("uwx_sofar_depth", "→ SOFARチャネル深度 ~%1m",
               "→ SOFAR channel axis ≈ %1 m");
+    // 距離で変わる音速 (断面を足したときだけ .ssp を書く)
+    I18n::reg("uws_at", "断面の位置", "Profile at");
+    I18n::reg("uws_source", "0 km (音源の位置)", "0 km (at the source)");
+    I18n::reg("uws_range", "音源からの距離", "Range from the source");
+    I18n::reg("uws_add", "断面を追加", "Add a profile");
+    I18n::reg("uws_drop", "断面を削除", "Delete the profile");
+    I18n::reg("uws_csv", "CSV を読み込む…", "Load CSV…");
+    I18n::reg("uws_one",
+        "音速は、どの距離でも同じとして計算します。離れた位置の断面を追加すると、距離で変わる海になります。",
+        "The sound speed is the same at every range. Add a profile at another range to make the sea change with range.");
+    I18n::reg("uws_many",
+        "%1 個の断面の間は、音速を距離で直線的に補います。いちばん遠い断面 (%2 km) より先は、その断面と同じです。"
+        "図の濃い線が編集中の断面、薄い線がほかの距離の断面です。",
+        "Between the %1 profiles the sound speed changes linearly with range. Beyond the farthest profile (%2 km) it stays "
+        "the same. The dark line in the plot is the profile being edited; the pale lines are the others.");
+    I18n::reg("uws_3d", "方位方向の広がりを計算するときは、伝搬方位と直角の向きには一様とみなします。",
+              "With spreading in bearing, the sea is taken as uniform across the track.");
+    I18n::reg("uws_csv_tip",
+        "列は「距離 [km], 深さ [m], 音速 [m/s]」です。音速の代わりに「水温 [℃], 塩分」の 2 列でも読めます。"
+        "距離の列が無ければ、断面 1 つとして読みます。",
+        "Columns: range [km], depth [m], sound speed [m/s]. Two columns with temperature [°C] and salinity may replace the "
+        "speed. Without a range column the file is read as one profile.");
+    I18n::reg("uws_loaded", "%1 から、%2 個の断面 (%3 点) を読み込みました。", "Read %2 profiles (%3 points) from %1.");
+    I18n::reg("uws_computed", "音速は水温と塩分から Mackenzie (1981) の式で求めました。",
+              "The sound speed was computed from temperature and salinity (Mackenzie 1981).");
+    I18n::reg("uws_e_open", "ファイルを開けませんでした。", "The file could not be opened.");
+    I18n::reg("uws_e_large", "ファイルが大きすぎます (上限 32 MB)。", "The file is too large (limit 32 MB).");
+    I18n::reg("uws_e_cols", "%1 行目: 列が足りないか、見出しから深さと音速 (または水温と塩分) の列を決められません。",
+              "Line %1: columns are missing, or the depth and speed (or temperature and salinity) columns cannot be identified.");
+    I18n::reg("uws_e_number", "%1 行目: 数値として読めない値があります。", "Line %1: a value is not a number.");
+    I18n::reg("uws_e_range", "%1 行目: 距離が 0〜20000 km の範囲にありません。", "Line %1: the range is outside 0–20000 km.");
+    I18n::reg("uws_e_depth", "%1 行目: 深さが 0〜12000 m の範囲にありません。", "Line %1: the depth is outside 0–12000 m.");
+    I18n::reg("uws_e_speed", "%1 行目: 音速が 1000〜2000 m/s の範囲にありません。",
+              "Line %1: the sound speed is outside 1000–2000 m/s.");
+    I18n::reg("uws_e_water", "%1 行目: 水温か塩分が海水の範囲 (−4〜45 ℃、0〜45) にありません。",
+              "Line %1: the temperature or salinity is outside −4–45 °C or 0–45.");
+    I18n::reg("uws_e_empty", "データの行がありません。", "There are no data rows.");
     // 海洋環境 — 水温はモック (i18n.js uw_temp) が「水温 [℃] / Water temp [℃]」。
     // I18n.cpp の共通 uw_temp は旧表記なので、表示だけモックに合わせる。
     I18n::reg("uwx_temp", "水温 [℃]", "Water temp [℃]");
@@ -551,9 +589,10 @@ UwSspPlot::UwSspPlot(QWidget *parent)
     setMinimumSize(310, 130);
 }
 
-void UwSspPlot::setProfile(const QVector<QPointF> &pts)
+void UwSspPlot::setProfile(const QVector<QPointF> &pts, const QVector<QVector<QPointF>> &others)
 {
     m_pts = pts;
+    m_others = others;
     update();
 }
 
@@ -569,11 +608,15 @@ void UwSspPlot::paintEvent(QPaintEvent *)
 
     // mock の xRange=[1480,1540] / yRange=[5000,0] を既定とし、外れる点は含める
     double cLo = 1480, cHi = 1540, dMax = 5000;
-    for (const QPointF &pt : m_pts) {
-        cLo = std::min(cLo, pt.x() - 5.0);
-        cHi = std::max(cHi, pt.x() + 5.0);
-        dMax = std::max(dMax, pt.y());
-    }
+    const auto include = [&](const QVector<QPointF> &pts) {
+        for (const QPointF &pt : pts) {
+            cLo = std::min(cLo, pt.x() - 5.0);
+            cHi = std::max(cHi, pt.x() + 5.0);
+            dMax = std::max(dMax, pt.y());
+        }
+    };
+    include(m_pts);
+    for (const QVector<QPointF> &o : m_others) include(o);
     if (cHi <= cLo) cHi = cLo + 1.0;
     if (dMax <= 0) dMax = 1.0;
 
@@ -598,6 +641,13 @@ void UwSspPlot::paintEvent(QPaintEvent *)
                    Qt::AlignRight | Qt::AlignVCenter, QString::number(gd, 'g', 4));
     }
 
+    QColor pale(kAccUw);
+    pale.setAlpha(90);
+    p.setPen(QPen(pale, 1.2));
+    for (const QVector<QPointF> &o : m_others)
+        for (int i = 1; i < o.size(); ++i)
+            p.drawLine(QPointF(X(o[i - 1].x()), Y(o[i - 1].y())), QPointF(X(o[i].x()), Y(o[i].y())));
+
     // プロファイル (深度は下向き)
     p.setPen(QPen(QColor(kAccUw), 1.8));
     QPainterPath path;
@@ -614,7 +664,7 @@ void UwSspPlot::paintEvent(QPaintEvent *)
     // 軸ラベル
     p.setPen(palette().text().color());
     p.drawText(QRectF(plot.left(), height() - 15, plot.width(), 14),
-               Qt::AlignCenter, QStringLiteral("c [m/s]"));
+               Qt::AlignCenter, I18n::tr("uw_speed"));
     p.save();
     p.translate(10, plot.center().y());
     p.rotate(-90);
@@ -810,6 +860,33 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
 
     // SSP table
     auto *sp = new SectionBox(I18n::tr("uw_ssp"), body);
+    m_sspAt = new QComboBox(sp);
+    m_sspAt->setObjectName(QStringLiteral("uws_at"));
+    m_sspRange = new QDoubleSpinBox(sp);
+    m_sspRange->setObjectName(QStringLiteral("uws_range"));
+    m_sspRange->setRange(0.0, 20000.0);
+    m_sspRange->setDecimals(3);
+    m_sspRange->setSuffix(QStringLiteral(" km"));
+    m_sspRange->setKeyboardTracking(false);
+    auto *at = new QFormLayout();
+    at->addRow(I18n::tr("uws_at"), m_sspAt);
+    at->addRow(I18n::tr("uws_range"), m_sspRange);
+    sp->vbox()->addLayout(at);
+    auto *sections = new QHBoxLayout();
+    auto *sectionAdd = new QPushButton(I18n::tr("uws_add"), sp);
+    sectionAdd->setObjectName(QStringLiteral("uws_add"));
+    m_sspDrop = new QPushButton(I18n::tr("uws_drop"), sp);
+    m_sspDrop->setObjectName(QStringLiteral("uws_drop"));
+    auto *csv = new QPushButton(I18n::tr("uws_csv"), sp);
+    csv->setToolTip(I18n::tr("uws_csv_tip"));
+    sections->addWidget(sectionAdd);
+    sections->addWidget(m_sspDrop);
+    sections->addWidget(csv);
+    sections->addStretch(1);
+    sp->vbox()->addLayout(sections);
+    m_sspNote = mutedLabel(QString(), sp);
+    m_sspNote->setObjectName(QStringLiteral("uws_note"));
+    sp->vbox()->addWidget(m_sspNote);
     m_ssp = new QTableWidget(0, 2, sp);
     m_ssp->setHorizontalHeaderLabels({ I18n::tr("uw_depth"), I18n::tr("uw_speed") });
     m_ssp->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
@@ -1019,15 +1096,52 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
         apply();
     });
 
+    connect(m_sspAt, &QComboBox::currentIndexChanged, this, [this] {
+        if (!m_updating) showSection();
+    });
+    connect(m_sspRange, &QDoubleSpinBox::valueChanged, this, [this](double km) {
+        auto &all = m_p->underwater().sspSections;
+        const int at = m_sspAt->currentIndex() - 1;
+        if (m_updating || at < 0 || at >= all.size()) return;
+        if (!(km > 0.0)) { showSection(); return; }   // 0 km は音源の位置の断面
+        SspSection moved = all.takeAt(at);
+        moved.range_km = km;
+        int i = 0;
+        while (i < all.size() && all[i].range_km <= km) ++i;
+        all.insert(i, moved);
+        selectSection(i + 1);
+        m_p->touch();
+    });
+    connect(sectionAdd, &QPushButton::clicked, this, [this] {
+        UnderwaterOpts &u = m_p->underwater();
+        const double last = u.sspSections.isEmpty() ? 0.0 : u.sspSections.last().range_km;
+        SspSection s{ last + std::max(1.0, std::round(u.rangeMax_km / 4.0)), profile() };
+        if (s.points.isEmpty()) s.points = { { 0.0, 1500.0 }, { 100.0, 1500.0 } };
+        u.sspSections.push_back(s);
+        selectSection(int(u.sspSections.size()));
+        m_p->touch();
+    });
+    connect(m_sspDrop, &QPushButton::clicked, this, [this] {
+        auto &all = m_p->underwater().sspSections;
+        const int at = m_sspAt->currentIndex() - 1;
+        if (at < 0 || at >= all.size()) return;
+        all.removeAt(at);
+        selectSection(at);
+        m_p->touch();
+    });
+    connect(csv, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, I18n::tr("uws_csv"), QString(), I18n::tr("uw_flt_table"));
+        if (!path.isEmpty()) importSsp(path);
+    });
     connect(add, &QPushButton::clicked, this, [this] {
-        auto &ssp = m_p->underwater().ssp;
+        auto &ssp = profile();
         const double depth = ssp.isEmpty() ? 0 : ssp.last().depth_m + 500;
         ssp.push_back({ depth, 1500 });
         refresh();
         m_p->touch();
     });
     connect(del, &QPushButton::clicked, this, [this] {
-        auto &ssp = m_p->underwater().ssp;
+        auto &ssp = profile();
         const int r = m_ssp->currentRow();
         if (r >= 0 && r < ssp.size()) {
             ssp.removeAt(r);
@@ -1099,9 +1213,69 @@ void UnderwaterTab::apply()
     m_p->touch();
 }
 
+QVector<SSPPoint> &UnderwaterTab::profile()
+{
+    UnderwaterOpts &u = m_p->underwater();
+    const int at = m_sspAt->currentIndex() - 1;
+    return at >= 0 && at < u.sspSections.size() ? u.sspSections[at].points : u.ssp;
+}
+
+void UnderwaterTab::selectSection(int index)
+{
+    const UnderwaterOpts &u = m_p->underwater();
+    {
+        QSignalBlocker block(m_sspAt);
+        m_sspAt->clear();
+        m_sspAt->addItem(I18n::tr("uws_source"));
+        for (const SspSection &s : u.sspSections) m_sspAt->addItem(QStringLiteral("%1 km").arg(s.range_km, 0, 'g', 6));
+        m_sspAt->setCurrentIndex(qBound(0, index, int(u.sspSections.size())));
+    }
+    showSection();
+}
+
+void UnderwaterTab::showSection()
+{
+    const UnderwaterOpts &u = m_p->underwater();
+    const int at = m_sspAt->currentIndex() - 1;
+    const bool side = at >= 0 && at < u.sspSections.size();
+    const bool was = m_updating;
+    m_updating = true;
+    m_sspRange->setValue(side ? u.sspSections[at].range_km : 0.0);
+    m_sspRange->setEnabled(side);
+    m_sspDrop->setEnabled(side);
+    const QVector<SSPPoint> &pts = side ? u.sspSections[at].points : u.ssp;
+    m_ssp->setRowCount(pts.size());
+    for (int r = 0; r < pts.size(); ++r) {
+        m_ssp->setItem(r, 0, new QTableWidgetItem(QString::number(pts[r].depth_m, 'g', 8)));
+        m_ssp->setItem(r, 1, new QTableWidgetItem(QString::number(pts[r].c_mps, 'g', 8)));
+    }
+    m_updating = was;
+    if (!m_updating) updateDerived();
+}
+
+// 距離ごとの音速の表 (CSV)。読めなければ何も変えない
+bool UnderwaterTab::importSsp(const QString &path)
+{
+    const sspcsv::Result r = sspcsv::load(path);
+    static const char *const kErrors[] = { "", "uws_e_open", "uws_e_large", "uws_e_cols", "uws_e_number", "uws_e_range",
+                                           "uws_e_depth", "uws_e_speed", "uws_e_water", "uws_e_empty" };
+    if (r.error != sspcsv::Error::None) {
+        const QString text = I18n::tr(kErrors[int(r.error)]);
+        m_sspNote->setText(text.contains(QLatin1String("%1")) ? text.arg(r.line) : text);
+        return false;
+    }
+    sspcsv::apply(r, &m_p->underwater());
+    selectSection(0);
+    m_p->touch();
+    QString text = I18n::tr("uws_loaded").arg(QFileInfo(path).fileName()).arg(r.sections.size()).arg(r.points);
+    if (r.computed) text += QLatin1Char('\n') + I18n::tr("uws_computed");
+    m_sspNote->setText(text + QLatin1Char('\n') + m_sspNote->text());
+    return true;
+}
+
 void UnderwaterTab::applySsp()
 {
-    auto &ssp = m_p->underwater().ssp;
+    auto &ssp = profile();
     for (int r = 0; r < m_ssp->rowCount() && r < ssp.size(); ++r) {
         if (auto *it = m_ssp->item(r, 0)) ssp[r].depth_m = it->text().toDouble();
         if (auto *it = m_ssp->item(r, 1)) ssp[r].c_mps = it->text().toDouble();
@@ -1290,18 +1464,29 @@ void UnderwaterTab::updateDerived()
     m_c0->setText(QStringLiteral("%1 m/s")
         .arg(refSoundSpeed(u.waterTemp_C, u.salinity_psu), 0, 'f', 1));
 
-    QVector<QPointF> pts;
+    const QVector<SSPPoint> &ssp = profile();
+    const auto curve = [](const QVector<SSPPoint> &p) {
+        QVector<QPointF> out;
+        for (const SSPPoint &s : p) out.push_back(QPointF(s.c_mps, s.depth_m));
+        return out;
+    };
     int cMinIdx = -1;
-    for (int i = 0; i < u.ssp.size(); ++i) {
-        pts.push_back(QPointF(u.ssp[i].c_mps, u.ssp[i].depth_m));
-        if (cMinIdx < 0 || u.ssp[i].c_mps < u.ssp[cMinIdx].c_mps) cMinIdx = i;
-    }
-    m_sspPlot->setProfile(pts);
+    for (int i = 0; i < ssp.size(); ++i)
+        if (cMinIdx < 0 || ssp[i].c_mps < ssp[cMinIdx].c_mps) cMinIdx = i;
+    QVector<QVector<QPointF>> others;
+    if (!u.sspSections.isEmpty()) others.push_back(curve(u.ssp));
+    for (const SspSection &s : u.sspSections) others.push_back(curve(s.points));
+    m_sspPlot->setProfile(curve(ssp), others);
+    QString note = u.sspSections.isEmpty()
+        ? I18n::tr("uws_one")
+        : I18n::tr("uws_many").arg(u.sspSections.size() + 1).arg(u.sspSections.last().range_km, 0, 'g', 6);
+    if (!u.sspSections.isEmpty() && BellhopIO::propagation(u) > 0) note += QLatin1Char('\n') + I18n::tr("uws_3d");
+    m_sspNote->setText(note);
 
     // SOFAR チャネル軸 = 音速最小層の深度
     if (cMinIdx >= 0) {
         m_sofarHint->setText(I18n::tr("uwx_sofar_depth")
-            .arg(qRound(u.ssp[cMinIdx].depth_m)));
+            .arg(qRound(ssp[cMinIdx].depth_m)));
         m_sofarHint->show();
     } else {
         m_sofarHint->hide();
@@ -1569,13 +1754,7 @@ void UnderwaterTab::refresh()
         m_peFine->setChecked(u.peFine);
     }
 
-    m_ssp->setRowCount(u.ssp.size());
-    for (int r = 0; r < u.ssp.size(); ++r) {
-        m_ssp->setItem(r, 0, new QTableWidgetItem(
-            QString::number(u.ssp[r].depth_m, 'g', 8)));
-        m_ssp->setItem(r, 1, new QTableWidgetItem(
-            QString::number(u.ssp[r].c_mps, 'g', 8)));
-    }
+    selectSection(m_sspAt->currentIndex());
     m_updating = false;
     updateDerived();
 }

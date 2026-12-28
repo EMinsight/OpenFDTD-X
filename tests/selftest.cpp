@@ -51,6 +51,7 @@
 #include "io/BeamPatternCsv.h"
 #include "io/NkCsv.h"
 #include "io/BellhopIO.h"
+#include "io/SoundSpeedCsv.h"
 #include "io/ShdReader.h"
 #include "io/TlSlice.h"
 #include "io/ArrReader.h"
@@ -13431,6 +13432,89 @@ static void testBellhop()
             check(!BellhopIO::writeCase(u, dir.filePath("missing"), "c", nullptr, true, &err) && err.contains(".env"),
                   "bellhop: a folder that is not there is reported");
         }
+        // 音速が距離で変わる: 断面を共通の深さにそろえ、.ssp に距離 × 深さの表を書く
+        {
+            UnderwaterOpts v;
+            v.ssp = { { 0, 1510 }, { 100, 1490 } };
+            v.rangeMax_km = 10;
+            const QString plain = BellhopIO::envText(v);
+            check(BellhopIO::sspText(v).isEmpty() && !BellhopIO::sspField(v).isValid() && plain.split('\n')[3].startsWith("'CVW'"),
+                  "bellhop: one profile needs no sound-speed file");
+            v.sspSections = { { 6.0, { { 20, 1500 }, { 0, 1480 }, { 140, 1470 } } }, { 2.0, { { 50, 1505 } } } };
+            const BellhopIO::SspField f = BellhopIO::sspField(v);
+            check(f.range_km == QVector<double>({ 0, 2, 6 }) && f.depth_m == QVector<double>({ 0, 20, 50, 100 }),
+                  "bellhop: the sections share one list of depths, cut at the seabed");
+            // 6 km: 0 m 1480 → 20 m 1500 → 140 m 1470 の折れ線で、50 m は 1492.5、100 m は 1480
+            check(std::fabs(f.at(0, 1) - 1506) < 1e-9 && std::fabs(f.at(0, 2) - 1500) < 1e-9 && f.at(1, 0) == 1505 && f.at(1, 3) == 1505
+                      && f.at(2, 0) == 1480 && std::fabs(f.at(2, 2) - 1492.5) < 1e-9 && std::fabs(f.at(2, 3) - 1480) < 1e-9,
+                  "bellhop: speeds between the points of a section");
+            const QStringList ssp = BellhopIO::sspText(v).split('\n');
+            check(ssp.size() == 7 && ssp[0].startsWith("5\t") && ssp[1] == "-28 0 2 6 28" && ssp[2] == "1510 1510 1505 1480 1480"
+                      && ssp[5] == "1490 1490 1505 1480 1480",
+                  "bellhop: the table covers rays beyond the last range on both sides");
+            const QStringList env = BellhopIO::envText(v).split('\n');
+            check(env[3].startsWith("'QVW'") && env[5] == "0 1510 /" && env[6] == "20 1506 /" && env[8] == "100 1490 /",
+                  "bellhop: the .env lists the same depths");
+            v.propagation = 2;
+            const QStringList grid = BellhopIO::sspText(v).split('\n');
+            check(BellhopIO::sspOption(v) == "HVW" && grid.size() == 15 && grid[2] == "2" && grid[3] == "-28 28" && grid[4] == "4"
+                      && grid[5] == "0 20 50 100" && grid[6] == grid[7] && grid[6] == ssp[2],
+                  "bellhop: 3D takes the sea as uniform across the track");
+            v.propagation = 0;
+            QTemporaryDir dir;
+            QString err;
+            QStringList log;
+            const auto has = [&] { return QFile::exists(dir.filePath("c.ssp")); };
+            check(BellhopIO::writeCase(v, dir.path(), "c", nullptr, true, &err, &log) && has() && log.size() == 1
+                      && log[0].contains("3 profiles x 4"), "bellhop: the sound-speed file is written with the case");
+            v.sspSections.clear();
+            check(BellhopIO::writeCase(v, dir.path(), "c", nullptr, true, &err) && !has() && BellhopIO::envText(v) == plain,
+                  "bellhop: without sections the case is as before");
+            // .ofdx
+            Project a, b;
+            check(!OfdxIO::serialize(a).contains("ssp_sections"), "bellhop: sections are written only when there are any");
+            a.underwater().sspSections = { { 2.5, { { 0, 1480 }, { 70, 1475.5 } } } };
+            const QString path = dir.filePath("s.ofdx");
+            check(OfdxIO::save(path, a, nullptr) && OfdxIO::load(path, b, nullptr) && b.underwater().sspSections.size() == 1
+                      && b.underwater().sspSections[0].range_km == 2.5 && b.underwater().sspSections[0].points.size() == 2
+                      && b.underwater().sspSections[0].points[1].c_mps == 1475.5, "bellhop: sections survive a save");
+            check(OfdxIO::save(path, Project(), nullptr) && OfdxIO::load(path, b, nullptr) && b.underwater().sspSections.isEmpty(),
+                  "bellhop: a file without sections clears them");
+        }
+        // 音速の表 (CSV)
+        {
+            using namespace sspcsv;
+            check(std::fabs(mackenzie(25, 35, 1000) - 1550.744) < 1e-3, "ssp csv: Mackenzie check value");
+            Result r = parse("# cast\n0, 0, 1500\n0, 50, 1490\n5, 60, 1470\n5, 0, 1480\n");
+            check(r.error == Error::None && r.sections.size() == 2 && r.points == 4 && !r.computed && r.sections[1].range_km == 5
+                      && r.sections[1].points[0].depth_m == 0 && r.sections[1].points[1].c_mps == 1470,
+                  "ssp csv: range, depth, speed");
+            r = parse(QStringLiteral("塩分,水温 [℃],深さ [m],距離 [m]\r\n35,25,1000,3000\r\n34,10,0,3000\r\n"));
+            check(r.error == Error::None && r.computed && r.sections.size() == 1 && r.sections[0].range_km == 3
+                      && std::fabs(r.sections[0].points[1].c_mps - 1550.744) < 1e-3,
+                  "ssp csv: columns are found by their names");
+            r = parse("Depth\tSound speed\n0\t1500\n10\t1501\n");
+            check(r.error == Error::None && r.sections.size() == 1 && r.sections[0].range_km == 0 && r.points == 2, "ssp csv: one profile");
+            UnderwaterOpts v;
+            v.sspSections = { { 1, { { 0, 1500 } } } };
+            apply(r, &v);
+            check(v.ssp.size() == 2 && v.ssp[1].c_mps == 1501 && v.sspSections.isEmpty(), "ssp csv: one profile holds at every range");
+            apply(parse("2 0 1500\n4 0 1480\n"), &v);
+            check(v.ssp.size() == 2 && v.ssp[1].c_mps == 1500 && v.sspSections.size() == 2 && v.sspSections[0].range_km == 2,
+                  "ssp csv: the nearest profile holds back to the source");
+            const struct { const char *text; Error error; int line; } bad[] = {
+                { "", Error::Empty, 0 }, { "1\n", Error::Columns, 1 }, { "depth,foo\n0,1\n", Error::Columns, 1 },
+                { "0,0,1500\n0,10\n", Error::Columns, 2 }, { "0,0,1500\n0,x,1500\n", Error::Number, 2 },
+                { "-1,0,1500\n", Error::Range, 1 }, { "0,-5,1500\n", Error::Depth, 1 }, { "0,0,15\n", Error::Speed, 1 },
+                { "0,0,80,35\n", Error::Water, 1 },
+            };
+            bool all = true;
+            for (const auto &q : bad) {
+                r = parse(QString::fromUtf8(q.text));
+                all = all && r.error == q.error && r.line == q.line && r.sections.isEmpty();
+            }
+            check(all, "ssp csv: errors name the line");
+        }
         // 鏡面が優先 (両方チェックされても粗さは入らない)
         u.surfSpecular = true;
         check(BellhopIO::surfaceSigma(u) == 0.0,
@@ -18005,6 +18089,81 @@ static void testParabolicEquation()
         int calls = 0;
         const Result stopped = solve(in, [&](double p) { ++calls; return p < 0.2; });
         check(stopped.cancelled && !stopped.valid && calls > 0, "pe: cancel");
+    }
+    // 音速が距離で変わる水: 水平に進む細いビームは位相 ∫ω/c dr、振幅 √(c(R)/平均の c)/R
+    // (上下の広がりが ∫c dr に比例し、p²/(ρc) × 断面積が保たれる)。海底は水と同じにする
+    {
+        for (const double c1 : { 1530.0, 1470.0 }) {
+            Input in;
+            in.freq_Hz = 150;
+            in.sourceDepth_m = 400;
+            in.maxAngle_deg = 30;
+            in.speed = { { 0, 1500 }, { 900, 1500 } };
+            in.bottom = { { 0, 900 } };
+            in.bottomSpeed = 1500;
+            in.bottomDensity = 1;
+            in.bottomAttenuation = 0;
+            in.pattern = [](double d) { return std::exp(-d * d / 18.0); };
+            in.depths = { 400 };
+            in.ranges = { 3000 };
+            const std::complex<double> flat(solve(in).pressure[0]);
+            Profile far;
+            far.range_m = 3000;
+            far.speed = { c1, c1 };
+            in.along = { far };
+            const double time = 3000 / (c1 - 1500) * std::log(c1 / 1500);
+            const std::complex<double> ratio = std::complex<double>(solve(in).pressure[0]) / flat
+                                             * std::exp(std::complex<double>(0, -2 * PI * 150 * (time - 2.0)));
+            check(std::fabs(std::arg(ratio)) < 3e-3 && std::fabs(std::abs(ratio) - std::sqrt(c1 / (0.5 * (c1 + 1500)))) < 1e-4,
+                  text("pe: sound speed changing with range", std::arg(ratio), std::abs(ratio)).constData());
+        }
+    }
+    // 相反性: 音源と受波点を入れ替え、断面の並びも逆にすると同じ音圧
+    {
+        Input in;
+        in.freq_Hz = 200;
+        in.sourceDepth_m = 30;
+        in.speed = { { 0, 1520 }, { 40, 1515 }, { 100, 1490 } };
+        in.bottom = { { 0, 100 } };
+        in.depths = { 70 };
+        in.ranges = { 8000 };
+        Profile a, b;
+        a.range_m = 3000;
+        a.speed = { 1490, 1485, 1480 };
+        b.range_m = 6000;
+        b.speed = { 1500, 1530, 1485 };
+        in.along = { a, b };
+        const auto mid = speedProfile(in, 1500);
+        check(mid.size() == 3 && std::fabs(mid[0].second - 1505) < 1e-9 && std::fabs(mid[2].second - 1485) < 1e-9
+                  && speedProfile(in, 0) == in.speed && speedProfile(in, 7000)[1].second == 1530
+                  && std::fabs(speedProfile(in, 4500)[1].second - 1507.5) < 1e-9, "pe: profile between two sections");
+        Input back = in;
+        back.sourceDepth_m = 70;
+        back.depths = { 30 };
+        back.speed = { { 0, 1500 }, { 40, 1530 }, { 100, 1485 } };
+        Profile c = b, d = a, e;
+        c.range_m = 2000;
+        d.range_m = 5000;
+        e.range_m = 8000;
+        e.speed = { 1520, 1515, 1490 };
+        back.along = { c, d, e };
+        const std::complex<double> there(solve(in).pressure[0]), here(solve(back).pressure[0]);
+        check(std::abs(there) > 1e-5 && std::abs(there / here - 1.0) < 0.012,
+              text("pe: reciprocity through changing water", std::abs(there / here), std::arg(there / here)).constData());
+        in.along[1].speed.pop_back();
+        check(!valid(in), "pe: a section of another size is refused");
+        in.along = { b, a };
+        check(!valid(in), "pe: sections must be in order of range");
+        // 画面の設定から
+        UnderwaterOpts u;
+        u.ssp = { { 0, 1510 }, { 60, 1490 } };
+        u.sspSections = { { 4.0, { { 0, 1480 }, { 30, 1470 }, { 90, 1460 } } } };
+        const Input from = underwaterPeInput(u);
+        check(from.speed.size() == 3 && from.along.size() == 1 && from.along[0].range_m == 4000
+                  && std::fabs(from.speed[1].second - 1500) < 1e-9 && std::fabs(from.along[0].speed[2] - 1465) < 1e-9 && valid(from),
+              "pe: sections of the tab reach the solver");
+        check(std::fabs(seabedCriticalAngle(from) - std::acos(1465.0 / u.bottomC_mps) * 180 / PI) < 1e-9,
+              "pe: the critical angle uses the slowest water");
     }
     // 保存: 既定なら何も書かない
     {

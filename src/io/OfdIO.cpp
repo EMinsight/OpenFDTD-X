@@ -1242,6 +1242,16 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 uwObj["bathymetry"] =
                     QJsonObject{ {"source", u.bathySource}, {"points", bty} };
             }
+            if (!u.sspSections.isEmpty()) {
+                QJsonArray sections;
+                for (const SspSection &s : u.sspSections) {
+                    QJsonArray points;
+                    for (const SSPPoint &pt : s.points)
+                        points.append(QJsonObject{ {"depth_m", pt.depth_m}, {"c_mps", pt.c_mps} });
+                    sections.append(QJsonObject{ {"range_km", s.range_km}, {"points", points} });
+                }
+                uwObj["ssp_sections"] = sections;
+            }
             if (u.propagation != d.propagation
                 || u.bearingHalf_deg != d.bearingHalf_deg
                 || u.numBearings != d.numBearings
@@ -2492,6 +2502,15 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 u.bathymetry.push_back({ o.value("range_km").toDouble(),
                                          o.value("depth_m").toDouble() });
             }
+        }
+        u.sspSections.clear();
+        for (const QJsonValue &v : uw["ssp_sections"].toArray()) {
+            const QJsonObject o = v.toObject();
+            SspSection s;
+            s.range_km = o.value("range_km").toDouble();
+            for (const QJsonValue &q : o["points"].toArray())
+                s.points.push_back({ q["depth_m"].toDouble(), q["c_mps"].toDouble() });
+            if (s.range_km > 0.0 && !s.points.isEmpty()) u.sspSections.push_back(s);
         }
         if (uw.contains("bearing")) {
             const QJsonObject b = uw["bearing"].toObject();

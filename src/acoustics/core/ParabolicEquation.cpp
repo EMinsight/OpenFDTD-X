@@ -27,8 +27,9 @@ struct Medium {
     double k0 = 0, omega = 0, waterLoss = 0;          // waterLoss: Im k [1/m]
     double sponge0 = 0, sponge1 = 0;
     const Input *in = nullptr;
+    std::vector<std::pair<double, double>> speed;     // いま解いている距離の断面
 
-    Cplx water(double z) const { return Cplx(omega / line(in->speed, z), waterLoss); }
+    Cplx water(double z) const { return Cplx(omega / line(speed, z), waterLoss); }
     Cplx seabed(double z) const
     {
         double a = in->bottomAttenuation;             // 吸収層: 下へ行くほど強く
@@ -145,6 +146,7 @@ Medium medium(const Input &in)
 {
     Medium m;
     m.in = &in;
+    m.speed = in.speed;
     m.omega = 2.0 * kPi * in.freq_Hz;
     m.k0 = m.omega / line(in.speed, in.sourceDepth_m);
     if (in.thorp) m.waterLoss = thorpAttenuation_dBpkm(in.freq_Hz) / 1000.0 / 8.6858896380650365;
@@ -183,6 +185,45 @@ std::vector<Cplx> starter(const Input &in, const Medium &m, double dz, int cells
 } // namespace
 
 double seabedDepth(const Input &in, double range_m) { return line(in.bottom, range_m); }
+
+std::vector<std::pair<double, double>> speedProfile(const Input &in, double range_m)
+{
+    std::vector<std::pair<double, double>> out = in.speed;
+    double r0 = 0.0;
+    for (std::size_t k = 0; k < in.along.size(); ++k) {
+        const Profile &q = in.along[k];
+        if (range_m <= r0) break;
+        const double t = std::min(1.0, (range_m - r0) / (q.range_m - r0));
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            const double from = k == 0 ? in.speed[i].second : in.along[k - 1].speed[i];
+            out[i].second = from + t * (q.speed[i] - from);
+        }
+        r0 = q.range_m;
+    }
+    return out;
+}
+
+// 距離 x から先で、断面を 1 つの音速で置き換えてよい長さ。区間の中の位相のずれ
+// k |dc/dr| / c · L² / 8 を 0.01 rad 以下にし、断面を測った位置はまたがない
+static double constantStretch(const Input &in, double omega, double x)
+{
+    double r0 = 0.0;
+    for (std::size_t k = 0; k < in.along.size(); ++k) {
+        const Profile &q = in.along[k];
+        if (x < q.range_m * (1.0 - 1e-12)) {
+            double slope = 0.0;
+            for (std::size_t i = 0; i < q.speed.size(); ++i) {
+                const double from = k == 0 ? in.speed[i].second : in.along[k - 1].speed[i];
+                const double c = std::min(from, q.speed[i]);
+                slope = std::max(slope, std::fabs(q.speed[i] - from) / (q.range_m - r0) / (c * c));
+            }
+            const double left = q.range_m - x;
+            return slope > 0.0 ? std::min(left, std::sqrt(0.08 / (omega * slope))) : left;
+        }
+        r0 = q.range_m;
+    }
+    return 1e30;
+}
 
 double thorpAttenuation_dBpkm(double freq_Hz)
 {
@@ -282,6 +323,13 @@ bool valid(const Input &in)
         || !(in.bottomAttenuation >= 0.0) || !(in.quality > 0.0)) return false;
     for (std::size_t i = 0; i < in.speed.size(); ++i)
         if (!(in.speed[i].second > 0.0) || (i && !(in.speed[i].first > in.speed[i - 1].first))) return false;
+    double from = 0.0;
+    for (const Profile &q : in.along) {
+        if (!std::isfinite(q.range_m) || !(q.range_m > from) || q.speed.size() != in.speed.size()) return false;
+        for (const double c : q.speed)
+            if (!std::isfinite(c) || !(c > 0.0)) return false;
+        from = q.range_m;
+    }
     for (std::size_t i = 0; i < in.bottom.size(); ++i)
         if (!(in.bottom[i].second > 0.0) || (i && !(in.bottom[i].first > in.bottom[i - 1].first))) return false;
     return in.sourceDepth_m > 0.0 && in.sourceDepth_m < line(in.bottom, 0.0) && up(in.depths) && up(in.ranges);
@@ -347,6 +395,7 @@ Result solve(const Input &in, const std::function<bool(double)> &progress)
     std::vector<Term> a;
     out.pressure.assign(in.depths.size() * in.ranges.size(), std::complex<float>(0.0f, 0.0f));
     long long done = 0;
+    int held = 0;                                     // いまの音速の断面をあと何刻み使うか
     for (std::size_t j = 0; j < in.ranges.size(); ++j) {
         const double span = in.ranges[j] - at;
         const int n = int(std::ceil(span / g.dr - 1e-9));
@@ -360,7 +409,17 @@ Result solve(const Input &in, const std::function<bool(double)> &progress)
             }
             for (int i = 0; i < n; ++i) {
                 const double d = line(in.bottom, at + (i + 0.5) * dr);
-                if (std::fabs(d - depth) > 1e-6 * g.dz) {
+                bool moved = false;                   // 音速の断面を取り替えたか
+                if (held > 0) --held;
+                else if (!in.along.empty()) {
+                    const double x = at + i * dr;
+                    const int steps = int(std::max(1.0, std::min(double(n - i), std::floor(constantStretch(in, m.omega, x) / dr + 1e-9))));
+                    std::vector<std::pair<double, double>> next = speedProfile(in, x + 0.5 * steps * dr);
+                    held = steps - 1;
+                    moved = next != m.speed;
+                    m.speed.swap(next);
+                }
+                if (moved || std::fabs(d - depth) > 1e-6 * g.dz) {
                     const std::vector<double> before = op.flux;
                     build(m, g.dz, g.cells, depth = d, &op);
                     for (std::size_t q = 0; q < field.size(); ++q)

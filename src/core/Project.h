@@ -1021,6 +1021,12 @@ struct OperaAcousticSettings {
 // ── 水中音響ドメイン拡張 (.ofdx) ────────────────────────────────────────────
 struct SSPPoint { double depth_m; double c_mps; };
 
+// 音源から離れた位置で測った音速の断面 (range_km > 0)。音源の位置の断面は UnderwaterOpts::ssp
+struct SspSection {
+    double range_km = 0.0;
+    QVector<SSPPoint> points;
+};
+
 // 伝搬経路に沿った海底地形の 1 点 (BELLHOP の .bty 1 行に対応)。
 // range_km は音源からの水平距離 [km]、depth_m は海面からの水深 [m]。
 struct BathyPoint { double range_km; double depth_m; };
@@ -1036,6 +1042,9 @@ struct UnderwaterOpts {
     double  waterTemp_C = 15.0;
     double  salinity_psu = 34.5;
     QVector<SSPPoint> ssp;
+    // 距離ごとの音速 (.ofdx "underwater.ssp_sections" — 追加キー)。空なら ssp を全部の
+    // 距離で使う (従来動作)。断面の間は距離で直線的に補い、最後の断面より先はその値
+    QVector<SspSection> sspSections;
     bool    sofar = false;
     QString bottomType = "sand";
     double  bottomC_mps = 1650.0;

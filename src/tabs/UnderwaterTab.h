@@ -22,6 +22,7 @@ namespace ofd {
 
 class MiniPlot;
 class ReceptionPanel;
+struct SSPPoint;
 
 // 伝搬損失 (TL) 断面のヒートマップ。bellhopcxx の <ケース名>.shd を
 // ShdReader で読んだ結果を、距離 (横) × 深度 (縦) で描く。
@@ -70,13 +71,15 @@ class UwSspPlot : public QWidget {
 public:
     explicit UwSspPlot(QWidget *parent = nullptr);
     // pts: x = c [m/s], y = depth [m] (深度昇順)
-    void setProfile(const QVector<QPointF> &pts);
+    // others: 比べるために薄く描く、ほかの距離の断面
+    void setProfile(const QVector<QPointF> &pts, const QVector<QVector<QPointF>> &others = {});
 
 protected:
     void paintEvent(QPaintEvent *) override;
 
 private:
     QVector<QPointF> m_pts;
+    QVector<QVector<QPointF>> m_others;
 };
 
 class UnderwaterTab : public QScrollArea {
@@ -84,6 +87,7 @@ class UnderwaterTab : public QScrollArea {
 public:
     explicit UnderwaterTab(Project *project, QWidget *parent = nullptr);
     ~UnderwaterTab() override;
+    bool importSsp(const QString &path);  // 距離ごとの音速の表 (CSV)
 
 private slots:
     void refresh();
@@ -107,6 +111,9 @@ public:
 private:
     void apply();
     void applySsp();
+    QVector<SSPPoint> &profile();         // 表で編集している断面
+    void selectSection(int index);        // 0 = 音源の位置、1〜 = sspSections
+    void showSection();                   // 選んでいる断面を欄・表・説明へ出す
     void updateSolverView();   // ソルバー切替 → 説明文と条件付きパネルの表示
     void updateDerived();      // 基準音速 c₀ / SOFAR 深度 / SSP プロファイル図
     void updateBeamPattern();  // 指向パターン b(θ) の図と数値 (.sbp と同じ式)
@@ -176,6 +183,10 @@ private:
     QLabel         *m_surfNote = nullptr; // σ = Hs/4 の導出 (海面の節)
     QLabel         *m_beamNote = nullptr; // 射出角の扇 (ソナーの節)
     UwSspPlot      *m_sspPlot;
+    QComboBox      *m_sspAt;              // 編集する断面の位置
+    QDoubleSpinBox *m_sspRange;
+    QPushButton    *m_sspDrop;
+    QLabel         *m_sspNote;
 
     QDoubleSpinBox *m_waveHeight;         // 波高 [m]
     QCheckBox      *m_surfSpecular, *m_surfBragg;
