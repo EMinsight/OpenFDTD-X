@@ -1193,6 +1193,23 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 uwObj["bathymetry"] =
                     QJsonObject{ {"source", u.bathySource}, {"points", bty} };
             }
+            if (u.propagation != d.propagation
+                || u.bearingHalf_deg != d.bearingHalf_deg
+                || u.numBearings != d.numBearings
+                || u.numBearingRays != d.numBearingRays) {
+                uwObj["bearing"] = QJsonObject{
+                    {"propagation", u.propagation},
+                    {"half_width_deg", u.bearingHalf_deg},
+                    {"num_bearings", u.numBearings},
+                    {"num_rays", u.numBearingRays} };
+            }
+            if (u.bathyPlan.isValid()) {
+                QJsonArray z;
+                for (const double v : u.bathyPlan.depth_m) z.append(v);
+                uwObj["bathymetry_plan"] = QJsonObject{
+                    {"source", u.bathyPlan.source}, {"n", u.bathyPlan.n},
+                    {"half_km", u.bathyPlan.half_km}, {"depth_m", z} };
+            }
             if (u.runMode != d.runMode || u.beamType != d.beamType
                 || u.numRays != d.numRays || u.angleMin_deg != d.angleMin_deg
                 || u.angleMax_deg != d.angleMax_deg
@@ -2273,6 +2290,23 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 u.bathymetry.push_back({ o.value("range_km").toDouble(),
                                          o.value("depth_m").toDouble() });
             }
+        }
+        if (uw.contains("bearing")) {
+            const QJsonObject b = uw["bearing"].toObject();
+            u.propagation = qBound(0, b.value("propagation").toInt(0), 2);
+            u.bearingHalf_deg = b.value("half_width_deg").toDouble(u.bearingHalf_deg);
+            u.numBearings = b.value("num_bearings").toInt(u.numBearings);
+            u.numBearingRays = b.value("num_rays").toInt(u.numBearingRays);
+        }
+        u.bathyPlan = {};
+        if (uw.contains("bathymetry_plan")) {
+            const QJsonObject b = uw["bathymetry_plan"].toObject();
+            u.bathyPlan.source = b.value("source").toString();
+            u.bathyPlan.n = b.value("n").toInt();
+            u.bathyPlan.half_km = b.value("half_km").toDouble();
+            for (const QJsonValue &v : b["depth_m"].toArray())
+                u.bathyPlan.depth_m.push_back(v.toDouble());
+            if (!u.bathyPlan.isValid()) u.bathyPlan = {};
         }
         if (uw.contains("bellhop")) {
             const QJsonObject bh = uw["bellhop"].toObject();

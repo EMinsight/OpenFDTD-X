@@ -12613,6 +12613,182 @@ static void testUnderwaterBathymetry()
     }
 }
 
+// 水中音響: 方位ごとの 2D (Nx2D) と 3D
+static void testBellhop3D()
+{
+    g_file = "bellhop3d";
+    Project p;
+    p.setActiveDomain(Domain::Underwater);
+    UnderwaterOpts &u = p.underwater();
+    u.sonarFreq_kHz = 0.2;
+    u.rangeMax_km = 5.0;
+    u.ssp = { { 0.0, 1500.0 }, { 200.0, 1500.0 } };
+    u.bathymetry = { { 0.0, 200.0 }, { 2.0, 150.0 }, { 4.0, 60.0 } };
+    const QString env2 = BellhopIO::envText(p), bty2 = BellhopIO::btyText(p);
+    check(bty2.startsWith("'L'") && !env2.contains("NTHETA") && !env2.contains("NSX"),
+          "bellhop3d: the default stays one vertical plane");
+
+    u.propagation = 2;
+    u.numBearings = 12;
+    const QString env3 = BellhopIO::envText(p);
+    check(env3.contains("\n1\t\t\t! NSX\n0.0 /\t\t\t! SX (km)\n1\t\t\t! NSY\n0.0 /\t\t\t! SY (km)\n1\t\t\t! NSD\n"),
+          "bellhop3d: the source position comes before the source depth");
+    check(env3.contains("\n13\t\t\t! NTHETA (receiver bearings)\n-60 60 /"),
+          "bellhop3d: an odd number of bearings puts one on the track");
+    check(env3.contains("\n'CG   3'") && env3.contains("\n361\t\t\t! NBETA (ray bearings)\n-180 180 /")
+              && env3.contains("\n0.0 6 6 300\t"),
+          "bellhop3d: run type, ray bearings and the box of a 3D run");
+    const QStringList b3 = BellhopIO::btyText(p).split('\n');
+    check(b3.value(0) == "'R'" && b3.value(1) == "5" && b3.value(2) == "-6.3 0 2 4 6.3"
+              && b3.value(3) == "2" && b3.value(4) == "-6.3 6.3"
+              && b3.value(5) == "200 200 150 60 60" && b3.value(6) == b3.value(5),
+          "bellhop3d: the section is extended sideways and past the box");
+    u.sonarFreq_kHz = 30.0;
+    check(BellhopIO::bearingRays(u) == 10001 && BellhopIO::elevationRays(u) == 30000,
+          "bellhop3d: the automatic ray counts follow the phase between neighbours");
+    u.sonarFreq_kHz = 0.2;
+    u.beamType = "cartesian";
+    check(BellhopIO::envText(p).contains("\n'CG   3'"),
+          "bellhop3d: Cerveny beams fall back to geometric ones in 3D");
+    u.propagation = 1;
+    check(BellhopIO::envText(p).contains("\n'CC   2'") && BellhopIO::envText(p).contains("\n'MS' 1.0 100.0 0"),
+          "bellhop3d: and keep their extra lines elsewhere");
+    u.beamType = "geometric";
+    check(BellhopIO::envText(p).contains("\n'CG   2'")
+              && BellhopIO::envText(p).contains("\n13\t\t\t! NBETA"),
+          "bellhop3d: 2D per bearing traces along the receiver bearings");
+    u.runMode = "arrivals";
+    check(BellhopIO::propagation(u) == 0 && BellhopIO::btyText(p) == bty2,
+          "bellhop3d: arrivals stay on one vertical plane");
+    u.runMode = "coherent";
+
+    RunConfig c;
+    c.kernel = Kernel::Bellhop;
+    c.bellhopDims = 2;
+    check(Runner::solverArguments(c, "/w/case.env") == QStringList({ "-3D", "case" }),
+          "bellhop3d: the kernel is started with -3D");
+    c.bellhopDims = 1;
+    check(Runner::solverArguments(c, "/w/case.env") == QStringList({ "-Nx2D", "case" }),
+          "bellhop3d: or with -Nx2D");
+
+    // 面の地形: 真東 (右手 = 南) へ向けて、南ほど深い海
+    BathyGrid g;
+    g.ncols = g.nrows = 41;
+    g.lon0_deg = 139.0; g.lat0_deg = 34.0;
+    g.dLon_deg = g.dLat_deg = 0.05;
+    g.source = "grid";
+    for (int j = 0; j < 41; ++j)
+        for (int i = 0; i < 41; ++i)
+            g.depth_m.push_back(float(1000.0 - 400.0 * (0.05 * j - 1.0) + 100.0 * (0.05 * i - 1.0)));
+    int shallow = -1;
+    const auto plan = BathymetryIO::samplePlan(g, { 35.0, 140.0 }, 90.0, 11.12, 3, &shallow);
+    check(plan.isValid() && shallow == 0 && std::fabs(plan.depth_m[4] - 1000.0) < 0.2
+              && std::fabs(plan.depth_m[7] - 1040.0) < 0.3 && std::fabs(plan.depth_m[1] - 960.0) < 0.3
+              && std::fabs(plan.depth_m[5] - 1012.2) < 0.3,
+          "bellhop3d: the terrain area has the track along x and its right along y");
+    for (float &z : g.depth_m) if (z < 1000.0f) z = std::numeric_limits<float>::quiet_NaN();
+    check(BathymetryIO::samplePlan(g, { 35.0, 140.0 }, 90.0, 11.12, 5, &shallow).isValid() == false,
+          "bellhop3d: a site without depth data gives no terrain area");
+    check(BathymetryIO::samplePlan(g, { 34.6, 140.0 }, 90.0, 60.0, 5, &shallow).depth_m.contains(1.0)
+              && shallow > 0,
+          "bellhop3d: land becomes one metre deep and is counted");
+
+    u.propagation = 2;
+    u.bathyPlan = plan;
+    const QStringList bp = BellhopIO::btyText(p).split('\n');
+    check(bp.value(1) == "3" && bp.value(2) == "-11.12 0 11.12" && bp.value(3) == "3"
+              && bp.value(5).split(' ').value(1).toDouble() == plan.depth_m[1]
+              && bp.value(7).split(' ').value(1).toDouble() == plan.depth_m[7],
+          "bellhop3d: the terrain area is written row by row");
+    u.bathyPlan.half_km = 2.0;
+    const QStringList bq = BellhopIO::btyText(p).split('\n');
+    check(bq.value(1) == "5" && bq.value(2) == "-6.3 -2 0 2 6.3" && bq.value(5) == bq.value(6)
+              && bq.value(8) == bq.value(9),
+          "bellhop3d: a small terrain area is extended past the box");
+    check(BellhopIO::bottomDepth(u) == *std::max_element(plan.depth_m.begin(), plan.depth_m.end()),
+          "bellhop3d: the bottom reaches the deepest point of the area");
+
+    // 往復と、既定ではキーを書かないこと
+    QTemporaryDir dir;
+    const QString f = dir.filePath("a.ofdx");
+    check(OfdxIO::save(f, p, nullptr), "bellhop3d: save");
+    Project q;
+    check(OfdxIO::load(f, q, nullptr) && BellhopIO::envText(q) == BellhopIO::envText(p)
+              && BellhopIO::btyText(q) == BellhopIO::btyText(p) && q.underwater().bathyPlan.source == "grid",
+          "bellhop3d: the settings and the terrain area survive a save");
+    u.propagation = 0;
+    u.numBearings = UnderwaterOpts{}.numBearings;
+    u.bathyPlan = {};
+    check(BellhopIO::envText(p) == env2 && BellhopIO::btyText(p) == bty2,
+          "bellhop3d: switching it off restores the old input byte for byte");
+    check(OfdxIO::save(f, p, nullptr), "bellhop3d: save without it");
+    QFile side(dir.filePath("a.ofdx"));
+    const QByteArray js = side.open(QIODevice::ReadOnly) ? side.readAll() : QByteArray();
+    check(!js.isEmpty() && !js.contains("\"bearing\"") && !js.contains("bathymetry_plan"),
+          "bellhop3d: the defaults write no keys");
+
+    // 実カーネル: 断面を横へ延ばした海では、中央の方位が 2D の解と合う
+    const QString bin = qEnvironmentVariable("OFDX_BELLHOP_BIN");
+    if (!bin.isEmpty() && QFileInfo::exists(bin)) {
+        ShdField tl[3];
+        double worst = 0.0;
+        for (int d = 0; d < 3; ++d) {
+            u.propagation = d;
+            c.bellhopDims = d;
+            for (const auto &w : { qMakePair(QStringLiteral("k.env"), BellhopIO::envText(p)),
+                                   qMakePair(QStringLiteral("k.bty"), BellhopIO::btyText(p)) }) {
+                QFile o(dir.filePath(w.first));
+                if (o.open(QIODevice::WriteOnly)) o.write(w.second.toUtf8());
+            }
+            QFile::remove(dir.filePath("k.shd"));
+            QProcess proc;
+            proc.setWorkingDirectory(dir.path());
+            proc.start(bin, Runner::solverArguments(c, "k.env"));
+            QString e;
+            check(proc.waitForFinished(120000) && ShdReader::read(dir.filePath("k.shd"), tl[d], &e)
+                      && tl[d].ntheta == (d ? BellhopIO::bearingCount(u) : 1),
+                  "bellhop3d: the kernel accepts the generated input");
+            QVector<double> diff;
+            for (qsizetype i = 0; i < tl[d].tl_dB.size() && i < tl[0].tl_dB.size(); ++i)
+                if (tl[0].tl_dB[i] < 80.0f && tl[d].tl_dB[i] < 200.0f)
+                    diff.push_back(std::fabs(tl[d].tl_dB[i] - tl[0].tl_dB[i]));
+            std::sort(diff.begin(), diff.end());
+            const double p90 = diff.isEmpty() ? 1e9 : diff[diff.size() * 9 / 10];
+            std::printf("  (bellhop3d: mode %d, %d cells, p90 difference from 2D %.3f dB)\n",
+                        d, int(diff.size()), p90);
+            worst = std::max(worst, p90);
+        }
+        check(worst < 0.5, "bellhop3d: the middle bearing agrees with the 2D run");
+        u.propagation = 0;
+    }
+
+    // .shd: 3 方位 × 2 深度 × 4 距離。振幅 = 10^-(方位 + 深度/10)
+    const int nr = 4, nth = 3, nz = 2, recl = 80;
+    QByteArray shd(recl * (10 + nth * nz), '\0');
+    const auto putI = [&](int off, qint32 v) { std::memcpy(shd.data() + off, &v, 4); };
+    putI(0, recl / 4);
+    std::memcpy(shd.data() + recl, "rectilin  ", 10);
+    const qint32 dims[7] = { 1, nth, 1, 1, 1, nz, nr };
+    for (int i = 0; i < 7; ++i) putI(2 * recl + 4 * i, dims[i]);
+    for (int t = 0; t < nth; ++t)
+        for (int z = 0; z < nz; ++z)
+            for (int r = 0; r < nr; ++r) {
+                const float a = float(std::pow(10.0, -(t + 0.1 * z)));
+                std::memcpy(shd.data() + recl * (10 + t * nz + z) + 8 * r, &a, 4);
+            }
+    const QString path = dir.filePath("s.shd");
+    { QFile o(path); check(o.open(QIODevice::WriteOnly) && o.write(shd) == shd.size(), "bellhop3d: fixture"); }
+    ShdField s;
+    QString err;
+    check(ShdReader::read(path, s, &err) && s.ntheta == 3 && s.nrz == 2
+              && std::fabs(s.tl_dB[0] - 20.0) < 1e-3 && std::fabs(s.tl_dB[nr] - 22.0) < 1e-3,
+          "bellhop3d: the section is the middle bearing");
+    check(ShdReader::readPlan(path, 1, s, &err) && s.nrz == 3 && std::fabs(s.tl_dB[0] - 2.0) < 1e-3
+              && std::fabs(s.tl_dB[2 * nr] - 42.0) < 1e-3,
+          "bellhop3d: the plan is bearing by range at one depth");
+    check(!ShdReader::readPlan(path, 2, s, &err), "bellhop3d: a missing depth is an error");
+}
+
 static void testBellhop()
 {
     g_file = "bellhop";
@@ -34719,6 +34895,7 @@ int main(int argc, char *argv[])
     testFilmNotation();
     testOpticalModeSettings();
     testBellhop();
+    testBellhop3D();
     testUnderwaterBathymetry();
     testOceanPageScan();
     testArrivalIr();

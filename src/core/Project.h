@@ -1044,6 +1044,25 @@ struct UnderwaterOpts {
     // なるよう平行移動済み — 定数オフセットは音源レベルを変えてしまうため)。
     QVector<BeamPatternPoint> sbpMeasured;
     QString sbpSource;                // 取り込み元のファイル名 (由来の記録)
+
+    // ── 方位方向の広がり (.ofdx "underwater.bearing" — 追加キー) ────────────
+    // 0=鉛直面 1 枚 (従来どおり) 1=方位ごとに独立な 2D (Nx2D) 2=3D。
+    // TL を計算するモードだけで効く (io/BellhopIO の propagation)。
+    int     propagation = 0;
+    double  bearingHalf_deg = 60.0;   // 受波する方位の範囲 (伝搬方位の左右)
+    int     numBearings = 37;         // 奇数に丸める (中央が伝搬方位)
+    int     numBearingRays = 0;       // 3D の方位方向の射線 (0 = 自動)
+    // まわりの地形 (.ofdx "underwater.bathymetry_plan")。空なら上の断面を横へ
+    // 延ばす。x = 伝搬方位、y = その右向き。−half〜+half の等間隔 n × n 点で、
+    // depth_m[iy * n + ix]
+    struct BathyPlan {
+        int     n = 0;
+        double  half_km = 0.0;
+        QVector<double> depth_m;
+        QString source;
+        bool isValid() const
+        { return n >= 2 && half_km > 0.0 && depth_m.size() == qsizetype(n) * n; }
+    } bathyPlan;
 };
 
 // ── 伝送線路タブ (.ofdx "transmission_line") ────────────────────────────────

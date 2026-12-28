@@ -41,6 +41,23 @@ private:
 
 class Project;
 
+// TL を上から見た図。右が伝搬方位、下がその右手側。1 つの深度の、方位 × 距離の
+// TL (Nx2D / 3D の .shd) を扇形に描く。
+class UwPlanView : public QWidget {
+    Q_OBJECT
+public:
+    explicit UwPlanView(QWidget *parent = nullptr);
+    // f は ShdReader::readPlan の結果 (nrz = 方位の数)
+    void setField(const ShdField &f, double half_deg, double rangeMin_km, double rangeMax_km);
+    void clear();
+protected:
+    void paintEvent(QPaintEvent *) override;
+private:
+    QVector<float> m_tl;
+    int    m_nb = 0, m_nr = 0;
+    double m_lo = 0, m_half = 0, m_r0 = 0, m_r1 = 0;
+};
+
 // SSP プロファイル図 (x = 音速 c, y = 深度 — 下向き)。
 // mock (tabs.jsx UnderwaterTab) の <MiniPlot yRange={[5000,0]}> 相当。MiniPlot は
 // Y 軸の反転に非対応なので、海洋屋の慣習どおり深度が下向きになる専用描画にする。
@@ -115,6 +132,20 @@ private:
 
     UwTlView       *m_tlView = nullptr;   // TL 断面 (.shd の可視化)
     QLabel         *m_tlNote = nullptr;
+
+    // ── 方位方向の広がり (Nx2D / 3D) ──────────────────────────────────────
+    QComboBox      *m_prop = nullptr;
+    QDoubleSpinBox *m_bearHalf = nullptr;
+    QSpinBox       *m_bearCount = nullptr, *m_bearRays = nullptr;
+    QLabel         *m_propNote = nullptr;
+    QWidget        *m_planBox = nullptr;     // 方位が複数ある結果のときだけ出す
+    UwPlanView     *m_planView = nullptr;
+    QComboBox      *m_planDepth = nullptr;
+    QLabel         *m_planNote = nullptr;
+    QString         m_shdPath;               // 直近の実行の .shd
+    double          m_planHalf = 0, m_planR0 = 0, m_planR1 = 0;   // その実行の設定
+    void updatePropagation();                // 本数と注意書き
+    void showPlan();
 
     // ── 受信インパルス応答 (.arr → IR → WAV) ─────────────────────────────
     QWidget        *m_irBox = nullptr;       // 到達が無いときは隠す

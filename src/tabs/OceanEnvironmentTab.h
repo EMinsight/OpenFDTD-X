@@ -111,7 +111,8 @@ public:
 
 private slots:
     void requery();          // 緯度経度 → 海域照会 + SSP 再計算 + 表示更新
-    void applyToSolver();    // SSP/底質を UnderwaterOpts へ反映
+    void applyToSolver();
+    void applyPlan();    // SSP/底質を UnderwaterOpts へ反映
     void openDownloadManager();
     void rebuildDatasetTable();   // データセットフォルダを走査して配置状態を更新
 
@@ -154,6 +155,8 @@ private:
 
     // apply
     QCheckBox *m_chkSsp, *m_chkBty, *m_chkBottom;
+    QCheckBox *m_chkPlan = nullptr;     // 3D 用に、まわりの地形も渡す
+    QLabel    *m_planNote = nullptr;
 };
 
 } // namespace ofd

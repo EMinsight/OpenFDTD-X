@@ -24,7 +24,9 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QImage>
 #include <QLabel>
+#include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -118,6 +120,47 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_tl_scatter", "散乱損失", "Scattering loss");
     I18n::reg("uwx_tl_surface", "海面ロス", "Sea-surface loss");
     I18n::reg("uwx_tl_range", "距離 [km]", "Range [km]");
+    // 方位方向の広がり
+    I18n::reg("uwx_prop", "伝搬の次元", "Dimensions");
+    I18n::reg("uwx_prop_2d", "鉛直面 1 枚 (2D)", "One vertical plane (2D)");
+    I18n::reg("uwx_prop_n2d", "方位ごとに 2D", "2D per bearing");
+    I18n::reg("uwx_prop_3d", "3D (横の屈折を含む)", "3D (with horizontal refraction)");
+    I18n::reg("uwx_bear_half", "方位の範囲 [±°]", "Bearing range [±°]");
+    I18n::reg("uwx_bear_count", "受波する方位の数", "Receiver bearings");
+    I18n::reg("uwx_bear_rays", "方位方向の射線", "Rays in bearing");
+    I18n::reg("uwx_prop_tl_only",
+              "▸ 射線・到達時間のモードでは鉛直面 1 枚で計算します。方位方向の広がりは"
+              "伝搬損失 (コヒーレント / 非干渉) で使えます。",
+              "▸ The eigenray and arrival modes compute one vertical plane. Bearings are "
+              "available for transmission loss (coherent / incoherent).");
+    I18n::reg("uwx_prop_ground_plan", "地形は %1 から読んだ面を使います。",
+              "The terrain is the area read from %1.");
+    I18n::reg("uwx_prop_ground_section",
+              "地形は、断面を伝搬方位に直角な向きへ一様に延ばして使います。面の地形は"
+              "海洋環境タブから渡せます。",
+              "The section is extended uniformly at right angles to the track. A terrain "
+              "area can be passed from the ocean environment tab.");
+    I18n::reg("uwx_prop_ground_flat",
+              "海底は平らなので、どの方位も同じ結果になります。",
+              "The bottom is flat, so every bearing gives the same result.");
+    I18n::reg("uwx_prop_n2d_note",
+              "▸ 方位ごとに独立な %1 枚の鉛直面を計算します。横への曲がりは入りません。",
+              "▸ Computes %1 independent vertical planes. Sideways bending is not included.");
+    I18n::reg("uwx_prop_3d_note",
+              "▸ 射線は上下 %1 × 方位 %2 = %3 本です。",
+              "▸ Rays: %1 in elevation × %2 in bearing = %3.");
+    I18n::reg("uwx_prop_heavy",
+              "本数が多く、長い時間がかかります。周波数か距離を下げるか、射線の数を"
+              "指定してください。",
+              "This is a large number and will take long. Lower the frequency or range, or "
+              "set the ray counts.");
+    I18n::reg("uwx_plan_view", "上から見た TL (計算結果)", "TL seen from above (run result)");
+    I18n::reg("uwx_plan_depth", "受波器の深度", "Receiver depth");
+    I18n::reg("uwx_plan_note",
+              "右が伝搬方位 (真北から %1°)、下がその右手側です。%2 方位 × %3 点、"
+              "TL %4〜%5 dB。",
+              "Right is the track (%1° from true north), down is to its right. %2 bearings "
+              "× %3 points, TL %4–%5 dB.");
     // TL 断面 (.shd の可視化)
     I18n::reg("uwx_tl_view", "TL 断面 (計算結果)", "TL section (run result)");
     I18n::reg("uwx_tl_none", "未計算 — 「計算」を実行すると表示されます",
@@ -419,6 +462,81 @@ void UwTlView::paintEvent(QPaintEvent *)
                Qt::AlignRight | Qt::AlignVCenter, m_caption);
 }
 
+// ── UwPlanView — 上から見た TL ──────────────────────────────────────────────
+UwPlanView::UwPlanView(QWidget *parent)
+    : QWidget(parent)
+{
+    setMinimumSize(320, 260);
+}
+
+void UwPlanView::clear()
+{
+    m_tl.clear();
+    m_nb = m_nr = 0;
+    update();
+}
+
+void UwPlanView::setField(const ShdField &f, double half_deg, double rangeMin_km,
+                          double rangeMax_km)
+{
+    m_tl = f.tl_dB;
+    m_nb = f.nrz;
+    m_nr = f.nrr;
+    m_lo = f.minTL;
+    m_half = half_deg * M_PI / 180.0;
+    m_r0 = rangeMin_km;
+    m_r1 = rangeMax_km;
+    update();
+}
+
+void UwPlanView::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.fillRect(rect(), palette().base());
+    p.setPen(QPen(palette().mid().color(), 1));
+    p.drawRect(rect().adjusted(0, 0, -1, -1));
+    if (m_nb < 2 || m_nr < 2 || !(m_r1 > m_r0) || !(m_half > 0)) return;
+    // 扇を囲む矩形 [x0, 1] × [−yMax, yMax] (最大距離 = 1) を収める
+    const double x0 = qMin(0.0, std::cos(m_half));
+    const double yMax = m_half >= M_PI / 2 ? 1.0 : std::sin(m_half);
+    const double scale = qMin((width() - 20) / (1.0 - x0), (height() - 20) / (2.0 * yMax));
+    const double cx = 0.5 * width() - scale * 0.5 * (1.0 + x0), cy = 0.5 * height();
+    QImage img(size(), QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    for (int py = 0; py < height(); ++py) {
+        QRgb *row = reinterpret_cast<QRgb *>(img.scanLine(py));
+        for (int px = 0; px < width(); ++px) {
+            const double x = (px + 0.5 - cx) / scale, y = (py + 0.5 - cy) / scale;
+            const double r = std::hypot(x, y), a = std::atan2(y, x);
+            if (r > 1.0 || std::fabs(a) > m_half) continue;
+            const double km = r * m_r1;
+            if (km < m_r0) continue;
+            const int ib = qBound(0, qRound((a / m_half + 1.0) * 0.5 * (m_nb - 1)), m_nb - 1);
+            const int ir = qBound(0, qRound((km - m_r0) / (m_r1 - m_r0) * (m_nr - 1)), m_nr - 1);
+            const float tl = m_tl[qsizetype(ib) * m_nr + ir];
+            if (tl >= ShdField::kNoField) continue;
+            const double t = qBound(0.0, (m_lo + 60.0 - tl) / 60.0, 1.0);
+            row[px] = QColor::fromHsvF(float((1.0 - t) * 0.66), 0.85f,
+                                       float(0.35 + 0.6 * t)).rgb();
+        }
+    }
+    p.drawImage(0, 0, img);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPolygonF edge;
+    edge << QPointF(cx, cy);
+    for (int i = 0; i <= 90; ++i) {
+        const double a = m_half * (i / 45.0 - 1.0);
+        edge << QPointF(cx + scale * std::cos(a), cy + scale * std::sin(a));
+    }
+    p.drawPolygon(edge);
+    QFont f = p.font();
+    f.setPointSizeF(7.5);
+    p.setFont(f);
+    p.setPen(palette().text().color());
+    p.drawText(QPointF(qMin(cx + scale + 3, width() - 48.0), cy - 3),
+               QStringLiteral("%1 km").arg(m_r1, 0, 'f', 1));
+}
+
 // ── UwSspPlot ───────────────────────────────────────────────────────────────
 UwSspPlot::UwSspPlot(QWidget *parent)
     : QWidget(parent)
@@ -545,6 +663,26 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
                                            I18n::tr("uwx_mode_incoh"),
                                            I18n::tr("uwx_mode_arr") }, 1);
     bhForm->addRow(I18n::tr("uwx_calc_mode"), m_calcMode);
+    m_prop = makeSeg(m_bellhopPanel, { I18n::tr("uwx_prop_2d"), I18n::tr("uwx_prop_n2d"),
+                                       I18n::tr("uwx_prop_3d") }, 0);
+    m_prop->setObjectName("uwx_prop");
+    bhForm->addRow(I18n::tr("uwx_prop"), m_prop);
+    m_bearHalf = makeSpin(m_bellhopPanel, 1, 170, 60, 0);
+    m_bearCount = new QSpinBox(m_bellhopPanel);
+    m_bearCount->setRange(3, 361);
+    m_bearCount->setSingleStep(2);
+    m_bearCount->setMaximumWidth(120);
+    m_bearRays = new QSpinBox(m_bellhopPanel);
+    m_bearRays->setRange(0, 1000000);
+    m_bearRays->setSpecialValueText(I18n::tr("uwx_rays_auto"));
+    m_bearRays->setMaximumWidth(120);
+    bhForm->addRow(I18n::tr("uwx_bear_half"), m_bearHalf);
+    bhForm->addRow(I18n::tr("uwx_bear_count"), m_bearCount);
+    bhForm->addRow(I18n::tr("uwx_bear_rays"), m_bearRays);
+    m_propNote = mutedLabel(QString(), m_bellhopPanel);
+    m_propNote->setWordWrap(true);
+    m_propNote->setObjectName("uwx_prop_note");
+    bhForm->addRow(m_propNote);
     m_visRay  = makeCheck(I18n::tr("uwx_vis_ray"), true, m_bellhopPanel);
     m_visTL   = makeCheck(I18n::tr("uwx_vis_tl"), true, m_bellhopPanel);
     m_visEcho = makeCheck(I18n::tr("uwx_vis_echo"), false, m_bellhopPanel);
@@ -563,6 +701,18 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     m_tlNote = mutedLabel(I18n::tr("uwx_tl_none"), tlBox);
     tlBox->vbox()->addWidget(m_tlNote);
     sv->vbox()->addWidget(tlBox);
+    auto *planBox = new SectionBox(I18n::tr("uwx_plan_view"), sv);
+    m_planView = new UwPlanView(planBox);
+    planBox->vbox()->addWidget(m_planView);
+    m_planDepth = new QComboBox(planBox);
+    planBox->form()->addRow(I18n::tr("uwx_plan_depth"), m_planDepth);
+    m_planNote = mutedLabel(QString(), planBox);
+    m_planNote->setWordWrap(true);
+    planBox->vbox()->addWidget(m_planNote);
+    m_planBox = planBox;
+    m_planBox->hide();
+    connect(m_planDepth, &QComboBox::currentIndexChanged, this, &UnderwaterTab::showPlan);
+    sv->vbox()->addWidget(planBox);
 
     // 受信波形 (到達 → インパルス応答 → WAV)。到達ファイルが無い間は
     // 「未計算」ではなく **作り方** を出す (何をすれば出るかが分かるように)
@@ -809,6 +959,10 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     for (auto *c : { m_beamType, m_calcMode })
         connect(c, &QComboBox::currentIndexChanged, this, applyCb);
     connect(m_numRays, &QSpinBox::valueChanged, this, applyCb);
+    connect(m_prop, &QComboBox::currentIndexChanged, this, applyCb);
+    for (auto *s : { m_bearCount, m_bearRays })
+        connect(s, &QSpinBox::valueChanged, this, applyCb);
+    connect(m_bearHalf, &QDoubleSpinBox::valueChanged, this, applyCb);
     for (auto *s : { m_angMin, m_angMax })
         connect(s, &QDoubleSpinBox::valueChanged, this, applyCb);
 
@@ -882,6 +1036,10 @@ void UnderwaterTab::apply()
     u.numRays = m_numRays->value();
     u.angleMin_deg = m_angMin->value();
     u.angleMax_deg = m_angMax->value();
+    u.propagation = qBound(0, m_prop->currentIndex(), 2);
+    u.bearingHalf_deg = m_bearHalf->value();
+    u.numBearings = m_bearCount->value();
+    u.numBearingRays = m_bearRays->value();
     // 海面 (σ) / 体積吸収 / 距離の下限 / 送信指向性
     u.waveHeight_m = m_waveHeight->value();
     u.surfSpecular = m_surfSpecular->isChecked();
@@ -923,6 +1081,7 @@ void UnderwaterTab::updateSolverView()
 void UnderwaterTab::updateDerived()
 {
     const UnderwaterOpts &u = m_p->underwater();
+    updatePropagation();
     // 海面の粗さ σ と射出角の扇は .env へ渡る導出量。画面にも出して、
     // どの設定がどう効いたかを数字で見えるようにする。
     if (m_surfNote)
@@ -1070,6 +1229,55 @@ void UnderwaterTab::updateBeamPattern()
     m_sbpNote->setText(note + I18n::tr("uwx_sbp_dbnote"));
 }
 
+// 方位方向の設定の注意書きと、使える欄
+void UnderwaterTab::updatePropagation()
+{
+    if (!m_propNote) return;
+    const UnderwaterOpts &u = m_p->underwater();
+    const int dims = BellhopIO::propagation(u);
+    m_bearHalf->setEnabled(u.propagation > 0);
+    m_bearCount->setEnabled(u.propagation > 0);
+    m_bearRays->setEnabled(u.propagation == 2);
+    m_propNote->setVisible(u.propagation > 0);
+    if (u.propagation == 0) return;
+    if (dims == 0) {
+        m_propNote->setText(I18n::tr("uwx_prop_tl_only"));
+        return;
+    }
+    QString text;
+    if (dims == 2) {
+        const double el = BellhopIO::elevationRays(u), be = BellhopIO::bearingRays(u);
+        text = I18n::tr("uwx_prop_3d_note").arg(el, 0, 'f', 0).arg(be, 0, 'f', 0)
+                   .arg(QLocale().toString(el * be, 'f', 0));
+        if (el * be > 2.0e6) text += QLatin1Char(' ') + I18n::tr("uwx_prop_heavy");
+    } else {
+        text = I18n::tr("uwx_prop_n2d_note").arg(BellhopIO::bearingCount(u));
+    }
+    text += QLatin1Char(' ')
+          + (u.bathyPlan.isValid() ? I18n::tr("uwx_prop_ground_plan").arg(u.bathyPlan.source)
+             : I18n::tr(BellhopIO::btyText(*m_p).isEmpty() ? "uwx_prop_ground_flat"
+                                                           : "uwx_prop_ground_section"));
+    m_propNote->setText(text);
+}
+
+// 選んだ深度の、上から見た TL
+void UnderwaterTab::showPlan()
+{
+    if (m_shdPath.isEmpty() || m_planDepth->currentIndex() < 0) return;
+    ShdField f;
+    QString err;
+    if (!ShdReader::readPlan(m_shdPath, m_planDepth->currentIndex(), f, &err)) {
+        m_planView->clear();
+        m_planNote->setText(I18n::tr("uwx_tl_err").arg(err));
+        return;
+    }
+    m_planView->setField(f, m_planHalf, m_planR0, m_planR1);
+    m_planNote->setText(I18n::tr("uwx_plan_note")
+                            .arg(m_p->underwater().trackBearing_deg, 0, 'g', 4)
+                            .arg(f.nrz).arg(f.nrr)
+                            .arg(f.minTL, 0, 'f', 1).arg(f.maxTL, 0, 'f', 1));
+}
+
 // 実行完了時 (MainWindow から) — <ケース名>.shd を読んで TL 断面を出す
 void UnderwaterTab::showTlResult(const QString &workingDir,
                                  const QString &caseName)
@@ -1078,6 +1286,8 @@ void UnderwaterTab::showTlResult(const QString &workingDir,
     const QString path = workingDir + QLatin1Char('/') + caseName + ".shd";
     ShdField field;
     QString err;
+    m_planBox->hide();
+    m_shdPath.clear();
     if (!ShdReader::read(path, field, &err)) {
         m_tlView->clear();
         m_tlNote->setText(I18n::tr("uwx_tl_err").arg(err));
@@ -1087,9 +1297,30 @@ void UnderwaterTab::showTlResult(const QString &workingDir,
     double depthMax = 0.0;
     for (const SSPPoint &s : u.ssp) depthMax = qMax(depthMax, s.depth_m);
     for (const BathyPoint &b : u.bathymetry) depthMax = qMax(depthMax, b.depth_m);
-    const QString src = u.bathymetry.isEmpty()
+    const QString src = field.ntheta > 1 && u.bathyPlan.isValid() ? u.bathyPlan.source
+                      : u.bathymetry.isEmpty()
                             ? QStringLiteral("flat bottom")
                             : u.bathySource;
+    if (field.ntheta > 1) {
+        const double bottom = BellhopIO::bottomDepth(u);
+        depthMax = bottom;
+        m_shdPath = path;
+        m_planHalf = qBound(1.0, u.bearingHalf_deg, 170.0);
+        m_planR0 = u.tlRangeMin_km;
+        m_planR1 = u.rangeMax_km;
+        {
+            QSignalBlocker block(m_planDepth);
+            m_planDepth->clear();
+            const double step = field.nrz > 1 ? bottom / (field.nrz - 1) : 0.0;
+            for (int i = 0; i < field.nrz; ++i)
+                m_planDepth->addItem(QStringLiteral("%1 m").arg(i * step, 0, 'f', 1));
+            // 初めは音源と同じ深さ
+            m_planDepth->setCurrentIndex(step > 0.0 ? qBound(0, qRound(BellhopIO::sourceDepth(u) / step),
+                                                             field.nrz - 1) : 0);
+        }
+        m_planBox->show();
+        showPlan();
+    }
     m_tlView->setField(field, u.rangeMax_km, depthMax, field.plotType);
     m_tlNote->setText(I18n::tr("uwx_tl_ok")
                           .arg(field.nrz).arg(field.nrr)
@@ -1238,6 +1469,10 @@ void UnderwaterTab::refresh()
         m_numRays->setValue(u.numRays);
         m_angMin->setValue(u.angleMin_deg);
         m_angMax->setValue(u.angleMax_deg);
+        m_prop->setCurrentIndex(qBound(0, u.propagation, 2));
+        m_bearHalf->setValue(u.bearingHalf_deg);
+        m_bearCount->setValue(u.numBearings);
+        m_bearRays->setValue(u.numBearingRays);
     }
 
     m_ssp->setRowCount(u.ssp.size());

@@ -197,6 +197,9 @@ QStringList Runner::solverArguments(const RunConfig &cfg,
     if (cfg.kernel == Kernel::Bellhop) {
         // bellhopcxx <FILEROOT> — 引数は拡張子を除いたケース名のみ。
         // 作業ディレクトリで実行するので相対ベース名を渡す。
+        // 2D は従来どおりオプション無し
+        if (cfg.bellhopDims > 0)
+            args << (cfg.bellhopDims == 2 ? QStringLiteral("-3D") : QStringLiteral("-Nx2D"));
         args << QFileInfo(inputPath).completeBaseName();
         return args;
     }
@@ -398,6 +401,7 @@ void Runner::start(Project *project, const RunConfig &cfg)
             finish(false);
             return;
         }
+        m_cfg.bellhopDims = BellhopIO::propagation(project->underwater());
         env.write(BellhopIO::envText(*project).toUtf8());
         env.close();
         // 海底地形 (BTYFIL)。断面が無ければ書かず、前回実行の残骸も消す
@@ -417,9 +421,12 @@ void Runner::start(Project *project, const RunConfig &cfg)
             }
             f.write(bty.toUtf8());
             f.close();
+            const QStringList lines = bty.split('\n');
+            QString count = lines.value(1);
+            if (m_cfg.bellhopDims > 0)
+                count += QStringLiteral(" x ") + lines.value(3);
             emit logLine(QStringLiteral("bathymetry: %1 (%2 points)")
-                             .arg(QFileInfo(btyPath).fileName())
-                             .arg(bty.split('\n').value(1)));
+                             .arg(QFileInfo(btyPath).fileName(), count));
         }
         // 音源ビームパターン (SBPFIL)。.bty と同じ理由で、無効なときは
         // 前回実行の残骸を消す (.env 側が '*' でなくても紛らわしい)。

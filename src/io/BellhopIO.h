@@ -33,6 +33,16 @@ public:
     // 埋める (SSP が 2 点未満なら等速 1500 m/s の 2 点プロファイル)。
     static QString envText(const Project &p);
 
+    // ── 方位方向の広がり (Nx2D / 3D) ────────────────────────────────────
+    // カーネルへ渡す次元。0=2D 1=Nx2D 2=3D。TL を計算しないモード (射線・
+    // 固有線・到達時間) では 0 — GUI が 3D の結果を読めるのは TL だけなので。
+    static int propagation(const UnderwaterOpts &u);
+    // 受波する方位の数 (奇数、3 以上) と、3D で射出する方位の数 (奇数)
+    static int bearingCount(const UnderwaterOpts &u);
+    static int bearingRays(const UnderwaterOpts &u);
+    // 上下方向の射線の数。0 (自動) のときはカーネルと同じ式で見積もる
+    static int elevationRays(const UnderwaterOpts &u);
+
     // .bty (BTYFIL) テキスト。地形断面が空なら空文字列を返す
     // (呼び出し側はその場合ファイルを書かない)。
     static QString btyText(const Project &p);

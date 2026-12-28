@@ -168,6 +168,23 @@ const bool s_i18n = [] {
               "Write the bathymetry section to a Bellhop .bty");
     I18n::reg("oe_chk_bottom", "底質パラメータも設定",
               "Also set the sediment parameters");
+    I18n::reg("oe_chk_plan", "まわりの地形も渡す (3D 用)",
+              "Also pass the surrounding terrain (for 3D)");
+    I18n::reg("oe_chk_plan_tip",
+              "水深データセットから、測点のまわりの地形を面で読みます。水中音響タブの"
+              "「方位ごとに 2D」「3D」で使います",
+              "Reads the terrain around the site from the bathymetry dataset. Used by the "
+              "2D-per-bearing and 3D modes of the underwater tab");
+    I18n::reg("oe_plan_ok",
+              "▸ %1 から、まわり ±%2 km の地形を %3 × %3 点で渡しました。陸または"
+              "データの無い %4 点は水深 1 m にしています。",
+              "▸ Passed %3 × %3 points of terrain within ±%2 km from %1. %4 points on "
+              "land or without data are set to a depth of 1 m.");
+    I18n::reg("oe_plan_none",
+              "▸ 測点のまわりの水深データが無いため、面の地形は渡していません。3D では"
+              "断面を横へ延ばして使います。",
+              "▸ No bathymetry data around the site, so no terrain area was passed. In 3D "
+              "the section is extended sideways.");
     I18n::reg("oe_apply_btn", "✓ 環境を適用 (SSP + 地形 + 底質)",
               "✓ Apply environment (SSP + bathymetry + sediment)");
     I18n::reg("oe_export_btn", "📄 .env 書出し", "📄 Export .env");
@@ -1243,6 +1260,14 @@ OceanEnvironmentTab::OceanEnvironmentTab(Project *project, QWidget *parent)
     m_chkBottom->setChecked(true);
     chkRow->addWidget(m_chkSsp);
     chkRow->addWidget(m_chkBty);
+    m_chkPlan = new QCheckBox(I18n::tr("oe_chk_plan"), sa);
+    m_chkPlan->setToolTip(I18n::tr("oe_chk_plan_tip"));
+    m_chkPlan->setObjectName("oe_chk_plan");
+    chkRow->addWidget(m_chkPlan);
+    connect(m_chkBty, &QCheckBox::toggled, m_chkPlan, &QWidget::setEnabled);
+    m_planNote = new QLabel(sa);
+    m_planNote->setWordWrap(true);
+    m_planNote->hide();
     chkRow->addWidget(m_chkBottom);
     chkRow->addStretch(1);
     sa->vbox()->addLayout(chkRow);
@@ -1264,6 +1289,7 @@ OceanEnvironmentTab::OceanEnvironmentTab(Project *project, QWidget *parent)
     btnRow->addWidget(exportBtn);
     btnRow->addStretch(1);
     sa->vbox()->addLayout(btnRow);
+    sa->vbox()->addWidget(m_planNote);
     auto *applyNote = new QLabel(I18n::tr("oe_apply_note"), sa);
     applyNote->setWordWrap(true);
     sa->vbox()->addWidget(applyNote);
@@ -1548,7 +1574,37 @@ void OceanEnvironmentTab::applyToSolver()
         u.bathymetry.clear();
         u.bathySource.clear();
     }
+    applyPlan();
     m_p->touch();
+}
+
+// 測点のまわりの地形を面で読み、3D の伝搬計算へ渡す
+void OceanEnvironmentTab::applyPlan()
+{
+    UnderwaterOpts &u = m_p->underwater();
+    u.bathyPlan = {};
+    m_planNote->hide();
+    if (!m_chkBty->isChecked() || !m_chkPlan->isChecked()) return;
+    const GeoPoint site{ u.siteLat_deg, u.siteLon_deg };
+    const double half = 1.05 * (u.rangeMax_km + 1.0);
+    double laLo = 90, laHi = -90, loLo = 1e9, loHi = -1e9;
+    for (int k = 0; k < 16; ++k) {
+        const GeoPoint q = geoDestination(site, 22.5 * k, 1.5 * half);
+        laLo = qMin(laLo, q.lat_deg); laHi = qMax(laHi, q.lat_deg);
+        loLo = qMin(loLo, q.lon_deg); loHi = qMax(loHi, q.lon_deg);
+    }
+    int shallow = 0;
+    for (const QString &g : BathymetryIO::findGrids(oeDataDir())) {
+        BathyGrid grid;
+        if (!BathymetryIO::readGrid(g, laLo, laHi, loLo, loHi, grid, nullptr)) continue;
+        u.bathyPlan = BathymetryIO::samplePlan(grid, site, u.trackBearing_deg, half, 61, &shallow);
+        if (u.bathyPlan.isValid()) break;
+    }
+    m_planNote->setText(u.bathyPlan.isValid()
+        ? I18n::tr("oe_plan_ok").arg(u.bathyPlan.source).arg(half, 0, 'f', 1)
+              .arg(u.bathyPlan.n).arg(shallow)
+        : I18n::tr("oe_plan_none"));
+    m_planNote->show();
 }
 
 void OceanEnvironmentTab::openDownloadManager()

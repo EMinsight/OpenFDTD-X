@@ -42,6 +42,58 @@ QVector<BathyPoint> cleanBathymetry(const QVector<BathyPoint> &in)
     return out;
 }
 
+// 3D の地形 (.bty)。x = 伝搬方位、y = その右向き [km]、値は水深 [m]。
+// まわりの地形があればそれを、無ければ断面を y 方向へ一様に延ばして使う。
+// 射線の箱の外まで届くよう、端の値をそのまま外へ延ばす。どちらも無ければ空
+QString planBtyText(const UnderwaterOpts &u)
+{
+    const double need = 1.05 * (u.rangeMax_km + 1.0);
+    QVector<double> xs, ys;
+    QVector<QVector<double>> rows;          // rows[iy][ix]
+    if (u.bathyPlan.isValid()) {
+        const int n = u.bathyPlan.n;
+        const bool pad = u.bathyPlan.half_km < need;
+        for (int i = 0; i < n; ++i) xs.push_back(u.bathyPlan.half_km * (2.0 * i / (n - 1) - 1.0));
+        for (int iy = 0; iy < n; ++iy) {
+            QVector<double> r = u.bathyPlan.depth_m.mid(qsizetype(iy) * n, n);
+            if (pad) { r.prepend(r.first()); r.push_back(r.last()); }
+            rows.push_back(r);
+        }
+        if (pad) {
+            xs.prepend(-need);
+            xs.push_back(need);
+            rows.prepend(rows.first());
+            rows.push_back(rows.last());
+        }
+        ys = xs;
+    } else {
+        const QVector<BathyPoint> b = cleanBathymetry(u.bathymetry);
+        if (b.size() < 2) return QString();
+        QVector<double> r{ b.first().depth_m };
+        xs.push_back(-need);
+        for (const BathyPoint &q : b) {
+            if (q.range_km <= xs.last()) continue;
+            xs.push_back(q.range_km);
+            r.push_back(q.depth_m);
+        }
+        if (xs.last() < need) { xs.push_back(need); r.push_back(r.last()); }
+        ys = { -need, need };
+        rows = { r, r };
+    }
+    QString text;
+    QTextStream out(&text);
+    const auto line = [&out](const QVector<double> &v) {
+        for (qsizetype i = 0; i < v.size(); ++i) out << (i ? " " : "") << num(v[i]);
+        out << "\n";
+    };
+    out << "'R'\n" << xs.size() << "\n";
+    line(xs);
+    out << ys.size() << "\n";
+    line(ys);
+    for (const QVector<double> &r : rows) line(r);
+    return text;
+}
+
 // RunType 1 文字目 (BELLHOP: R=レイ / E=固有線 / C=コヒーレント TL /
 // S=セミコヒーレント / I=インコヒーレント / A=到達時間 ASCII)
 char runTypeChar(const QString &mode)
@@ -68,6 +120,36 @@ char beamTypeChar(const QString &type)
 
 } // namespace
 
+int BellhopIO::propagation(const UnderwaterOpts &u)
+{
+    const char mode = runTypeChar(u.runMode);
+    return mode == 'C' || mode == 'I' || mode == 'S' ? qBound(0, u.propagation, 2) : 0;
+}
+
+int BellhopIO::bearingCount(const UnderwaterOpts &u)
+{
+    return qBound(3, u.numBearings, 361) | 1;
+}
+
+int BellhopIO::bearingRays(const UnderwaterOpts &u)
+{
+    // 自動はカーネルの見積り (隣の射線との位相差) と同じ式で、下限は 1° 間隔。
+    // 奇数にするのは、中央の 1 本を伝搬方位にちょうど乗せるため
+    const double n = u.numBearingRays > 0
+        ? double(u.numBearingRays)
+        : std::max(360.0, 0.1 * u.rangeMax_km * 1000.0 * u.sonarFreq_kHz * 1000.0 / 1500.0);
+    return int(std::min(n, 1.0e6)) | 1;
+}
+
+int BellhopIO::elevationRays(const UnderwaterOpts &u)
+{
+    if (u.numRays > 0) return u.numRays;
+    const double r = std::max(1.0, u.rangeMax_km * 1000.0);
+    const double byPhase = 0.3 * r * u.sonarFreq_kHz * 1000.0 / 1500.0;
+    const double byDepth = 3.14159265358979323846 / std::atan(bottomDepth(u) / (10.0 * r));
+    return int(std::min(1.0e8, std::max({ 300.0, byPhase, byDepth })));
+}
+
 // ── 設定 → .env の値 ───────────────────────────────────────────────────────
 // いずれも「既定値のままなら従来の .env と 1 バイトも変わらない」ように
 // 既定を選んである (絶対規則 2)。
@@ -89,6 +171,9 @@ double BellhopIO::bottomDepth(const UnderwaterOpts &u)
     if (!(d > 0.0)) d = 100.0;
     for (const BathyPoint &q : u.bathymetry)
         if (std::isfinite(q.depth_m) && q.depth_m > d) d = q.depth_m;
+    if (propagation(u) > 0 && u.bathyPlan.isValid())
+        for (const double q : u.bathyPlan.depth_m)
+            if (std::isfinite(q) && q > d) d = q;
     return d;
 }
 
@@ -193,6 +278,7 @@ QString BellhopIO::sspOption(const UnderwaterOpts &u)
 
 QString BellhopIO::btyText(const Project &p)
 {
+    if (propagation(p.underwater()) > 0) return planBtyText(p.underwater());
     const QVector<BathyPoint> b = cleanBathymetry(p.underwater().bathymetry);
     if (b.size() < 2) return QString();
 
@@ -228,7 +314,8 @@ QString BellhopIO::envText(const Project &p)
     //    (bellhopcuda src/module/boundary.hpp: "Bathymetry drops below the
     //    sound speed profile")、断面の最深点まで SSP を末尾の音速で延長する ──
     const QVector<BathyPoint> bathy = cleanBathymetry(u.bathymetry);
-    const bool useBty = bathy.size() >= 2;
+    const int dims = propagation(u);
+    const bool useBty = bathy.size() >= 2 || (dims > 0 && u.bathyPlan.isValid());
     // **底の深さと音源深度は純関数に出してある** (bottomDepth / sourceDepth)。
     // 3D シーンの海がここと同じ値を使うためで、片方だけ直すと画面と .env が
     // 食い違う (selftest がこの一致を判定している)。
@@ -269,6 +356,9 @@ QString BellhopIO::envText(const Project &p)
         << num(u.bottomAlpha_dBlambda) << " /\n";
 
     // 音源・受波器・距離レンジ
+    if (dims > 0)
+        out << "1\t\t\t! NSX\n0.0 /\t\t\t! SX (km)\n"
+               "1\t\t\t! NSY\n0.0 /\t\t\t! SY (km)\n";
     out << "1\t\t\t! NSD\n";
     out << num(srcDepth) << " /\t\t\t! SD (m)\n";
     out << num(u.numRcvDepth) << "\t\t\t! NRD\n";
@@ -279,6 +369,12 @@ QString BellhopIO::envText(const Project &p)
                                   : QStringLiteral("0.0"))
         << " " << num(u.rangeMax_km) << " /\t\t! R (km)\n";
 
+    if (dims > 0) {
+        const double half = qBound(1.0, u.bearingHalf_deg, 170.0);
+        out << bearingCount(u) << "\t\t\t! NTHETA (receiver bearings)\n"
+            << num(-half) << " " << num(half) << " /\t\t! THETA (degrees from the track)\n";
+    }
+
     // RunType (1 文字目 = 計算モード, 2 文字目 = ビーム種別) と
     // ビーム本数・射出角。いずれも UnderwaterTab の設定から。
     // 3 文字目 '*' で <ケース名>.sbp (音源ビームパターン) を読ませる
@@ -286,15 +382,32 @@ QString BellhopIO::envText(const Project &p)
     // 4 文字目以降は空白のまま渡り、読み手が既定値で埋める
     // (src/util/ldio.hpp の Read(char*,7) が空白詰めする)。
     const bool sbp = patternEnabled(u);
-    const char rt[4] = { runTypeChar(u.runMode), beamTypeChar(u.beamType),
-                         sbp ? '*' : '\0', 0 };
-    out << "'" << QString::fromLatin1(rt, sbp ? 3 : 2)
-        << "'\t\t\t! RunType, beam type\n";
+    char beam = beamTypeChar(u.beamType);
+    // 3D のカーネルに Cerveny ビームは無い。幾何ビームで解く
+    const bool cerveny = beam == 'C' || beam == 'R';
+    if (cerveny && dims == 2) beam = 'G';
+    const char rt[4] = { runTypeChar(u.runMode), beam, sbp ? '*' : '\0', 0 };
+    out << "'" << QString::fromLatin1(rt, sbp ? 3 : 2);
+    if (dims > 0)       // 6 文字目 = 次元 (3 = 3D、2 = Nx2D)
+        out << (sbp ? "  " : "   ") << (dims == 2 ? "3" : "2");
+    out << "'\t\t\t! RunType, beam type\n";
     out << num(u.numRays) << "\t\t\t! NBEAMS (0 = auto)\n";
     double a1 = 0.0, a2 = 0.0;
     beamAngles(u, &a1, &a2);
     out << num(a1) << " " << num(a2) << " /\t\t! ALPHA1,2 (degrees)\n";
-    out << "0.0 " << num(bottomDepth + 100.0) << " "
-        << num(u.rangeMax_km + 1.0) << "\t! STEP (m), ZBOX (m), RBOX (km)\n";
+    const QString box = num(u.rangeMax_km + 1.0);
+    if (dims > 0)
+        out << (dims == 2 ? bearingRays(u) : bearingCount(u))
+            << "\t\t\t! NBETA (ray bearings)\n-180 180 /\t\t! BETA (degrees)\n"
+            << "0.0 " << box << " " << box << " " << num(bottomDepth + 100.0)
+            << "\t! STEP (m), XBOX, YBOX (km), ZBOX (m)\n";
+    else
+        out << "0.0 " << num(bottomDepth + 100.0) << " " << box
+            << "\t! STEP (m), ZBOX (m), RBOX (km)\n";
+    // Cerveny ビームは幅と像の数の 2 行が要る (無いと読み取りで止まる)。
+    // 値は BELLHOP の見本 (最小幅・標準の曲率、像 3、窓 5) と同じ
+    if (cerveny && dims != 2 && runTypeChar(u.runMode) != 'R')
+        out << "'MS' 1.0 100.0 0\t! beam width, curvature, epsilon, loop range (km)\n"
+               "3 5 'P'\t\t\t! images, beam window, pressure\n";
     return text;
 }
