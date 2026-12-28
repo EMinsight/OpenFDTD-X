@@ -880,6 +880,9 @@ add_library(ofdx_acoustic_core STATIC
     # 集束超音波の軸上音場 (O'Neil 1949 の閉形式) と MI / Gol'dberg 数 —
     # UltrasoundTab の焦点音圧計算の実体
     src/acoustics/core/FocusedField.cpp
+    # 超音波アレイの送受信ビームと、探触子・パラメトリックアレイの閉形式
+    src/acoustics/core/ArrayBeam.cpp
+    src/acoustics/core/UltrasoundProbe.cpp
     src/acoustics/io/WavReader.cpp
     src/acoustics/io/WavWriter.cpp
 )
@@ -984,6 +987,7 @@ if(BUILD_TESTS)
         schroeder
         wav
         statrir
+        ultrasound
     )
     foreach(_t IN LISTS OFDX_ACOUSTIC_TESTS)
         add_executable(ofdx_test_${_t} tests/acoustics/test_${_t}.cpp)
@@ -1065,6 +1069,20 @@ if(BUILD_TESTS)
     add_test(NAME report.tab_report COMMAND ofdx_test_tab_report)
     if(UNIX)
         set_tests_properties(report.tab_report PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 超音波タブの計算ボタンを、用途と探触子を切り替えて押す
+    qt_add_executable(ofdx_test_ultrasound_tab tests/test_ultrasound_tab.cpp)
+    target_include_directories(ofdx_test_ultrasound_tab PRIVATE src)
+    target_link_libraries(ofdx_test_ultrasound_tab PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_ultrasound_tab PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.ultrasound_tab COMMAND ofdx_test_ultrasound_tab)
+    if(UNIX)
+        set_tests_properties(acoustics.ultrasound_tab PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
