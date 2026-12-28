@@ -20,6 +20,7 @@ class QDoubleSpinBox;
 namespace ofd {
 
 class Project;
+class RirSummaryPanel;
 
 class AcousticTab : public QScrollArea {
     Q_OBJECT
@@ -131,6 +132,9 @@ public:
         }
     }
 
+    // 有効な受音点を .ofd の観測点に写す (確認なし)。写した数。有効な行が無ければ何もしない
+    static int syncProbesFromReceivers(Project &p);
+
 signals:
     // 手順パネルの行がクリックされた → 左ナビをこのキーへ切り替えてほしい。
     // (タブ間の直接依存を作らないよう MainWindow が中継する)
@@ -169,7 +173,7 @@ private:
     QTableWidget *m_stepTable = nullptr;
     QLabel       *m_stepHint = nullptr;   // 表と同じ幅に収める説明文
 
-    QCheckBox *m_rt60, *m_c80, *m_d50, *m_sti, *m_edt, *m_irf, *m_aural;
+    QCheckBox *m_rt60, *m_c80, *m_d50, *m_sti, *m_edt, *m_irf;
     QComboBox *m_sampleRate;
     QComboBox *m_directivity;
     QDoubleSpinBox *m_spl;
@@ -179,7 +183,9 @@ private:
     // LF / 位置・向き / 解析タイプ / 帯域 / 受音点リストは AcousticOpts
     // (.ofdx) に永続化。ソルバー・可聴化ソース/出力形式はローカル状態。
     QCheckBox *m_lf;                    // LF (側方音エネルギー)
-    QLineEdit *m_srcPos, *m_srcAim;     // 位置(x,y,z) [m] / 向き(θ,φ) [deg]
+    QLineEdit *m_srcPos, *m_srcAim;     // 音源一覧の最初の有効な行の位置 [m] / 向き
+    QLabel    *m_srcWhich = nullptr;    // それがどの行か
+    RirSummaryPanel *m_summary = nullptr;
     QTableWidget *m_micTable;           // 受音点表 (AcousticOpts::receivers)
 
     QComboBox *m_solver;                // FDTD / Ray / Image-Source / Hybrid

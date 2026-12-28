@@ -6,7 +6,9 @@
 #include "../acoustics/qt/QtAcousticAdapter.h"
 #include "../kernel/AcousticRunner.h"
 #include "../widgets/SectionBox.h"
+#include "RirSummaryPanel.h"
 #include "SpatialRirPanel.h"
+#include "../core/AimDirection.h"
 #include "../I18n.h"
 #include "../Theme.h"
 #include "TabHelpers.h"
@@ -122,7 +124,17 @@ const bool s_i18n = [] {
     I18n::reg("ac2_analysis_type", "解析タイプ", "Analysis type");
     // 音源 / Source
     I18n::reg("ac2_src_pos", "位置(x,y,z)", "Position (x,y,z)");
-    I18n::reg("ac2_src_aim", "向き(θ,φ)", "Aim (θ,φ)");
+    I18n::reg("ac2_src_aim", "向き", "Aim");
+    I18n::reg("ac2_src_aim_tip", "例: +X、-Z 30° (水平なら下向き、±Z なら +X へ傾ける角度)、0,0,-1", "e.g. +X, -Z 30° (tilted down, or towards +X from the Z axis), 0,0,-1");
+    I18n::reg("ac2_src_bipolar", "双指向性", "Bidirectional");
+    I18n::reg("ac2_src_which",
+              "音源モデリングタブの音源一覧の %1 行目「%2」です (同じデータ)。計算で使うには、そのタブの反映ボタンで .ofd の feed に写します。",
+              "This is row %1, \"%2\", of the source list on the Source Modeling tab (the same data). To use it in a calculation, copy the list to the feeds with the button there.");
+    I18n::reg("ac2_src_empty", "音源一覧に有効な行がありません。音源モデリングタブで追加してください。", "The source list has no enabled row. Add one on the Source Modeling tab.");
+    I18n::reg("ac2_mic_sync", "計算の受音点にする", "Use as receivers in the calculation");
+    I18n::reg("ac2_mic_sync_ask", ".ofd の観測点 %1 個を、有効な受音点 %2 個で置き換えます。", "Replace the %1 observation points of the .ofd with the %2 enabled receivers.");
+    I18n::reg("ac2_mic_sync_out", "\n\nこのうち %1 個は室 (メッシュの範囲) の外で、そのままでは計算できません。", "\n\n%1 of them lie outside the room (the mesh) and cannot be calculated as they are.");
+    I18n::reg("ac2_mic_sync_none", "有効な受音点がありません。", "No receiver is enabled.");
     // 受音点 / Mic array 表 (AcousticOpts::receivers の View)
     I18n::reg("ac2_col_pos", "位置", "Position");
     I18n::reg("ac2_col_type", "タイプ", "Type");
@@ -136,11 +148,13 @@ const bool s_i18n = [] {
               "▸ 受音点は .ofdx に保存され、行数が「受音点数」と連動します。"
               "位置は「x, y, z」[m] で編集してください "
               "(数値以外を入力した行は保存値に戻ります)。"
-              "受音点をソルバーへ渡す処理は未実装です。",
+              "「計算の受音点にする」で .ofd の観測点 (point) に写すと、Image-Source と音響ソルバーが使います。"
+              "タイプは記録だけで、計算には使いません。",
               "▸ Receivers are stored in the .ofdx sidecar and the row count "
               "tracks \"# receivers\". Edit a position as \"x, y, z\" [m] "
               "(a row that fails to parse reverts to the stored value). "
-              "Passing receivers to a solver is not implemented yet.");
+              "\"Use as receivers in the calculation\" copies them to the points of the .ofd, which Image-Source and the acoustic solver read. "
+              "The type is only a record.");
     // 周波数帯域 / Band
     I18n::reg("ac2_band_section", "周波数帯域", "Band");
     I18n::reg("ac2_third_octave", "1/3オクターブ", "1/3 octave");
@@ -371,10 +385,15 @@ QString fmtPos(double x, double y, double z)
                                             QString::number(z, 'g', 10));
 }
 
-QString fmtAim(double theta, double phi)
+// 「指向性」の並び → 音源一覧の種類
+const int kSourceKinds[4] = { AcousticSourceRow::Omni, AcousticSourceRow::Cardioid, AcousticSourceRow::Directional, AcousticSourceRow::Bipolar };
+
+// 音源一覧の最初の有効な行。無ければ -1
+int firstSource(const AcousticOpts &a)
 {
-    return QStringLiteral("%1°, %2°").arg(QString::number(theta, 'g', 10),
-                                          QString::number(phi, 'g', 10));
+    for (int i = 0; i < a.sources.size(); ++i)
+        if (a.sources.at(i).enabled) return i;
+    return -1;
 }
 
 // AbsorptionRow::Role → 「面」列の表示名 (役割は室内音響解析タブで決まる)
@@ -448,8 +467,7 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     m_sti  = new QCheckBox(I18n::tr("ac2_sti"), sm);
     m_edt  = new QCheckBox(I18n::tr("ac_edt"), sm);
     m_irf  = new QCheckBox(I18n::tr("ac_irf"), sm);
-    m_aural = new QCheckBox(I18n::tr("ac_aurora"), sm);
-    for (auto *c : { m_rt60, m_c80, m_d50, m_sti, m_edt, m_irf, m_aural })
+    for (auto *c : { m_rt60, m_c80, m_d50, m_sti, m_edt, m_irf })
         sm->vbox()->addWidget(c);
     // mock の Metrics 行にある LF (側方音エネルギー)。AcousticOpts::lf に永続化。
     m_lf = makeCheck(I18n::tr("ac2_lf"), false, sm);
@@ -464,20 +482,26 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     m_directivity->addItem(I18n::tr("ac_omni"));      // omni
     m_directivity->addItem(I18n::tr("ac_cardioid"));  // cardioid
     m_directivity->addItem(I18n::tr("ac_speaker"));   // speaker
+    m_directivity->addItem(I18n::tr("ac2_src_bipolar"));
     m_spl = new QDoubleSpinBox(ss);
     m_spl->setRange(0, 200);
     m_spl->setSuffix(" dB");
     ss->form()->addRow(I18n::tr("ac_directivity"), m_directivity);
     ss->form()->addRow(I18n::tr("ac_spl"), m_spl);
-    // mock の 位置(x,y,z) [m] / 向き(θ,φ) [deg] 行 — AcousticOpts::src*_m /
-    // srcAim*_deg に永続化 (テキストは refresh() が書き込む)。
+    // 位置・向き・指向性は音源一覧の最初の有効な行 (以前は別の値を .ofdx に持っていて、
+    // どの計算にも使われていなかった。その古いキーは読んだまま書き戻す)。
     // 指向性行の前後に差し込んでモックの並び順にする。
     m_srcPos = new QLineEdit(ss);
     m_srcPos->setStyleSheet(Theme::monoQss());
     ss->form()->insertRow(0, I18n::tr("ac2_src_pos"), m_srcPos);
     m_srcAim = new QLineEdit(ss);
     m_srcAim->setStyleSheet(Theme::monoQss());
+    m_srcAim->setToolTip(I18n::tr("ac2_src_aim_tip"));
     ss->form()->insertRow(2, I18n::tr("ac2_src_aim"), m_srcAim);
+    m_srcWhich = mutedLabel(QString(), ss);
+    m_srcWhich->setObjectName(QStringLiteral("acousticSourceNote"));
+    m_srcWhich->setWordWrap(true);
+    ss->vbox()->addWidget(m_srcWhich);
     v->addWidget(ss);
 
     auto *sr = new SectionBox(I18n::tr("ac_mics"), body);
@@ -496,6 +520,25 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     auto *micDel = new QPushButton(I18n::tr("ac2_mic_del"), sr);
     micBtns->addWidget(micAdd);
     micBtns->addWidget(micDel);
+    auto *micSync = new QPushButton(I18n::tr("ac2_mic_sync"), sr);
+    micBtns->addWidget(micSync);
+    connect(micSync, &QPushButton::clicked, this, [this] {
+        int n = 0, outside = 0;
+        for (const ReceiverRow &r : m_p->acoustic().receivers) {
+            if (!r.enabled) continue;
+            ++n;
+            const double q[3] = { r.x, r.y, r.z };
+            for (int k = 0; k < 3; ++k)
+                if (m_p->mesh(k).isValid() && (q[k] < m_p->mesh(k).min() || q[k] > m_p->mesh(k).max())) { ++outside; break; }
+        }
+        const QString title = I18n::tr("ac2_mic_sync");
+        if (n == 0) { QMessageBox::information(this, title, I18n::tr("ac2_mic_sync_none")); return; }
+        QString ask = I18n::tr("ac2_mic_sync_ask").arg(m_p->probes().size()).arg(n);
+        if (outside) ask += I18n::tr("ac2_mic_sync_out").arg(outside);
+        if (QMessageBox::question(this, title, ask, QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+        syncProbesFromReceivers(*m_p);
+        m_p->touch();
+    });
     micBtns->addStretch(1);
     sr->vbox()->addLayout(micBtns);
     sr->vbox()->addWidget(mutedLabel(I18n::tr("ac2_mic_note"), sr));
@@ -583,6 +626,8 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     m_analysisType = makeSeg(ra, { I18n::tr("ac_irf"), I18n::tr("ac_rt60"),
                                    I18n::tr("ac2_sti") }, 0);
     ra->form()->addRow(I18n::tr("ac2_analysis_type"), m_analysisType);
+    m_summary = new RirSummaryPanel(m_p, ra);
+    ra->vbox()->addWidget(m_summary);
     v->addWidget(ra);
 
     // 周波数帯域 / Band (AcousticOpts::thirdOctave / bandRange)
@@ -674,7 +719,7 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
 
     auto applyCb = [this] { apply(); };
-    for (auto *c : { m_rt60, m_c80, m_d50, m_sti, m_edt, m_irf, m_aural,
+    for (auto *c : { m_rt60, m_c80, m_d50, m_sti, m_edt, m_irf,
                      m_lf, m_thirdOctave })
         connect(c, &QCheckBox::toggled, this, applyCb);
     connect(m_sampleRate, &QComboBox::currentIndexChanged, this, applyCb);
@@ -865,28 +910,21 @@ void AcousticTab::apply()
     a.sti  = m_sti->isChecked();
     a.edt  = m_edt->isChecked();
     a.impulseResponse = m_irf->isChecked();
-    a.auralization = m_aural->isChecked();
     a.sampleRate = m_sampleRate->currentText().toInt();
-    static const char *dirs[] = { "omni", "cardioid", "speaker" };
-    a.srcDirectivity = dirs[qBound(0, m_directivity->currentIndex(), 2)];
     a.srcSPL_dB = m_spl->value();
     // 受音点数 = 受音点リストの行数 (不変条件)。スピンの値は
     // applyReceiverCount() がリストを伸縮させてから反映される。
     a.micCount = a.receivers.size();
     a.lf = m_lf->isChecked();
-    // 音源位置 / 向き: パースできた場合だけモデルへ書き込み、不正入力は
-    // 表示をモデル値に戻す (UI とモデルの乖離を作らない — .claude/rules/gui.md)
-    double pos[3];
-    if (parseNumList(m_srcPos->text(), 3, pos)) {
-        a.srcX_m = pos[0]; a.srcY_m = pos[1]; a.srcZ_m = pos[2];
-    } else {
-        m_srcPos->setText(fmtPos(a.srcX_m, a.srcY_m, a.srcZ_m));
-    }
-    double aim[2];
-    if (parseNumList(m_srcAim->text(), 2, aim)) {
-        a.srcAimTheta_deg = aim[0]; a.srcAimPhi_deg = aim[1];
-    } else {
-        m_srcAim->setText(fmtAim(a.srcAimTheta_deg, a.srcAimPhi_deg));
+    // 位置・向き・指向性は、音源一覧の最初の有効な行そのもの (音源モデリングタブと同じデータ)。
+    // 読めない入力は、直後の refresh() が保存値に戻す
+    const int si = firstSource(a);
+    if (si >= 0) {
+        AcousticSourceRow &row = a.sources[si];
+        double pos[3], aim[3];
+        if (parseNumList(m_srcPos->text(), 3, pos)) { row.x_m = pos[0]; row.y_m = pos[1]; row.z_m = pos[2]; }
+        if (parseAim(m_srcAim->text(), aim)) row.aim = m_srcAim->text().trimmed();
+        row.kind = kSourceKinds[qBound(0, m_directivity->currentIndex(), 3)];
     }
     a.analysisType = qBound(0, m_analysisType->currentIndex(), 2);
     a.thirdOctave = m_thirdOctave->isChecked();
@@ -904,15 +942,21 @@ void AcousticTab::refresh()
     m_sti->setChecked(a.sti);
     m_edt->setChecked(a.edt);
     m_irf->setChecked(a.impulseResponse);
-    m_aural->setChecked(a.auralization);
     m_sampleRate->setCurrentText(QString::number(a.sampleRate));
-    const int di = (a.srcDirectivity == "cardioid") ? 1
-                 : (a.srcDirectivity == "speaker")  ? 2 : 0;
-    m_directivity->setCurrentIndex(di);
+    const int si = firstSource(a);
+    for (QWidget *w : { static_cast<QWidget *>(m_srcPos), static_cast<QWidget *>(m_srcAim), static_cast<QWidget *>(m_directivity) })
+        w->setEnabled(si >= 0);
+    if (si >= 0) {
+        const AcousticSourceRow &row = a.sources.at(si);
+        for (int i = 0; i < 4; ++i) if (kSourceKinds[i] == row.kind) m_directivity->setCurrentIndex(i);
+        m_srcPos->setText(fmtPos(row.x_m, row.y_m, row.z_m));
+        m_srcAim->setText(row.aim);
+        m_srcWhich->setText(I18n::tr("ac2_src_which").arg(QString::number(si + 1), row.name));
+    } else {
+        m_srcWhich->setText(I18n::tr("ac2_src_empty"));
+    }
     m_spl->setValue(a.srcSPL_dB);
     m_lf->setChecked(a.lf);
-    m_srcPos->setText(fmtPos(a.srcX_m, a.srcY_m, a.srcZ_m));
-    m_srcAim->setText(fmtAim(a.srcAimTheta_deg, a.srcAimPhi_deg));
     m_analysisType->setCurrentIndex(qBound(0, a.analysisType, 2));
     m_thirdOctave->setChecked(a.thirdOctave);
     m_bandRange->setCurrentIndex(qBound(0, a.bandRange, 2));
@@ -921,6 +965,7 @@ void AcousticTab::refresh()
     refreshSurfaces();
     refreshAuralization();
     refreshWorkflow();
+    m_summary->refresh();
 }
 
 // ── 可聴化 (ソース音源 / 出力形式) ─────────────────────────────────────────
@@ -1055,6 +1100,20 @@ void AcousticTab::chooseAuralSource(int index)
                  QString::number(qulonglong(spec.tapCount())),
                  QString::number(spec.sampleRateHz, 'g', 6),
                  QString::number(spec.amplitude, 'f', 2)));
+}
+
+int AcousticTab::syncProbesFromReceivers(Project &p)
+{
+    QVector<Probe> next;
+    for (const ReceiverRow &r : p.acoustic().receivers) {
+        if (!r.enabled) continue;
+        Probe q;
+        q.x = r.x; q.y = r.y; q.z = r.z;
+        if (next.isEmpty()) q.propagation = QStringLiteral("+X");   // 1 点目には伝搬方向が要る
+        next.push_back(q);
+    }
+    if (!next.isEmpty()) p.probes() = next;
+    return int(next.size());
 }
 
 // ── 受音点リスト (AcousticOpts::receivers) ─────────────────────────────────

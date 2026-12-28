@@ -755,9 +755,11 @@ set(GUI_SOURCES
     src/tabs/ReceptionPanel.h
     src/tabs/SeatSpatialPanel.cpp
     src/tabs/SeatSpatialPanel.h
+    src/tabs/RirSummaryPanel.cpp
     src/tabs/SpatialRirPanel.cpp
     src/tabs/SpeakerSystemPanel.cpp
     src/tabs/SpeakerSystemPanel.h
+    src/tabs/RirSummaryPanel.h
     src/tabs/SpatialRirPanel.h
     src/tabs/AuralRender.cpp
     src/tabs/AuralRender.h
@@ -1198,6 +1200,19 @@ if(BUILD_TESTS)
     add_test(NAME optics.bpm_settings COMMAND ofdx_test_bpm_settings)
     if(UNIX)
         set_tests_properties(optics.bpm_settings PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+    # 音響タブの音源・受音点・指標が、計算と同じデータにつながる
+    qt_add_executable(ofdx_test_acoustic_tab tests/test_acoustic_tab.cpp)
+    target_include_directories(ofdx_test_acoustic_tab PRIVATE src)
+    target_link_libraries(ofdx_test_acoustic_tab PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_acoustic_tab PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.acoustic_tab COMMAND ofdx_test_acoustic_tab)
+    if(UNIX)
+        set_tests_properties(acoustics.acoustic_tab PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
     qt_add_executable(ofdx_test_heating_panel tests/test_heating_panel.cpp)
