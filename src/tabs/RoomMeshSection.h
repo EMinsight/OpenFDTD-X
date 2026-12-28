@@ -11,6 +11,7 @@
 #include <memory>
 
 #include "../core/RoomMesh.h"
+#include "../core/RoomTemplate.h"
 #include "../io/MeshImporter.h"
 #include "../widgets/SectionBox.h"
 
@@ -30,8 +31,10 @@ public:
     typedef std::function<ImportedMesh(int *skipped)> Source;
     RoomMeshSection(Project *project, Source source, QWidget *parent = nullptr);
 
-    // 取り込んだモデルから室を作る。作れなければ何も変えず false (理由は表示する)
+    // 取り込んだモデル / ひな形から室を作る。作れなければ何も変えず false (理由は
+    // 表示する)
     bool makeRoom();
+    bool makeTemplate();
     void clearRoom();
     // メッシュ範囲を、室の外側に 1 セルずつ足した箱にする
     bool fitRange();
@@ -46,6 +49,14 @@ protected:
 
 private:
     void changed();                       // Project が変わった
+    bool refuseWithFills();               // 「室の一部」があれば理由を出して true
+    // できた室と、それを囲む格子を Project に入れる。details = 結果の文に足す文
+    bool install(const roommesh::Mesh &mesh, const roommesh::Check &check,
+                 const QString &details);
+    roommesh::Template templateSpec(double size[3]) const;
+    void updateTemplateUi(bool newKind);
+    // ひな形の大きさの初めの値 : 今の室を囲む箱 (無ければソルバ領域)
+    void updateTemplateSize();
     void applyTable(int row, int column);
     void fillTable();
     void updateCellInfo();
@@ -55,6 +66,13 @@ private:
     Project *m_p;
     Source m_source;
     QComboBox      *m_split = nullptr;
+    // ひな形
+    QComboBox      *m_kind = nullptr, *m_side = nullptr;
+    QDoubleSpinBox *m_size[3] = {nullptr, nullptr, nullptr};
+    QDoubleSpinBox *m_rise = nullptr, *m_riseY = nullptr;
+    QLabel         *m_sideLabel = nullptr, *m_riseLabel = nullptr,
+                   *m_riseYLabel = nullptr;
+    double          m_box[6] = {0, 0, 0, 0, 0, 0};    // 大きさの欄に入れた箱
     QDoubleSpinBox *m_cell = nullptr;     // 0 = 自動
     QLabel         *m_cellInfo = nullptr;
     QPushButton    *m_fit = nullptr, *m_clear = nullptr;

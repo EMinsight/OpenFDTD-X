@@ -259,6 +259,136 @@ static void inMainWindow(const roommesh::Mesh &mesh)
           "selecting a part changes the 3D view, and clearing puts it back");
 }
 
+// ひな形から作る : 欄の出し分け、できた室、断るとき、作り直し
+static void templates()
+{
+    Project p;
+    const double top[3] = { 20, 12, 8 };
+    for (int a = 0; a < 3; ++a) {
+        p.mesh(a).nodes = { 0.0, top[a] };
+        p.mesh(a).divs = { 10 };
+    }
+    p.geometries().clear();
+    Feed f;   f.x = 6;  f.y = 6; f.z = 1.5;
+    Probe r;  r.x = 13; r.y = 5; r.z = 1.2;
+    p.feeds() = { f };
+    p.probes() = { r };
+    p.setActiveDomain(Domain::Acoustic);
+    GeometryTab tab(&p);
+    tab.show();
+    auto *sec = tab.findChild<RoomMeshSection *>();
+    auto *kind = sec->findChild<QComboBox *>("roomTemplate");
+    auto *side = sec->findChild<QComboBox *>("roomSide");
+    auto *rise = sec->findChild<QDoubleSpinBox *>("roomRise");
+    auto *riseY = sec->findChild<QDoubleSpinBox *>("roomRiseY");
+    QDoubleSpinBox *size[3];
+    for (int a = 0; a < 3; ++a)
+        size[a] = sec->findChild<QDoubleSpinBox *>(QString("roomSize%1").arg(a));
+    QPushButton *make = nullptr;
+    for (auto *b : sec->findChildren<QPushButton *>())
+        if (b->text() == I18n::tr("rms_tpl_make")) make = b;
+    check(kind && side && rise && riseY && size[0] && size[1] && size[2] && make,
+          "template controls exist");
+    if (!kind || !side || !rise || !riseY || !size[2] || !make) return;
+    const auto says = [&](const QString &part) {
+        for (auto *l : sec->findChildren<QLabel *>())
+            if (!l->isHidden() && l->text().contains(part)) return true;
+        return false;
+    };
+    const roommesh::Mesh &mesh = p.acoustic().roomMesh;
+    const auto fills = [&](double x, double y, double z) {   // 原点からの箱に収まる
+        const roommesh::Check c = roommesh::Model(mesh).check();
+        const double hi[3] = { x, y, z };
+        bool ok = c.ok() && roommesh::gridFits(p, c);
+        for (int a = 0; a < 3; ++a)
+            ok = ok && std::abs(c.lo[a]) < 1e-6 && std::abs(c.hi[a] - hi[a]) < 1e-6;
+        return ok;
+    };
+
+    check(size[0]->value() == 20 && size[1]->value() == 12 && size[2]->value() == 8,
+          "the size starts from the solver region");
+    // どの形も同じ箱に収まる。続けて作っても、室が動いたり大きくなったりしない
+    const int curved[4] = { 1, 1, 2, 0 };
+    for (int k = 0; k < 4; ++k) {
+        kind->setCurrentIndex(k);
+        check(side->isHidden() == (k > 1) && side->count() == (k == 0 ? 4 : k == 1 ? 2 : 0)
+              && riseY->isHidden() == (k < 3) && !rise->isHidden() && rise->value() > 0,
+              "each template shows its own fields");
+        make->click();
+        int n = 0;
+        for (const roommesh::Part &q : mesh.parts) n += q.smooth;
+        check(fills(20, 12, 8) && n == curved[k]
+              && !says(QString::fromUtf8("⚠")), "the template becomes the room");
+    }
+    check(near(roommesh::Model(mesh).check().volume,
+               240 * (8 - (rise->value() + riseY->value()) / 2)),
+          "the drops of the tilted ceiling are used");
+    // 曲げる壁・軸の選択
+    kind->setCurrentIndex(0);
+    side->setCurrentIndex(3);
+    make->click();
+    check(fills(20, 12, 8) && !roommesh::Model(mesh).contains(0.1, 0.1, 4)
+          && !roommesh::Model(mesh).contains(19.9, 0.1, 4)
+          && roommesh::Model(mesh).contains(0.1, 11.9, 4), "the chosen wall is curved");
+    kind->setCurrentIndex(1);
+    side->setCurrentIndex(1);
+    make->click();
+    check(fills(20, 12, 8) && roommesh::Model(mesh).contains(10, 0.1, 7.9)
+          && !roommesh::Model(mesh).contains(0.1, 6, 7.9), "the vault runs along Y");
+
+    // ── 大きさを変えて作り直す : 部位の材質は残る ──
+    p.acoustic().roomMesh.parts[1].hasAlpha = true;
+    p.acoustic().roomMesh.parts[1].alpha[2] = 0.7;
+    size[0]->setValue(24);
+    size[2]->setValue(9);
+    make->click();
+    check(fills(24, 12, 9) && mesh.parts.size() == 6 && mesh.parts[1].hasAlpha
+          && mesh.parts[1].alpha[2] == 0.7 && mesh.parts[1].smooth
+          && !mesh.parts[0].hasAlpha && says(I18n::tr("rms_done_kept").arg(6)),
+          "a new size keeps the absorption of the parts");
+    // ── 上限 ──
+    const QByteArray before = OfdxIO::serialize(p, QString());
+    size[2]->setValue(3);
+    size[0]->setValue(4);                              // 軸は Y : 幅 4 m
+    check(rise->value() <= 2.0 && rise->value() > 0, "a smaller size limits the rise");
+    rise->setValue(2.5);
+    make->click();
+    check(OfdxIO::serialize(p, QString()) == before && says("2 m"),
+          "a rise above the limit is refused, nothing is changed");
+    rise->setValue(2.0);
+    make->click();
+    check(fills(4, 12, 3), "the limit itself works");
+    kind->setCurrentIndex(3);
+    rise->setValue(-2);
+    riseY->setValue(2);
+    make->click();
+    check(says(I18n::tr("rms_tpl_sum")) && says("2.7 m") && mesh.parts.size() == 6
+          && mesh.parts[1].smooth, "both drops count towards the limit");
+    riseY->setValue(0.5);
+    make->click();
+    check(fills(4, 12, 3) && roommesh::Model(mesh).contains(0.1, 11.9, 2.9)
+          && !roommesh::Model(mesh).contains(3.9, 0.1, 1.0),
+          "a negative drop raises the other side");
+    kind->setCurrentIndex(1);
+    rise->setValue(-3);
+    check(rise->value() > 0, "only the tilted ceiling takes negative values");
+
+    // ── 「室の一部」がある間は作らない ──
+    p.acoustic().roomMesh = roommesh::Mesh();
+    const double lo[3] = { 0, 0, 0 }, hi[3] = { 8, 6, 3 };
+    for (int a = 0; a < 3; ++a) {
+        p.mesh(a).nodes = { lo[a], hi[a] };
+        p.mesh(a).divs = { 10 };
+    }
+    roomfill::apply(p, roomfill::build({ roomfill::Shape::Gable, 0, false, 2.0 }, lo, hi));
+    p.touch();
+    check(size[0]->value() == 8 && size[1]->value() == 6 && size[2]->value() == 3,
+          "without a room the size follows the solver region");
+    make->click();
+    check(mesh.isEmpty() && p.acoustic().roomFills.size() == 2,
+          "with part-of-room boxes the template is refused");
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
@@ -311,7 +441,7 @@ int main(int argc, char **argv)
                 *clear = button("rms_clear");
     auto *table = sec->findChild<QTableWidget *>();
     auto *split = sec->findChild<QComboBox *>();
-    auto *cell = sec->findChild<QDoubleSpinBox *>();
+    auto *cell = sec->findChild<QDoubleSpinBox *>("roomCell");
     check(make && fit && clear && table && split && cell, "controls exist");
     if (!make || !fit || !clear || !table || !split || !cell) return 1;
 
@@ -489,6 +619,7 @@ int main(int argc, char **argv)
           && qobject_cast<QComboBox *>(t2->cellWidget(1, 4))->currentIndex() == 0,
           "the table shows the loaded room");
     inMainWindow(mesh);
+    templates();
     clear->click();
     check(mesh.isEmpty() && table->rowCount() == 0 && !clear->isEnabled()
           && !OfdxIO::serialize(p, dir.path()).contains("\"room\""),

@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
+#include <QSignalBlocker>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLocale>
@@ -27,15 +28,43 @@ const bool s_i18n = [] {
     I18n::reg("rms_section", "室をモデルから作る (音響) / Room from a model",
               "Room from a model (acoustics)");
     I18n::reg("rms_hint",
-        "上で取り込んだ 3D モデルを、そのまま室の形にする (ADR-0019)。曲がった壁、"
-        "かまぼこ天井、ドーム、傾いた天井も扱える。モデルは内壁の面でできた閉じた形で"
-        "あること (壁の厚みを含むモデルは、室の内側の面だけを取り出しておく)。穴は"
-        "塞がない。ソルバ領域は室を囲む箱になり、壁にはならない。",
-        "Uses the 3D model imported above as the shape of the room (ADR-0019): "
-        "curved walls, barrel vaults, domes and sloped ceilings all work. The model "
-        "must be a closed shape made of the inner wall surfaces (if it includes wall "
-        "thickness, extract the inside faces first). Holes are not filled. The solver "
-        "region becomes a box around the room and is no longer a wall.");
+        "上で取り込んだ 3D モデルか、下のひな形を、そのまま室の形にする (ADR-0019)。"
+        "曲がった壁、かまぼこ天井、ドーム、傾いた天井も扱える。取り込むモデルは内壁の"
+        "面でできた閉じた形であること (壁の厚みを含むモデルは、室の内側の面だけを取り"
+        "出しておく)。穴は塞がない。ソルバ領域は室を囲む箱になり、壁にはならない。",
+        "Uses the 3D model imported above, or a template below, as the shape of the "
+        "room (ADR-0019): curved walls, barrel vaults, domes and sloped ceilings all "
+        "work. An imported model must be a closed shape made of the inner wall "
+        "surfaces (if it includes wall thickness, extract the inside faces first). "
+        "Holes are not filled. The solver region becomes a box around the room and is "
+        "no longer a wall.");
+    I18n::reg("rms_tpl", "ひな形", "Template");
+    I18n::reg("rms_tpl_arc", "円弧の後壁", "Curved rear wall");
+    I18n::reg("rms_tpl_vault", "かまぼこ天井", "Barrel vault");
+    I18n::reg("rms_tpl_dome", "ドーム (円・楕円の平面)", "Dome (round or oval plan)");
+    I18n::reg("rms_tpl_tilt", "2 方向に傾いた天井", "Ceiling tilted two ways");
+    I18n::reg("rms_tpl_size", "大きさ X × Y × Z", "Size X × Y × Z");
+    I18n::reg("rms_tpl_side", "曲げる壁", "Curved wall");
+    I18n::reg("rms_tpl_axis", "軸の向き", "Axis");
+    I18n::reg("rms_tpl_rise_arc", "ふくらみ", "Bulge");
+    I18n::reg("rms_tpl_rise_vault", "アーチの高さ", "Rise of the arch");
+    I18n::reg("rms_tpl_rise_dome", "ドームの高さ", "Rise of the dome");
+    I18n::reg("rms_tpl_rise_x", "X 方向の高低差", "Rise along X");
+    I18n::reg("rms_tpl_rise_y", "Y 方向の高低差", "Rise along Y");
+    I18n::reg("rms_tpl_rise_tip",
+        "大きさ (囲む箱) に含まれます。円弧は半円まで。ドームは 0 で平らな天井に"
+        "なります。",
+        "Included in the size (the box around the room). An arc goes up to a half "
+        "circle. 0 gives a flat ceiling for the round plan.");
+    I18n::reg("rms_tpl_tilt_tip",
+        "正なら座標の大きい側が高く、負なら小さい側が高くなります。",
+        "Positive: the side with the larger coordinate is higher. Negative: the other "
+        "side.");
+    I18n::reg("rms_tpl_make", "ひな形から室を作る", "Make the room from the template");
+    I18n::reg("rms_tpl_bad", "⚠ この大きさで作れるのは、%1 が %2 m までです。何も"
+                             "変えていません",
+              "⚠ For this size, %1 can be at most %2 m. Nothing was changed");
+    I18n::reg("rms_tpl_sum", "高低差の合計", "the sum of both rises");
     I18n::reg("rms_split", "部位の分け方", "Split into parts");
     I18n::reg("rms_split_auto", "自動", "Automatic");
     I18n::reg("rms_split_part", "モデルの部品ごと", "By model part");
@@ -193,31 +222,82 @@ RoomMeshSection::RoomMeshSection(Project *project, Source source, QWidget *paren
     };
     vbox()->addWidget(muted(I18n::tr("rms_hint")));
 
+    // 取り込んだモデルから
     auto *row = new QHBoxLayout();
     m_split = new QComboBox(this);             // 並びは roommesh::Split と同じ
     for (const char *k : { "rms_split_auto", "rms_split_part", "rms_split_crease",
                            "rms_split_dir" })
         m_split->addItem(I18n::tr(k));
     m_split->setToolTip(I18n::tr("rms_split_tip"));
+    auto *make = new QPushButton(I18n::tr("rms_make"), this);
+    row->addWidget(new QLabel(I18n::tr("rms_split"), this));
+    row->addWidget(m_split);
+    row->addWidget(make);
+    row->addStretch(1);
+    vbox()->addLayout(row);
+
+    // ひな形から
+    const auto length = [this](double lo, double hi) {
+        auto *s = new QDoubleSpinBox(this);
+        s->setRange(lo, hi);
+        s->setDecimals(3);
+        s->setSingleStep(0.1);
+        s->setSuffix(QStringLiteral(" m"));
+        return s;
+    };
+    auto *shape = new QHBoxLayout();
+    m_kind = new QComboBox(this);              // 並びは roommesh::Template::Kind と同じ
+    m_kind->setObjectName(QStringLiteral("roomTemplate"));
+    for (const char *k : { "rms_tpl_arc", "rms_tpl_vault", "rms_tpl_dome",
+                           "rms_tpl_tilt" })
+        m_kind->addItem(I18n::tr(k));
+    shape->addWidget(new QLabel(I18n::tr("rms_tpl"), this));
+    shape->addWidget(m_kind);
+    shape->addWidget(new QLabel(I18n::tr("rms_tpl_size"), this));
+    for (int a = 0; a < 3; ++a) {
+        m_size[a] = length(0.01, 10000.0);
+        m_size[a]->setObjectName(QStringLiteral("roomSize%1").arg(a));
+        // 打っている途中の値で、ふくらみまで直してしまわない
+        m_size[a]->setKeyboardTracking(false);
+        shape->addWidget(m_size[a]);
+    }
+    shape->addStretch(1);
+    vbox()->addLayout(shape);
+    auto *detail = new QHBoxLayout();
+    m_sideLabel = new QLabel(this);
+    m_side = new QComboBox(this);
+    m_side->setObjectName(QStringLiteral("roomSide"));
+    m_riseLabel = new QLabel(this);
+    m_rise = length(-10000.0, 10000.0);
+    m_rise->setObjectName(QStringLiteral("roomRise"));
+    m_riseYLabel = new QLabel(I18n::tr("rms_tpl_rise_y"), this);
+    m_riseY = length(-10000.0, 10000.0);
+    m_riseY->setObjectName(QStringLiteral("roomRiseY"));
+    m_riseY->setToolTip(I18n::tr("rms_tpl_tilt_tip"));
+    auto *fromTpl = new QPushButton(I18n::tr("rms_tpl_make"), this);
+    for (QWidget *w : std::initializer_list<QWidget *>{
+             m_sideLabel, m_side, m_riseLabel, m_rise, m_riseYLabel, m_riseY, fromTpl })
+        detail->addWidget(w);
+    detail->addStretch(1);
+    vbox()->addLayout(detail);
+
     m_cell = new QDoubleSpinBox(this);
+    m_cell->setObjectName(QStringLiteral("roomCell"));
     m_cell->setRange(0.0, 10.0);
     m_cell->setDecimals(4);
     m_cell->setSingleStep(0.01);
     m_cell->setSuffix(QStringLiteral(" m"));
     m_cell->setSpecialValueText(I18n::tr("rms_cell_auto"));
     m_cellInfo = muted(QString());
-    row->addWidget(new QLabel(I18n::tr("rms_split"), this));
-    row->addWidget(m_split);
-    row->addWidget(new QLabel(I18n::tr("rms_cell"), this));
-    row->addWidget(m_cell);
-    row->addWidget(m_cellInfo, 1);
-    vbox()->addLayout(row);
+    auto *grid = new QHBoxLayout();
+    grid->addWidget(new QLabel(I18n::tr("rms_cell"), this));
+    grid->addWidget(m_cell);
+    grid->addWidget(m_cellInfo, 1);
+    vbox()->addLayout(grid);
 
     auto *btns = new QHBoxLayout();
-    auto *make = new QPushButton(I18n::tr("rms_make"), this);
     m_fit = new QPushButton(I18n::tr("rms_fit"), this);
     m_clear = new QPushButton(I18n::tr("rms_clear"), this);
-    btns->addWidget(make);
     btns->addWidget(m_fit);
     btns->addWidget(m_clear);
     btns->addStretch(1);
@@ -254,6 +334,14 @@ RoomMeshSection::RoomMeshSection(Project *project, Source source, QWidget *paren
     vbox()->addWidget(m_more);
 
     connect(make, &QPushButton::clicked, this, [this] { makeRoom(); });
+    connect(fromTpl, &QPushButton::clicked, this, [this] { makeTemplate(); });
+    connect(m_kind, &QComboBox::currentIndexChanged, this,
+            [this](int) { updateTemplateUi(true); });
+    connect(m_side, &QComboBox::currentIndexChanged, this,
+            [this](int) { updateTemplateUi(false); });
+    for (auto *s : m_size)
+        connect(s, &QDoubleSpinBox::valueChanged, this,
+                [this](double) { updateTemplateUi(false); });
     connect(m_fit, &QPushButton::clicked, this, [this] { fitRange(); });
     connect(m_clear, &QPushButton::clicked, this, &RoomMeshSection::clearRoom);
     connect(m_cell, &QDoubleSpinBox::valueChanged, this,
@@ -270,6 +358,7 @@ RoomMeshSection::RoomMeshSection(Project *project, Source source, QWidget *paren
         changed();
     });
     refresh();
+    updateTemplateUi(true);
 }
 
 void RoomMeshSection::showEvent(QShowEvent *e)
@@ -306,34 +395,147 @@ bool RoomMeshSection::makeRoom()
         setNote(I18n::tr("rms_nomodel"), false);
         return false;
     }
-    if (const int n = activeFills(*m_p)) {
-        setNote(I18n::tr("rms_fill").arg(n), false);
-        return false;
-    }
+    if (refuseWithFills()) return false;
     roommesh::Built b = roommesh::build(
         src, static_cast<roommesh::Split>(m_split->currentIndex()));
     if (!b.check.ok()) {
         setNote(I18n::tr("rms_refused").arg(roommesh::describe(b.check)), false);
         return false;
     }
-    const roommesh::Grid g = roommesh::fitGrid(b.check.lo, b.check.hi,
-                                               cellFor(b.check.lo, b.check.hi));
-    if (!(g.cell > 0.0)) {
-        setNote(I18n::tr("rms_nofit"), false);
-        return false;
-    }
     const int kept = roommesh::carryOver(m_p->acoustic().roomMesh, b.mesh);
-    m_p->acoustic().roomMesh = b.mesh;
-    roommesh::applyGrid(*m_p, g);
-    QString s = I18n::tr("rms_done").arg(g.n[0]).arg(g.n[1]).arg(g.n[2]).arg(g.cell);
+    QString s;
     if (b.flipped || b.doubled || b.removed)
         s += I18n::tr("rms_done_fix").arg(b.flipped).arg(b.doubled).arg(b.removed);
     if (skipped > 0) s += I18n::tr("rms_done_skip").arg(skipped);
     if (kept > 0) s += I18n::tr("rms_done_kept").arg(kept);
-    setNote(s, true);
+    return install(b.mesh, b.check, s);
+}
+
+bool RoomMeshSection::refuseWithFills()
+{
+    const int n = activeFills(*m_p);
+    if (n > 0) setNote(I18n::tr("rms_fill").arg(n), false);
+    return n > 0;
+}
+
+bool RoomMeshSection::install(const roommesh::Mesh &mesh, const roommesh::Check &check,
+                              const QString &details)
+{
+    const roommesh::Grid g = roommesh::fitGrid(check.lo, check.hi,
+                                               cellFor(check.lo, check.hi));
+    if (!(g.cell > 0.0)) {
+        setNote(I18n::tr("rms_nofit"), false);
+        return false;
+    }
+    m_p->acoustic().roomMesh = mesh;
+    roommesh::applyGrid(*m_p, g);
+    setNote(I18n::tr("rms_done").arg(g.n[0]).arg(g.n[1]).arg(g.n[2]).arg(g.cell)
+                + details, true);
     m_p->touch();
     refresh();
     return true;
+}
+
+// ── ひな形 ──────────────────────────────────────────────────────────────────
+
+roommesh::Template RoomMeshSection::templateSpec(double size[3]) const
+{
+    roommesh::Template t;
+    t.kind = static_cast<roommesh::Template::Kind>(m_kind->currentIndex());
+    t.side = qMax(0, m_side->currentIndex());
+    t.rise = m_rise->value();
+    t.riseY = m_riseY->value();
+    for (int a = 0; a < 3; ++a) size[a] = m_size[a]->value();
+    return t;
+}
+
+// 形ごとに欄を出し分ける。形を替えたとき・上限を超えたときは、ほどよい値を入れる
+void RoomMeshSection::updateTemplateUi(bool newKind)
+{
+    typedef roommesh::Template::Kind K;
+    double size[3];
+    roommesh::Template t = templateSpec(size);
+    const bool arc = t.kind == K::ArcRear, vault = t.kind == K::Vault,
+               tilt = t.kind == K::Tilted;
+    if (newKind) {
+        const QSignalBlocker block(m_side);
+        m_side->clear();
+        if (arc) m_side->addItems({ "+X", "-X", "+Y", "-Y" });
+        if (vault) m_side->addItems({ "X", "Y" });
+        t.side = 0;
+        m_sideLabel->setText(I18n::tr(arc ? "rms_tpl_side" : "rms_tpl_axis"));
+        m_side->setVisible(arc || vault);
+        m_sideLabel->setVisible(arc || vault);
+        m_riseLabel->setText(I18n::tr(arc ? "rms_tpl_rise_arc"
+                                      : vault ? "rms_tpl_rise_vault"
+                                      : tilt ? "rms_tpl_rise_x" : "rms_tpl_rise_dome"));
+        m_rise->setToolTip(I18n::tr(tilt ? "rms_tpl_tilt_tip" : "rms_tpl_rise_tip"));
+        m_rise->setMinimum(tilt ? -10000.0 : t.kind == K::Dome ? 0.0 : 0.01);
+        m_riseY->setVisible(tilt);
+        m_riseYLabel->setVisible(tilt);
+    }
+    const double most = roommesh::riseLimit(t, size);
+    if (newKind || (tilt ? std::abs(t.rise) + std::abs(t.riseY) : t.rise) > most) {
+        m_rise->setValue(std::round((tilt ? 0.15 : 0.4) * most * 100.0) / 100.0);
+        m_riseY->setValue(tilt ? std::round(0.1 * most * 100.0) / 100.0 : 0.0);
+    }
+}
+
+void RoomMeshSection::updateTemplateSize()
+{
+    double box[6];
+    const bool room = m_model && m_model->check().ok();
+    double most = 0.0;
+    for (int a = 0; a < 3; ++a) {
+        box[a] = room ? m_model->check().lo[a] : m_p->mesh(a).min();
+        box[3 + a] = room ? m_model->check().hi[a] : m_p->mesh(a).max();
+        most = std::max(most, box[3 + a] - box[a]);
+    }
+    if (!(most >= 1.0)) {          // 室らしくない (電磁波の初期値など) : 中くらいのホール
+        const double hall[6] = { 0, 0, 0, 20, 14, 8 };
+        std::copy(hall, hall + 6, box);
+    }
+    if (std::equal(box, box + 6, m_box)) return;     // 入力した値を消さない
+    std::copy(box, box + 6, m_box);
+    for (int a = 0; a < 3; ++a) {
+        const QSignalBlocker block(m_size[a]);
+        m_size[a]->setValue(box[3 + a] - box[a]);
+    }
+    updateTemplateUi(false);
+}
+
+bool RoomMeshSection::makeTemplate()
+{
+    refresh();                                       // 今の室の位置に合わせる
+    if (refuseWithFills()) return false;
+    double size[3], hi[3];
+    const roommesh::Template t = templateSpec(size);
+    for (int a = 0; a < 3; ++a) hi[a] = m_box[a] + size[a];
+    roommesh::Mesh mesh = roommesh::fromTemplate(t, m_box, hi);
+    if (mesh.isEmpty()) {
+        const bool tilt = t.kind == roommesh::Template::Kind::Tilted;
+        // 出した値をそのまま入れれば作れるように、1 mm 単位で切り捨てる
+        const double most = std::floor(roommesh::riseLimit(t, size) * 1e3 + 1e-6) / 1e3;
+        setNote(I18n::tr("rms_tpl_bad")
+                    .arg(tilt ? I18n::tr("rms_tpl_sum") : m_riseLabel->text())
+                    .arg(most, 0, 'g', 8), false);
+        return false;
+    }
+    // 同じ名前の部位の材質を引き継ぐ (大きさだけ変えて作り直すとき)
+    int kept = 0;
+    for (roommesh::Part &q : mesh.parts)
+        for (const roommesh::Part &old : m_p->acoustic().roomMesh.parts)
+            if (old.name == q.name && old.role == q.role) {
+                const QVector<int> tri = q.triangles;
+                const bool smooth = q.smooth;
+                q = old;
+                q.triangles = tri;
+                q.smooth = smooth;
+                ++kept;
+                break;
+            }
+    return install(mesh, roommesh::Model(mesh).check(),
+                   kept > 0 ? I18n::tr("rms_done_kept").arg(kept) : QString());
 }
 
 void RoomMeshSection::clearRoom()
@@ -420,6 +622,7 @@ void RoomMeshSection::refresh()
         m_state->setStyleSheet(QStringLiteral("color:%1;").arg(color));
         m_state->setText(text.join(QLatin1Char('\n')));
     }
+    updateTemplateSize();
     m_fit->setEnabled(m_model && m_model->check().ok());
     m_clear->setEnabled(have);
     updateCellInfo();

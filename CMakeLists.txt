@@ -101,6 +101,9 @@ set(CORE_SOURCES
     # 三角形メッシュの室 (ADR-0019) の点検・部位分け・格子合わせ
     src/core/RoomMesh.cpp
     src/core/RoomMesh.h
+    # 曲がった壁・天井の室のひな形 (ADR-0019)
+    src/core/RoomTemplate.cpp
+    src/core/RoomTemplate.h
     # 左ナビのタブキー → カテゴリ対応表 (ヘッダのみ)。
     # MainWindow::buildLeftNav / selftest が共有する (二重管理の防止)
     src/core/NavCatalog.h

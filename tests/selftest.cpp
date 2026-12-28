@@ -25,6 +25,7 @@
 #include "core/AcousticPreflight.h"
 #include "core/RoomFill.h"
 #include "core/RoomMesh.h"
+#include "core/RoomTemplate.h"
 #include "core/Project.h"
 #include "core/PostPrereq.h"
 #include "core/ProjectTemplates.h"
@@ -6542,6 +6543,235 @@ static void testRoomMesh()
               && !roommesh::problems(h).isEmpty(),
               "room mesh: a short alpha list repeats its last value");
     }
+}
+
+// 曲がった壁・天井の室のひな形 (ADR-0019 段階 3)。容積・表面積は、内接する
+// 多角形・球帽・傾いた平面の閉形式と比べる
+static void testRoomTemplates()
+{
+    g_file = "room-template";
+    using namespace ofd::roommesh;
+    typedef Template::Kind K;
+    const double lo[3] = { -2, 3, 0.5 }, hi[3] = { 18, 15, 8.5 };     // 20 x 12 x 8
+    const double size[3] = { 20, 12, 8 };
+    const auto near = [](double a, double b, double rel) {
+        return std::abs(a - b) <= rel * std::abs(b);
+    };
+    const auto make = [&](K k, int side, double rise, double riseY = 0) {
+        Template t;
+        t.kind = k; t.side = side; t.rise = rise; t.riseY = riseY;
+        return fromTemplate(t, lo, hi);
+    };
+    // 閉じていて、箱 [lo, top] にぴったり収まり、注意が 1 つも出ない。面は外向きで、
+    // つぶれた三角形が無い
+    const auto fits = [&](const ofd::roommesh::Mesh &m, const double *top) {
+        const Model q(m);
+        bool ok = q.check().ok() && q.check().spaces == 1 && warnings(q).isEmpty();
+        for (int k = 0; k < 3; ++k)
+            ok = ok && std::abs(q.check().lo[k] - lo[k]) < 1e-6
+                 && std::abs(q.check().hi[k] - top[k]) < 1e-6;
+        double sixV = 0;
+        for (const Part &part : m.parts)
+            for (int i = 0; i + 2 < part.triangles.size(); i += 3) {
+                double a[3], b[3], c[3];
+                for (int k = 0; k < 3; ++k) {
+                    a[k] = m.vertices[3 * part.triangles[i] + k] - lo[k];
+                    b[k] = m.vertices[3 * part.triangles[i + 1] + k] - lo[k] - a[k];
+                    c[k] = m.vertices[3 * part.triangles[i + 2] + k] - lo[k] - a[k];
+                }
+                const double n[3] = { b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2],
+                                      b[0] * c[1] - b[1] * c[0] };
+                sixV += a[0] * n[0] + a[1] * n[1] + a[2] * n[2];
+                ok = ok && std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) > 1e-6;
+            }
+        return ok && sixV > 0;
+    };
+    const auto good = [&](const ofd::roommesh::Mesh &m) { return fits(m, hi); };
+    // 弦 w・矢高 s の弓形を n 枚に割った多角形の面積と、弧の折れ線の長さ
+    const auto bow = [](double w, double s, int n, double *len) {
+        const double r = (w * w / 4 + s * s) / (2 * s), h = 2 * std::asin(w / 2 / r);
+        *len = n * 2 * r * std::sin(h / n / 2);
+        return r * r / 2 * (n * std::sin(h / n) - std::sin(h));
+    };
+    // 印の付いた部位が 1 つで、1 枚 5 度以下。戻り値はその番号
+    const auto curved = [](const ofd::roommesh::Mesh &m, double most) {
+        int n = 0, at = -1;
+        for (int p = 0; p < m.parts.size(); ++p)
+            if (m.parts[p].smooth) { ++n; at = p; }
+        return n == 1 && Model(m).parts()[at].bend <= most ? at : -1;
+    };
+
+    // ── 円弧の後壁 : 4 方向とも、曲がった壁が室の外へふくらむ ──
+    for (int side = 0; side < 4; ++side) {
+        const int u = side < 2 ? 0 : 1;
+        const double L = size[u], W = size[1 - u], s = 1.5;
+        const ofd::roommesh::Mesh m = make(K::ArcRear, side, s);
+        const Check c = Model(m).check();
+        const int p = curved(m, 5.001);
+        check(good(m) && m.parts.size() == 6 && p >= 0 && m.parts[p].role == 3,
+              "room template arc: closed, inside the box, one curved rear wall");
+        if (p < 0) continue;
+        double len = 0;
+        const int n = m.parts[p].triangles.size() / 6;
+        const double A = (L - s) * W + bow(W, s, n, &len);
+        check(near(c.volume, A * 8, 1e-6)
+              && near(c.surface, 2 * A + 8 * (W + 2 * (L - s) + len), 1e-6),
+              "room template arc: V and S of the plan with the bow");
+        const PartInfo info = Model(m).parts()[p];
+        check(info.facing[u] * (side % 2 ? 1 : -1) > 0.9,
+              "room template arc: on the chosen side");
+        // 曲がった壁の側の隅は室の外、中央は壁の際まで室の中
+        double corner[3], mid[3];
+        for (int k = 0; k < 3; ++k) corner[k] = mid[k] = (lo[k] + hi[k]) / 2;
+        corner[u] = mid[u] = side % 2 ? lo[u] + 0.1 : hi[u] - 0.1;
+        corner[1 - u] = lo[1 - u] + 0.1;
+        const Model q(m);
+        check(!q.contains(corner[0], corner[1], corner[2])
+              && q.contains(mid[0], mid[1], mid[2]),
+              "room template arc: the corners are cut and the middle is not");
+    }
+
+    // ── かまぼこ天井 : 軸は X・Y。半円まで、壁の無い形も ──
+    for (int side : { 0, 1 })
+        for (double s : { 0.4, 3.0, 6.0 }) {
+            const double L = size[side], W = size[1 - side];
+            const ofd::roommesh::Mesh m = make(K::Vault, side, s);
+            const Check c = Model(m).check();
+            const int p = curved(m, 5.001);
+            double len = 0;
+            const int n = p < 0 ? 1 : m.parts[p].triangles.size() / 6;
+            const double A = W * (8 - s) + bow(W, s, n, &len);
+            check(good(m) && p >= 0 && m.parts[p].role == 1 && m.parts.size() == 6
+                  && near(c.volume, A * L, 1e-6)
+                  && near(c.surface, 2 * A + L * (W + 2 * (8 - s) + len), 1e-6),
+                  "room template vault: V and S of the section with the bow");
+        }
+    {   // 床から立ち上がる半円 (幅 16 m・高さ 8 m) : 側壁が無くなる
+        const double wide[3] = { 18, 19, 8.5 };
+        Template t;
+        t.kind = K::Vault;
+        t.rise = 8;
+        const ofd::roommesh::Mesh m = fromTemplate(t, lo, wide);
+        double len = 0;
+        const double A = bow(16, 8, 36, &len);
+        const Model q(m);
+        check(fits(m, wide) && m.parts.size() == 4
+              && near(q.check().volume, A * 20, 1e-6)
+              && near(q.check().surface, 2 * A + 20 * (16 + len), 1e-6),
+              "room template vault: a half cylinder standing on the floor");
+    }
+
+    // ── ドーム : 円の平面 (半径 5 m、高さ 8 m) に、高さ s の球帽 ──
+    const double round[3] = { 8, 13, 8.5 };
+    for (double s : { 0.0, 1.0, 5.0 }) {
+        Template t;
+        t.kind = K::Dome;
+        t.rise = s;
+        const ofd::roommesh::Mesh m = fromTemplate(t, lo, round);
+        const Model q(m);
+        const double r = 5, V = M_PI * r * r * (8 - s) + M_PI * s * (3 * r * r + s * s) / 6,
+                     S = 2 * M_PI * r * r + M_PI * s * s + 2 * M_PI * r * (8 - s);
+        const QVector<PartInfo> info = q.parts();
+        check(fits(m, round) && m.parts.size() == 3
+              && m.parts[1].smooth && m.parts[2].smooth == (s > 0)
+              && info[1].bend <= 5.01 && info[2].bend <= 5.01,  // 1 µm の丸めのぶん
+              "room template dome: closed, facets of 5 degrees or less");
+        check(near(q.check().volume, V, 5e-3) && q.check().volume < V
+              && near(q.check().surface, S, 5e-3) && q.check().surface < S,
+              "room template dome: V and S of a cylinder with a spherical cap");
+        // 頂の近くは室の中、同じ高さの縁は外
+        check(q.contains(3, 8, 8.4) && (s == 0) == q.contains(3 + 4.5, 8, 8.4),
+              "room template dome: highest in the middle");
+    }
+    {   // 楕円の平面 (半径 10 と 6)・半球を引き伸ばしたドームを床に置く
+        const double egg[3] = { 18, 15, 6.5 };
+        Template t;
+        t.kind = K::Dome;
+        t.rise = 6;
+        const ofd::roommesh::Mesh m = fromTemplate(t, lo, egg);
+        const Model q(m);
+        check(fits(m, egg) && m.parts.size() == 2 && q.parts()[1].bend < 5.5
+              && near(q.check().volume, 2.0 / 3 * M_PI * 10 * 6 * 6, 5e-3),
+              "room template dome: an ellipsoid over an oval plan");
+        // 細長い楕円でも、折れ角は 5 度くらいで、枚数は増えすぎない (4 : 1 の半球では、
+        // 面の向きと傾きが同時に変わる所が 6 度になる)
+        const double boat[3] = { 14, 7, 4.5 };              // 16 x 4 x 4
+        for (double s : { 0.5, 2.0 }) {
+            t.rise = s;
+            const ofd::roommesh::Mesh thin = fromTemplate(t, lo, boat);
+            const Model o(thin);
+            check(fits(thin, boat) && o.parts()[1].bend < 5.3 && o.parts()[2].bend < 6.5
+                  && o.check().triangles < 6000
+                  && near(o.check().volume, M_PI * 8 * 2 * (4 - s)
+                              + M_PI * s * (12 + s * s) / 6 * 4, 1e-2),
+                  "room template dome: a long oval keeps to 5 degrees");
+        }
+    }
+
+    // ── 2 方向に傾いた天井 ──
+    for (double dx : { 2.0, -2.0 })
+        for (double dy : { 1.0, -1.0 }) {
+            const ofd::roommesh::Mesh m = make(K::Tilted, 0, dx, dy);
+            const Model q(m);
+            const double mean = 8 - 1.5,
+                S = 240 * (1 + std::sqrt(1 + 0.01 + 1.0 / 144)) + 2 * 32 * mean;
+            const bool high = q.contains(dx > 0 ? 17.9 : -1.9, dy > 0 ? 14.9 : 3.1, 8.3),
+                       low = q.contains(dx > 0 ? -1.9 : 17.9, dy > 0 ? 3.1 : 14.9, 5.6);
+            check(good(m) && m.parts.size() == 6 && near(q.check().volume, 240 * mean, 1e-6)
+                  && near(q.check().surface, S, 1e-6) && high && !low,
+                  "room template tilted: V, S and the highest corner");
+        }
+    check(good(make(K::Tilted, 0, 0, 0)) && good(make(K::Tilted, 0, 3, 0)),
+          "room template tilted: level and tilted one way");
+
+    // ── 1 mm より低い壁・ドームは作らない (つぶれた細い面にしない) ──
+    {
+        const double egg[3] = { 18, 15, 6.5 }, half[3] = { 4, 15, 8.5 };
+        Template t;
+        t.kind = K::Dome;
+        t.rise = 5.9995;
+        const ofd::roommesh::Mesh bowl = fromTemplate(t, lo, egg);
+        t.rise = 0.0005;
+        const ofd::roommesh::Mesh drum = fromTemplate(t, lo, egg);
+        t.kind = K::ArcRear;
+        t.rise = 5.9995;
+        const ofd::roommesh::Mesh apse = fromTemplate(t, lo, half);
+        check(fits(bowl, egg) && bowl.parts.size() == 2
+              && fits(drum, egg) && drum.parts.size() == 3 && !drum.parts[2].smooth
+              && fits(apse, half) && apse.parts.size() == 4,
+              "room template: no wall or dome lower than 1 mm");
+    }
+
+    // ── 上限と、使えない値 ──
+    {
+        Template t;
+        const auto limit = [&](K k, int side) {
+            t.kind = k; t.side = side;
+            return riseLimit(t, size);
+        };
+        check(limit(K::ArcRear, 0) == 6 && limit(K::ArcRear, 1) == 6
+              && limit(K::ArcRear, 2) == 10 && limit(K::ArcRear, 3) == 10
+              && limit(K::Vault, 0) == 6 && limit(K::Vault, 1) == 8
+              && limit(K::Dome, 0) == 6 && std::abs(limit(K::Tilted, 0) - 7.2) < 1e-12,
+              "room template: up to a half circle, or the length of the room");
+    }
+    for (K k : { K::ArcRear, K::Vault, K::Dome, K::Tilted }) {
+        Template t;
+        t.kind = k;
+        const double most = riseLimit(t, size);
+        t.rise = most;
+        const bool works = good(fromTemplate(t, lo, hi));
+        bool refused = true;
+        for (double v : { most * 1.01, double(NAN), double(INFINITY) }) {
+            t.rise = v;
+            refused = refused && fromTemplate(t, lo, hi).isEmpty();
+        }
+        t.rise = k == K::Tilted ? most : -0.5;       // Tilted は負も使えるので合計で
+        t.riseY = k == K::Tilted ? 0.1 : 0.0;
+        check(works && refused && fromTemplate(t, lo, hi).isEmpty(),
+              "room template: the limit works, beyond it nothing is made");
+    }
+    check(fromTemplate(Template(), hi, lo).isEmpty(), "room template: no size, no room");
 }
 
 // ── 外部音響ソルバー起動前の入力点検 (core/AcousticPreflight) ──────────────
@@ -33668,6 +33898,7 @@ int main(int argc, char *argv[])
     testAcousticPreflight();
     testRoomFill();
     testRoomMesh();
+    testRoomTemplates();
     testSolverMetadata();
     testHybridRir();
     testOnnActivation();

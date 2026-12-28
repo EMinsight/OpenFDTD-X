@@ -710,12 +710,13 @@ const Tr kTr[] = {
       "直方体でない室を作る。ソルバ領域 (直方体) の余りを三角柱で埋め、「室の"
       "一部」に指定する (ADR-0017)。作った geometry は普通の行なので後から直せる。"
       "作り直すと、前にここで作った分だけを入れ替える。ソルバ領域の大きさを"
-      "変えたら作り直すこと。曲がった壁やドームは、下の「室をモデルから作る」で扱う。",
+      "変えたら作り直すこと。曲がった壁やドームは、下の「室をモデルから作る」のひな形で"
+      "作れる。",
       "Builds a room that is not a box: the excess of the solver region is "
       "filled with triangular prisms marked as part of the room (ADR-0017). "
       "They are ordinary geometry rows you can edit. Building again replaces "
       "only the ones made here. Rebuild after changing the solver region. For "
-      "curved walls and domes use Room from a model below." },
+      "curved walls and domes use the templates in Room from a model below." },
     { "geoc_rs_shape", "形", "Shape" },
     { "geoc_rs_fan", "扇形 (平面)", "Fan (plan)" },
     { "geoc_rs_gable", "切妻 (天井)", "Gable (ceiling)" },
