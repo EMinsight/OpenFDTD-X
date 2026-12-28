@@ -1,6 +1,7 @@
 // OpticalTab.cpp
 #include "OpticalTab.h"
 #include "../core/IlluminationScene.h"
+#include "../optics/SourceSpectrum.h"
 #include "../core/Project.h"
 #include "../io/ActivationCurve.h"
 #include "../io/Touchstone.h"
@@ -21,6 +22,7 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -72,18 +74,19 @@ const bool s_i18nOptRay = [] {
     I18n::reg("optray_diff_ord", "拡散次数", "Diffuse order");
     I18n::reg("optray_physics", "物理追跡", "Physical tracking");
     I18n::reg("optray_polarized", "偏波追跡", "Polarization tracking");
-    I18n::reg("optray_dispersion", "分散追跡 (Sellmeier)",
-              "Dispersion tracking");
+    I18n::reg("optray_dispersion", "分散追跡 (アッベ数)",
+              "Dispersion tracking (Abbe number)");
     I18n::reg("optray_fresnel", "フレネル係数", "Fresnel coefficients");
     I18n::reg("optray_raydiag", "光線図出力", "Ray diagram output");
     // 追跡の実行 (optics/IlluminationTrace)
     I18n::reg("optray_run", "この設定で追跡を実行",
               "Trace with these settings");
     I18n::reg("optray_scene_hint",
-              "追跡する系 (光源・リフレクタ・拡散板・評価面) は「照明/測色」"
+              "追跡する系 (光源・リフレクタ・TIR レンズ・導光板・拡散板・評価面) は「照明/測色」"
               "タブの設定を使います。ここで決まるのは追跡のしかた "
               "(レイ数・サンプリング・打ち切り・反射モデル) です。",
-              "The system being traced — source, reflector, diffuser and target "
+              "The system being traced — source, reflector, TIR lens, light guide, "
+              "diffuser and target "
               "plane — comes from the illumination tab. What this section "
               "decides is how it is traced: ray count, sampling, cut-offs and "
               "reflection model.");
@@ -116,35 +119,38 @@ const bool s_i18nOptRay = [] {
               "The system in the illumination tab cannot be traced — check the "
               "flux, focal length, aperture radius, the lens or light guide sizes "
               "and overlaps, and the target distance.");
-    I18n::reg("optray_uw_ray",
-              "偏波追跡・フレネル係数・分散追跡 (追跡モデルが"
-              "屈折率と波長を持たず、光線の経路も保存しないため — チェックを"
-              "無効にしてあります)",
-              "polarisation tracking, Fresnel coefficients, dispersion tracking "
-              "and the ray-diagram output (the trace model carries no refractive "
-              "index or wavelength and does not store ray paths — those boxes "
-              "are disabled)");
-    I18n::reg("optray_uw_ray_ok",
-              "レイ数・最大反射回数・最小エネルギー・サンプリング・反射モデル・"
-              "拡散次数 — 下の「この設定で追跡を実行」が実際にこの設定で"
-              "非順次モンテカルロ追跡を回します",
-              "the ray count, maximum bounces, minimum energy, sampling, "
-              "reflection model and diffuse order — the button below runs the "
-              "non-sequential Monte Carlo trace with exactly these settings");
+    I18n::reg("optray_phys_hint",
+              "▸ 偏波・分散・フレネル係数は、TIR レンズか導光板の面で効きます。リフレクタと"
+              "拡散板は反射率・透過率の数値 1 つで扱うので変わりません。",
+              "▸ Polarization, dispersion and Fresnel coefficients act on the surfaces of "
+              "the TIR lens or light guide. The reflector and diffuser are each described "
+              "by one reflectance or transmittance and do not change.");
     I18n::reg("optray_tip_pol",
-              "追跡モデルは屈折率を持たないので (面は反射率 ρ・透過率 τ の"
-              "スカラー)、フレネル係数も偏波も計算できません。",
-              "The trace model has no refractive index — surfaces carry a scalar "
-              "reflectance and transmittance — so neither Fresnel coefficients "
-              "nor polarisation can be computed.");
+              "光線ごとに偏光を持たせます。光源は無偏光、拡散面で無偏光に戻ります",
+              "Carries a polarization on every ray. The source is unpolarized and diffuse "
+              "surfaces reset it to unpolarized");
     I18n::reg("optray_tip_disp",
-              "追跡は波長を追いません (分光量は測色側が別に扱います)。",
-              "The trace does not follow wavelength (spectral quantities are "
-              "handled separately by the colorimetry side).");
-    I18n::reg("optray_tip_viz",
-              "追跡は光線の経路を保存しません (集計だけを持ち帰ります)。",
-              "The trace does not store ray paths — it only brings back the "
-              "aggregates.");
+              "照明/測色タブの分光分布から光線ごとに波長を選び、屈折率をアッベ数から"
+              "コーシーの式で決めます。レンズの屈折率は d 線 (587.6 nm) の値として扱います",
+              "Picks a wavelength for every ray from the spectrum of the illumination tab "
+              "and sets the index from the Abbe number with the Cauchy formula. The lens "
+              "index is taken as the d-line (587.6 nm) value");
+    I18n::reg("optray_tip_fresnel",
+              "外すと、全反射でない面での反射を 0 にします (理想的な反射防止膜)",
+              "When off, surfaces reflect nothing below the critical angle (an ideal "
+              "anti-reflection coating)");
+    I18n::reg("optray_res_pol", " / 光軸を含む面内の偏光 %1 %",
+              " / polarized in the plane containing the axis %1 %");
+    I18n::reg("optray_res_nodisp",
+              " / 分散は TIR レンズだけに対応しています (導光板では単一の屈折率で"
+              "追跡しました)",
+              " / dispersion works with the TIR lens only (the light guide was traced "
+              "with a single index)");
+    I18n::reg("optray_res_col",
+              " / 色 (u', v') はビームの半値の内側 (%1, %2)、外側 (%3, %4)、差 %5 "
+              "(光線の本数による揺らぎは %6 くらい)",
+              " / color (u', v') inside the half-intensity beam (%1, %2), outside "
+              "(%3, %4), difference %5 (about %6 of that can be sampling noise)");
     I18n::reg("optray_viz_rays", "可視化レイ数", "Visualized rays");
     I18n::reg("optray_plot_x", "光軸 z [mm]", "Optical axis z [mm]");
     I18n::reg("optray_plot_y", "軸からの距離 r [mm]", "Distance from axis r [mm]");
@@ -221,10 +227,12 @@ const bool s_i18nOptRay = [] {
               "The surface data is the lens editor tab's own table (shown "
               "read-only here; edits there are saved with the project).");
     I18n::reg("optm_uw_surf",
-              "この節の面データ (固定の設計例) と MTF のチェック "
-              "(MTF は回折を含む計算が要ります)",
-              "the surface data in this section (a fixed worked example) and the "
-              "MTF check box (MTF needs a diffraction calculation)");
+              "▸ 上の 4 つのチェックは計算を切り替えません。収差・スポット・MTF "
+              "(幾何と回折)・光線収差図は、レンズエディタタブの「解析プロット」で"
+              "選んで計算します。",
+              "▸ These four check boxes do not switch any calculation. Aberrations, "
+              "spots, MTF (geometric and diffraction) and ray-aberration plots are "
+              "chosen and computed under the analysis plots of the lens editor tab.");
     I18n::reg("optm_seidel_where",
               "収差解析 (Seidel) は 3 次収差の実計算がレンズエディタタブに"
               "あります — 面テーブル・入射瞳径・視野をそこで編集すると、"
@@ -1096,9 +1104,17 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_rayPolarized  = makeCheck(I18n::tr("optray_polarized"), false, sray);
     m_rayDispersion = makeCheck(I18n::tr("optray_dispersion"), true, sray);
     m_rayFresnel    = makeCheck(I18n::tr("optray_fresnel"), true, sray);
+    m_rayAbbe = new QDoubleSpinBox(sray);
+    m_rayAbbe->setRange(10.0, 100.0);
+    m_rayAbbe->setDecimals(1);
+    m_rayAbbe->setValue(58.0);                  // アクリル (PMMA) の代表値
+    m_rayAbbe->setObjectName("optray_abbe");
+    m_rayPolarized->setObjectName("optray_pol");
+    m_rayDispersion->setObjectName("optray_disp");
     sray->form()->addRow(
         I18n::tr("optray_physics"),
-        hrow({ m_rayPolarized, m_rayDispersion, m_rayFresnel }));
+        hrow({ m_rayFresnel, m_rayPolarized, m_rayDispersion, m_rayAbbe }));
+    sray->form()->addRow(mutedLabel(I18n::tr("optray_phys_hint"), sray));
     m_rayVizEnable = makeCheck(I18n::tr("optray_viz_rays"), false, sray);
     m_rayVizCount = new QSpinBox(sray);
     m_rayVizCount->setRange(1, 1000000);
@@ -1120,16 +1136,13 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     // IlluminationOpts を共有ヘルパー経由で読む。この節が決めるのは
     // 「どう追跡するか」だけ — 同じ設定から違う系が組まれないようにする。
     //
-    // 追跡モデルが屈折率も波長も持たず、光線の経路も保存しないので、
-    // 偏波・フレネル・分散・光線図は理由を添えて無効にする (絶対規則 5)。
-    for (QCheckBox *c : { m_rayPolarized, m_rayFresnel }) {
-        c->setChecked(false);
-        c->setEnabled(false);
-        c->setToolTip(I18n::tr("optray_tip_pol"));
-    }
+    // 既定 (フレネルだけ) は照明タブの追跡と同じ扱い
+    m_rayPolarized->setToolTip(I18n::tr("optray_tip_pol"));
     m_rayDispersion->setChecked(false);
-    m_rayDispersion->setEnabled(false);
     m_rayDispersion->setToolTip(I18n::tr("optray_tip_disp"));
+    m_rayAbbe->setEnabled(false);
+    connect(m_rayDispersion, &QCheckBox::toggled, m_rayAbbe, &QWidget::setEnabled);
+    m_rayFresnel->setToolTip(I18n::tr("optray_tip_fresnel"));
     // 光線図は経路を保存できるようにしたので有効 (optics/IlluminationTrace の
     // TraceOptions::recordPaths)。**記録しても結果は 1 ビットも変わらない**
     // ことを selftest が判定している。
@@ -1153,8 +1166,6 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_rayResult = mutedLabel(QString(), sray);
     m_rayResult->setWordWrap(true);
     sray->vbox()->addWidget(m_rayResult);
-    sray->vbox()->addWidget(tabhelp::unwiredNote(sray, I18n::tr("optray_uw_ray"),
-                                                 I18n::tr("optray_uw_ray_ok")));
     v->addWidget(sray);
 
     // ── 光学系定義 / Optical system ────────────────────────────────────────
@@ -1181,7 +1192,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     // 実計算 (3 次収差・スポット・光線収差図) もそちらにあるので誘導する。
     ssys->vbox()->addWidget(mutedLabel(I18n::tr("optm_surf_shared"), ssys));
     ssys->vbox()->addWidget(mutedLabel(I18n::tr("optm_seidel_where"), ssys));
-    ssys->vbox()->addWidget(tabhelp::unwiredNote(ssys, I18n::tr("optm_uw_surf")));
+    ssys->vbox()->addWidget(mutedLabel(I18n::tr("optm_uw_surf"), ssys));
     v->addWidget(ssys);
 
     // ── ハイブリッド連携 / FDTD↔Ray bridge ─────────────────────────────────
@@ -2384,6 +2395,15 @@ void OpticalTab::runRaycast()
     if (m_rayVizEnable && m_rayVizEnable->isChecked())
         opt.recordPaths = m_rayVizCount->value();
 
+    const bool body = sc.lens.enabled || sc.guide.enabled;
+    opt.fresnel = m_rayFresnel->isChecked();
+    opt.polarization = body && m_rayPolarized->isChecked();
+    // 導光板の配光は軸対称でないので、ビームの内と外の色を比べられない
+    if (sc.lens.enabled && m_rayDispersion->isChecked()) {
+        opt.spectrum = ofd::optics::sourceSpectrum(m_p->illumination());
+        opt.abbe = m_rayAbbe->value();
+    }
+
     if (traceBlocker(sc, nRays) != nullptr) {
         m_rayResult->setText(I18n::tr("optray_no_geom"));
         return;
@@ -2401,6 +2421,18 @@ void OpticalTab::runRaycast()
                        .arg(r.illumCenter_lx, 0, 'f', 2);
     if (r.beamValid)
         text += I18n::tr("optray_res_beam").arg(r.beamAngleFwhm_deg, 0, 'f', 1);
+    if (opt.polarization)
+        text += I18n::tr("optray_res_pol").arg(100.0 * r.meridionalShare, 0, 'f', 1);
+    if (sc.guide.enabled && m_rayDispersion->isChecked())
+        text += I18n::tr("optray_res_nodisp");
+    if (r.colorInside.valid && r.colorOutside.valid) {
+        const auto &a = r.colorInside, &b = r.colorOutside;
+        text += I18n::tr("optray_res_col")
+                    .arg(a.up, 0, 'f', 4).arg(a.vp, 0, 'f', 4)
+                    .arg(b.up, 0, 'f', 4).arg(b.vp, 0, 'f', 4)
+                    .arg(std::hypot(a.up - b.up, a.vp - b.vp), 0, 'f', 4)
+                    .arg(0.001 * std::sqrt(2.0e5 / double(r.rays)), 0, 'f', 4);
+    }
     const long long cut = r.raysTrapped + r.raysDiffuseCut;
     if (cut > 0) text += I18n::tr("optray_res_cut").arg(cut);
     if (capped) text += QStringLiteral(" ") + I18n::tr("optray_cap").arg(kCap);

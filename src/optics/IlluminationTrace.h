@@ -60,7 +60,10 @@
 
 #include "LightBody.h"
 
+#include <functional>
 #include <vector>
+
+#include "Colorimetry.h"
 
 namespace ofd {
 namespace illum {
@@ -161,6 +164,14 @@ struct TraceOptions {
     // 完全に同じ)。記録は計測であって物理ではないので、**記録の有無で
     // 光束収支も配光も 1 ビットも変わってはいけない** (selftest が判定)。
     int      recordPaths = 0;
+    // ── 屈折体 (レンズ・導光板) での扱い。既定は無偏光・単一の屈折率 ──────
+    bool     fresnel = true;         // false = 全反射でない面では反射しない
+    bool     polarization = false;   // 光線ごとに偏光を持つ (光源は無偏光)
+    // 空でなければ分散を追う: 分光分布 S(λ) から光線ごとに波長を選び、屈折率を
+    // アッベ数から決める (cauchyIndex)。S は放射量。光線の重みが波長で変わるので、
+    // 放射した光束の合計は fluxIn からごくわずかに (1e-3 以下) ずれる
+    std::function<double(double)> spectrum;
+    double   abbe = 58.0;
 };
 
 // 光線 1 本の経路 (光線図の描画用)。点は「放射点 → 各交点 → 終点」の順。
@@ -214,6 +225,11 @@ struct Result {
     static constexpr int kGuideBins = 20;       // 長さ方向の分割
     std::vector<double> guideExitance_lm_m2;    // 光源側から
     std::vector<long long> guideRays;           // その帯から出た本数
+
+    // 出た光のうち、電界が光軸を含む面の中にある割合 (polarization のとき。無偏光 = 0.5)
+    double meridionalShare = 0.0;
+    // ビームの半値の内と外の色 (spectrum のとき。どちらかに光が無ければ valid = false)
+    colorimetry::Chromaticity colorInside, colorOutside;
 
     // 記録した経路 (TraceOptions::recordPaths が 0 なら空)。
     std::vector<RayPath> paths;

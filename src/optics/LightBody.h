@@ -18,6 +18,7 @@
 #ifndef OFD_OPTICS_LIGHTBODY_H
 #define OFD_OPTICS_LIGHTBODY_H
 
+#include <complex>
 #include <vector>
 
 namespace ofd {
@@ -90,6 +91,17 @@ private:
 
 // 無偏光のフレネル反射率。cosI = 入射角の余弦、n1 → n2。全反射なら 1
 double fresnelUnpolarized(double cosI, double n1, double n2, double *cosT = nullptr);
+
+// アッベ数から決めるコーシーの式 n(λ) = A + B/λ² (n は d 線 587.56 nm の値)
+double cauchyIndex(double nd, double abbe, double lambda_nm);
+
+// 光線の偏光 (電界の複素振幅、|E| = 1)。位相の全体の因子は持たない
+struct LightField { std::complex<double> x, y, z; };
+
+// 界面での振幅。d・n は単位ベクトル (n は進む側へ向ける)、反射の強度比を返す。
+// refl / refr に反射・屈折したあとの偏光 (それぞれ |E| = 1)、dr / dt に向きを入れる
+double fresnelPolarized(const LightField &e, const LightVec &d, const LightVec &n, double n1,
+                        double n2, LightField *refl, LightField *refr, LightVec *dr, LightVec *dt);
 
 } // namespace illum
 } // namespace ofd

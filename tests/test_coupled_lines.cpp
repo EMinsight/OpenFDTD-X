@@ -230,6 +230,12 @@ static void testJunction()
         check(worst(junctionS(arms, 50, 50), want) < 1e-12,
               QStringLiteral("junction: %1-way Wilkinson").arg(n));
     }
+    // 1/4 波長でない長さ: 奇モードは分岐点と共通点が 0 V になるので
+    // S22 − S32 = (1 − Zr·Y)/(1 + Zr·Y), Y = 1/r + 1/(jZ tanθ)
+    const C arm(0, 0.7), y = 1.0 / 37.0 + 1.0 / (80.0 * std::tanh(arm));
+    const std::vector<C> o = junctionS({ { 65.0, C(0, 1.9) }, { 80.0, arm }, { 80.0, arm } }, 50, 37);
+    check(std::abs(o[4] - o[5] - (1.0 - 50.0 * y) / (1.0 + 50.0 * y)) < 1e-12,
+          "junction: odd mode of an off-frequency divider");
     // 抵抗が無ければ出力側は整合しない: S22 = 1/2, S32 = −1/2 (2 分岐)
     const std::vector<JunctionArm> plain = { { 50.0, 0.0 }, { 50 * std::sqrt(2.0), q },
                                              { 50 * std::sqrt(2.0), q } };

@@ -18,6 +18,7 @@ class QLineEdit;
 class QPushButton;
 class QSpinBox;
 class QCheckBox;
+class QDoubleSpinBox;
 class QStackedWidget;
 class QTableWidget;
 
@@ -179,6 +180,7 @@ private:
     QComboBox *m_raySampling;
     QCheckBox *m_raySpecular, *m_rayDiffuse;
     QCheckBox *m_rayPolarized, *m_rayDispersion, *m_rayFresnel;
+    QDoubleSpinBox *m_rayAbbe;
     QCheckBox *m_rayVizEnable;
     MiniPlot  *m_rayPlot = nullptr;    // 光線図 (r–z 断面)
     // 追跡の実行 (optics/IlluminationTrace)。系は照明タブと共有の

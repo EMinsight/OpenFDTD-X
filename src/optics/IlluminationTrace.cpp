@@ -172,6 +172,22 @@ V3 scatterDirection(Scatter model, const AbgSampler &abg,
     }
 }
 
+// d に垂直で、向きの角度が psi の直線偏光
+LightField randomField(const V3 &d, double psi)
+{
+    const V3 a = std::fabs(d.x) < 0.9 ? V3{ 1, 0, 0 } : V3{ 0, 1, 0 };
+    const V3 u = normalize(a - d * dot(a, d));
+    const V3 v{ d.y * u.z - d.z * u.y, d.z * u.x - d.x * u.z, d.x * u.y - d.y * u.x };
+    const V3 e = u * std::cos(psi) + v * std::sin(psi);
+    return { e.x, e.y, e.z };
+}
+
+LightField mirrored(const LightField &e, const V3 &n)
+{
+    const std::complex<double> k = 2.0 * (e.x * n.x + e.y * n.y + e.z * n.z);
+    return { k * n.x - e.x, k * n.y - e.y, k * n.z - e.z };
+}
+
 } // namespace
 
 // ── ABG サンプラ ───────────────────────────────────────────────────────────
@@ -351,6 +367,31 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
 
     double emitted = 0.0;
 
+    // 分散: S·(x̄ + ȳ + z̄) の累積分布から波長を引き、光線の重みを ȳ の割合で補う。
+    // S·V で引くと青い光線がほとんど無く、色の揺らぎが大きい
+    const auto matching = [](double l) {
+        return colorimetry::cieXbar(l) + colorimetry::cieYbar(l) + colorimetry::cieZbar(l);
+    };
+    double lumWeight = 0.0;             // 平均の重みを 1 にする係数
+    std::vector<double> lamCdf;
+    std::vector<double> binX, binZ;
+    if (opt.spectrum) {
+        double sum = 0.0;
+        for (double l = colorimetry::kLambdaMin; l < colorimetry::kLambdaMax;
+             l += colorimetry::kLambdaStep) {
+            const double m = l + 0.5 * colorimetry::kLambdaStep;
+            const double sp = std::max(0.0, opt.spectrum(m));
+            sum += sp * matching(m);
+            lumWeight += sp * colorimetry::cieYbar(m);
+            lamCdf.push_back(sum);
+        }
+        if (!(lumWeight > 0.0) || !std::isfinite(sum)) return r;
+        lumWeight = sum / lumWeight;
+        binX.assign(static_cast<size_t>(bins), 0.0);
+        binZ = binX;
+    }
+    double meridional = 0.0;
+
     for (long long i = 0; i < nRays; ++i) {
         // 放射方向と初期重み (方式ごとに不偏な組み合わせを作る)
         uint64_t erng = static_cast<uint64_t>(i) * 0x94D049BB133111EBull
@@ -399,6 +440,18 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
             }
         }
         V3 d = em.d;
+
+        double lambda_nm = 0.0, bodyIndex = s.lens.enabled ? s.lens.index : s.guide.index;
+        if (opt.spectrum) {
+            const double u = halton(i, 11) * lamCdf.back();
+            const size_t k = std::min(lamCdf.size() - 1, static_cast<size_t>(
+                std::upper_bound(lamCdf.begin(), lamCdf.end(), u) - lamCdf.begin()));
+            const double lo = k ? lamCdf[k - 1] : 0.0;
+            lambda_nm = colorimetry::kLambdaMin + colorimetry::kLambdaStep
+                      * (double(k) + (u - lo) / std::max(1e-300, lamCdf[k] - lo));
+            bodyIndex = cauchyIndex(bodyIndex, opt.abbe, lambda_nm);
+            em.w *= lumWeight * colorimetry::cieYbar(lambda_nm) / matching(lambda_nm);
+        }
         emitted += em.w;
 
         V3 o{ 0.0, 0.0, 0.0 };
@@ -426,6 +479,13 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
 
         uint64_t rng = static_cast<uint64_t>(i) * 0x2545F4914F6CDD1Dull
                      + 0x9E3779B97F4A7C15ull;
+        // 無偏光は、向きが一様な直線偏光の集まり。乱数は別の列から引く
+        uint64_t prng = static_cast<uint64_t>(i) * 0xD6E8FEB86659FD93ull + 0x2545F4914F6CDD1Dull;
+        LightField field;
+        const auto depolarize = [&] {
+            if (opt.polarization) field = randomField(d, 2.0 * kPi * u01(prng));
+        };
+        depolarize();
         double w = em.w;
         // 打ち切り閾値はその光線の初期重みに対する比で決める
         const double wCut = em.w * std::pow(10.0, opt.minEnergy_dB / 10.0);
@@ -472,13 +532,30 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
                     if (w <= wCut) { absorbed += w; w = 0.0; break; }
                     const double u1 = u01(rng), u2 = u01(rng);
                     d = cosineAbout(inside ? n * -1.0 : n, u1, u2);
+                    depolarize();
                     continue;
                 }
-                const double index = s.lens.enabled ? s.lens.index : s.guide.index;
+                const double index = bodyIndex;
                 const double n1 = inside ? index : 1.0, n2 = inside ? 1.0 : index;
                 double ct = 0.0;
-                const double R = fresnelUnpolarized(std::fabs(dn), n1, n2, &ct);
-                if (u01(rng) < R) { d = normalize(d - n * (2.0 * dn)); continue; }
+                double R = fresnelUnpolarized(std::fabs(dn), n1, n2, &ct);
+                LightField fieldR, fieldT;
+                if (opt.polarization) {
+                    LightField er, et;
+                    LightVec dr, dt;
+                    const double Rp = fresnelPolarized(field, lv(d), lv(inside ? n : n * -1.0),
+                                                       n1, n2, &er, &et, &dr, &dt);
+                    R = Rp;
+                    fieldR = er;
+                    fieldT = et;
+                }
+                if (R < 1.0 && !opt.fresnel) R = 0.0;
+                if (u01(rng) < R) {
+                    d = normalize(d - n * (2.0 * dn));
+                    field = fieldR;
+                    continue;
+                }
+                field = fieldT;
                 const double e = n1 / n2;
                 d = normalize((d - n * dn) * e + n * (inside ? ct : -ct));
                 if (s.guide.enabled) {
@@ -517,6 +594,9 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
                 if (!ok) { absorbed += w; w = 0.0; break; }
                 o = p;
                 d = nd;
+                // 鏡面反射は電界を折り返すだけ (金属の s / p の差は反射率に無い)
+                if (s.reflector.model != Scatter::Specular) depolarize();
+                else if (opt.polarization) field = mirrored(field, n);
                 if (rec) path.points.push_back(PathPoint{ p.x, p.y, p.z });
             } else {
                 const V3 p = o + d * tDif;
@@ -535,6 +615,7 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
                 if (!ok) { absorbed += w; w = 0.0; break; }
                 o = p;
                 d = nd;
+                if (s.diffuser.model != Scatter::Specular) depolarize();
                 if (rec) path.points.push_back(PathPoint{ p.x, p.y, p.z });
             }
         }
@@ -557,6 +638,18 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
         int k = static_cast<int>(th / kPi * bins);
         k = std::min(bins - 1, std::max(0, k));
         binFlux[static_cast<size_t>(k)] += w;
+        if (opt.spectrum) {
+            const double y = colorimetry::cieYbar(lambda_nm);
+            binX[static_cast<size_t>(k)] += w * colorimetry::cieXbar(lambda_nm) / y;
+            binZ[static_cast<size_t>(k)] += w * colorimetry::cieZbar(lambda_nm) / y;
+        }
+        if (opt.polarization) {
+            // 光軸を含む面に垂直な単位ベクトル (−sinφ, cosφ, 0)
+            const double rho = std::hypot(d.x, d.y);
+            const double share = rho > 1e-12
+                ? 1.0 - std::norm((field.y * d.x - field.x * d.y) / rho) : 0.5;
+            meridional += w * share;
+        }
 
         // 評価面
         if (d.z > 0.0 && o.z < s.target.distance_mm) {
@@ -632,6 +725,19 @@ Result trace(const Scene &s, long long nRays, const TraceOptions &opt)
                 break;
             }
         }
+    }
+
+    if (opt.polarization && out > 0.0) r.meridionalShare = meridional / out;
+    if (opt.spectrum && r.beamValid) {
+        colorimetry::XYZ in, ex;
+        for (int k = 0; k < bins; ++k) {
+            colorimetry::XYZ &q = 180.0 * (k + 0.5) / bins < 0.5 * r.beamAngleFwhm_deg ? in : ex;
+            q.X += binX[static_cast<size_t>(k)];
+            q.Y += binFlux[static_cast<size_t>(k)];
+            q.Z += binZ[static_cast<size_t>(k)];
+        }
+        r.colorInside = colorimetry::chromaticity(in);
+        r.colorOutside = colorimetry::chromaticity(ex);
     }
 
     // 照度 [lx] = セルの光束 [lm] / セル面積 [m²]

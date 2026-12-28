@@ -32193,6 +32193,148 @@ static void testLightBody()
           "lightbody: untouched sizes are not written");
 }
 
+// 屈折体での偏光・フレネル係数の切替・分散
+static void testLightPhysics()
+{
+    g_file = "lightphysics";
+    namespace il = ofd::illum;
+    using C = std::complex<double>;
+    const double PI = 3.14159265358979323846, n = 1.49;
+    const auto rs = [](double i, double r) { return i < 1e-9 ? 0.0 : std::pow(std::sin(i - r) / std::sin(i + r), 2); };
+    const auto rp = [](double i, double r) { return i < 1e-9 ? 0.0 : std::pow(std::tan(i - r) / std::tan(i + r), 2); };
+
+    // 1 回の界面: 偏光の向きで平均すれば無偏光の式、ブルースター角の反射は s だけ
+    il::LightField er, et;
+    il::LightVec dr, dt;
+    double worst = 0;
+    for (double th : { 0.0, 0.3, 0.9, 1.4 }) {
+        const il::LightVec d{ std::sin(th), 0, std::cos(th) };
+        double sum = 0;
+        for (int k = 0; k < 8; ++k) {
+            const double c = std::cos(k * PI / 8), q = std::sin(k * PI / 8);
+            sum += il::fresnelPolarized({ c * d.z, q, -c * d.x }, d, { 0, 0, 1 }, 1, n, &er, &et, &dr, &dt) / 8;
+            const C along = et.x * dt.x + et.y * dt.y + et.z * dt.z;
+            worst = std::max({ worst, std::abs(along), std::fabs(dt.x - d.x / n),
+                               std::fabs(std::norm(et.x) + std::norm(et.y) + std::norm(et.z) - 1) });
+        }
+        worst = std::max(worst, std::fabs(sum - il::fresnelUnpolarized(d.z, 1, n)));
+    }
+    check(worst < 1e-12, "lightphysics: one surface, all polarizations average to the usual formula");
+    const double br = std::atan(n);
+    const il::LightVec b{ std::sin(br), 0, std::cos(br) };
+    il::fresnelPolarized({ b.z * std::sqrt(0.5), std::sqrt(0.5), -b.x * std::sqrt(0.5) }, b, { 0, 0, 1 },
+                         1, n, &er, &et, &dr, &dt);
+    check(std::fabs(std::abs(er.y) - 1) < 1e-12, "lightphysics: Brewster reflection is purely s");
+    // 全反射の s と p の位相差: tan(δ/2) = cosθ √(sin²θ − 1/n²) / sin²θ
+    const double t = 1.0;
+    const il::LightVec v{ std::sin(t), 0, std::cos(t) };
+    const double R = il::fresnelPolarized({ v.z * std::sqrt(0.5), std::sqrt(0.5), -v.x * std::sqrt(0.5) }, v,
+                                          { 0, 0, 1 }, n, 1, &er, &et, &dr, &dt);
+    const C along = -er.x * dr.z + er.z * dr.x;     // 反射後の p 成分
+    const double delta = 2 * std::atan(std::cos(t) * std::sqrt(std::pow(std::sin(t), 2) - 1 / n / n)
+                                       / std::pow(std::sin(t), 2));
+    const double got = std::fabs(std::arg(along / er.y));
+    check(R == 1.0 && std::min(std::fabs(got - delta), std::fabs(PI - got - delta)) < 1e-12,
+          "lightphysics: phase between s and p at total reflection");
+
+    // 広い板を通る光: s と p を別々に往復させた和になる (無偏光の式とは違う)
+    il::Scene g;
+    g.source.flux_lm = 1000;
+    g.target.distance_mm = 1e5;
+    g.target.half_mm = 1000;
+    g.guide.enabled = true;
+    g.guide.length_mm = 1;
+    g.guide.width_mm = g.guide.thickness_mm = 1e4;
+    g.guide.gap_mm = 1e-4;
+    g.guide.leds = 1;
+    g.guide.sheetReflectance = 0;
+    g.guide.dotStart = g.guide.dotEnd = 1e-12;
+    double pol = 0, plain = 0, inPlane = 0;
+    const int N = 2000, M = 90;
+    for (int k = 0; k < N; ++k) {
+        const double th = std::asin(std::sqrt((k + 0.5) / N)), r = std::asin(std::sin(th) / n);
+        const double a = rs(th, r), c = rp(th, r);
+        const double ts = (1 - a) / (1 + a), tp = (1 - c) / (1 + c), m = 0.5 * (a + c);
+        pol += 0.5 * (ts + tp) / N;
+        plain += (1 - m) / (1 + m) / N;
+        for (int j = 0; j < M; ++j) {               // 光軸 z を含む面への割合
+            const double ph = 2 * PI * (j + 0.5) / M;
+            const double x = std::cos(th), y = std::sin(th) * std::cos(ph), z = std::sin(th) * std::sin(ph);
+            // s = (d × x̂)/|…| と、z 軸を含む面に垂直な単位ベクトル m = (−y, x, 0)/ρ
+            const double sm = z * x / std::hypot(y, z) / std::hypot(x, y);
+            inPlane += 0.5 * (ts * (1 - sm * sm) + tp * sm * sm) / N / M;
+        }
+    }
+    inPlane /= pol;
+    il::TraceOptions o;
+    const double u = il::trace(g, 200000, o).guideFlux_lm[il::GuideFar] / 1000;
+    o.polarization = true;
+    const il::Result q = il::trace(g, 200000, o);
+    const double far = q.guideFlux_lm[il::GuideFar] / 1000;
+    check(std::fabs(far - pol) < 0.0015 && std::fabs(u - plain) < 0.0015 && pol - plain > 0.004,
+          QStringLiteral("lightphysics: a plate with polarization (%1, %2) and without (%3, %4)")
+              .arg(far).arg(pol).arg(u).arg(plain).toUtf8().constData());
+    // 反射した側の光も合わせると、反射が s に偏っているぶんが混ざる。透過が大半なので目安で見る
+    check(std::fabs(q.meridionalShare - (inPlane * pol + 0.5 * (1 - pol))) < 0.03,
+          QStringLiteral("lightphysics: share in the plane of the axis (%1, %2)")
+              .arg(q.meridionalShare).arg(inPlane).toUtf8().constData());
+    o.polarization = false;
+    o.fresnel = false;
+    check(std::fabs(il::trace(g, 20000, o).guideFlux_lm[il::GuideFar] / 1000 - 1) < 1e-3,
+          "lightphysics: without Fresnel reflection everything passes");
+    g.guide.length_mm = 60;                 // 側面で何度も全反射する細い板
+    g.guide.width_mm = 10;
+    g.guide.thickness_mm = 2;
+    check(std::fabs(il::trace(g, 20000, o).guideFlux_lm[il::GuideFar] / 1000 - 1) < 1e-3,
+          "lightphysics: total reflection stays without Fresnel reflection");
+
+    // 分散: アッベ数の定義そのもの
+    const double nF = il::cauchyIndex(n, 30, 486.13), nC = il::cauchyIndex(n, 30, 656.27);
+    check(std::fabs((n - 1) / (nF - nC) - 30) < 1e-9 && il::cauchyIndex(n, 30, 587.56) == n,
+          "lightphysics: the index follows the Abbe number");
+    il::Scene s;
+    s.source.flux_lm = 1000;
+    s.target.distance_mm = 1000;
+    s.angleBins = 1800;
+    s.lens.enabled = true;
+    const auto axial = [&](double lam) {
+        il::TraceOptions w;
+        w.abbe = 30;
+        w.spectrum = [lam](double l) { return std::fabs(l - lam) < 1 ? 1.0 : 0.0; };
+        return il::trace(s, 40000, w).intensity_cd[0];
+    };
+    const double ref = il::trace(s, 40000).intensity_cd[0];
+    check(std::fabs(axial(587.5) / ref - 1) < 0.02 && axial(450) < 0.5 * ref,
+          QStringLiteral("lightphysics: only the design wavelength stays collimated (%1, %2 of %3)")
+              .arg(axial(587.5)).arg(axial(450)).arg(ref).toUtf8().constData());
+    // 色: 分散が無ければ内と外は光源の色、あれば外側がずれる
+    ofd::IlluminationOpts io;
+    const auto src = ofd::optics::evaluateSource(io).chrom;
+    s.source.kind = il::Source::Chip;
+    s.source.size_mm = 0.2;                 // 大きいチップでは光源の大きさに埋もれる
+    s.angleBins = 180;
+    il::TraceOptions w;
+    w.spectrum = ofd::optics::sourceSpectrum(io);
+    w.abbe = 1e9;
+    const il::Result flat = il::trace(s, 200000, w);
+    check(std::fabs(flat.fluxEmitted_lm / 1000 - 1) < 1e-3
+              && std::fabs(flat.fluxOut_lm + flat.fluxAbsorbed_lm - flat.fluxEmitted_lm) < 1e-6,
+          "lightphysics: the flux budget with wavelengths");
+    w.abbe = 30;
+    const il::Result disp = il::trace(s, 200000, w);
+    const auto diff = [](const ofd::colorimetry::Chromaticity &a, const ofd::colorimetry::Chromaticity &c) {
+        return std::hypot(a.up - c.up, a.vp - c.vp);
+    };
+    check(flat.colorInside.valid && diff(flat.colorInside, src) < 0.002
+              && diff(flat.colorOutside, src) < 0.002,
+          QStringLiteral("lightphysics: no dispersion, no color shift (%1, %2)")
+              .arg(diff(flat.colorInside, src)).arg(diff(flat.colorOutside, src)).toUtf8().constData());
+    check(diff(disp.colorInside, disp.colorOutside) > 0.01 + diff(flat.colorInside, flat.colorOutside),
+          QStringLiteral("lightphysics: dispersion colors the edge of the beam (%1, %2)")
+              .arg(diff(disp.colorInside, disp.colorOutside))
+              .arg(diff(flat.colorInside, flat.colorOutside)).toUtf8().constData());
+}
+
 static void testIlluminationScene()
 {
     g_file = "illumscene";
@@ -34603,6 +34745,7 @@ int main(int argc, char *argv[])
     testParetoFront();
     testIlluminationScene();
     testLightBody();
+    testLightPhysics();
     testRaySampling();
     testDensityField();
     testPostPrereq();

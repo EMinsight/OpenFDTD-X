@@ -48,6 +48,54 @@ double fresnelUnpolarized(double cosI, double n1, double n2, double *cosT)
     return 0.5 * (rs * rs + rp * rp);
 }
 
+double cauchyIndex(double nd, double abbe, double lambda_nm)
+{
+    if (!(abbe > 0.0) || !(lambda_nm > 0.0)) return nd;
+    const auto q = [](double nm) { return 1.0e6 / (nm * nm); };
+    const double b = (nd - 1.0) / abbe / (q(486.13) - q(656.27));
+    return nd + b * (q(lambda_nm) - q(587.56));
+}
+
+double fresnelPolarized(const LightField &e, const LightVec &d, const LightVec &n, double n1,
+                        double n2, LightField *refl, LightField *refr, LightVec *dr, LightVec *dt)
+{
+    using cplx = std::complex<double>;
+    const auto cross = [](const LightVec &a, const LightVec &b) {
+        return LightVec{ a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+    };
+    const double ci = std::min(1.0, std::max(0.0, d.x * n.x + d.y * n.y + d.z * n.z));
+    const double q = n1 / n2, s2 = q * q * (1.0 - ci * ci);
+    // 全反射では cosθt が純虚数 (媒質の外で減衰する側の符号)
+    const cplx ct = s2 < 1.0 ? cplx(std::sqrt(1.0 - s2), 0.0) : cplx(0.0, std::sqrt(s2 - 1.0));
+    LightVec s = cross(d, n);
+    double len = std::sqrt(s.x * s.x + s.y * s.y + s.z * s.z);
+    if (len < 1e-9) {               // 垂直入射: 面内のどの向きでもよい
+        s = std::fabs(d.x) < 0.9 ? cross(d, { 1, 0, 0 }) : cross(d, { 0, 1, 0 });
+        len = std::sqrt(s.x * s.x + s.y * s.y + s.z * s.z);
+    }
+    s = { s.x / len, s.y / len, s.z / len };
+    *dr = { d.x - 2 * ci * n.x, d.y - 2 * ci * n.y, d.z - 2 * ci * n.z };
+    const double k = ct.real() - q * ci;
+    *dt = { q * d.x + k * n.x, q * d.y + k * n.y, q * d.z + k * n.z };
+    // p の向きは s × 進行方向 (反射・屈折でそれぞれの向きに付け替える)
+    const LightVec pi = cross(s, d), pr = cross(s, *dr), pt = cross(s, *dt);
+    const cplx es = e.x * s.x + e.y * s.y + e.z * s.z;
+    const cplx ep = e.x * pi.x + e.y * pi.y + e.z * pi.z;
+    const cplx rs = (n1 * ci - n2 * ct) / (n1 * ci + n2 * ct);
+    const cplx rp = (n2 * ci - n1 * ct) / (n2 * ci + n1 * ct);
+    const cplx ts = 2.0 * n1 * ci / (n1 * ci + n2 * ct), tp = 2.0 * n1 * ci / (n2 * ci + n1 * ct);
+    const auto put = [](LightField *o, const cplx &a, const LightVec &u, const cplx &b,
+                        const LightVec &v) {
+        const double m = std::sqrt(std::norm(a) + std::norm(b));
+        if (!(m > 0.0)) { *o = LightField(); return; }
+        *o = { (a * u.x + b * v.x) / m, (a * u.y + b * v.y) / m, (a * u.z + b * v.z) / m };
+    };
+    put(refl, rs * es, s, rp * ep, pr);
+    if (s2 >= 1.0) { *refr = LightField(); return 1.0; }
+    put(refr, ts * es, s, tp * ep, pt);
+    return (std::norm(rs * es) + std::norm(rp * ep)) / (std::norm(es) + std::norm(ep));
+}
+
 // ── TIR レンズ ─────────────────────────────────────────────────────────────
 TirLensShape::TirLensShape(const TirLens &l) : m_l(l)
 {

@@ -718,7 +718,7 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
                                 I18n::tr("ilm_sf_bsdf"),
                                 I18n::tr("ilm_sf_abg") }, sOpt);
     sOpt->form()->addRow(I18n::tr("ilm_surface"), sfRow);
-    // TIRレンズ・導光板・蛍光体・BSDF実測は追跡モデルに無い (絶対規則 5)
+    // 蛍光体・BSDF実測は追跡モデルに無い (絶対規則 5)
     sOpt->vbox()->addWidget(tabhelp::unwiredNote(sOpt, I18n::tr("ilm_uw_optics"), I18n::tr("ilm_uw_optics_ok")));
     v->addWidget(sOpt);
 
