@@ -166,7 +166,6 @@ const bool s_i18n = [] {
     I18n::reg("psol_gauss", "ガウシアン", "Gaussian");
     I18n::reg("psol_bidir", "双方向BPM (後方散乱含む)",
                             "Bidirectional BPM (includes back scattering)");
-    I18n::reg("psol_vector", "セミベクトル / フルベクトル", "Semi-vector / full-vector");
     I18n::reg("psol_out_field", "場分布 |E(x,y,z)|", "Field distribution |E(x,y,z)|");
     I18n::reg("psol_out_poi", "モード重なり積分 (POI)", "Mode overlap integral (POI)");
     I18n::reg("psol_out_loss", "伝搬損失 [dB/cm]", "Propagation loss [dB/cm]");
@@ -359,10 +358,36 @@ const bool s_i18n = [] {
     I18n::reg("psol_inc_warn",
               "▲ θ は −90° < θ < 90° で指定してください (このままでは計算を開始しません)",
               "▲ θ must satisfy −90° < θ < 90° (the run will not start as is)");
-    I18n::reg("psol_uw_bpm", "伝搬方向・伝搬距離・境界条件・双方向 / ベクトル / 出力のチェック",
-              "the propagation direction and distance, the boundary condition and the bidirectional / vector / output check boxes");
-    I18n::reg("psol_uw_bpm_ok", "アルゴリズム・Δz・n_ref・入射モード",
-              "the algorithm, dz, n_ref and the launch mode");
+    I18n::reg("psol_uw_bpm", "伝搬方向・Δz・伝搬距離・境界条件・双方向と出力のチェック (obpm は z メッシュの刻みと長さで +z へ解きます)",
+              "the propagation direction, dz, the distance, the boundary condition and the bidirectional / output check boxes "
+              "(obpm marches along +z with the steps and length of the z mesh)");
+    I18n::reg("psol_uw_bpm_ok", "「obpm に渡す」を付けたときの、アルゴリズム・電界の扱い・参照屈折率・入射・減衰",
+              "with 'Pass to obpm' checked: the algorithm, the field treatment, the reference index, the launch and the damping");
+    I18n::reg("psol_wide2", "広角 BPM (パデ、x と y を分けない)", "Wide-Angle BPM (Padé, x and y not split)");
+    I18n::reg("psol_bpm_pass", "下の設定を obpm に渡す (.ofd に書く)", "Pass the settings below to obpm (write them to the .ofd)");
+    I18n::reg("psol_bpm_pol", "電界の扱い", "Field treatment");
+    I18n::reg("psol_bpm_scalar", "スカラー", "Scalar");
+    I18n::reg("psol_bpm_semi", "半ベクトル (%1 偏波)", "Semi-vector (%1 polarised)");
+    I18n::reg("psol_bpm_fullv", "完全ベクトル、偏波角:", "Full vector, polarisation angle:");
+    I18n::reg("psol_bpm_auto", "obpm が決める", "Let obpm choose");
+    I18n::reg("psol_bpm_evd", "エバネッセント成分の減衰", "Evanescent damping");
+    I18n::reg("psol_bpm_evd_tip",
+              "0 = なし。屈折率差の大きい半ベクトル・完全ベクトルで、場が不自然に増えるときに使います (目安 0.05〜0.1)。",
+              "0 = none. Use it when a semi- or full-vector field grows unphysically at high index contrast (about 0.05 to 0.1).");
+    I18n::reg("psol_bpm_n_off",
+              "⚠ 今は渡していません。obpm は .ofd にあるキーだけに従い、無ければ近軸・スカラー・ガウシアンで計算します。",
+              "⚠ Not passed at present. obpm follows only the keys in the .ofd; without them it is paraxial, scalar and starts from a Gaussian.");
+    I18n::reg("psol_bpm_n_on",
+              "計算のとき .ofd に %1 を書きます。.ofd にある同じキーの行は置き換えます。",
+              "%1 is written to the .ofd for the run. Lines with the same keys in the .ofd are replaced.");
+    I18n::reg("psol_bpm_n_fft", "obpm は差分法だけなので、FFT-BPM を選んでも近軸の差分法で解きます。",
+              "obpm only has the finite-difference method, so FFT-BPM is solved with paraxial finite differences.");
+    I18n::reg("psol_bpm_n_mode",
+              "TE₀ と TM₀ はどちらも基本モード、TE₁ は 1 次モードから始めます。電界の向きは「電界の扱い」で決まります。",
+              "TE₀ and TM₀ both start from the fundamental mode and TE₁ from the first higher mode. The field treatment sets the direction of the field.");
+    I18n::reg("psol_bpm_n_gauss", "ビームの太さは .ofd の beam 行です。", "The beam size comes from the beam line of the .ofd.");
+    I18n::reg("psol_bpm_n_evd", "⚠ 減衰は、x と y を分ける広角とは併用できないので渡しません。",
+              "⚠ The damping cannot be combined with the split wide-angle scheme and is not passed.");
     I18n::reg("psol_hy_ray", "光線追跡", "Ray tracing");
     I18n::reg("psol_conformal", "形状適合 (Conformal)", "Conformal");
     I18n::reg("psol_cn", "FDM-BPM (クランク・ニコルソン)", "FDM-BPM (Crank-Nicolson)");
@@ -662,21 +687,23 @@ PhotonicsSolversTab::PhotonicsSolversTab(Project *project, QWidget *parent)
     for (auto *s : { m_slices, m_lamPts })
         connect(s, &QSpinBox::valueChanged, this, applyCb);
     for (auto *e : { m_px, m_py, m_lamMin, m_lamMax,
-                     m_bpmDz, m_bpmNref })
+                     m_bpmDz, m_bpmNref, m_bpmPolAngle, m_bpmEvdamp })
         connect(e, &QLineEdit::editingFinished, this, applyCb);
     for (auto *e : { m_incTheta, m_incPhi, m_incPsi })
         connect(e, &QLineEdit::editingFinished, this, [this, applyCb] {
             applyCb();
             updateIncidenceWarn();
         });
-    for (auto *c : { m_bpmAlgo, m_bpmInput })
+    for (auto *c : { m_bpmPass, m_bpmAuto })
+        connect(c, &QCheckBox::toggled, this, applyCb);
+    for (auto *c : { m_bpmAlgo, m_bpmInput, m_bpmPol })
         connect(c, &QComboBox::currentIndexChanged, this, applyCb);
     connect(m_fmmLi, &QCheckBox::toggled, this, applyCb);
 
     connect(project, &Project::loaded, this, &PhotonicsSolversTab::refresh);
-    // 光学タブで層スタックを編集したら層構造テーブルも追従させる
-    connect(project, &Project::changed, this,
-            [this] { rebuildLayerTable(); });
+    // 光学タブと同じ設定 (層スタック・BPM など) を編集しているので、変更に追従させる。
+    // 追従しないと、このタブを次に触ったときに古い値で書き戻す
+    connect(project, &Project::changed, this, &PhotonicsSolversTab::refresh);
     refresh();
 }
 
@@ -836,8 +863,15 @@ QWidget *PhotonicsSolversTab::buildBpmPage()
     hint->setWordWrap(true);
     s->form()->addRow(hint);
 
+    m_bpmPass = new QCheckBox(I18n::tr("psol_bpm_pass"), s);
+    m_bpmPass->setObjectName(QStringLiteral("bpmPass"));
+    s->form()->addRow(m_bpmPass);
+    m_bpmNote = new QLabel(s);
+    m_bpmNote->setObjectName(QStringLiteral("bpmNote"));
+    m_bpmNote->setWordWrap(true);
+    s->form()->addRow(m_bpmNote);
     m_bpmAlgo = makeSeg({ "FFT-BPM", I18n::tr("psol_cn"),
-                          I18n::tr("psol_wide") }, 0, s);
+                          I18n::tr("psol_wide"), I18n::tr("psol_wide2") }, 0, s);
     s->form()->addRow(I18n::tr("psol_algo"), m_bpmAlgo);
 
     m_bpmDir = makeSeg({ "+X", "+Y", "+Z" }, 2, s);
@@ -859,7 +893,25 @@ QWidget *PhotonicsSolversTab::buildBpmPage()
     s->form()->addRow(I18n::tr("psol_prop_len"), lenRow);
 
     m_bpmNref = makeNum("3.45", 60, s);
-    s->form()->addRow(I18n::tr("psol_nref"), m_bpmNref);
+    m_bpmAuto = new QCheckBox(I18n::tr("psol_bpm_auto"), s);
+    auto *refRow = new QHBoxLayout();
+    refRow->addWidget(m_bpmAuto);
+    refRow->addWidget(m_bpmNref);
+    refRow->addStretch(1);
+    s->form()->addRow(I18n::tr("psol_nref"), refRow);
+
+    m_bpmPol = makeSeg({ I18n::tr("psol_bpm_scalar"), I18n::tr("psol_bpm_semi").arg('x'), I18n::tr("psol_bpm_semi").arg('y'),
+                         I18n::tr("psol_bpm_fullv") }, 0, s);
+    m_bpmPolAngle = makeNum("0", 60, s);
+    auto *polRow = new QHBoxLayout();
+    polRow->addWidget(m_bpmPol);
+    polRow->addWidget(m_bpmPolAngle);
+    polRow->addWidget(new QLabel(QStringLiteral("°"), s));
+    polRow->addStretch(1);
+    s->form()->addRow(I18n::tr("psol_bpm_pol"), polRow);
+    m_bpmEvdamp = makeNum("0", 60, s);
+    m_bpmEvdamp->setToolTip(I18n::tr("psol_bpm_evd_tip"));
+    s->form()->addRow(I18n::tr("psol_bpm_evd"), m_bpmEvdamp);
 
     m_bpmBc = makeSeg({ "ABC", I18n::tr("psol_bpm_tbc"), "PML" }, 1, s);
     s->form()->addRow(I18n::tr("psol_bc"), m_bpmBc);
@@ -869,7 +921,6 @@ QWidget *PhotonicsSolversTab::buildBpmPage()
     s->form()->addRow(I18n::tr("psol_in_mode"), m_bpmInput);
 
     s->form()->addRow(checkRow({ I18n::tr("psol_bidir") }, { false }, s));
-    s->form()->addRow(checkRow({ I18n::tr("psol_vector") }, { true }, s));
     s->form()->addRow(I18n::tr("psol_output"),
                       checkRow({ I18n::tr("psol_out_field"), I18n::tr("psol_out_poi"),
                                  I18n::tr("psol_out_loss") },
@@ -879,8 +930,7 @@ QWidget *PhotonicsSolversTab::buildBpmPage()
     etaRow->addWidget(makeBadge(I18n::tr("psol_eta_bpm"), "ok", s));
     etaRow->addStretch(1);
     s->form()->addRow(etaRow);
-    // 伝搬方向・伝搬距離・境界条件・双方向/ベクトル/出力チェックは
-    // apply() が読まない (アルゴリズム/Δz/n_ref/入射モードのみ反映 — 絶対規則 5)
+    // 伝搬方向・伝搬距離・境界条件・双方向/出力チェックは apply() が読まない (絶対規則 5)
     s->vbox()->addWidget(tabhelp::unwiredNote(s, I18n::tr("psol_uw_bpm"), I18n::tr("psol_uw_bpm_ok")));
     return s;
 }
@@ -1027,6 +1077,24 @@ void PhotonicsSolversTab::setMethod(int id)
 }
 
 // OpticalOpts と共有するパラメータのみ永続化 (それ以外はローカル状態)
+// BPM の設定が obpm にどう渡るかを、その場で言葉にする
+void PhotonicsSolversTab::updateBpmNote()
+{
+    const OpticalOpts &o = m_p->optical();
+    m_bpmNref->setEnabled(!o.bpmAutoIndex);
+    m_bpmPolAngle->setEnabled(o.bpmPolarization == 3);
+    QStringList w;
+    if (!o.bpmToKernel) {
+        w << I18n::tr("psol_bpm_n_off");
+    } else {
+        w << I18n::tr("psol_bpm_n_on").arg(bpmMethodLines(o).join(QStringLiteral(", ")));
+        if (o.bpmAlgorithm == 0) w << I18n::tr("psol_bpm_n_fft");
+        w << I18n::tr(o.bpmInputMode == 3 ? "psol_bpm_n_gauss" : "psol_bpm_n_mode");
+        if (o.bpmEvdamp > 0.0 && o.bpmAlgorithm == 2) w << I18n::tr("psol_bpm_n_evd");
+    }
+    m_bpmNote->setText(w.join(QLatin1Char('\n')));
+}
+
 void PhotonicsSolversTab::apply()
 {
     if (m_updating) return;
@@ -1050,9 +1118,15 @@ void PhotonicsSolversTab::apply()
     o.bpmInputMode = m_bpmInput->currentIndex();
     o.bpmDz        = m_bpmDz->text().toDouble() * 1000.0;
     o.bpmRefIndex  = m_bpmNref->text().toDouble();
+    o.bpmToKernel  = m_bpmPass->isChecked();
+    o.bpmAutoIndex = m_bpmAuto->isChecked();
+    o.bpmPolarization = m_bpmPol->currentIndex();
+    o.bpmPolAngle_deg = m_bpmPolAngle->text().toDouble();
+    o.bpmEvdamp    = qBound(0.0, m_bpmEvdamp->text().toDouble(), 1.0);
     // FMM (M のみ .ofdx の fmmHarmonics に対応、N はローカル)
     o.fmmHarmonics = m_fmmM->value();
     o.fmmLiRules   = m_fmmLi->isChecked();
+    updateBpmNote();
     m_p->touch();
 }
 
@@ -1077,6 +1151,12 @@ void PhotonicsSolversTab::refresh()
     m_bpmInput->setCurrentIndex(o.bpmInputMode);
     m_bpmDz->setText(QString::number(o.bpmDz / 1000.0, 'g', 8));
     m_bpmNref->setText(QString::number(o.bpmRefIndex, 'g', 8));
+    m_bpmPass->setChecked(o.bpmToKernel);
+    m_bpmAuto->setChecked(o.bpmAutoIndex);
+    m_bpmPol->setCurrentIndex(o.bpmPolarization);
+    m_bpmPolAngle->setText(QString::number(o.bpmPolAngle_deg, 'g', 8));
+    m_bpmEvdamp->setText(QString::number(o.bpmEvdamp, 'g', 8));
+    updateBpmNote();
     m_fmmM->setValue(o.fmmHarmonics);
     m_fmmLi->setChecked(o.fmmLiRules);
     m_harmLabel->setText(harmText(m_nx->value(), m_ny->value()));

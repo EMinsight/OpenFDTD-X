@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <algorithm>
 
 using namespace ofd;
 
@@ -18,6 +19,12 @@ static QString joinNums(const double *v, int n) {
     QString s;
     for (int i = 0; i < n; ++i) { s += ' '; s += num(v[i]); }
     return s;
+}
+
+// 「obpm に渡す」の設定が受け持つキーの行か (コメント行は含まない)
+static bool isBpmMethodLine(const QString &line) {
+    static const QRegularExpression re("^\\s*(wideangle|polarization|refindex|launch|evdamp)\\s*=");
+    return re.match(line).hasMatch();
 }
 
 // 音源リスト 1 行の .ofdx 表現 (室内音響 / 水中音響で共用)。
@@ -60,6 +67,20 @@ static QString takeTrailingName(QString &line) {
 }
 
 // ── Serializer ──────────────────────────────────────────────────────────────
+QStringList ofd::bpmMethodLines(const OpticalOpts &o)
+{
+    QStringList l;
+    if (o.bpmAlgorithm >= 2) l << QStringLiteral("wideangle = %1").arg(o.bpmAlgorithm == 2 ? 1 : 2);
+    if (o.bpmPolarization == 1) l << QStringLiteral("polarization = x");
+    if (o.bpmPolarization == 2) l << QStringLiteral("polarization = y");
+    if (o.bpmPolarization == 3) l << "polarization = full " + num(o.bpmPolAngle_deg);
+    // 分離する広角との組み合わせは obpm が入力エラーにする
+    if (o.bpmEvdamp > 0.0 && o.bpmAlgorithm != 2) l << "evdamp = " + num(o.bpmEvdamp);
+    if (!o.bpmAutoIndex && o.bpmRefIndex > 0.0) l << "refindex = " + num(o.bpmRefIndex);
+    l << (o.bpmInputMode == 3 ? QStringLiteral("launch = gauss") : QStringLiteral("launch = mode %1").arg(o.bpmInputMode == 1 ? 1 : 0));
+    return l;
+}
+
 QString OfdIO::serialize(const Project &p)
 {
     QString text;
@@ -321,9 +342,15 @@ QString OfdIO::serialize(const Project &p)
         out << "powersweep = " << num(oo.psPmin_W) << " " << num(oo.psPmax_W)
             << " " << oo.psPoints << " " << (oo.psLog ? "log" : "lin") << "\n";
 
+    // ── BPM の解き方 (OpenBPM)。「obpm に渡す」を選んだときだけ書く ──
+    const bool bpmOut = oo.solver == OpticalSolver::BPM && oo.bpmToKernel;
+    if (bpmOut)
+        for (const QString &line : bpmMethodLines(oo)) out << line << "\n";
+
     // keys the GUI doesn't model — preserved from the loaded file
     for (const QString &line : p.extraLines())
-        out << line << "\n";
+        if (!bpmOut || !isBpmMethodLine(line))
+            out << line << "\n";
 
     out << "end\n";
     return text;
@@ -393,10 +420,13 @@ bool OfdIO::parse(const QString &text, Project &project, QString *err)
             // "OpenRCWA" は orcwa (RCWA コア) 入力のヘッダ — GUI が RCWA
             // 設定を書き出したファイルを読み戻せるように受け付ける。
             if (t.size() < 3 || (t[0] != "OpenFDTD" && t[0] != "OpenTHFD" &&
-                                 t[0] != "OpenRCWA")) {
-                if (err) *err = "not OpenFDTD/OpenTHFD data";
+                                 t[0] != "OpenRCWA" && t[0] != "OpenBPM")) {
+                if (err) *err = "not OpenFDTD/OpenTHFD/OpenRCWA/OpenBPM data";
                 return false;
             }
+            // OpenBPM のサンプルの見出し。キーは同じ書式で、GUI が知らないものは
+            // extraLines に残る。保存すると見出しは OpenFDTD になる (obpm はどちらも読む)
+            if (t[0] == "OpenBPM") project.optical().solver = OpticalSolver::BPM;
             header = true;
             continue;
         }
@@ -844,6 +874,15 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         opt["bpm"] = QJsonObject{
             {"algorithm", o.bpmAlgorithm}, {"dz_nm", o.bpmDz},
             {"ref_index", o.bpmRefIndex}, {"input_mode", o.bpmInputMode} };
+        {
+            QJsonObject b = opt["bpm"].toObject();
+            if (o.bpmToKernel) b["to_kernel"] = true;
+            if (!o.bpmAutoIndex) b["auto_index"] = false;
+            if (o.bpmPolarization != 0) b["polarization"] = o.bpmPolarization;
+            if (o.bpmPolAngle_deg != 0.0) b["polarization_deg"] = o.bpmPolAngle_deg;
+            if (o.bpmEvdamp != 0.0) b["evdamp"] = o.bpmEvdamp;
+            opt["bpm"] = b;
+        }
         opt["fmm"] = QJsonObject{
             {"harmonics", o.fmmHarmonics}, {"li_rules", o.fmmLiRules} };
         // BPF: il_db / stop_db (設計目標) は既存キーの後ろへの追加のみ。
@@ -2008,6 +2047,14 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.bpmDz = bp.value("dz_nm").toDouble(o.bpmDz);
         o.bpmRefIndex = bp.value("ref_index").toDouble(o.bpmRefIndex);
         o.bpmInputMode = bp.value("input_mode").toInt(o.bpmInputMode);
+        o.bpmToKernel = bp.value("to_kernel").toBool(false);
+        o.bpmAutoIndex = bp.value("auto_index").toBool(true);
+        o.bpmPolarization = qBound(0, bp.value("polarization").toInt(0), 3);
+        o.bpmPolAngle_deg = bp.value("polarization_deg").toDouble(0.0);
+        o.bpmEvdamp = qBound(0.0, bp.value("evdamp").toDouble(0.0), 1.0);
+        // GUI が .ofd に書いた行は設定の方が正。残すと「渡す」を切っても出続ける
+        if (o.solver == OpticalSolver::BPM && o.bpmToKernel)
+            p.extraLines().erase(std::remove_if(p.extraLines().begin(), p.extraLines().end(), isBpmMethodLine), p.extraLines().end());
         const QJsonObject fm = opt["fmm"].toObject();
         o.fmmHarmonics = fm.value("harmonics").toInt(o.fmmHarmonics);
         o.fmmLiRules = fm.value("li_rules").toBool(o.fmmLiRules);

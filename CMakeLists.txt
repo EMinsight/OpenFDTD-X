@@ -1187,6 +1187,19 @@ if(BUILD_TESTS)
         set_tests_properties(optics.grating_polarization PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
+    # BPM の解き方の設定が obpm のキーになる
+    qt_add_executable(ofdx_test_bpm_settings tests/test_bpm_settings.cpp)
+    target_include_directories(ofdx_test_bpm_settings PRIVATE src)
+    target_link_libraries(ofdx_test_bpm_settings PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_bpm_settings PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME optics.bpm_settings COMMAND ofdx_test_bpm_settings)
+    if(UNIX)
+        set_tests_properties(optics.bpm_settings PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
     qt_add_executable(ofdx_test_heating_panel tests/test_heating_panel.cpp)
     target_include_directories(ofdx_test_heating_panel PRIVATE src)
     target_link_libraries(ofdx_test_heating_panel PRIVATE ofdx_gui)

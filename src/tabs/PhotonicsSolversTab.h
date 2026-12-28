@@ -60,6 +60,7 @@ private:
     // 層構造テーブル = OpticalOpts::rcwaLayerList (光学タブで編集) のビュー
     void rebuildLayerTable();
     void updateIncidenceWarn();
+    void updateBpmNote();
     QWidget *buildFdtdPage();
     QWidget *buildRcwaPage();
     QWidget *buildBpmPage();
@@ -90,7 +91,10 @@ private:
     QSpinBox  *m_lamPts;
     // BPM
     QComboBox *m_bpmAlgo, *m_bpmDir, *m_bpmBc, *m_bpmInput;
-    QLineEdit *m_bpmDz, *m_bpmLen, *m_bpmNref;
+    QLineEdit *m_bpmDz, *m_bpmLen, *m_bpmNref, *m_bpmPolAngle, *m_bpmEvdamp;
+    QCheckBox *m_bpmPass, *m_bpmAuto;
+    QComboBox *m_bpmPol;
+    QLabel    *m_bpmNote;
     // FMM
     QSpinBox  *m_fmmM, *m_fmmN;
     QLabel    *m_fmmTotal;

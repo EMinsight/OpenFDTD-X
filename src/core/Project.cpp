@@ -489,6 +489,13 @@ bool Project::load(const QString &path, QString *err)
                          QFileInfo(path).completeBaseName() + ".ofdx";
     if (QFileInfo::exists(ofdx))
         OfdxIO::load(ofdx, *this, nullptr);   // sidecar is optional
+    else if (m_optical.solver != OpticalSolver::FDTD && m_domain != Domain::Optical) {
+        // RCWA / BPM の入力だけを開いたとき。カーネルは光ドメインでしか選ばれないので、
+        // 切り替えないと ofd (FDTD) を起動して失敗する
+        setActiveDomain(Domain::Optical);
+        m_monitors = defaultMonitors(m_domain);
+        m_analysisGroups = defaultAnalysisGroups(m_domain);
+    }
 
     m_filePath = path;
     emit loaded();

@@ -339,6 +339,12 @@ const bool s_i18nOptRay = [] {
     I18n::reg("optm_uw_out", "この節の設定",
               "the settings in this section");
     I18n::reg("opt_wide_pade", "広角 パデ (1,1)", "Wide-Angle Padé(1,1)");
+    I18n::reg("opt_wide_pade2", "広角 パデ (1,1)、x と y を分けない", "Wide-Angle Padé(1,1), x and y not split");
+    I18n::reg("opt_bpm_where",
+              "obpm に渡すかどうか、電界の扱い (スカラー / 半ベクトル / 完全ベクトル) は「FDTD/RCWA/BPM/FMM」タブの BPM のページで選びます。"
+              "Δz は obpm では使われず、z メッシュの刻みで進みます。",
+              "Whether these are passed to obpm, and the field treatment (scalar, semi- or full-vector), are chosen on the BPM page of the "
+              "FDTD/RCWA/BPM/FMM tab. obpm does not use Δz; it follows the steps of the z mesh.");
     I18n::reg("opt_in_gauss", "ガウスビーム", "Gaussian");
     I18n::reg("opt_hyb_geo", "幾何光学", "Geometric");
     I18n::reg("opt_hyb_po", "物理光学", "Physical Optics");
@@ -760,7 +766,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
         auto *page = new SectionBox(I18n::tr("opt_bpm_section"), m_solverStack);
         m_bpmAlgo = new QComboBox(page);
         m_bpmAlgo->addItems({ I18n::tr("opt_fft_bpm"), I18n::tr("opt_fdm_bpm"),
-                              I18n::tr("opt_wide_pade") });
+                              I18n::tr("opt_wide_pade"), I18n::tr("opt_wide_pade2") });
         m_bpmDz = new QLineEdit(page); m_bpmDz->setMaximumWidth(100);
         m_bpmN0 = new QLineEdit(page); m_bpmN0->setMaximumWidth(100);
         m_bpmInput = new QComboBox(page);
@@ -769,6 +775,9 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
         page->form()->addRow(I18n::tr("opt_bpm_dz"), m_bpmDz);
         page->form()->addRow(I18n::tr("opt_bpm_n0"), m_bpmN0);
         page->form()->addRow(I18n::tr("opt_bpm_input"), m_bpmInput);
+        auto *bpmWhere = new QLabel(I18n::tr("opt_bpm_where"), page);
+        bpmWhere->setWordWrap(true);
+        page->form()->addRow(bpmWhere);
 
         // ── 非線形 (TPA) / ONN 活性化 (Opt. Lett. 49, 5811 (2024)) ──
         auto *tpa = new SectionBox(I18n::tr("opt_tpa_section"), page);

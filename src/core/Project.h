@@ -180,10 +180,18 @@ struct OpticalOpts {
     QVector<LensSurfaceRow> lensSurfaces;
 
     // BPM
-    int     bpmAlgorithm = 0;     // 0=FFT, 1=FDM, 2=Wide-Angle Padé
+    int     bpmAlgorithm = 0;     // 0=FFT, 1=FDM, 2=Wide-Angle Padé, 3=同 (x, y を分離しない)
     double  bpmDz = 50.0;         // nm
     double  bpmRefIndex = 1.45;
     int     bpmInputMode = 0;     // 0=TE0, 1=TE1, 2=TM0, 3=Gaussian
+    // 上の設定を obpm のキー (wideangle / polarization / refindex / launch / evdamp) として
+    // .ofd に書くか。既定は書かない = 従来と同じ .ofd。書くときは、読み込んだファイルにあった
+    // 同じキーの行 (extraLines) を置き換える
+    bool    bpmToKernel = false;
+    bool    bpmAutoIndex = true;        // 参照屈折率を obpm に決めさせる (refindex を書かない)
+    int     bpmPolarization = 0;        // 0=スカラー, 1=半ベクトル x, 2=同 y, 3=完全ベクトル
+    double  bpmPolAngle_deg = 0.0;      // 完全ベクトルの入射の偏波角 (0=x, 90=y)
+    double  bpmEvdamp = 0.0;            // エバネッセント成分の減衰 0〜1 (広角 = 2 とは併用不可)
 
     // FMM
     int     fmmHarmonics = 15;
