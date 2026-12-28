@@ -1425,11 +1425,15 @@ QPointF Viewport3D::drawLoft(QPainter &p, const Geometry &g, const QPen &pen,
                   - (g.g[4] - g.g[2]) * (g.g[6] - g.g[5]);
         for (int i = 0; i < n; ++i) {
             const int j = (i + 1) % n;
-            // 側面の法線の z 成分 = 対角線の外積 (片方の端が点でも求まる)
+            // 側面の法線の z 成分 = 対角線の外積 (片方の端が点でも求まる)。縦の面では
+            // 0 だが、積和演算 (FMA) を使うビルドでは丸めの分だけ 0 からずれるので、
+            // 対角線の長さに比べて無視できる値は 0 とみなす
             const double *a = v[0][i], *b = v[0][j], *c = v[1][j], *d = v[1][i];
-            const double nz = (c[0] - a[0]) * (d[1] - b[1])
-                            - (c[1] - a[1]) * (d[0] - b[0]);
-            if (nz * turn > 0)
+            const double x1 = c[0] - a[0], y1 = c[1] - a[1];
+            const double x2 = d[0] - b[0], y2 = d[1] - b[1];
+            const double nz = x1 * y2 - y1 * x2;
+            const double tiny = 1e-9 * std::hypot(x1, y1) * std::hypot(x2, y2);
+            if (std::fabs(nz) > tiny && nz * turn > 0)
                 add(QPolygonF{ s[0][i], s[0][j], s[1][j], s[1][i] });
         }
         p.fillPath(path, fill);

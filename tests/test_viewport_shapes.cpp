@@ -181,12 +181,15 @@ int main(int argc, char **argv)
     const Outline boxAt(box, top);
     const int mid = boxTop.height() / 2;
     const QRgb fill = boxTop.pixel((boxAt.left[mid] + boxAt.right[mid]) / 2, mid);
-    const auto filled = [&](const Geometry &g, Camera cam) {
+    const auto painted = [&](const Geometry &g, Camera cam) {     // 塗られた画素の数
         const QImage img = draw({ g }, ViewStyle::Solid, cam);
         double n = 0;
         for (int y = 0; y < img.height(); ++y)
             for (int x = 0; x < img.width(); ++x) n += img.pixel(x, y) == fill;
-        return n / Outline(g, cam).area;
+        return n;
+    };
+    const auto filled = [&](const Geometry &g, Camera cam) {
+        return painted(g, cam) / Outline(g, cam).area;
     };
     check(filled(box, top) > 0.9, "the box is filled when seen from above");
     for (int own = 0; own < 3; ++own) {
@@ -214,6 +217,20 @@ int main(int argc, char **argv)
             check(same(draw({ g }, ViewStyle::Solid, low), want), what + "the same solid, reversed");
         }
     }
+
+    // 縦の面は塗らない : 側面が縦で上面が水平な形では、塗られるのは上面だけなので、
+    // 仰角 60 度の面積は真上から見たときの cos 60° = 1/2 (線に隠れる分だけ、それより
+    // 少し小さい)。縦の面の判定が丸めに左右されると、積和演算 (FMA) を使うビルドでだけ、
+    // 軸の範囲の向きによって手前か奥の側面まで塗られる。奥の側面は上面の裏に隠れるので、
+    // 両方の向きで見る
+    for (const Geometry &g : { shape(33, { -0.6, 0.5, -0.7, 0.6, 0.1, -0.5, -0.4, 0.7 }),
+                               shape(33, { 0.5, -0.6, -0.7, 0.6, 0.1, -0.5, -0.4, 0.7 }),
+                               shape(41, { -0.6, 0.5, 0.1, -0.1, 1.4, 0.7, 0.5, 0.7 }),
+                               shape(41, { 0.5, -0.6, 0.1, -0.1, 0.5, 0.7, 1.4, 0.7 }),
+                               shape(42, { -0.6, 0.5, 0.1, -0.1, 0.7, 1.4, 0.7, 0.5 }),
+                               shape(42, { 0.5, -0.6, 0.1, -0.1, 0.7, 0.5, 0.7, 1.4 }) })
+        check(painted(g, low) < 0.55 * painted(g, top),
+              QString("shape %1: vertical faces are left unpainted").arg(g.shape));
 
     std::printf("viewport_shapes: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
