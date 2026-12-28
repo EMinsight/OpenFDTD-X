@@ -17864,6 +17864,49 @@ static void testRadioPropagation()
               && !pr::coverageMapMulti(ring, 0.0, n, hr, f, grx, noise, thr).valid()
               && !pr::coverageMapMulti(ring, half, n, hr, 0.0, grx, noise, thr).valid(),
               "multiap: bad inputs yield an invalid grid");
+
+        // ── 1 点の受信 ────────────────────────────────────────────────────
+        {   // 局ごとに高さと EIRP が違う場合を、式を書き下した値と比べる
+            const std::vector<pr::AccessPoint> two = { { -60, 0, 12, 33 }, { 80, 30, 6, 27 } };
+            const double x = 10, y = -20;
+            const double p0 = 33 + grx - pr::twoRayPathLossDb(std::hypot(70.0, 20.0), 12, hr, f, refl);
+            const double p1 = 27 + grx - pr::twoRayPathLossDb(std::hypot(70.0, 50.0), 6, hr, f, refl);
+            const pr::PointReception q = pr::receptionAt(two, x, y, hr, f, grx, noise, refl, minD);
+            const double c = std::pow(10, std::max(p0, p1) / 10), i = std::pow(10, std::min(p0, p1) / 10);
+            check(q.server == (p1 > p0 ? 1 : 0) && std::fabs(q.bestDbm - std::max(p0, p1)) < 1e-9
+                      && std::fabs(q.sinrDb - 10 * std::log10(c / (i + std::pow(10, noise / 10)))) < 1e-9,
+                  "multiap: one point uses each AP's own position, height and power");
+            check(pr::receptionAt({}, 0, 0, hr, f, grx, noise).server == -1,
+                  "multiap: no AP, no server");
+        }
+        {   // 経路: 頂点を含み、道のりが折れ線の長さになる (3-4-5 の直角三角形)
+            const std::vector<pr::RoutePoint> v = { { 0, 0, 0 }, { 30, 40, 0 }, { 30, 40, 0 }, { 30, 0, 0 } };
+            const std::vector<pr::RoutePoint> s = pr::sampleRoute(v, 9);
+            bool corner = false, even = true;
+            for (std::size_t k = 0; k < s.size(); ++k) {
+                corner = corner || (s[k].x_m == 30 && s[k].y_m == 40 && std::fabs(s[k].s_m - 50) < 1e-12);
+                if (k) even = even && std::fabs(std::hypot(s[k].x_m - s[k-1].x_m, s[k].y_m - s[k-1].y_m) - 10) < 1e-9
+                              && std::fabs(s[k].s_m - s[k-1].s_m - 10) < 1e-9;
+            }
+            check(s.size() == 10 && corner && even && std::fabs(s.back().s_m - 90) < 1e-9,
+                  "route: evenly spaced, keeps the corners and measures the path");
+            check(pr::sampleRoute({ { 1, 1, 0 }, { 1, 1, 0 } }, 9).size() == 1
+                      && pr::sampleRoute({}, 9).empty(),
+                  "route: no length gives no segment");
+        }
+        {   // 座標の読み取り
+            std::vector<std::vector<double>> rows;
+            int bad = -1;
+            check(pr::parsePointRows("1, 2\r\n\n# note\n-3.5\t4e1 , 10 # c\n", 2, 4, rows, &bad)
+                      && bad == 0 && rows.size() == 2 && rows[0] == std::vector<double>({ 1, 2 })
+                      && rows[1] == std::vector<double>({ -3.5, 40, 10 }),
+                  "points: commas, blanks, tabs, comments and CRLF");
+            check(!pr::parsePointRows("1 2\n\n3 4x\n", 2, 4, rows, &bad) && bad == 3
+                      && !pr::parsePointRows("1\n", 2, 4, rows, &bad) && bad == 1
+                      && !pr::parsePointRows("1 2 3\n", 2, 2, rows, &bad) && bad == 1
+                      && !pr::parsePointRows("1 1e999\n", 2, 2, rows, &bad) && bad == 1,
+                  "points: a bad row is refused with its line number");
+        }
     }
 }
 

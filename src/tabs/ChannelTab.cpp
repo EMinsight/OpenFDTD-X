@@ -4,6 +4,7 @@
 #include "../core/Project.h"
 #include "../em/RadioPropagation.h"
 #include "../widgets/FieldHeatmap.h"
+#include "../widgets/MiniPlot.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
 
@@ -19,6 +20,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QStringList>
 #include <QTableWidget>
@@ -314,33 +316,64 @@ const bool s_i18n = [] {
               "antenna patterns and obstacles are not included, so the map is "
               "circularly symmetric (it shows the line-of-sight distance "
               "dependence)");
-    I18n::reg("chn_cov_off",
-              "カバレッジ図は受信点が「格子」のときだけ描きます "
-              "(経路・個別点は配置の入力が要るため未実装)",
-              "The coverage map is drawn only when the receive points are a "
-              "grid (routes and individual points need a layout input, which is "
-              "not implemented)");
     I18n::reg("chn_cov_bad",
               "リンク条件の入力が不正なためカバレッジ図を描けません",
               "The coverage map needs valid link-budget inputs");
     I18n::reg("chn_uw_txrx",
-              "AP の配置そのもの (間取りや地形に合わせて置くには配置の入力と"
-              "レイトレーサが要ります — ここでは等間隔の円周配置に固定)",
-              "the AP layout itself (placing APs against a floor plan or terrain "
-              "needs a layout input and a ray tracer — here they are fixed to an "
-              "evenly spaced ring)");
+              "間取りや地形による遮蔽・反射 (レイトレーサが要ります)。"
+              "カバレッジは見通しで計算しています",
+              "blocking and reflections from a floor plan or terrain (needs a "
+              "ray tracer) - the coverage assumes line of sight");
+    I18n::reg("chn_ap_layout", "局の配置", "AP layout");
+    I18n::reg("chn_ap_ring", "円周上に等間隔", "Evenly spaced ring");
+    I18n::reg("chn_ap_custom", "座標を指定", "Given coordinates");
+    I18n::reg("chn_place_ring", "半径 %1 の円周上に等間隔",
+              "evenly spaced on a ring of radius %1");
+    I18n::reg("chn_place_custom", "指定した座標", "at the given coordinates");
+    I18n::reg("chn_place_centre", "中央", "at the centre");
+    I18n::reg("chn_ap_coords", "局の座標", "AP coordinates");
+    I18n::reg("chn_ap_coords_tip",
+              "1 行に 1 局: x, y [, 高さ m [, EIRP dBm]]。中心が原点、単位は m。"
+              "高さと EIRP を省くと、下のリンク条件の値を使います",
+              "One AP per line: x, y [, height m [, EIRP dBm]], in metres from "
+              "the centre. Height and EIRP default to the link inputs below");
+    I18n::reg("chn_rx_coords", "受信点の座標", "Receive points");
+    I18n::reg("chn_rx_coords_tip",
+              "1 行に 1 点: x, y (m)。経路では、書いた順に直線で結びます",
+              "One point per line: x, y in metres. A route joins them in order");
+    I18n::reg("chn_bad_ap", "局の座標の %1 行目を読めません。",
+              "Line %1 of the AP coordinates cannot be read.");
+    I18n::reg("chn_bad_ap_h", "局の高さは 0 以上にしてください (%1 局目)。",
+              "AP heights must not be negative (AP %1).");
+    I18n::reg("chn_no_ap", "局の座標を 1 行以上入れてください。",
+              "Enter at least one AP.");
+    I18n::reg("chn_bad_rx", "受信点の座標の %1 行目を読めません。",
+              "Line %1 of the receive points cannot be read.");
+    I18n::reg("chn_no_rx", "受信点の座標を入れてください (経路は 2 点以上)。",
+              "Enter the receive points (at least two different ones for a route).");
+    I18n::reg("chn_rxt_no", "点", "Point");
+    I18n::reg("chn_rxt_pos", "x, y [m]", "x, y [m]");
+    I18n::reg("chn_rxt_ap", "接続先", "Serving AP");
+    I18n::reg("chn_rxt_p", "受信電力 [dBm]", "Received power [dBm]");
+    I18n::reg("chn_rxt_s", "SINR [dB]", "SINR [dB]");
+    I18n::reg("chn_route_x", "経路に沿った距離 [m]", "Distance along the route [m]");
+    I18n::reg("chn_route_res",
+              "経路 %1、接続先の切り替わり %2 回。閾値 %3 dBm 以上は経路の %4 %。",
+              "Route %1, %2 change(s) of serving AP. %4 % of it is at or above "
+              "%3 dBm.");
     I18n::reg("chn_uw_txrx_ok",
-              "基地局/AP の台数と配置半径 — カバレッジ図が複数局になり、"
+              "基地局/AP の台数・配置半径または座標 — カバレッジ図が複数局になり、"
               "各点で最も強い局に繋いだときの受信電力・SINR・カバー率になります。"
               "MIMO 4×4 とビームフォーミングのチェックは下のチャネル特性表の"
-              "「アレイ利得」「空間多重の容量上限」、受信点の種別は「格子」で"
-              "カバレッジ図",
-              "the AP count and ring radius — the coverage map becomes "
+              "「アレイ利得」「空間多重の容量上限」、受信点の種別は「経路」で"
+              "道のりに沿ったグラフ、「指定点」で点ごとの表",
+              "the AP count and ring radius, or their coordinates — the coverage map becomes "
               "multi-AP, showing the received power, SINR and covered fraction "
               "when each point attaches to its strongest AP. The MIMO 4x4 and "
               "beamforming checkboxes drive the \"array gain\" and "
               "\"spatial-multiplexing capacity\" rows of the channel table, and "
-              "the receive-point kind (\"grid\") draws the coverage map");
+              "the receive-point kind adds a plot along the route or a table "
+              "of the points");
     // 複数 AP のカバレッジ
     I18n::reg("chn_ap_radius", "配置半径", "Ring radius");
     I18n::reg("chn_cov_quantity", "図に出す量", "Map quantity");
@@ -350,14 +383,14 @@ const bool s_i18n = [] {
     I18n::reg("chn_cov_title_sinr", "カバレッジ (SINR [dB])",
               "Coverage (SINR [dB])");
     I18n::reg("chn_cov_note_multi",
-              "半幅 %1 の水平面に受信点を並べ、%2 局を半径 %3 の円周上に等間隔で"
-              "置いて、各点で最も強い局に繋いだ図。%4 … %5 %6。"
+              "半幅 %1 の水平面に受信点を並べ、%2 局を%3に置いて、"
+              "各点で最も強い局に繋いだ図。%4 … %5 %6。"
               "残りの局は同一チャネル干渉として SINR = C/(I+N) に入れている "
               "(電力は真値で足す)。閾値 %7 dBm 以上が %8 %。"
               "最も強い局は最も近い局とは限らない (2 波モデルの干渉ヌルで"
               "近い局が弱くなる点がある)。アンテナ指向性と遮蔽物は含まない",
               "Receive points over a horizontal plane of half-span %1, with %2 "
-              "APs evenly spaced on a ring of radius %3, each point attaching to "
+              "APs %3, each point attaching to "
               "its strongest AP; %4 to %5 %6. The remaining APs enter the "
               "SINR = C/(I+N) as co-channel interference (powers added in linear "
               "units). %8 % of the points are at or above the %7 dBm threshold. "
@@ -615,11 +648,27 @@ ChannelTab::ChannelTab(Project *project, QWidget *parent)
 
     // 複数局の配置半径・図に出す量・カバー判定の閾値 (カバレッジ図へ効く)
     m_apRadius = numEdit("50", sx);
-    auto *rr = new QHBoxLayout();
+    m_apLayout = new QComboBox(sx);
+    m_apLayout->addItem(I18n::tr("chn_ap_ring"));
+    m_apLayout->addItem(I18n::tr("chn_ap_custom"));
+    sx->form()->addRow(I18n::tr("chn_ap_layout"), m_apLayout);
+    m_apRadiusRow = new QWidget(sx);
+    auto *rr = new QHBoxLayout(m_apRadiusRow);
+    rr->setContentsMargins(0, 0, 0, 0);
     rr->addWidget(m_apRadius);
     rr->addWidget(new QLabel(QStringLiteral("m"), sx));
     rr->addStretch(1);
-    sx->form()->addRow(I18n::tr("chn_ap_radius"), rr);
+    sx->form()->addRow(I18n::tr("chn_ap_radius"), m_apRadiusRow);
+    auto coordEdit = [&](const QString &text, const char *tip) {
+        auto *e = new QPlainTextEdit(text, sx);
+        e->setFixedHeight(76);
+        e->setToolTip(I18n::tr(tip));
+        connect(e, &QPlainTextEdit::textChanged, this, &ChannelTab::recompute);
+        return e;
+    };
+    m_apCoords = coordEdit(QStringLiteral("-50, 0\n50, 0"), "chn_ap_coords_tip");
+    sx->form()->addRow(I18n::tr("chn_ap_coords"), m_apCoords);
+    sx->form()->setRowVisible(m_apCoords, false);
     m_covQuantity = new QComboBox(sx);
     m_covQuantity->addItem(I18n::tr("chn_cov_rsrp"));
     m_covQuantity->addItem(I18n::tr("chn_cov_sinr"));
@@ -639,19 +688,43 @@ ChannelTab::ChannelTab(Project *project, QWidget *parent)
                        segRow(sx, &m_rxKind, { I18n::tr("chn_rx_grid"),
                                                I18n::tr("chn_rx_route"),
                                                I18n::tr("chn_rx_points") }, 0));
-    // 受信点=格子 のときだけカバレッジ図を描く
+    m_rxCoords = coordEdit(QStringLiteral("-80, -40\n0, 20\n80, -40"),
+                           "chn_rx_coords_tip");
+    sx->form()->addRow(I18n::tr("chn_rx_coords"), m_rxCoords);
+    sx->form()->setRowVisible(m_rxCoords, false);
+    m_layoutError = new QLabel(sx);
+    m_layoutError->setWordWrap(true);
+    m_layoutError->setStyleSheet("color:#C50F1F;");
+    m_layoutError->hide();
+    sx->vbox()->addWidget(m_layoutError);
+    // カバレッジ図は受信点の種別に依らず描き、経路と指定点はその上に重ねる
     m_coverage = new FieldHeatmap(sx);
-    m_coverage->setMinimumHeight(220);
+    m_coverage->setMinimumHeight(340);
+    m_coverage->setSquare(true);
     m_coverage->setTitle(I18n::tr("chn_cov_title"));
     sx->vbox()->addWidget(m_coverage);
     m_coverageNote = new QLabel(sx);
     m_coverageNote->setWordWrap(true);
     m_coverageNote->setStyleSheet("color:#666; font-size:11px;");
     sx->vbox()->addWidget(m_coverageNote);
+    m_routePlot = new MiniPlot(sx);
+    m_routePlot->setMinimumHeight(170);
+    m_routePlot->hide();
+    sx->vbox()->addWidget(m_routePlot);
+    m_rxTable = new QTableWidget(0, 5, sx);
+    m_rxTable->setHorizontalHeaderLabels(
+        { I18n::tr("chn_rxt_no"), I18n::tr("chn_rxt_pos"), I18n::tr("chn_rxt_ap"),
+          I18n::tr("chn_rxt_p"), I18n::tr("chn_rxt_s") });
+    m_rxTable->verticalHeader()->hide();
+    m_rxTable->horizontalHeader()->setStretchLastSection(true);
+    m_rxTable->setMinimumHeight(150);
+    m_rxTable->hide();
+    sx->vbox()->addWidget(m_rxTable);
     connect(m_rxKind, &QButtonGroup::idClicked, this, &ChannelTab::recompute);
+    connect(m_apLayout, &QComboBox::currentIndexChanged,
+            this, &ChannelTab::recompute);
+    m_txrx = sx->form();
 
-    // AP 台数はどこにも読まれていない。MIMO / ビームフォーミングはチャネル
-    // 特性表の 2 行に、受信点の種別はカバレッジ図に効くので併記する
     sx->vbox()->addWidget(tabhelp::unwiredNote(sx, I18n::tr("chn_uw_txrx"),
                                                I18n::tr("chn_uw_txrx_ok")));
     v->addWidget(sx);
@@ -770,6 +843,13 @@ void ChannelTab::recompute()
 {
     namespace prop = ofd::em::propagation;
     const QString nc = I18n::tr("chn_notcalc");
+    if (m_txrx) {
+        const bool custom = m_apLayout->currentIndex() == 1;
+        m_apCount->setEnabled(!custom);          // 座標の行数が台数になる
+        m_txrx->setRowVisible(m_apRadiusRow, !custom);
+        m_txrx->setRowVisible(m_apCoords, custom);
+        m_txrx->setRowVisible(m_rxCoords, m_rxKind->checkedId() != 0);
+    }
 
     auto value = [](QLineEdit *e, bool &ok) {
         const double v = e->text().trimmed().toDouble(&ok);
@@ -807,6 +887,9 @@ void ChannelTab::recompute()
         if (m_coverage) {
             m_coverage->clearData();
             m_coverageNote->setText(I18n::tr("chn_cov_bad"));
+            m_layoutError->hide();
+            m_routePlot->hide();
+            m_rxTable->hide();
         }
         return;
     }
@@ -932,23 +1015,61 @@ void ChannelTab::updateCoverage(double dist, double ht, double hr, double f,
 {
     namespace prop = ofd::em::propagation;
     if (!m_coverage) return;
-    if (!m_rxKind || m_rxKind->checkedId() != 0) {   // 0 = 格子
-        m_coverage->clearData();
-        m_coverageNote->setText(I18n::tr("chn_cov_off"));
-        return;
-    }
+    const bool custom = m_apLayout->currentIndex() == 1;
+    const int rxKind = m_rxKind->checkedId();        // 0=格子 1=経路 2=指定点
     const int n = 121;                   // 表示用の解像度 (奇数 = 中心を含む)
     const double minD = (lam > 0.0) ? lam : 1.0;
 
+    // 入力が読めないときは古い図を残さず、理由を出して消す
+    auto fail = [this](const QString &why) {
+        m_layoutError->setText(why);
+        m_layoutError->show();
+        m_coverage->clearData();
+        m_coverageNote->clear();
+        m_routePlot->hide();
+        m_rxTable->hide();
+    };
+    m_layoutError->hide();
+
     // 台数 1 なら中心 1 局 (従来の図と厳密に一致する)。2 局以上は円周配置。
-    const int aps = std::max(1, m_apCount ? m_apCount->text().toInt() : 1);
+    const int count = std::max(1, m_apCount ? m_apCount->text().toInt() : 1);
     const double radius = m_apRadius ? m_apRadius->text().toDouble() : 0.0;
+    std::vector<std::vector<double>> rows;
+    int bad = 0;
+    std::vector<prop::AccessPoint> aps;
+    if (custom) {
+        if (!prop::parsePointRows(m_apCoords->toPlainText().toStdString(), 2, 4,
+                                  rows, &bad))
+            return fail(I18n::tr("chn_bad_ap").arg(bad));
+        for (const std::vector<double> &q : rows) {
+            prop::AccessPoint a;
+            a.x_m = q[0];
+            a.y_m = q[1];
+            a.h_m = q.size() > 2 ? q[2] : ht;
+            a.eirpDbm = q.size() > 3 ? q[3] : eirp;
+            aps.push_back(a);
+            if (a.h_m < 0.0) return fail(I18n::tr("chn_bad_ap_h").arg(aps.size()));
+        }
+        if (aps.empty()) return fail(I18n::tr("chn_no_ap"));
+    } else {
+        aps = prop::apRing(count, radius, ht, eirp);
+    }
+    std::vector<prop::RoutePoint> rx;
+    if (rxKind != 0) {
+        if (!prop::parsePointRows(m_rxCoords->toPlainText().toStdString(), 2, 2,
+                                  rows, &bad))
+            return fail(I18n::tr("chn_bad_rx").arg(bad));
+        for (const std::vector<double> &q : rows) rx.push_back({ q[0], q[1], 0.0 });
+        if (rxKind == 1) rx = prop::sampleRoute(rx, 300);
+        if (rx.empty() || (rxKind == 1 && rx.size() < 2))
+            return fail(I18n::tr("chn_no_rx"));
+    }
     const double thr = m_covThreshold ? m_covThreshold->text().toDouble() : -90.0;
     const bool showSinr = (m_covQuantity && m_covQuantity->currentIndex() == 1);
     const double noise = prop::thermalNoiseDbm(noiseBw_hz, noiseFigureDb);
 
     const prop::MultiCoverage g =
-        prop::coverageMapMulti(prop::apRing(aps, radius, ht, eirp), dist, n, hr,
+        prop::coverageMapMulti(aps, dist, n, hr,
                                f, grx, noise, thr, refl, minD);
     if (!g.valid()) {
         m_coverage->clearData();
@@ -963,17 +1084,86 @@ void ChannelTab::updateCoverage(double dist, double ht, double hr, double f,
     QVector<double> cells;
     cells.reserve(int(src.size()));
     const double span = (hi > lo) ? (hi - lo) : 1.0;
-    for (double v : src) cells.push_back((v - lo) / span);
+    // 図は y の正が上 (格子の行は y の小さい方から並んでいる)
+    for (int iy = g.n - 1; iy >= 0; --iy)
+        for (int ix = 0; ix < g.n; ++ix)
+            cells.push_back((src[std::size_t(iy) * g.n + ix] - lo) / span);
     m_coverage->setTitle(I18n::tr(showSinr ? "chn_cov_title_sinr"
                                            : "chn_cov_title"));
+    m_coverage->setLegend(showSinr ? QStringLiteral("SINR") : QStringLiteral("Prx"),
+                          showSinr ? QStringLiteral("dB") : QStringLiteral("dBm"),
+                          QString::number(hi, 'f', 0), QString::number(lo, 'f', 0));
     m_coverage->setData(cells, g.n, g.n);
+    auto onMap = [&g](double x, double y) {
+        return QPointF(0.5 + 0.5 * x / g.halfSpan_m, 0.5 - 0.5 * y / g.halfSpan_m);
+    };
+    QVector<FieldHeatmap::Mark> marks;
+    for (std::size_t k = 0; k < aps.size(); ++k)
+        marks.push_back({ onMap(aps[k].x_m, aps[k].y_m),
+                          QStringLiteral("AP%1").arg(k + 1), true });
+    QVector<QPointF> path;
+    for (std::size_t k = 0; k < rx.size(); ++k) {
+        if (rxKind == 1) path.push_back(onMap(rx[k].x_m, rx[k].y_m));
+        else marks.push_back({ onMap(rx[k].x_m, rx[k].y_m),
+                               QString::number(k + 1), false });
+    }
+    m_coverage->setOverlay(marks, path);
     m_coverageNote->setText(I18n::tr("chn_cov_note_multi")
         .arg(fmtDistance(g.halfSpan_m))
-        .arg(aps)
-        .arg(fmtDistance(aps > 1 ? radius : 0.0))
+        .arg(aps.size())
+        .arg(custom ? I18n::tr("chn_place_custom")
+             : count > 1 ? I18n::tr("chn_place_ring").arg(fmtDistance(radius))
+                         : I18n::tr("chn_place_centre"))
         .arg(lo, 0, 'f', 1)
         .arg(hi, 0, 'f', 1)
         .arg(showSinr ? QStringLiteral("dB") : QStringLiteral("dBm"))
         .arg(thr, 0, 'f', 1)
         .arg(100.0 * g.coveredFraction, 0, 'f', 1));
+
+    // 経路に沿ったグラフ / 指定点の表
+    m_routePlot->setVisible(rxKind == 1);
+    m_rxTable->setVisible(rxKind == 2);
+    m_rxTable->setRowCount(0);
+    if (rxKind == 0) return;
+    MiniSeries line;
+    int handovers = 0, last = -1;
+    double above = 0.0;
+    bool prevOk = false;
+    for (std::size_t k = 0; k < rx.size(); ++k) {
+        const prop::PointReception q = prop::receptionAt(
+            aps, rx[k].x_m, rx[k].y_m, hr, f, grx, noise, refl, minD);
+        const bool okHere = q.bestDbm >= thr;
+        if (rxKind == 1) {
+            line.pts.push_back(QPointF(rx[k].s_m, showSinr ? q.sinrDb : q.bestDbm));
+            if (k > 0) {
+                handovers += q.server != last;
+                above += 0.5 * (int(okHere) + int(prevOk)) * (rx[k].s_m - rx[k - 1].s_m);
+            }
+            last = q.server;
+            prevOk = okHere;
+            continue;
+        }
+        const int row = m_rxTable->rowCount();
+        m_rxTable->insertRow(row);
+        m_rxTable->setItem(row, 0, tabhelp::roItem(QString::number(k + 1)));
+        m_rxTable->setItem(row, 1, tabhelp::roItem(
+            QStringLiteral("%1, %2").arg(rx[k].x_m).arg(rx[k].y_m)));
+        m_rxTable->setItem(row, 2, tabhelp::roItem(
+            QStringLiteral("AP%1").arg(q.server + 1)));
+        auto *power = tabhelp::roItem(QString::number(q.bestDbm, 'f', 1));
+        if (!okHere) power->setForeground(QColor("#C50F1F"));
+        m_rxTable->setItem(row, 3, power);
+        m_rxTable->setItem(row, 4, tabhelp::roItem(QString::number(q.sinrDb, 'f', 1)));
+    }
+    if (rxKind == 1) {
+        m_routePlot->setLabels(I18n::tr("chn_route_x"),
+                               I18n::tr(showSinr ? "chn_rxt_s" : "chn_rxt_p"));
+        m_routePlot->setSeries({ line });
+        const double total = rx.back().s_m;
+        m_coverageNote->setText(I18n::tr("chn_route_res")
+            .arg(fmtDistance(total)).arg(handovers)
+            .arg(QString::number(thr, 'f', 1),
+                 QString::number(100.0 * above / total, 'f', 1))
+            + QLatin1Char('\n') + m_coverageNote->text());
+    }
 }

@@ -25,14 +25,17 @@ class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QTableWidget;
 
 namespace ofd {
 
 class Project;
 class FieldHeatmap;
+class MiniPlot;
 
 class ChannelTab : public QScrollArea {
     Q_OBJECT
@@ -80,6 +83,15 @@ private:
     QButtonGroup *m_rxKind = nullptr;
     FieldHeatmap *m_coverage = nullptr;   // カバレッジ格子 (受信点=格子のとき)
     QLabel       *m_coverageNote = nullptr;
+    // 局の配置 (円周 / 座標を指定) と、受信点の座標 (経路の頂点・指定点)
+    QFormLayout    *m_txrx = nullptr;
+    QComboBox      *m_apLayout = nullptr;
+    QWidget        *m_apRadiusRow = nullptr;
+    QPlainTextEdit *m_apCoords = nullptr;
+    QPlainTextEdit *m_rxCoords = nullptr;
+    QLabel         *m_layoutError = nullptr;
+    QTableWidget   *m_rxTable = nullptr;    // 指定点ごとの接続先・受信電力・SINR
+    MiniPlot       *m_routePlot = nullptr;  // 経路に沿った受信電力 / SINR
 
     // リンク条件 / link budget inputs (チャネル特性の計算入力)
     QLineEdit *m_freqGHz = nullptr;   // 中心周波数 [GHz]
