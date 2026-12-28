@@ -2,7 +2,7 @@
 // AFMG EASE / Odeon / CATT-Acoustic 風の音源モジュール:
 //   音源リスト          — スピーカー/ソナー配置表 + 共通設定
 //   入力信号 (WAV)      — 無響録音ファイル入力 + ライブラリ + 波形プレビュー
-//   指向性              — CLF/GLL 指向性 + 帯域別表 + ポーラプロット + 周波数特性
+//   指向性              — 種類「指向性」の音源の形 (一次・ピストン・ホーン・ライン要素・測定値)
 //   アレイ・ライン音源  — ラインアレイ / ビームステアリング / サブアレイ
 //   可聴化 Auralization — IRF 畳み込み (HRTF/Ambisonics) + A/B 試聴
 // 音響/水中ドメインで表示され、水中選択時はソナー音源リストに切替わる。
@@ -14,11 +14,14 @@
 #include <atomic>
 #include <memory>
 #include "../core/Project.h"   // AcousticSourceRow (音源リストの行)
+#include "../core/PaSystem.h"
 #include "../core/AimDirection.h"   // parseAim (向き文字列 -> 単位ベクトル)
 #include "../audio/AudioEditEngine.h"   // SourcePrep (入力信号の前処理)
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -30,20 +33,16 @@ namespace ofd {
 class Project;
 class MiniPlot;
 
-// 水平面ポーラパターン描画 (一次指向性 r = a + b·cosθ — mock の SVG を
-// 係数パラメトリック化したもの)
+// 水平面と垂直面の指向性 [dB] の図。正面が上
 class PolarPatternView : public QWidget {
     Q_OBJECT
 public:
     explicit PolarPatternView(QWidget *parent = nullptr);
-    // 一次指向性の係数を設定 (a+b = 1 に正規化された値を想定)。
-    // omni: (1,0) / cardioid: (0.5,0.5) / super: (0.37,0.63) /
-    // hyper: (0.25,0.75) / fig-8: (0,1)
-    void setPattern(double a, double b);
+    void setBand(const acoustics::SpeakerBand &band);
 protected:
     void paintEvent(QPaintEvent *) override;
 private:
-    double m_a = 0.5, m_b = 0.5;   // 既定はカーディオイド
+    acoustics::SpeakerBand m_band;
 };
 
 class AcousticSourceTab : public QScrollArea {
@@ -60,10 +59,11 @@ public:
     // 種類と向きは feed ごとの指向性 (.ofdx acoustic.feeds[].directivity /
     // aim — ADR-0014) として渡す: Omni = 無指向、Cardioid = "cardioid" +
     // 向き (core/AimDirection の parseAim — "+X" / "-Z 30°" / "0,0,-1")。
-    // Bipolar / Directional は 1 次パターン D = a + (1-a) cos で表せないので
-    // 無指向のまま渡し、件数を report->unrepresentable に返す (別の指向性へ
-    // 黙って置き換えない)。Cardioid で向きが解けない行は "cardioid" だけを
-    // 書いて向きを空にし、report->noAim に数える (起動前点検が止める —
+    // Directional は、指向性ページが一次指向性ならその名前で渡す。それ以外の形と
+    // Bipolar は 1 次パターン D = a + (1-a) cos で表せないので無指向のまま渡し、
+    // 件数を report->unrepresentable に返す (別の指向性へ黙って置き換えない)。
+    // 向きが解けない行は指向性の名前だけを書いて向きを空にし、report->noAim に
+    // 数える (起動前点検が止める —
     // ソルバーも向きの無い指向性は非零終了する)。feed ごとのゲイン・遅延は
     // 置き換えた feed とは対応しないので既定 (1 / 0) に戻す。
     // レベル [dB] は校正が無いため振幅へ換算しない (絶対規則 6)。
@@ -85,9 +85,18 @@ public:
             f.z = r.z_m;
             next.push_back(f);
             AcousticOpts::FeedDrive d;       // ゲイン 1・遅延 0
-            if (r.kind == AcousticSourceRow::Cardioid) {
+            static const char *const kFirst[5] = { "", "cardioid", "supercardioid", "hypercardioid", "figure8" };
+            const AcousticOpts::SourceDirectivity &shape = p.acoustic().sourceDirectivity;
+            QString first;                   // 一次指向性の名前。空なら無指向
+            if (r.kind == AcousticSourceRow::Cardioid)
+                first = QStringLiteral("cardioid");
+            else if (r.kind == AcousticSourceRow::Directional && shape.kind == AcousticOpts::SourceDirectivity::FirstOrder)
+                first = QLatin1String(kFirst[qBound(0, shape.pattern, 4)]);
+            else if (r.kind != AcousticSourceRow::Omni)
+                ++rep.unrepresentable;
+            if (!first.isEmpty()) {
                 double v[3];
-                d.directivity = QStringLiteral("cardioid");
+                d.directivity = first;
                 if (parseAim(r.aim, v)) {
                     d.hasAim = true;
                     d.aim[0] = v[0]; d.aim[1] = v[1]; d.aim[2] = v[2];
@@ -96,9 +105,6 @@ public:
                     ++rep.noAim;
                 }
                 anyDir = true;
-            }
-            else if (r.kind != AcousticSourceRow::Omni) {
-                ++rep.unrepresentable;
             }
             drives.push_back(d);
         }
@@ -110,6 +116,11 @@ public:
         if (report) *report = rep;
         return int(next.size());
     }
+
+    // 測定した指向性を読み、指向性ページの形にする。読めなければ理由を表示して false
+    bool loadDirectivity(const QStringList &paths);
+    // 帯域ごとの指向性を CSV に書く (loadDirectivity とホール解析タブで読める)
+    bool saveDirectivity(const QString &path, QString *err) const;
 
 private slots:
     void refresh();              // model → widgets
@@ -134,7 +145,9 @@ private:
     void addSourceRow(const AcousticSourceRow &row);
     // 選択 WAV を実読込して包絡線とレベル指標を表示 (QThread で非同期)
     void loadWavPreview(const QString &path);
-    // 選択された解析指向性モデルをポーラ図・帯域表・軸上特性へ反映
+    // 指向性ページ: widgets → model / model → widgets / 図と表
+    void storeDirectivity();
+    void refreshDirectivity();
     void updateDirectivity();
     // アレイページ: 素子配置 + 遅延 → 遠方界パターン (acoustics/ArrayDirectivity)
     void updateArray();
@@ -187,15 +200,20 @@ private:
     bool          m_previewBusy = false;   // 非同期読込中
 
     // directivity
-    QComboBox    *m_dirModel, *m_dirSource;
-    QLineEdit    *m_gllFile;
+    QComboBox    *m_dirKind = nullptr, *m_dirModel, *m_dirData, *m_dirBand;
+    QDoubleSpinBox *m_dirDiameter, *m_dirH, *m_dirV, *m_dirHeight;
+    QPushButton  *m_dirLoad;
+    QFormLayout  *m_dirForm;
+    struct DirRow { QWidget *label, *field; int kinds; };
+    QVector<DirRow> m_dirRows;              // 形ごとに見せる行
+    AcousticOpts::SourceDirectivity m_dirShown;                 // 表示中の設定
+    QMap<QString, acoustics::SpeakerPolar> m_dirModels;
+    QLabel       *m_dirInfo, *m_dirNote, *m_dirSaved;
     MiniPlot     *m_freqResp;
     PolarPatternView *m_polar = nullptr;
-    QLabel       *m_polarInfo = nullptr;    // ビーム幅 / F/B / Q (閉形式)
-    QLabel       *m_polarClfNote = nullptr; // CLF/GLL 選択時のみ表示する注記
-    QTableWidget *m_bandTable = nullptr;    // 帯域別指向性 (解析式 or "—")
-    QLabel       *m_bandNote = nullptr;
-    QLabel       *m_frNote = nullptr;       // 軸上周波数特性の状態注記
+    QLabel       *m_polarInfo = nullptr;    // 幅・前後比・Q
+    QTableWidget *m_bandTable = nullptr;
+    QLabel       *m_frNote = nullptr;
 
     // array (ラインアレイ / サブアレイ)
     QLineEdit    *m_arrElems = nullptr, *m_arrSpacing = nullptr;

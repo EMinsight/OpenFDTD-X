@@ -1,5 +1,6 @@
 // SpeakerSystemPanel.h — 拡声用スピーカーの表 (指向性・エイミング・ゲイン) と自動エイミング
 #pragma once
+#include <QStringList>
 #include <QVector>
 #include <QWidget>
 
@@ -13,6 +14,9 @@ class QTableWidget;
 namespace ofd {
 
 class Project;
+
+// 指向性の測定値 (表の CSV 1 つか、角度ごとの FRD の組) を読む。name はファイル名かフォルダ名
+bool readSpeakerPolar(const QStringList &paths, QString *name, acoustics::SpeakerPolar *polar, QString *error);
 
 class SpeakerSystemPanel : public QWidget {
     Q_OBJECT

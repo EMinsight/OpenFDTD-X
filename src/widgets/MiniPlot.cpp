@@ -4,6 +4,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <algorithm>
 #include <cmath>
 
 #include "../I18n.h"
@@ -155,10 +156,13 @@ void MiniPlot::paintEvent(QPaintEvent *)
         // 利用者が決めた意味のある値なので、データが無くても出す
         p.setPen(palette().text().color());
         if (v.hasX)
-            p.drawText(QRectF(X(gx) - 30, plot.bottom() + 2, 60, 12),
-                       Qt::AlignCenter,
-                       QString::number(m_xPow10 ? std::pow(10.0, gx) : gx,
-                                       'g', 4));
+{
+            const double xv = m_xPow10 ? std::pow(10.0, gx) : gx;
+            // 対数軸の 1000〜999999 は指数にしない (周波数の目盛りが 2e+04 になる)。端の字は枠の中へ寄せる
+            const QString label = m_xPow10 && xv >= 1e3 && xv < 1e6 ? QString::number(xv, 'f', 0) : QString::number(xv, 'g', 4);
+            const double w = p.fontMetrics().horizontalAdvance(label);
+            p.drawText(QRectF(std::min(X(gx) - w / 2, width() - w - 1.0), plot.bottom() + 2, w + 1.0, 12), Qt::AlignLeft | Qt::AlignVCenter, label);
+        }
         if (v.hasY || m_fixedY)
             p.drawText(QRectF(0, Y(gy) - 6, plot.left() - 4, 12),
                        Qt::AlignRight | Qt::AlignVCenter,

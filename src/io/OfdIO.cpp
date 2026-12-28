@@ -1014,6 +1014,14 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 { "format", s.format }, { "max_order", s.maxOrder }, { "duration_s", s.duration_s },
                 { "face_source", s.faceSource }, { "facing_deg", s.facing_deg }, { "probe", s.probe } };
         }
+        if (!(a.sourceDirectivity == AcousticOpts::SourceDirectivity())) {
+            static const char *const kKind[5] = { "first_order", "piston", "coverage", "line_element", "measured" };
+            const AcousticOpts::SourceDirectivity &s = a.sourceDirectivity;
+            QJsonObject o{ { "kind", kKind[qBound(0, s.kind, 4)] }, { "pattern", s.pattern }, { "diameter_m", s.diameter_m },
+                           { "coverage_deg", QJsonArray{ s.coverageH, s.coverageV } }, { "height_m", s.height_m }, { "band", s.band } };
+            if (!s.model.isEmpty()) o["model"] = s.model;
+            ac["source_directivity"] = o;
+        }
         if (!(a.pa == AcousticOpts::PaSettings())) {              // 拡声用スピーカー
             QJsonObject speakers, models;
             for (auto it = a.pa.speakers.constBegin(); it != a.pa.speakers.constEnd(); ++it) {
@@ -2087,6 +2095,22 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.faceSource = o.value("face_source").toBool(s.faceSource);
             s.facing_deg = qBound(-360.0, o.value("facing_deg").toDouble(s.facing_deg), 360.0);
             s.probe = qMax(0, o.value("probe").toInt(s.probe));
+        }
+        if (ac.value("source_directivity").isObject()) {
+            static const char *const kKind[5] = { "first_order", "piston", "coverage", "line_element", "measured" };
+            const QJsonObject o = ac["source_directivity"].toObject();
+            AcousticOpts::SourceDirectivity &s = a.sourceDirectivity;
+            for (int k = 0; k < 5; ++k) if (o.value("kind").toString() == QLatin1String(kKind[k])) s.kind = k;
+            s.pattern = qBound(0, o.value("pattern").toInt(s.pattern), 4);
+            s.diameter_m = qBound(0.001, o.value("diameter_m").toDouble(s.diameter_m), 10.0);
+            const QJsonArray c = o.value("coverage_deg").toArray();
+            if (c.size() == 2) {
+                s.coverageH = qBound(1.0, c[0].toDouble(), 360.0);
+                s.coverageV = qBound(1.0, c[1].toDouble(), 360.0);
+            }
+            s.height_m = qBound(0.001, o.value("height_m").toDouble(s.height_m), 10.0);
+            s.model = o.value("model").toString();
+            s.band = qBound(0, o.value("band").toInt(s.band), 7);
         }
         if (ac.value("pa").isObject()) {
             const QJsonObject po = ac["pa"].toObject(), speakers = po.value("speakers").toObject(),

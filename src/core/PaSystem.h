@@ -12,6 +12,7 @@
 namespace ofd {
 
 struct AcousticOpts;
+struct AcousticSourceRow;
 
 struct PaSpeaker {
     QString id;                    // L / R / C / F / T
@@ -57,6 +58,15 @@ Seats seats(const AcousticOpts &a, const QVector<PaSpeaker> &sp, int band = -1);
 // 指向性のあるスピーカーの向きを、Seats::score() が最も高くなるように決める。L と R は、設定が同じなら左右対称に
 // 動かす。良くならなければ向きは変えない。対象のスピーカーの数を返す (指向性のある有効なものが無ければ 0)
 int optimiseAim(const AcousticOpts &a, QVector<PaSpeaker> *sp, int band = -1);
+
+// ── 音源モデリングの指向性 (AcousticOpts::SourceDirectivity) ──
+// 一次指向性 a + (1 − a)·cosθ の a。0〜4 = 無指向・カーディオイド・スーパーカーディオイド・ハイパーカーディオイド・双指向
+extern const double kFirstOrder[5];
+// 測定値を選んでいて、その測定値が無ければ ok = false (無指向を返す)
+acoustics::SpeakerBand sourceBand(const AcousticOpts &a, double centreHz, bool *ok = nullptr);
+// 音源リストの 1 行の、点 q の向きの正面に対するレベル [dB]。向きが読めないか、形が決まらない (バイポーラ) なら ok = false で 0。
+// 垂直面は z 軸を含む面 (向きが z 軸に沿うときは x 軸を含む面)
+double sourceGainDb(const AcousticSourceRow &row, const acoustics::SpeakerBand &directional, const double q[3], bool *ok);
 
 } // namespace pa
 } // namespace ofd

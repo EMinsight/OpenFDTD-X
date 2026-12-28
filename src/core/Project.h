@@ -784,6 +784,24 @@ struct AcousticOpts {
     };
     PaSettings pa;
 
+    // ── 音源モデリングの指向性 (.ofdx "acoustic.source_directivity" — 追加キー。既定のままならキー自体を書かない) ──
+    // 音源リストの種類「指向性」の音源が持つ形。同時駆動の見積りに使う (外部ソルバーは読まない)
+    struct SourceDirectivity {
+        enum Kind { FirstOrder = 0, Piston, Coverage, LineElement, Measured };
+        int     kind = FirstOrder;
+        int     pattern = 1;                            // 一次指向性: 0〜4 = 無指向・カーディオイド・スーパー・ハイパー・双指向
+        double  diameter_m = 0.25;                      // 円形ピストン
+        double  coverageH = 90.0, coverageV = 60.0;     // 公称の指向角 [°]。ラインアレイの要素は水平だけ使う
+        double  height_m = 0.35;                        // ラインアレイの要素の高さ
+        QString model;                                  // 測定値: pa.models のキー
+        int     band = 3;                               // 図と見積りの帯域: 0〜7 = 125〜16k Hz
+        bool operator==(const SourceDirectivity &o) const {
+            return kind == o.kind && pattern == o.pattern && diameter_m == o.diameter_m && coverageH == o.coverageH
+                && coverageV == o.coverageV && height_m == o.height_m && model == o.model && band == o.band;
+        }
+    };
+    SourceDirectivity sourceDirectivity;
+
     // geometries() の 0 起点 at に行を挿入した / at の行を削除した
     void geometryInserted(int at) {
         for (ObstacleMaterial &m : obstacleMaterials)

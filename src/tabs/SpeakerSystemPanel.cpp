@@ -283,25 +283,38 @@ QList<int> SpeakerSystemPanel::selectedRows() const
     return out;
 }
 
-bool SpeakerSystemPanel::importFiles(const QStringList &paths)
+bool readSpeakerPolar(const QStringList &paths, QString *name, acoustics::SpeakerPolar *polar, QString *error)
 {
-    const auto fail = [&](const QString &why) {
-        m_note->setText(why);
-        m_note->show();
-        return false;
-    };
     std::vector<acoustics::ResponseFile> files;
     for (const QString &path : paths) {
         QFile f(path);
-        if (!f.open(QIODevice::ReadOnly) || f.size() > 32 * 1024 * 1024) return fail(I18n::tr("pas_e_open").arg(QFileInfo(path).fileName()));
+        if (!f.open(QIODevice::ReadOnly) || f.size() > 32 * 1024 * 1024) {
+            *error = I18n::tr("pas_e_open").arg(QFileInfo(path).fileName());
+            return false;
+        }
         files.push_back({ QFileInfo(path).fileName().toStdString(), f.readAll().toStdString() });
     }
     if (files.empty()) return false;
     const acoustics::AcousticResult<acoustics::SpeakerPolar> r =
         files.size() == 1 ? acoustics::parsePolarTable(files[0].text) : acoustics::parsePolarResponses(files);
-    if (!r.success()) return fail(I18n::tr("pas_e_read").arg(QString::fromStdString(r.message())));
-    const acoustics::SpeakerPolar &m = r.value();
-    const QString name = files.size() == 1 ? QFileInfo(paths[0]).completeBaseName() : QFileInfo(paths[0]).dir().dirName();
+    if (!r.success()) {
+        *error = I18n::tr("pas_e_read").arg(QString::fromStdString(r.message()));
+        return false;
+    }
+    *polar = r.value();
+    *name = files.size() == 1 ? QFileInfo(paths[0]).completeBaseName() : QFileInfo(paths[0]).dir().dirName();
+    return true;
+}
+
+bool SpeakerSystemPanel::importFiles(const QStringList &paths)
+{
+    QString name, why;
+    acoustics::SpeakerPolar m;
+    if (!readSpeakerPolar(paths, &name, &m, &why)) {
+        m_note->setText(why);
+        m_note->setVisible(!why.isEmpty());
+        return false;
+    }
     AcousticOpts::PaSettings &pa = m_p->acoustic().pa;
     pa.models.insert(name, m);
     QStringList ids;

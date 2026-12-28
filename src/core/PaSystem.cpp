@@ -1,6 +1,7 @@
 // PaSystem.cpp — 拡声用スピーカー
 #include "PaSystem.h"
 
+#include "AimDirection.h"
 #include "Project.h"
 
 #include <algorithm>
@@ -220,6 +221,49 @@ int optimiseAim(const AcousticOpts &a, QVector<PaSpeaker> *sp, int band)
     }
     if (score(best) > score(*sp)) *sp = best;
     return moved;
+}
+
+const double kFirstOrder[5] = { 1.0, 0.5, 0.36602540378443865, 0.25, 0.0 };
+
+acoustics::SpeakerBand sourceBand(const AcousticOpts &a, double centreHz, bool *ok)
+{
+    typedef AcousticOpts::SourceDirectivity D;
+    const D &s = a.sourceDirectivity;
+    if (ok) *ok = true;
+    switch (s.kind) {
+    case D::Piston:      return acoustics::bandFromPiston(s.diameter_m, centreHz);
+    case D::Coverage:    return acoustics::bandFromCoverage(s.coverageH, s.coverageV);
+    case D::LineElement: return acoustics::bandFromLineElement(s.height_m, s.coverageH, centreHz);
+    case D::Measured: {
+        const auto m = a.pa.models.constFind(s.model);
+        if (m != a.pa.models.constEnd() && acoustics::polarProblem(*m).empty()) return acoustics::bandFromPolar(*m, centreHz);
+        if (ok) *ok = false;
+        return acoustics::SpeakerBand();
+    }
+    default:             return acoustics::bandFromFirstOrder(kFirstOrder[std::min(std::max(s.pattern, 0), 4)]);
+    }
+}
+
+double sourceGainDb(const AcousticSourceRow &row, const acoustics::SpeakerBand &directional, const double q[3], bool *ok)
+{
+    if (ok) *ok = true;
+    if (row.kind == AcousticSourceRow::Omni) return 0.0;
+    double x[3];
+    if (row.kind == AcousticSourceRow::Bipolar || !parseAim(row.aim, x)) {    // バイポーラは形が 1 つに決まらない
+        if (ok) *ok = false;
+        return 0.0;
+    }
+    // 音源から見た向き: x = 正面、y = 左、z = 上
+    double left[3] = { -x[1], x[0], 0.0 };                 // z 軸 x 正面
+    const double n = std::hypot(left[0], left[1]);
+    if (n > 1e-9) { left[0] /= n; left[1] /= n; }
+    else { left[0] = 0.0; left[1] = 1.0; }
+    const double up[3] = { x[1] * left[2] - x[2] * left[1], x[2] * left[0] - x[0] * left[2], x[0] * left[1] - x[1] * left[0] };
+    const double d[3] = { q[0] - row.x_m, q[1] - row.y_m, q[2] - row.z_m };
+    const auto dot = [&d](const double e[3]) { return d[0] * e[0] + d[1] * e[1] + d[2] * e[2]; };
+    const double local[3] = { dot(x), dot(left), dot(up) };
+    if (row.kind == AcousticSourceRow::Directional) return directional.gainDb(local);
+    return acoustics::bandFromFirstOrder(0.5).gainDb(local);
 }
 
 } // namespace pa

@@ -49,6 +49,32 @@ std::string table(char sep, const char *head, const std::vector<int> &angles, co
     return s;
 }
 
+// J₁ のべき級数 (本体の積分表示とは別の求め方)。x < 25 で使う
+double j1(double x)
+{
+    double term = x / 2, sum = term;
+    for (int k = 1; k < 80; ++k) { term *= -x * x / 4 / (k * (k + 1.0)); sum += term; }
+    return sum;
+}
+// f(θ) をオクターブ帯域で平均する
+double octaveMean(double hz, const std::function<double(double)> &power)
+{
+    double sum = 0;
+    const int m = 400;
+    for (int i = 0; i < m; ++i) sum += power(hz * std::pow(2.0, (i + 0.5) / m - 0.5)) / m;
+    return sum;
+}
+double pistonPower(double hz, double diameter, double deg)
+{
+    const double x = kPi * hz * diameter / 343 * std::sin(deg * kPi / 180), r = std::fabs(x) < 1e-9 ? 1 : 2 * j1(x) / x;
+    return r * r;
+}
+double linePower(double hz, double height, double s)
+{
+    const double x = kPi * hz * height * s / 343, r = std::fabs(x) < 1e-9 ? 1 : std::sin(x) / x;
+    return r * r;
+}
+
 std::string message(const std::string &text) { return parsePolarTable(text).message(); }
 
 } // namespace
@@ -213,6 +239,80 @@ int main()
     CHECK(parsePolarResponses({ { "a 0.frd", "100 1\n200 2\nend\n" } }).message() == "a 0.frd: a line cannot be read");
     CHECK(parsePolarResponses({ { "a 0.frd", "100 1\n200 2\n" }, { "a 90.frd", "1000 1\n2000 2\n" } }).message()
           == "the files have no frequency range in common");
+
+    // ── 寸法から計算する指向性 ──
+    CHECK_NEAR(bandFromFirstOrder(0.5).q, 3.0, 1e-12);
+    CHECK_NEAR(bandFromFirstOrder(1.0).q, 1.0, 1e-12);
+    CHECK_NEAR(at(bandFromFirstOrder(1.0), 137, 20), 0.0, 1e-12);
+    CHECK_NEAR(at(bandFromFirstOrder(0.25), 60, 0), 20 * std::log10(0.25 + 0.75 * 0.5), 1e-9);
+    CHECK_NEAR(at(bandFromFirstOrder(0.0), 90, 0), -60.0, 1e-9);            // ヌルは下限で止める
+    CHECK_NEAR(at(bandFromFirstOrder(0.0), 0, 180), 0.0, 1e-9);              // 8 の字は後ろも同じ
+    const double kDia = 0.30;
+    for (double hz : { 250.0, 1000.0, 4000.0 }) {
+        const SpeakerBand b = bandFromPiston(kDia, hz);
+        for (double deg : { 0.0, 20.0, 45.0, 90.0 })
+            CHECK_NEAR(at(b, deg, 0), 10 * std::log10(octaveMean(hz, [&](double f) { return pistonPower(f, kDia, deg); })), 0.05);
+        // 球面の積分。壁の後ろは 0
+        const int n = 1800;
+        double sum = 0;
+        for (int i = 0; i < n; ++i) {
+            const double th = (i + 0.5) * 90 / n;
+            sum += octaveMean(hz, [&](double f) { return pistonPower(f, kDia, th); }) * std::sin(th * kPi / 180) * (kPi / 2 / n);
+        }
+        CHECK_NEAR(b.q / (2 / sum), 1.0, 2e-3);
+        CHECK_NEAR(at(b, 0, 30), at(b, 30, 0), 1e-9);
+        CHECK_NEAR(at(b, -30, 0), at(b, 30, 0), 1e-9);
+        CHECK_NEAR(at(b, 120, 0), -60.0, 1e-9);
+    }
+    // 小さければ半球へ一様。広がりの 1 次の補正 (放射抵抗の展開) は 2 (1 + (ka)²/6)
+    const double ka2 = octaveMean(63, [](double f) { return std::pow(kPi * f * 0.05 / 343, 2); });
+    CHECK_NEAR(bandFromPiston(0.05, 63).q, 2.0 * (1.0 + ka2 / 6.0), 5e-6);
+    CHECK_NEAR(bandFromPiston(0.05, 63, 686).h[180 + 90], bandFromPiston(0.025, 63).h[180 + 90], 1e-12);    // 決まるのは d/λ だけ
+    CHECK(bandFromPiston(0.0, 1000).q == 1.0 && bandFromPiston(0.0, 1000).h.empty());
+    for (double hz : { 500.0, 4000.0 }) {
+        const double kHeight = 0.35;
+        const SpeakerBand b = bandFromLineElement(kHeight, 90, hz);
+        for (double el : { 0.0, 15.0, 40.0, -40.0 })
+            CHECK_NEAR(at(b, 0, el), 10 * std::log10(octaveMean(hz, [&](double f) { return linePower(f, kHeight, std::sin(el * kPi / 180)); })), 0.05);
+        CHECK_NEAR(at(b, 45, 0), -6.0, 1e-9);
+        CHECK_NEAR(at(b, 45, 30), at(b, 45, 0) + at(b, 0, 30), 1e-9);         // 方位と仰角の積
+        CHECK_NEAR(at(b, 180, 30), -20.0 + at(b, 0, 30), 1e-9);
+        CHECK_NEAR(b.v[180 + 150], at(b, 180, 30), 1e-9);                     // 垂直面の後ろ側
+        // 指向係数は、同じ形を球面で積分したもの
+        double sum = 0;
+        const int n = 720, m = 720;
+        for (int i = 0; i < n; ++i) {
+            const double el = -90 + (i + 0.5) * 180 / n, w = std::cos(el * kPi / 180) * (kPi / n) * (2 * kPi / m);
+            for (int j = 0; j < m; ++j) sum += w * std::pow(10.0, 0.1 * at(b, -180 + (j + 0.5) * 360 / m, el));
+        }
+        CHECK_NEAR(b.q / (4 * kPi / sum), 1.0, 5e-3);
+    }
+    CHECK(bandFromLineElement(0.35, 0, 1000).h.empty() && !bandFromLineElement(0.35, 0, 1000).separable);
+    // 積の形でも、左右と上下を取り違えない
+    SpeakerBand product;
+    product.separable = true;
+    for (int d = -180; d <= 180; ++d) {
+        product.h.push_back(d > 0 ? -0.1 * d : 0.05 * d);
+        product.v.push_back(d > 0 ? -0.2 * d : 0.02 * d);
+    }
+    CHECK_NEAR(at(product, 40, 30), -4.0 - 6.0, 1e-9);
+    CHECK_NEAR(at(product, -40, -30), -2.0 - 0.6, 1e-9);
+    // 表に書いて読み戻す
+    const std::vector<double> centres = { 500, 1000, 4000 };
+    std::vector<SpeakerBand> made;
+    for (double hz : centres) made.push_back(bandFromLineElement(0.35, 90, hz));
+    made.push_back(SpeakerBand());
+    const AcousticResult<SpeakerPolar> back = parsePolarTable(polarTableText({ 500, 1000, 4000, 8000 }, made));
+    CHECK(back.success());
+    if (back.success()) {
+        const SpeakerPolar &p = back.value();
+        CHECK(p.freqHz == std::vector<double>({ 500, 1000, 4000, 8000 }) && p.horizontal.angle_deg.size() == 361 && p.vertical.angle_deg.size() == 361);
+        for (int d : { -100, 0, 25 }) {
+            CHECK_NEAR(p.horizontal.db[std::size_t(180 + d) * 4 + 1], made[1].h[std::size_t(180 + d)], 0.0051);
+            CHECK_NEAR(p.vertical.db[std::size_t(180 + d) * 4 + 2], made[2].v[std::size_t(180 + d)], 0.0051);
+            CHECK_NEAR(p.vertical.db[std::size_t(180 + d) * 4 + 3], 0.0, 0.0);
+        }
+    }
 
     return testutil::summary("speaker_polar");
 }

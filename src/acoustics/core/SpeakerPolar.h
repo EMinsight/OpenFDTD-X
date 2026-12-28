@@ -49,6 +49,8 @@ std::vector<double> polarOnAxis(const SpeakerPolar &p);
 struct SpeakerBand {
     std::vector<double> h, v;                      // −180〜180° を 1° ごと
     double q;                                      // 指向係数 (正面の強さ / 全方向の平均)
+    // true なら、2 つの面の間は「方位の形 h x 仰角の形 v」の積 (ラインアレイの要素)。v は正面側だけを使う
+    bool separable;
     SpeakerBand();                                 // 無指向 (h と v は空、q = 1)
     // dir はスピーカーから見た向き (x = 正面、y = 左、z = 上)。長さは任意
     double gainDb(const double dir[3]) const;
@@ -59,6 +61,19 @@ struct SpeakerBand {
 SpeakerBand bandFromPolar(const SpeakerPolar &p, double centreHz);
 // 公称の指向角 (−6 dB の全幅 [°]) から。−6·(2θ/指向角)² dB、下限は −20 dB
 SpeakerBand bandFromCoverage(double horizontal_deg, double vertical_deg);
+
+// ── 寸法から計算する指向性。オクターブ帯域 [f/√2, f√2] のエネルギー平均で、下限は −60 dB ──
+// 一次指向性 |a + (1 − a)·cosθ|。周波数によらない
+SpeakerBand bandFromFirstOrder(double a);
+// 広い壁に埋めた円形ピストン |2J₁(ka·sinθ)/(ka·sinθ)|。壁の後ろへは出ない (指向係数は低い周波数で 2)。
+// 指向係数は 1/Q = [1 − J₁(2ka)/ka]/(ka)² の帯域平均
+SpeakerBand bandFromPiston(double diameter_m, double centreHz, double soundSpeed = 343.0);
+// 縦に長い音源 (ラインアレイの 1 台): 垂直は高さ height の一様な直線音源 |sin x/x| (x = πf·height·sin(仰角)/c)、
+// 水平は公称の指向角 (−6 dB の全幅)。方位と仰角の積とみなす
+SpeakerBand bandFromLineElement(double height_m, double horizontal_deg, double centreHz, double soundSpeed = 343.0);
+
+// 帯域ごとの指向性を parsePolarTable が読む表 (plane, angle, 周波数 …) にする。1° ごと、正面が 0 dB
+std::string polarTableText(const std::vector<double> &centreHz, const std::vector<SpeakerBand> &bands);
 
 } // namespace acoustics
 } // namespace ofd

@@ -173,6 +173,27 @@ double directivityFactor(const SpeakerBand &b)
     return area / sum;
 }
 
+// J₁(x) = (1/π)∫₀^π cos(τ − x·sinτ) dτ。周期関数なので台形則が指数的に収束する
+double besselJ1(double x)
+{
+    const int n = 40 + int(std::fabs(x));
+    double sum = 0.0;
+    for (int i = 0; i < n; ++i) sum += std::cos((i + 0.5) * kPi / n - x * std::sin((i + 0.5) * kPi / n));
+    return sum / n;
+}
+
+const double kFloor = 1e-6;                        // −60 dB
+double levelDb(double power) { return 10.0 * std::log10(std::max(power, kFloor)); }
+
+// オクターブ帯域を等比に分けた周波数
+std::vector<double> octave(double centreHz)
+{
+    const int m = 24;
+    std::vector<double> f;
+    for (int i = 0; i < m; ++i) f.push_back(centreHz * std::pow(2.0, (i + 0.5) / m - 0.5));
+    return f;
+}
+
 } // namespace
 
 std::string polarProblem(const SpeakerPolar &p)
@@ -340,12 +361,14 @@ std::vector<double> polarOnAxis(const SpeakerPolar &p)
     return out;
 }
 
-SpeakerBand::SpeakerBand() : h(), v(), q(1.0) {}
+SpeakerBand::SpeakerBand() : h(), v(), q(1.0), separable(false) {}
 
 double SpeakerBand::gainDb(const double d[3]) const
 {
     const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), s = std::sqrt(d[1] * d[1] + d[2] * d[2]);
     if (h.empty() || !(r > 0.0)) return 0.0;
+    if (separable)
+        return circleDb(h, std::atan2(d[1], d[0]) / kDeg) + circleDb(v, std::atan2(d[2], std::sqrt(d[0] * d[0] + d[1] * d[1])) / kDeg);
     const double th = std::atan2(s, d[0]) / kDeg;
     const double c2 = s > 0.0 ? d[1] * d[1] / (s * s) : 1.0;
     return c2 * circleDb(h, d[1] < 0.0 ? -th : th) + (1.0 - c2) * circleDb(v, d[2] < 0.0 ? -th : th);
@@ -404,6 +427,90 @@ SpeakerBand bandFromCoverage(double horizontal_deg, double vertical_deg)
     }
     out.q = directivityFactor(out);
     return out;
+}
+
+SpeakerBand bandFromFirstOrder(double a)
+{
+    SpeakerBand out;
+    for (int d = -180; d <= 180; ++d) {
+        const double r = a + (1.0 - a) * std::cos(d * kDeg);
+        out.h.push_back(levelDb(r * r));
+    }
+    out.v = out.h;
+    out.q = 1.0 / (a * a + (1.0 - a) * (1.0 - a) / 3.0);
+    return out;
+}
+
+SpeakerBand bandFromPiston(double diameter_m, double centreHz, double soundSpeed)
+{
+    SpeakerBand out;
+    if (!(diameter_m > 0.0 && centreHz > 0.0 && soundSpeed > 0.0)) return out;
+    const std::vector<double> f = octave(centreHz);
+    out.h.assign(361, levelDb(0.0));
+    double inverse = 0.0;
+    for (double hz : f) {
+        const double ka = kPi * hz * diameter_m / soundSpeed;
+        // ka が小さいところは差が桁落ちするので級数で
+        inverse += ka < 0.05 ? 0.5 - ka * ka / 12.0 : (1.0 - besselJ1(2.0 * ka) / ka) / (ka * ka);
+    }
+    for (int d = 0; d <= 90; ++d) {
+        double sum = 0.0;
+        for (double hz : f) {
+            const double x = kPi * hz * diameter_m / soundSpeed * std::sin(d * kDeg);
+            const double r = x < 1e-6 ? 1.0 : 2.0 * besselJ1(x) / x;
+            sum += r * r;
+        }
+        out.h[std::size_t(180 + d)] = out.h[std::size_t(180 - d)] = levelDb(sum / double(f.size()));
+    }
+    out.v = out.h;
+    out.q = double(f.size()) / inverse;
+    return out;
+}
+
+SpeakerBand bandFromLineElement(double height_m, double horizontal_deg, double centreHz, double soundSpeed)
+{
+    SpeakerBand out;
+    if (!(height_m > 0.0 && horizontal_deg > 0.0 && centreHz > 0.0 && soundSpeed > 0.0)) return out;
+    const std::vector<double> f = octave(centreHz);
+    const auto vertical = [&](double s) {          // s = sin(仰角)
+        double sum = 0.0;
+        for (double hz : f) {
+            const double x = kPi * hz * height_m * s / soundSpeed, r = std::fabs(x) < 1e-6 ? 1.0 : std::sin(x) / x;
+            sum += r * r;
+        }
+        return sum / double(f.size());
+    };
+    out.h = bandFromCoverage(horizontal_deg, horizontal_deg).h;
+    double around = 0.0, up = 0.0;
+    for (int i = 0; i < 360; ++i) around += std::pow(10.0, 0.1 * out.h[std::size_t(i)]) / 360.0;
+    const int n = 4000;                            // ∫ v dΩ の仰角の部分。s = sin(仰角) は一様
+    for (int i = 0; i < n; ++i) up += vertical((i + 0.5) / n) / n;
+    for (int d = -180; d <= 180; ++d) {
+        const double level = levelDb(vertical(std::sin(d * kDeg)));
+        out.v.push_back(std::max(level + (std::abs(d) > 90 ? out.h[0] : 0.0), levelDb(0.0)));
+    }
+    out.separable = true;
+    out.q = 1.0 / (around * up);
+    return out;
+}
+
+std::string polarTableText(const std::vector<double> &centreHz, const std::vector<SpeakerBand> &bands)
+{
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << "plane,angle";
+    for (double f : centreHz) out << ',' << f;
+    out << '\n';
+    for (int side = 0; side < 2; ++side)
+        for (int d = -180; d <= 180; ++d) {
+            out << (side ? 'V' : 'H') << ',' << d;
+            for (const SpeakerBand &b : bands) {
+                const std::vector<double> &c = side ? b.v : b.h;
+                out << ',' << (c.empty() ? 0.0 : std::round(100.0 * c[std::size_t(180 + d)]) / 100.0);
+            }
+            out << '\n';
+        }
+    return out.str();
 }
 
 } // namespace acoustics

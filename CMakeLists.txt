@@ -1191,6 +1191,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 音源モデリングタブの指向性 (形の計算、測定値、向きによる差、ソルバーへの反映)
+    qt_add_executable(ofdx_test_source_directivity tests/test_source_directivity.cpp)
+    target_include_directories(ofdx_test_source_directivity PRIVATE src)
+    target_link_libraries(ofdx_test_source_directivity PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_source_directivity PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.source_directivity COMMAND ofdx_test_source_directivity)
+    if(UNIX)
+        set_tests_properties(acoustics.source_directivity PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 日本語表示の画面に英語の説明が残っていないこと
     qt_add_executable(ofdx_test_japanese_ui tests/test_japanese_ui.cpp)
     target_include_directories(ofdx_test_japanese_ui PRIVATE src)
