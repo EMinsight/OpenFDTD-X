@@ -1719,6 +1719,18 @@ void OpticalTab::refreshRcwaPoles()
     m_updating = wasUpdating;
 }
 
+// 角度は矩形だけが使う。円・楕円の行では空にして入力もできなくする
+// (書いた角度が黙って無視されないように)
+void OpticalTab::setRcwaAngleCell(QTableWidgetItem *it, bool rect)
+{
+    if (!it) return;
+    const bool wasUpdating = m_updating;
+    m_updating = true;                 // cellChanged → apply() の再入を防ぐ
+    it->setFlags(rect ? it->flags() | Qt::ItemIsEditable : it->flags() & ~Qt::ItemIsEditable);
+    if (!rect && !it->text().isEmpty()) it->setText(QString());
+    m_updating = wasUpdating;
+}
+
 // ── RCWA 円・楕円・矩形 ───────────────────────────────────────────────────────────
 // 層番号は層テーブルの行番号 (1 始まり、先頭/末尾の半無限層は不可)。
 // 種類が「円・楕円」なら ry 列が空欄で円 (半径 = rx 列)、値があれば楕円。
@@ -1747,6 +1759,7 @@ QStringList OpticalTab::applyRcwaShapes()
         sh.ellipse = !sh.rect && !ry.isEmpty();
         sh.ry_nm = !ry.isEmpty() ? ry.toDouble() : sh.rx_nm;
         if (sh.rect) sh.angle_deg = cellText(6).toDouble();
+        setRcwaAngleCell(m_rcwaShapes->item(r, 6), sh.rect);
         const bool ok = isValidRcwaShape(sh, nLayers, o.rcwaPeriodX, o.rcwaPeriodY);
         if (!ok)
             warns << I18n::tr("opt_rcwa_warn_shape").arg(r + 1).arg(nLayers - 1);
@@ -1804,6 +1817,7 @@ void OpticalTab::refreshRcwaShapes()
             if (!ok) it->setForeground(QBrush(QColor("#C42B1C")));
             m_rcwaShapes->setItem(r, c, it);
         }
+        setRcwaAngleCell(m_rcwaShapes->item(r, 6), ss[r].rect);
     }
     m_rcwaRaster->setValue(o.rcwaRaster);
     m_updating = wasUpdating;

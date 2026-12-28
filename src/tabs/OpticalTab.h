@@ -20,6 +20,7 @@ class QSpinBox;
 class QCheckBox;
 class QStackedWidget;
 class QTableWidget;
+class QTableWidgetItem;
 
 namespace ofd {
 
@@ -74,6 +75,7 @@ private:
     void        refreshRcwaPoles();
     // 円・楕円テーブル ↔ モデル (rcwashape / rcwaraster 行)。戻り値は警告文。
     QStringList applyRcwaShapes();
+    void        setRcwaAngleCell(QTableWidgetItem *it, bool rect);
     void        refreshRcwaShapes();
     void        refreshOpticalSystem();  // 面データ表 (レンズエディタと共有)
     void        updateGeoMethodView();   // 解法 → 波動ソルバー設定の有効・無効

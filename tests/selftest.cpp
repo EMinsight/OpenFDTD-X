@@ -8437,6 +8437,21 @@ static void testMetaDesign()
                   && cross.rcwaShapes[2].rx_nm == 300.0 && line.rcwaShapes[4].rx_nm == 200.0
                   && line.rcwaShapes[4].ry_nm == 400.0,
               "meta-design: rectangles are turned with the lattice");
+        // 他の層の斜めの長い矩形は軸に平行になる。1 周期 (4h × 2h、2 個なら 2h × 2h) に切る
+        for (const double deg : { 45.0, -45.0 })
+            for (const int n : { 2, 4 }) {
+                OpticalOpts bar = d;
+                RcwaShape b;
+                b.layer = 3; b.rect = true;
+                b.rx_nm = 1000.0; b.ry_nm = 100.0; b.angle_deg = deg;
+                bar.rcwaShapes = { b };
+                const double most = (deg > 0 ? n : 2) * h;
+                check(applyRcwaMetaSupercell(bar, 2, z.mid(0, n), true) == 0
+                          && isValidRcwaOptions(bar)
+                          && nearlyEq(bar.rcwaShapes.last().rx_nm, std::min(1000.0, most))
+                          && bar.rcwaShapes.last().ry_nm == 100.0,
+                      "meta-design: a long diagonal bar is cut to one period");
+            }
     }
 
     // GDS: 往復しても円の面積と位置が保たれる
