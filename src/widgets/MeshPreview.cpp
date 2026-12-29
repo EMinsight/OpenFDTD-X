@@ -93,11 +93,11 @@ void MeshPreview::paintEvent(QPaintEvent *)
     p.setFont(mono);
     int unit = 1;
     for (const Geometry &g : m_p->geometries()) {
-        // g[0..5] = X1 X2 Y1 Y2 Z1 Z2 → 表示平面の 2 軸を取り出す
-        const double a1 = g.g[ha * 2], a2 = g.g[ha * 2 + 1];
-        const double b1 = g.g[va * 2], b2 = g.g[va * 2 + 1];
-        const QRectF r(QPointF(mapX(std::min(a1, a2)), mapY(std::max(b1, b2))),
-                       QPointF(mapX(std::max(a1, a2)), mapY(std::min(b1, b2))));
+        // 表示平面の 2 軸の外接範囲
+        double a1, a2, b1, b2;
+        g.bounds(ha, &a1, &a2);
+        g.bounds(va, &b1, &b2);
+        const QRectF r(QPointF(mapX(a1), mapY(b2)), QPointF(mapX(a2), mapY(b1)));
         if (r.width() < 1 || r.height() < 1) { ++unit; continue; }
 
         // PEC (材質1) は橙、それ以外は青系 — モックの patch/substrate 配色

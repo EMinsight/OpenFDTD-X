@@ -327,6 +327,11 @@ const bool s_i18n = [] {
               "(use undo to revert).");
     I18n::reg("opz_topo_applied", "%1 ユニットを %2 個の直方体で置き換えました。",
               "Replaced %1 unit(s) with %2 box(es).");
+    I18n::reg("opz_topo_applied_left",
+              "密度場に入らない形状 %1 個 (三角柱・角錐台・円錐台) は、設計領域に"
+              "そのまま残しました。",
+              "%1 unit(s) that are not part of the density field (prisms and "
+              "frusta) were left in the design region as they are.");
     I18n::reg("opz_topo_applied_none",
               "閾値以上の画素が無いので、置き換えるものがありません。",
               "No pixel is above the threshold, so there is nothing to place.");
@@ -1125,15 +1130,17 @@ topo::Region regionFrom(const QLineEdit *x0, const QLineEdit *y0,
     return r;
 }
 
-// ユニットの外接直方体が設計領域に完全に入っているか (置き換える対象)
+// ユニットの外接直方体が設計領域に完全に入っているか
 bool unitInsideRegion(const Geometry &u, const topo::Region &r)
 {
-    if (Geometry::paramCount(u.shape) < 6) return false;
-    const double xlo = std::min(u.g[0], u.g[1]), xhi = std::max(u.g[0], u.g[1]);
-    const double ylo = std::min(u.g[2], u.g[3]), yhi = std::max(u.g[2], u.g[3]);
-    const double zlo = std::min(u.g[4], u.g[5]), zhi = std::max(u.g[4], u.g[5]);
-    return xlo >= r.x0_m && xhi <= r.x1_m && ylo >= r.y0_m && yhi <= r.y1_m
-        && zlo >= r.z0_m && zhi <= r.z1_m;
+    const double rlo[3] = { r.x0_m, r.y0_m, r.z0_m };
+    const double rhi[3] = { r.x1_m, r.y1_m, r.z1_m };
+    for (int a = 0; a < 3; ++a) {
+        double lo, hi;
+        u.bounds(a, &lo, &hi);
+        if (lo < rlo[a] || hi > rhi[a]) return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -1283,21 +1290,29 @@ void OptimizeTab::applyTopology()
     }
 
     const int matId = m_topoMat->text().toInt();
-    QVector<Geometry> kept;
-    int removed = 0;
+    QVector<Geometry> kept, onTop;
+    int removed = 0, left = 0;
     for (const Geometry &u : units) {
-        if (unitInsideRegion(u, r)) { ++removed; continue; }
-        kept.push_back(u);
+        if (!unitInsideRegion(u, r)) { kept.push_back(u); continue; }
+        if (Geometry::paramCount(u.shape) == 6) { ++removed; continue; }
+        // 三角柱・錐台は密度場に入っていないので、消すと形状が失われる。残す。
+        // 重なりは後のユニットが優先なので、置き換えるユニットより後にあった
+        // ものは、直方体に埋もれないようその後ろへ置く
+        ++left;
+        (removed > 0 ? onTop : kept).push_back(u);
     }
     for (const Geometry &u : topo::toGeometry(rects, r, g, matId))
         kept.push_back(u);
-    units = kept;
+    units = kept + onTop;
     m_p->touch();
 
     // 先に読み直してから結果を出す (updateTopology は注記欄を上書きするため)
     updateTopology();
-    m_topoWarn->setText(I18n::tr("opz_topo_applied")
-                            .arg(removed).arg(static_cast<int>(rects.size())));
+    QString done = I18n::tr("opz_topo_applied")
+                       .arg(removed).arg(static_cast<int>(rects.size()));
+    if (left > 0)
+        done += QLatin1Char(' ') + I18n::tr("opz_topo_applied_left").arg(left);
+    m_topoWarn->setText(done);
     m_topoWarn->setVisible(true);
 }
 
