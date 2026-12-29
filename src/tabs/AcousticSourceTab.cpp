@@ -2479,7 +2479,7 @@ QWidget *AcousticSourceTab::buildAuralPage()
         m_p->touch();
     });
     // 受音点はプロジェクトの受音点リストそのもの (mock の固定 4 点ではない)
-    m_convRecv = new QComboBox(sc);
+    m_convRecv = tabhelp::contentsCombo(sc);
     sc->form()->addRow(I18n::tr("asrc_recv_irf"), m_convRecv);
     // 出力チャネル: 畳み込みエンジンが出せるのはモノとステレオだけ。
     // バイノーラル (HRTF) と Ambisonics / 5.1 / 22.2 (デコーダ) は同梱して
