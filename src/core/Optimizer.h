@@ -1,5 +1,5 @@
-// Optimizer.h — 微分を使わない箱制約付き最適化 (PSO / 実数値 GA / ベイズ)。
-// Qt 非依存 / C++17。OptimizeTab の「PSO」「GA」「ベイズ」手法の実体。
+// Optimizer.h — 微分を使わない箱制約付き最適化 (PSO / 実数値 GA)。
+// Qt 非依存 / C++17。OptimizeTab の「PSO」「GA」手法の実体。
 //
 // ── なぜ ask / tell なのか ─────────────────────────────────────────────────
 //
@@ -9,7 +9,7 @@
 // `tell()`** に分けてある。呼び出し側は
 //
 //     while (!opt.done()) {
-//         const auto &pts = opt.ask();      // 行の数 × 変数の数
+//         const auto &pts = opt.ask();      // population 行 × 変数の数
 //         ... 各行を評価 (SweepRunner で 1 世代ぶんまわす) ...
 //         opt.tell(values);                 // 評価できなかった点は NaN
 //     }
@@ -30,21 +30,11 @@
 // 最良個体は必ず次世代へ残す (エリート保存) ので、最良値は世代を追って
 // 悪くならない。
 //
-// **ベイズ最適化** — それまでの全評価点にガウス過程 (core/GaussianProcess) を
-// 当てはめ、期待改善量 EI が最大の点を次に試す。1 回の評価が重いカーネル向け。
-// 最初の世代はラテン超方格の `initial` 点、以後は 1 世代 `population` 点。
-// 1 世代に複数点を選ぶときは、選んだ点に予測値が出たものと仮置きして次を選ぶ
-// (kriging believer: D. Ginsbourger 他, 2010)。仮置きは選ぶ間だけで、記録には
-// 残さない。
-//
 // ── 評価できなかった点 ─────────────────────────────────────────────────────
 //
 // カーネルが落ちた・FoM が取れない点は **NaN** で `tell()` する。NaN は
 // 「最悪」として扱い、最良値・個体最良・トーナメントのいずれにも採らない
 // (それらしい値で埋めない)。全点 NaN の世代があっても探索は続く。
-// ベイズだけは、代理モデルの中で「それまでの最悪値」を置く。置かないと、
-// 評価できない領域が「まだ知らない場所」のまま残って同じ所を試し続けるため。
-// 最良値や評価済みの数には入らない。
 //
 // ── 再現性 ─────────────────────────────────────────────────────────────────
 //
@@ -54,6 +44,7 @@
 // ── 扱わないもの (絶対規則 5) ──────────────────────────────────────────────
 //
 // - 勾配 (随伴法) — カーネルが感度を返さないので実装できない。
+// - 代理モデル (ベイズ最適化) — GP の実装が要る。
 // - 多目的 (Pareto フロント) — ここは単一目的。
 // - 箱以外の制約 (等式・不等式) — ペナルティの設計が問題ごとに違うので、
 //   呼び出し側が目的関数に織り込む形にしてある。
@@ -63,16 +54,10 @@
 #include <cstdint>
 #include <vector>
 
-#include "GaussianProcess.h"
-
 namespace ofd {
 namespace optim {
 
-enum class Method { ParticleSwarm = 0, Genetic = 1, Bayesian = 2 };
-
-// ベイズの代理モデルに入れられる点の上限。当てはめは点数の 3 乗で重くなるので、
-// これを超える設定は valid() = false にする (途中から古い点を捨てたりしない)。
-constexpr int kMaxBayesEvaluations = 300;
+enum class Method { ParticleSwarm = 0, Genetic = 1 };
 
 // 1 個の設計変数 (箱制約)
 struct Variable {
@@ -84,7 +69,7 @@ struct Variable {
 
 struct Options {
     Method   method = Method::ParticleSwarm;
-    int      population = 20;   // >= 2 (ベイズは >= 1)
+    int      population = 20;   // >= 2
     int      generations = 10;  // >= 1
     bool     maximize = false;
     uint64_t seed = 20260811ull;
@@ -97,9 +82,6 @@ struct Options {
     double etaC = 15.0;          // SBX の分布指数
     double mutationRate = -1.0;  // < 0 なら 1/(変数の数)
     double etaM = 20.0;          // 多項式突然変異の分布指数
-
-    // ベイズ: 最初の世代の点数。0 なら max(population, 2(変数の数 + 1))
-    int    initial = 0;
 };
 
 class Optimizer {
@@ -107,10 +89,10 @@ public:
     Optimizer(const std::vector<Variable> &vars, const Options &opt);
 
     // 変数が 0 個 / lo >= hi / population < 2 / generations < 1 /
-    // PSO で c1 + c2 <= 4 / ベイズで総点数が上限超えのときは false。この状態では ask() は空を返す。
+    // PSO で c1 + c2 <= 4 のときは false。この状態では ask() は空を返す。
     bool valid() const { return m_valid; }
 
-    // 次に評価する設計点。done() なら空。
+    // 次に評価する設計点 (population 行)。done() なら空。
     const std::vector<std::vector<double>> &ask() const { return m_pending; }
 
     // ask() の各行に対する評価値。NaN = 評価できなかった点。
@@ -124,11 +106,6 @@ public:
     bool hasBest() const { return m_hasBest; }
     const std::vector<double> &best() const { return m_best; }
     double bestValue() const { return m_bestValue; }
-    // 全世代で評価する点の数
-    int plannedEvaluations() const;
-    // ベイズ: 当てはめた長さスケール (変数の範囲に対する比。小さいほど
-    // その変数が効いている)。まだ当てはめていなければ空。
-    std::vector<double> lengthScales() const;
 
     // 最大化なら a > b、最小化なら a < b。NaN は必ず負ける。
     bool better(double a, double b) const;
@@ -137,8 +114,6 @@ private:
     void seedPopulation();
     void stepPso(const std::vector<double> &values);
     void stepGa(const std::vector<double> &values);
-    void stepBayes();
-    int  initialCount() const;
     double rnd();                       // [0,1)
     double clampVar(int j, double v) const;
 
@@ -151,11 +126,6 @@ private:
     std::vector<std::vector<double>> m_pbest;     // PSO の個体最良
     std::vector<double>              m_pbestVal;
     std::vector<double>              m_curVal;    // GA: 現世代の評価値
-
-    // ベイズ: 評価済みの点 ([0,1] に直した座標) と値 (NaN = 評価できなかった)
-    std::vector<std::vector<double>> m_seenX;
-    std::vector<double>              m_seenY;
-    GaussianProcess                  m_gp;
 
     std::vector<double> m_best;
     double   m_bestValue = 0.0;

@@ -142,28 +142,29 @@ const bool s_i18n = [] {
     I18n::reg("opz_cluster", "HPC クラスター", "HPC cluster");
     I18n::reg("opz_tidy3d", "☁ tidy3d クラウド", "☁ tidy3d cloud");
     I18n::reg("opz_uw_method",
-              "「随伴」(カーネルが感度を返さないため) と「トポロジー」"
-              "(密度場のパラメータ化はできますが、反復を回す感度が取れません) "
-              "の選択",
-              "the adjoint method (the kernel returns no sensitivities) and "
-              "topology optimisation (the density parametrisation works, but there are no "
+              "「随伴」(カーネルが感度を返さないため) と「ベイズ」(代理モデルが"
+              "未実装) と「トポロジー」(密度場のパラメータ化はできますが、"
+              "反復を回す感度が取れません) の選択",
+              "the adjoint method (the kernel returns no sensitivities), "
+              "Bayesian optimisation (no surrogate model) and topology "
+              "optimisation (the density parametrisation works, but there are no "
               "sensitivities to iterate with)");
     I18n::reg("opz_uw_method_ok",
-              "「掃引」「PSO」「GA」「ベイズ」— 下の「実行」から実際にカーネルを"
-              "回します (掃引以外は 1 世代ぶんをまとめて実行し、評価量で採点して"
-              "次の世代を作ります)",
-              "sweep, PSO, GA and Bayesian — they actually run the kernel from "
-              "Run below (all but the sweep execute one generation as a batch, "
-              "score it with the figure of merit and build the next generation)");
+              "「掃引」「PSO」「GA」— 下の「実行」から実際にカーネルを回します "
+              "(PSO / GA は 1 世代ぶんをまとめて実行し、評価量で採点して次の"
+              "世代を作ります)",
+              "sweep, PSO and GA — they actually run the kernel from Run below "
+              "(PSO and GA execute one generation as a batch, score it with the "
+              "figure of merit and build the next generation)");
     I18n::reg("opz_uw_vars",
               "変数名の列 (自由記入のラベルです — 計算に使うのは「対象量」の列)",
               "the variable-name column (a free-form label — the quantity column "
               "is what the run actually uses)");
     I18n::reg("opz_uw_vars_ok",
               "対象量・初期値・最小 / 最大 / 分割の列 — 掃引の範囲と、"
-              "PSO / GA / ベイズの設計変数 (初期値は 1 点目) になります",
+              "PSO / GA の設計変数 (初期値は 1 点目) になります",
               "the quantity, initial-value and min / max / divisions columns — "
-              "they become the sweep range and the PSO / GA / Bayesian design "
+              "they become the sweep range and the PSO / GA design "
               "variables (the initial value is the first point)");
     I18n::reg("opz_c_quant", "対象量", "Quantity");
     I18n::reg("opz_q_theta", "平面波 θ [deg]", "Plane wave theta [deg]");
@@ -172,11 +173,11 @@ const bool s_i18n = [] {
     I18n::reg("opz_q_eps1",  "材料#1 εr への加算", "Material #1 epsr offset");
     I18n::reg("opz_q_eps2",  "材料#2 εr への加算", "Material #2 epsr offset");
     I18n::reg("opz_opt_hint",
-              "PSO / GA / ベイズはここから実際にカーネルを回します。1 世代ぶんの"
+              "PSO / GA はここから実際にカーネルを回します。1 世代ぶんの"
               "設計点をまとめて実行し、下の評価量で採点して次の世代を作ります。"
               "動かせるのは「対象量」の列に出ている量です (平面波の角度・メッシュ"
               "倍率・材料の εr・物体の寸法)。",
-              "PSO, GA and Bayesian optimisation run the kernel from here. Each "
+              "PSO and GA run the kernel from here. Each "
               "generation is executed as a batch, scored with the figure of merit "
               "below, and used to build the next one. The quantities offered in "
               "the quantity column can be varied: plane-wave angles, the mesh "
@@ -203,10 +204,10 @@ const bool s_i18n = [] {
               "(min < max). Population must be at least 2 and generations at "
               "least 1.");
     I18n::reg("opz_opt_notrun",
-              "この手法 (%1) には最適化ループがありません。掃引 / PSO / GA / "
-              "ベイズが実行できます。",
-              "There is no optimisation loop for this method (%1). Sweep, PSO, "
-              "GA and Bayesian can run.");
+              "この手法 (%1) には最適化ループがありません。掃引 / PSO / GA が"
+              "実行できます。",
+              "There is no optimisation loop for this method (%1). Sweep, PSO "
+              "and GA can run.");
     I18n::reg("opz_run_optimize2", "▶ 最適化を実行", "▶ Run optimisation");
     I18n::reg("opz_uw_con",
               "「吸音材厚さ上限」(吸音材の厚さは設計変数に無いので、拘束を"
@@ -280,29 +281,6 @@ const bool s_i18n = [] {
               "ください。",
               "Could not apply it. Check whether the geometry changed after the "
               "run.");
-    // ベイズ最適化
-    I18n::reg("opz_b_init", "最初に散らす点数", "Initial points");
-    I18n::reg("opz_b_batch", "1 回に試す点数", "Points per iteration");
-    I18n::reg("opz_b_hint",
-              "それまでの全点に代理モデル (ガウス過程) を当てはめ、最も改善が"
-              "見込める点を次に試します。1 回の計算が重いときに向きます。総点数は"
-              "%1 点まで。",
-              "Fits a surrogate (a Gaussian process) to every point so far and "
-              "tries the point with the largest expected improvement next. Suited "
-              "to expensive runs. At most %1 points in total.");
-    I18n::reg("opz_b_cost",
-              "総ジョブ数 = 最初 %1 + %2 × 反復 %3 = %4 回のカーネル実行",
-              "Total jobs = %1 initial + %2 x %3 iterations = %4 kernel runs");
-    I18n::reg("opz_b_need",
-              "ベイズの設定が不正です — 最初に散らす点数は 2 以上、1 回に試す点数と"
-              "反復数は 1 以上、総点数は %1 以下。",
-              "Invalid Bayesian settings — at least 2 initial points, at least 1 "
-              "point per iteration and 1 iteration, and at most %1 points in "
-              "total.");
-    I18n::reg("opz_b_scale",
-              "代理モデルの長さスケール (範囲に対する比、小さいほど効く): %1",
-              "Surrogate length scales (relative to the range, smaller = more "
-              "influential): %1");
     // 制約条件 (密度場へ効くもの)
     I18n::reg("opz_topo_sym", "対称性の種類", "Symmetry kind");
     I18n::reg("opz_sym_mx", "左右対称 (x)", "Mirror in x");
@@ -446,9 +424,9 @@ const bool s_i18n = [] {
               "The sweep range is invalid — check min / max / divisions in the "
               "variable table (at least 2 divisions, min ≠ max).");
     I18n::reg("opz_run_notsweep",
-              "▸ 実行できるのは「掃引」「PSO」「GA」「ベイズ」です。随伴・"
+              "▸ 実行できるのは「掃引」「PSO」「GA」です。随伴・ベイズ・"
               "トポロジーは最適化ループが未実装です。",
-              "▸ Sweep, PSO, GA and Bayesian can run. The adjoint and topology "
+              "▸ Sweep, PSO and GA can run. The adjoint, Bayesian and topology "
               "methods have no optimisation loop yet.");
     I18n::reg("opz_run_running", "実行中: %1 / %2 点", "Running: %1 / %2 points");
     I18n::reg("opz_run_done", "完了: %1 点", "Done: %1 point(s)");
@@ -678,21 +656,6 @@ OptimizeTab::OptimizeTab(Project *project, QWidget *parent)
         f->addRow(I18n::tr("opz_iterations"), m_iters);
     }
     m_hyperSec->vbox()->addWidget(m_pagePop);
-    // ベイズ
-    m_pageBayes = new QWidget(m_hyperSec);
-    {
-        auto *f = new QFormLayout(m_pageBayes);
-        f->setContentsMargins(0, 0, 0, 0);
-        m_bInit = numEdit("8", 70, m_pageBayes);
-        m_bBatch = numEdit("2", 70, m_pageBayes);
-        m_bIters = numEdit("12", 70, m_pageBayes);
-        f->addRow(I18n::tr("opz_b_init"), m_bInit);
-        f->addRow(I18n::tr("opz_b_batch"), m_bBatch);
-        f->addRow(I18n::tr("opz_iterations"), m_bIters);
-        f->addRow(hintLabel(I18n::tr("opz_b_hint").arg(optim::kMaxBayesEvaluations),
-                            m_pageBayes));
-    }
-    m_hyperSec->vbox()->addWidget(m_pageBayes);
     // Adjoint
     m_pageAdjoint = new QWidget(m_hyperSec);
     {
@@ -833,7 +796,7 @@ OptimizeTab::OptimizeTab(Project *project, QWidget *parent)
     auto *sRun = new SectionBox(I18n::tr("opz_run"), body);
 
     // ── 掃引の実行 (kernel/SweepRunner) ─────────────────────────────────
-    // 「掃引」と最適化 (PSO / GA / ベイズ) が実際にカーネルを回す。振れるのは
+    // 「掃引」と最適化 (PSO / GA) が実際にカーネルを回す。振れるのは
     // SweepRunner が対応している量 (SweepParam) に限る
     sRun->vbox()->addWidget(hintLabel(I18n::tr("opz_sweep_hint"), sRun));
     sRun->vbox()->addWidget(hintLabel(I18n::tr("opz_opt_hint"), sRun));
@@ -985,8 +948,7 @@ void OptimizeTab::startSweep()
         m_sweeper->stop();
         return;
     }
-    if (m_mode == QLatin1String("pso") || m_mode == QLatin1String("ga")
-        || m_mode == QLatin1String("bayes")) {
+    if (m_mode == QLatin1String("pso") || m_mode == QLatin1String("ga")) {
         startOptimize();
         return;
     }
@@ -1252,15 +1214,14 @@ void OptimizeTab::prepareResultTable()
     m_paretoNote->setVisible(false);
 }
 
-// 実行ボタンの文言と有効・無効 (掃引 / PSO / GA / ベイズだけが実行できる)
+// 実行ボタンの文言と有効・無効 (掃引 / PSO / GA だけが実行できる)
 void OptimizeTab::updateRunUi()
 {
     if (!m_runBtn) return;
     const bool running = m_sweeper && m_sweeper->isRunning();
     const bool sweep = (m_mode == QLatin1String("sweep"));
     const bool loop  = (m_mode == QLatin1String("pso")
-                     || m_mode == QLatin1String("ga")
-                     || m_mode == QLatin1String("bayes"));
+                     || m_mode == QLatin1String("ga"));
     m_runBtn->setText(I18n::tr(running ? "opz_run_stop"
                                        : (loop ? "opz_run_optimize2"
                                                : "opz_run_optimize")));
@@ -1817,7 +1778,6 @@ void OptimizeTab::updateMode()
     // ハイパーパラメータ: mode != sweep で表示、内容は手法別
     m_hyperSec->setVisible(m_mode != "sweep");
     m_pagePop->setVisible(m_mode == "pso" || m_mode == "ga");
-    m_pageBayes->setVisible(m_mode == "bayes");
     m_pageAdjoint->setVisible(m_mode == "adjoint");
     m_pageTopology->setVisible(m_mode == "topology" && d == Domain::Optical);
     // 表に出るタイミングで現在の形状から密度場を作り直す (形状は他タブでも
@@ -1908,27 +1868,20 @@ void OptimizeTab::startOptimize()
         m_runStatus->setText(problem);
         return;
     }
-    // ベイズの 1 世代目は「最初に散らす点」なので、反復数 + 1 世代になる
-    const bool bayes = m_mode == QLatin1String("bayes");
-    const int init = m_bInit->text().toInt();
-    const int pop = bayes ? m_bBatch->text().toInt() : m_pop->text().toInt();
-    const int gens = bayes ? m_bIters->text().toInt() + 1 : m_iters->text().toInt();
+    const int pop = m_pop->text().toInt();
+    const int gens = m_iters->text().toInt();
 
     optim::Options o;
-    o.method = bayes ? optim::Method::Bayesian
-             : (m_mode == QLatin1String("ga")) ? optim::Method::Genetic
+    o.method = (m_mode == QLatin1String("ga")) ? optim::Method::Genetic
                                                : optim::Method::ParticleSwarm;
-    if (bayes) o.initial = init;
     o.population = pop;
     o.generations = gens;
     // 向きは FoM の種別が持っている (呼び出し側で書かない — OptimizeFom.h)
     o.maximize = fomMaximizes(static_cast<FomKind>(m_fomKind->currentIndex()));
 
     auto opt = std::make_unique<optim::Optimizer>(vars, o);
-    if (!opt->valid() || (bayes && (init < 2 || gens < 2))) {
-        m_runStatus->setText(bayes ? I18n::tr("opz_b_need")
-                                         .arg(optim::kMaxBayesEvaluations)
-                                   : I18n::tr("opz_opt_need"));
+    if (!opt->valid()) {
+        m_runStatus->setText(I18n::tr("opz_opt_need"));
         return;
     }
     m_optimizer = std::move(opt);
@@ -1938,10 +1891,8 @@ void OptimizeTab::startOptimize()
     m_optStopped = false;
 
     prepareResultTable();
-    m_runStatus->setText(
-        bayes ? I18n::tr("opz_b_cost").arg(init).arg(pop).arg(gens - 1)
-                    .arg(m_optimizer->plannedEvaluations())
-              : I18n::tr("opz_opt_cost").arg(pop).arg(gens).arg(pop * gens));
+    m_runStatus->setText(I18n::tr("opz_opt_cost")
+                             .arg(pop).arg(gens).arg(pop * gens));
     if (!runGeneration()) {
         m_optimizing = false;
         m_optimizer.reset();
@@ -1991,18 +1942,9 @@ void OptimizeTab::finishOptimize(bool ok)
     if (m_optimizer && m_optimizer->hasBest()) {
         m_bestX.clear();
         for (double v : m_optimizer->best()) m_bestX.push_back(v);
-        QString text = I18n::tr("opz_opt_best")
-                           .arg(designText(m_bestX, 6), m_fomKind->currentText(),
-                                QString::number(m_optimizer->bestValue(), 'f', 3));
-        QStringList scales;
-        const std::vector<double> len = m_optimizer->lengthScales();
-        for (int j = 0; j < m_optCols.size() && j < static_cast<int>(len.size()); ++j)
-            scales << QStringLiteral("%1 %2").arg(m_optCols[j].label)
-                          .arg(len[static_cast<size_t>(j)], 0, 'g', 2);
-        if (!scales.isEmpty())
-            text += QLatin1Char('\n')
-                  + I18n::tr("opz_b_scale").arg(scales.join(QStringLiteral(", ")));
-        m_bestLabel->setText(text);
+        m_bestLabel->setText(I18n::tr("opz_opt_best")
+                                 .arg(designText(m_bestX, 6), m_fomKind->currentText(),
+                                      QString::number(m_optimizer->bestValue(), 'f', 3)));
         m_applyBtn->setVisible(true);
     } else {
         m_bestLabel->setText(I18n::tr("opz_opt_none"));

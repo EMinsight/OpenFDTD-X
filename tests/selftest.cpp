@@ -108,6 +108,7 @@
 #include "acoustics/core/HybridRir.h"
 #include "acoustics/io/WavWriter.h"
 #include "acoustics/core/RoomModes.h"
+#include "acoustics/core/AirAbsorption.h"
 #include "acoustics/core/EnvironmentalNoise.h"
 #include "acoustics/core/FocusedField.h"
 #include "optics/PlasmaDispersion.h"
@@ -17068,103 +17069,6 @@ static void testEnvironmentalNoise()
         check(nightLower, "outdoor: the night limit never exceeds the day one");
     }
 
-    // ── 空気吸収 (ISO 9613-1) ───────────────────────────────────────────
-    // 期待値は ISO 9613-2 表 2 の丸めた係数 [dB/km] (63 Hz〜8 kHz)。
-    // 表の丸めの分だけ許す (15 ℃ 80 % 1 kHz だけは 4.151 が 4.1 と丸められて
-    // いるので、0.05 ちょうどではなく 0.06)
-    {
-        struct Row { double t, rh; double v[8]; };
-        const Row rows[] = {
-            { 10, 70, { 0.1, 0.4, 1.0, 1.9, 3.7, 9.7, 32.8, 117 } },
-            { 20, 70, { 0.1, 0.3, 1.1, 2.8, 5.0, 9.0, 22.9, 76.6 } },
-            { 30, 70, { 0.1, 0.3, 1.0, 3.1, 7.4, 12.7, 23.1, 59.3 } },
-            { 15, 20, { 0.3, 0.6, 1.2, 2.7, 8.2, 28.2, 88.8, 202 } },
-            { 15, 50, { 0.1, 0.5, 1.2, 2.2, 4.2, 10.8, 36.2, 129 } },
-            { 15, 80, { 0.1, 0.3, 1.1, 2.4, 4.1, 8.3, 23.7, 82.8 } },
-        };
-        bool ok = true;
-        for (const Row &r : rows)
-            for (int i = 0; i < 8; ++i) {
-                // 規格の表は正確な中心周波数 1000·10^(3k/10) の値
-                const double f = 1000.0 * std::pow(10.0, 0.3 * (i - 4));
-                const double a = 1000.0 * en::airAbsorptionDbPerM(f, r.t, r.rh);
-                const double tol = r.v[i] >= 100 ? 0.51 : 0.06;
-                if (!(std::fabs(a - r.v[i]) <= tol)) {
-                    ok = false;
-                    printf("  (A_atm %g C %g %% %g Hz: %g vs %g dB/km)\n",
-                           r.t, r.rh, f, a, r.v[i]);
-                }
-            }
-        check(ok, "outdoor: air absorption matches ISO 9613-2 Table 2");
-        check(en::airAbsorptionDbPerM(1000, 20, -1) == 0.0
-                  && en::airAbsorptionDbPerM(1000, -300, 50) == 0.0
-                  && en::airAbsorptionDbPerM(0, 20, 50) == 0.0,
-              "outdoor: impossible air states yield no absorption");
-        // 古典吸収は 1/p に比例する。緩和が効かない乾いた空気の高い周波数で比べる
-        const double a1 = en::airAbsorptionDbPerM(1e6, 20, 0, 101.325);
-        const double a2 = en::airAbsorptionDbPerM(1e6, 20, 0, 50.6625);
-        check(std::fabs(a2 / a1 - 2.0) < 1e-3,
-              "outdoor: classical absorption scales with 1/pressure");
-    }
-
-    // ── 地面効果 (ISO 9613-2 §7.3.1) ────────────────────────────────────
-    {
-        // 硬い地面 (G = 0): どの帯域も −3 dB − 3q
-        bool hard = true;
-        for (int i = 0; i < 8; ++i) {
-            const en::GroundResult g = en::groundEffect(i, 1.0, 1.5, 300.0, 0.0);
-            const double q = 1.0 - 30.0 * 2.5 / 300.0;
-            if (!g.valid || std::fabs(g.totalDb - (-3.0 - 3.0 * q)) > 1e-12)
-                hard = false;
-        }
-        check(hard, "outdoor: hard ground is −3 − 3q in every band");
-        // 柔らかい地面 (G = 1)、高さ 0・遠方の極限は各帯域の係数そのもの
-        // (両端の和): 125 Hz 2(3e^−3 + 5.7)、250 Hz 17.2、500 Hz 28、1 kHz 10
-        const double soft[8] = { -6.0, 2.0 * (3.0 * std::exp(-3.0) + 5.7),
-                                 17.2, 28.0, 10.0, 0.0, 0.0, 0.0 };
-        bool lim = true;
-        for (int i = 0; i < 8; ++i)
-            if (std::fabs(en::groundEffect(i, 0, 0, 1e5, 1.0).totalDb - soft[i])
-                > 1e-9)
-                lim = false;
-        check(lim, "outdoor: porous ground limits match the table");
-        // 高さと距離の依存を、別に打ち直した式の値で (hs 0.5, hr 4, d 100, G 0.6)
-        const double expect[8] = { -3.0, 0.4321243784456432, 4.219496760823777,
-                                   5.278776802801759, 0.8713478462410009,
-                                   -1.2, -1.2, -1.2 };
-        bool mid = true;
-        for (int i = 0; i < 8; ++i) {
-            const en::GroundResult g = en::groundEffect(i, 0.5, 4.0, 100.0, 0.6);
-            if (std::fabs(g.totalDb - expect[i]) > 1e-6) mid = false;
-        }
-        check(mid, "outdoor: height and distance dependence of A_gr");
-        // 音源と受音点を入れ替えると端の項だけが入れ替わる
-        const en::GroundResult ab = en::groundEffect(2, 0.5, 4.0, 500.0, 0.6);
-        const en::GroundResult ba = en::groundEffect(2, 4.0, 0.5, 500.0, 0.6);
-        check(ab.aSourceDb == ba.aReceiverDb && ab.aReceiverDb == ba.aSourceDb
-                  && ab.aSourceDb != ab.aReceiverDb
-                  && ab.aMiddleDb == ba.aMiddleDb,
-              "outdoor: A_gr is reciprocal");
-        check(en::nearestGroundBand(500) == 3 && en::nearestGroundBand(700) == 3
-                  && en::nearestGroundBand(720) == 4
-                  && en::nearestGroundBand(20) == 0
-                  && en::nearestGroundBand(0) == -1,
-              "outdoor: the nearest octave band is chosen on a log scale");
-        check(!en::groundEffect(8, 1, 1, 10, 0.5).valid
-                  && !en::groundEffect(3, 1, 1, 10, 1.1).valid
-                  && !en::groundEffect(3, -1, 1, 10, 0.5).valid,
-              "outdoor: invalid ground input is refused");
-    }
-
-    // ── 気象補正 (ISO 9613-2 §8) ────────────────────────────────────────
-    check(en::meteorologicalCorrection(1.0, 1.0, 20.0, 5.0) == 0.0
-              && std::fabs(en::meteorologicalCorrection(1.0, 1.0, 40.0, 5.0)
-                           - 2.5) < 1e-12
-              && std::fabs(en::meteorologicalCorrection(1.0, 1.0, 2e9, 5.0)
-                           - 5.0) < 1e-6
-              && en::meteorologicalCorrection(1.0, 1.0, 40.0, -5.0) == 0.0,
-          "outdoor: C_met is zero nearby and tends to C0 far away");
-
     // ── 断面予測 ────────────────────────────────────────────────────────
     {
         en::SiteModel m;
@@ -17226,113 +17130,6 @@ static void testEnvironmentalNoise()
               "outdoor: an unreachable target yields no distance");
         check(!en::predictLevel(m, -1.0, 1.2).valid,
               "outdoor: a non-positive receiver distance is not computable");
-
-        // ── 空気吸収・地面効果・気象補正の組み合わせ ────────────────────
-        const double base = en::predictLevel(m, 200.0, 1.2).levelDb;
-        en::SiteModel ma = m;
-        ma.airEnabled = true;
-        // 基準距離から先だけに掛かる (10 m → 200 m の 190 m 分)
-        const double alpha = en::airAbsorptionDbPerM(500.0, 20.0, 70.0);
-        check(std::fabs(base - en::predictLevel(ma, 200.0, 1.2).levelDb
-                        - alpha * 190.0) < 1e-9
-                  && std::fabs(en::predictLevel(ma, 10.0, 1.2).levelDb - 80.0)
-                         < 1e-12,
-              "outdoor: air absorption acts beyond the reference distance only");
-        ma.airHumidityPct = 120.0;
-        check(!en::predictLevel(ma, 200.0, 1.2).valid,
-              "outdoor: an impossible humidity gives no prediction");
-        en::SiteModel mg = m;
-        mg.groundEnabled = true;
-        mg.groundFactor = 0.0;
-        // 硬い地面: −1.5 −1.5 −3q, q = 1 − 30·1.7/200 → 5.235 dB 大きくなる
-        check(std::fabs(en::predictLevel(mg, 200.0, 1.2).levelDb - base - 5.235)
-                  < 1e-9,
-              "outdoor: hard ground raises the level");
-        mg.groundFactor = 1.5;
-        check(!en::predictLevel(mg, 200.0, 1.2).valid,
-              "outdoor: G outside 0..1 gives no prediction");
-        en::SiteModel mm = m;
-        mm.metEnabled = true;
-        mm.metC0Db = 4.0;
-        check(std::fabs(base - en::predictLevel(mm, 200.0, 1.2).levelDb - 3.66)
-                  < 1e-9,
-              "outdoor: C_met lowers the long-term level");
-
-        // 壁と地面: 柔らかい地面では A_gr + A_bar = max(D_z, A_gr)
-        en::SiteModel mbg = mb;
-        mbg.groundEnabled = true;
-        mbg.groundFactor = 1.0;
-        const en::PredictionResult soft = en::predictLevel(mbg, 25.0, 1.2);
-        check(soft.aGrDb > 0.0
-                  && std::fabs(soft.aGrDb + soft.aBarDb
-                               - std::max(pb.aBarDb, soft.aGrDb)) < 1e-9,
-              "outdoor: the wall replaces the ground attenuation, not adds to it");
-        // 低い壁では地面の減衰の方が大きく、A_bar は 0 で止まる
-        mbg.barHeightM = 0.7;
-        const en::PredictionResult low = en::predictLevel(mbg, 25.0, 1.2);
-        check(low.barrier.shadow && low.barrier.attenDb < low.aGrDb
-                  && low.aBarDb == 0.0,
-              "outdoor: A_bar never goes negative");
-        // 硬い地面では反射の増加が残る
-        mbg.barHeightM = 3.0;
-        mbg.groundFactor = 0.0;
-        const en::PredictionResult hard = en::predictLevel(mbg, 25.0, 1.2);
-        check(hard.aBarDb == pb.aBarDb
-                  && std::fabs(hard.levelDb - pb.levelDb - 3.0) < 1e-9,
-              "outdoor: hard-ground reflection is kept behind the wall");
-
-        // ── オクターブ帯域ごとの計算 ────────────────────────────────────
-        {
-            en::SiteModel all = mb;             // 壁・空気・地面・気象を全部
-            all.airEnabled = all.groundEnabled = all.metEnabled = true;
-            all.groundFactor = 0.6;
-            const double band[8] = { 82, 80, 77, 74, 71, 68, 63, 55 };
-            for (int i = 0; i < 8; ++i) all.bandDb[i] = band[i];
-            all.spectrumEnabled = true;
-            // 式を書き下した合計: 1 帯域ずつの予測を A 特性で足す
-            const double aw[8] = { -26.2, -16.1, -8.6, -3.2, 0, 1.2, 1, -1.1 };
-            double ref = 0, sum = 0;
-            for (int i = 0; i < 8; ++i) ref += std::pow(10, (band[i] + aw[i]) / 10);
-            const en::PredictionResult got = en::predictLevel(all, 300.0, 1.2);
-            bool bandsOk = got.valid;
-            for (int i = 0; i < 8; ++i) {
-                en::SiteModel one = all;
-                one.spectrumEnabled = false;
-                one.evalFreqHz = i ? 125.0 * std::pow(2.0, i - 1) : 63.0;
-                const double want = en::predictLevel(one, 300.0, 1.2).levelDb
-                                    - 10 * std::log10(ref) + band[i] + aw[i];
-                bandsOk = bandsOk && std::fabs(got.bandLevelDb[i] - want) < 1e-9;
-                sum += std::pow(10, want / 10);
-            }
-            check(bandsOk && std::fabs(got.levelDb - 10 * std::log10(sum)) < 1e-9,
-                  "outdoor: the spectrum total is the A-weighted sum of the bands");
-            // 周波数に依る項が無ければ、スペクトルの形に依らず 1 点の計算と同じ
-            en::SiteModel plain = m;
-            plain.spectrumEnabled = true;
-            for (int i = 0; i < 8; ++i) plain.bandDb[i] = band[i];
-            check(std::fabs(en::predictLevel(plain, 200.0, 1.2).levelDb - base) < 1e-9
-                      && std::fabs(en::predictLevel(plain, 10.0, 1.2).levelDb - 80.0) < 1e-9,
-                  "outdoor: without frequency-dependent terms the shape does not matter");
-            // 全体を上下させても変わらない (形だけを使う)
-            en::SiteModel up = all;
-            for (int i = 0; i < 8; ++i) up.bandDb[i] += 20.0;
-            check(std::fabs(en::predictLevel(up, 300.0, 1.2).levelDb - got.levelDb) < 1e-9,
-                  "outdoor: only the shape of the spectrum is used");
-            // 壁は低音に効かないので、低音の多い音源ほど受音点で大きい
-            en::SiteModel low8 = mb, high8 = mb;
-            low8.spectrumEnabled = high8.spectrumEnabled = true;
-            for (int i = 0; i < 8; ++i) { low8.bandDb[i] = -9.0 * i; high8.bandDb[i] = 3.0 * i; }
-            const en::PredictionResult pl = en::predictLevel(low8, 25.0, 1.2);
-            const en::PredictionResult ph = en::predictLevel(high8, 25.0, 1.2);
-            check(pl.levelDb > ph.levelDb + 3.0 && pl.aBarDb < ph.aBarDb
-                      && pl.aBarDb > 0.0,
-                  "outdoor: a wall does less against a low-pitched source");
-            check(std::fabs(pl.levelDb + pl.aDivDb + pl.aBarDb - 80.0) < 1e-9,
-                  "outdoor: the wall effect is the change when it is removed");
-            low8.bandDb[2] = std::nan("");
-            check(!en::predictLevel(low8, 25.0, 1.2).valid,
-                  "outdoor: a missing band gives no prediction");
-        }
     }
 }
 
@@ -26735,231 +26532,47 @@ static void testFlankingTransmission()
     }
 }
 
-// ── ガウス過程とベイズ最適化 (core/GaussianProcess, core/Optimizer) ─────────
-// 当てはめは「2 点なら手で解ける」閉形式と、EI は数値積分と突き合わせる。
-// 最適化は最小値が分かっている Branin 関数 (0.397887、3 か所) で見る。
-static void testBayesOpt()
+// ── 空気吸収 (acoustics/core/AirAbsorption) ─────────────────────────────────
+static void testAirAbsorption()
 {
-    g_file = "bayes";
-    namespace op = ofd::optim;
-
-    // 2 点・ℓ 固定の閉形式。ρ = m(1/ℓ) とすると μ = 平均、R⁻¹ が手で書ける
+    g_file = "air-absorption";
+    // ── 空気吸収 (ISO 9613-1) ───────────────────────────────────────────
+    // 期待値は ISO 9613-2 表 2 の丸めた係数 [dB/km] (63 Hz〜8 kHz)。
+    // 表の丸めの分だけ許す (15 ℃ 80 % 1 kHz だけは 4.151 が 4.1 と丸められて
+    // いるので、0.05 ちょうどではなく 0.06)
     {
-        op::GaussianProcess gp;
-        const double len = 0.7;
-        check(gp.fitFixed({ { 0.0 }, { 1.0 } }, { 1.0, 4.0 }, { len }, 0.0),
-              "bayes: two points fit");
-        const auto corr = [len](double d) {
-            const double r = std::fabs(d) / len, s = std::sqrt(5.0) * r;
-            return (1.0 + s + 5.0 * r * r / 3.0) * std::exp(-s);
+        struct Row { double t, rh; double v[8]; };
+        const Row rows[] = {
+            { 10, 70, { 0.1, 0.4, 1.0, 1.9, 3.7, 9.7, 32.8, 117 } },
+            { 20, 70, { 0.1, 0.3, 1.1, 2.8, 5.0, 9.0, 22.9, 76.6 } },
+            { 30, 70, { 0.1, 0.3, 1.0, 3.1, 7.4, 12.7, 23.1, 59.3 } },
+            { 15, 20, { 0.3, 0.6, 1.2, 2.7, 8.2, 28.2, 88.8, 202 } },
+            { 15, 50, { 0.1, 0.5, 1.2, 2.2, 4.2, 10.8, 36.2, 129 } },
+            { 15, 80, { 0.1, 0.3, 1.1, 2.4, 4.1, 8.3, 23.7, 82.8 } },
         };
-        const double rho = corr(1.0), mu = 2.5, y0 = -1.5, y1 = 1.5;
-        const double det = 1.0 - rho * rho;
-        const double var = (y0 * y0 + y1 * y1 - 2.0 * rho * y0 * y1) / det / 2.0;
-        const double x = 0.3, a = corr(x), b = corr(1.0 - x);
-        const double wantM = mu + (a * (y0 - rho * y1) + b * (y1 - rho * y0)) / det;
-        const double rr = (a * a + b * b - 2.0 * rho * a * b) / det;
-        const double oneR = (a + b) / (1.0 + rho), one1 = 2.0 / (1.0 + rho);
-        const double wantS =
-            std::sqrt(var * (1.0 - rr + (1.0 - oneR) * (1.0 - oneR) / one1));
-        double m = 0.0, s = 0.0;
-        gp.predict({ x }, &m, &s);
-        check(std::fabs(m - wantM) < 1e-12 && std::fabs(s - wantS) < 1e-12,
-              "bayes: mean and deviation match the two-point closed form");
-        gp.predict({ 1.0 }, &m, &s);
-        check(std::fabs(m - 4.0) < 1e-12 && s < 1e-7,
-              "bayes: a noise-free fit passes through its points");
-        gp.predict({ 100.0 }, &m, &s);
-        check(std::fabs(m - mu) < 1e-9 && s > std::sqrt(var),
-              "bayes: far away it falls back to the mean, less certain than sigma");
-        check(!gp.fitFixed({ { 0.0 }, { 0.0 } }, { 1.0, 2.0 }, { len }, 0.0),
-              "bayes: a repeated point without noise is singular, not a fit");
-        check(!gp.fitFixed({ { 0.0 } }, { 1.0 }, { len }, 0.0)
-                  && !gp.fitFixed({ { 0.0 }, { 1.0 } }, { 1.0 }, { len }, 0.0),
-              "bayes: too few points or mismatched lengths are refused");
-    }
-    // EI = ∫ max(best − y, 0) N(y; m, s²) dy
-    for (double mean : { -1.0, 0.5, 2.0 }) {
-        const double best = 0.4, sd = 0.8, h = 1e-4;
-        double want = 0.0;
-        for (double y = mean - 10.0 * sd; y < best; y += h) {
-            const double c = std::min(y + 0.5 * h, best);
-            const double z = (c - mean) / sd;
-            want += (best - c) * std::exp(-0.5 * z * z)
-                    / (sd * std::sqrt(2.0 * 3.14159265358979323846)) * h;
-        }
-        check(std::fabs(op::expectedImprovement(best, mean, sd) - want) < 1e-6,
-              "bayes: expected improvement equals its defining integral");
-    }
-    check(op::expectedImprovement(1.0, 0.25, 0.0) == 0.75
-              && op::expectedImprovement(0.25, 1.0, 0.0) == 0.0,
-          "bayes: with no uncertainty the improvement is max(best - mean, 0)");
-    // 効かない変数は長さスケールが長くなる
-    {
-        std::vector<std::vector<double>> x;
-        std::vector<double> y;
-        for (int i = 0; i < 24; ++i) {
-            const double u = std::fmod(0.6180339887 * i, 1.0);
-            const double v = std::fmod(0.7548776662 * i, 1.0);
-            x.push_back({ u, v });
-            y.push_back(std::sin(6.0 * u) + 0.01 * v);
-        }
-        op::GaussianProcess gp;
-        check(gp.fit(x, y), "bayes: the likelihood fit succeeds");
-        check(gp.lengths()[1] > 4.0 * gp.lengths()[0],
-              "bayes: an idle variable gets the longer length scale");
-        double worst = 0.0, m = 0.0;
-        for (double u = 0.05; u < 1.0; u += 0.1) {
-            gp.predict({ u, 0.5 }, &m, nullptr);
-            worst = std::max(worst, std::fabs(m - std::sin(6.0 * u) - 0.005));
-        }
-        check(worst < 0.03, "bayes: the surrogate reproduces a smooth function");
-        op::GaussianProcess fixedLen;
-        fixedLen.fitFixed(x, y, { 0.05, 0.05 }, 1e-6);
-        check(gp.logLikelihood() > fixedLen.logLikelihood() + 5.0,
-              "bayes: the fitted scales beat an arbitrary choice");
-    }
-
-    const double pi = 3.14159265358979323846;
-    auto branin = [pi](const std::vector<double> &p) {
-        const double b = 5.1 / (4.0 * pi * pi), c = 5.0 / pi, t = 1.0 / (8.0 * pi);
-        const double q = p[1] - b * p[0] * p[0] + c * p[0] - 6.0;
-        return q * q + 10.0 * (1.0 - t) * std::cos(p[0]) + 10.0;
-    };
-    auto run = [&](op::Method m, int init, int batch, int gens, uint64_t seed,
-                   double sign, std::vector<double> *flat, bool *inside) {
-        std::vector<op::Variable> vars(2);
-        vars[0].lo = -5.0; vars[0].hi = 10.0;
-        vars[1].lo = 0.0;  vars[1].hi = 15.0;
-        op::Options o;
-        o.method = m; o.initial = init; o.population = batch;
-        o.generations = gens; o.seed = seed; o.maximize = sign < 0.0;
-        op::Optimizer opt(vars, o);
-        while (!opt.done()) {
-            std::vector<double> vals;
-            for (const std::vector<double> &p : opt.ask()) {
-                if (inside && !(p[0] >= -5.0 && p[0] <= 10.0 && p[1] >= 0.0
-                                && p[1] <= 15.0)) *inside = false;
-                if (flat) { flat->push_back(p[0]); flat->push_back(p[1]); }
-                vals.push_back(sign * branin(p));
-            }
-            opt.tell(vals);
-        }
-        check(opt.evaluations() == opt.plannedEvaluations(),
-              "bayes: every planned point was evaluated");
-        return sign * opt.bestValue();
-    };
-    int psoWorse = 0;
-    for (uint64_t seed : { 1u, 2u, 3u }) {
-        bool inside = true;
-        const double one = run(op::Method::Bayesian, 8, 1, 23, seed, 1.0, nullptr,
-                               &inside);
-        check(inside, "bayes: every asked point stays inside the box");
-        // 20 種の seed で測った誤差は最大 0.0125 (4 点ずつなら 0.0005)。
-        // libm の違いで経路が変わるので、1 点ずつの 4 倍を両方の許容にする
-        check(one < 0.397887 + 0.05,
-              "bayes: 30 runs reach the Branin minimum 0.3979 within 0.05");
-        const double four = run(op::Method::Bayesian, 8, 4, 9, seed, 1.0, nullptr,
-                                nullptr);
-        check(four < 0.397887 + 0.05,
-              "bayes: batches of four reach it within 0.05 in 40 runs");
-        const double pso = run(op::Method::ParticleSwarm, 0, 10, 4, seed, 1.0,
-                               nullptr, nullptr);
-        if (pso > four) ++psoWorse;
-    }
-    check(psoWorse == 3, "bayes: with 40 runs it beats PSO on every seed");
-    std::vector<double> a, b, neg;
-    const double lo = run(op::Method::Bayesian, 6, 2, 6, 9, 1.0, &a, nullptr);
-    run(op::Method::Bayesian, 6, 2, 6, 9, 1.0, &b, nullptr);
-    check(a == b, "bayes: the same seed replays the same points bit for bit");
-    const double hi = run(op::Method::Bayesian, 6, 2, 6, 9, -1.0, &neg, nullptr);
-    check(neg == a && hi == lo,
-          "bayes: maximising -f walks exactly the same path as minimising f");
-    bool distinct = true;
-    for (size_t i = 0; i < a.size(); i += 2)
-        for (size_t j = i + 2; j < a.size(); j += 2)
-            if (std::fabs(a[i] - a[j]) < 1e-6 && std::fabs(a[i + 1] - a[j + 1]) < 1e-6)
-                distinct = false;
-    check(distinct, "bayes: no point is run twice");
-
-    // 1 回に複数点を選ぶとき、同じ所に固まらない。選んだ点の予測値を「最良」に
-    // 数えないと、予測が最良を下回る点 (下の放物線の底) に全部が集まる
-    {
-        const auto gap = [](int nv, int init, uint64_t seed, auto f) {
-            op::Options o;
-            o.method = op::Method::Bayesian; o.initial = init; o.population = 4;
-            o.generations = 2; o.seed = seed;
-            op::Optimizer opt(std::vector<op::Variable>(size_t(nv)), o);
-            std::vector<double> vals;
-            for (const std::vector<double> &p : opt.ask()) vals.push_back(f(p));
-            opt.tell(vals);
-            double g = 1.0;
-            const std::vector<std::vector<double>> &q = opt.ask();
-            for (size_t i = 0; i < q.size(); ++i)
-                for (size_t k = 0; k < i; ++k) {
-                    double d = 0.0;
-                    for (int v = 0; v < nv; ++v)
-                        d = std::max(d, std::fabs(q[i][size_t(v)] - q[k][size_t(v)]));
-                    g = std::min(g, d);
+        bool ok = true;
+        for (const Row &r : rows)
+            for (int i = 0; i < 8; ++i) {
+                // 規格の表は正確な中心周波数 1000·10^(3k/10) の値
+                const double f = 1000.0 * std::pow(10.0, 0.3 * (i - 4));
+                const double a = 1000.0 * ofd::acoustics::air::absorptionDbPerM(f, r.t, r.rh);
+                const double tol = r.v[i] >= 100 ? 0.51 : 0.06;
+                if (!(std::fabs(a - r.v[i]) <= tol)) {
+                    ok = false;
+                    printf("  (A_atm %g C %g %% %g Hz: %g vs %g dB/km)\n",
+                           r.t, r.rh, f, a, r.v[i]);
                 }
-            return g;
-        };
-        check(gap(2, 8, op::Options().seed, [](const std::vector<double> &p) {
-                  return std::sin(9.0 * p[0]) * std::cos(5.0 * p[1]);
-              }) > 0.05, "bayes: a batch spreads over the promising regions");
-        const auto bowl = [](const std::vector<double> &p) {
-            return (p[0] - 0.37) * (p[0] - 0.37);
-        };
-        check(gap(1, 5, 1, bowl) > 1e-4 && gap(1, 5, 2, bowl) > 1e-4,
-              "bayes: a batch does not pile up at the predicted minimum");
-    }
-    // 初期の点は各変数の 8 段に 1 点ずつ
-    {
-        std::vector<op::Variable> vars(2);
-        vars[0].init = 0.55; vars[0].hasInit = true;
-        op::Options o;
-        o.method = op::Method::Bayesian; o.initial = 8; o.population = 2;
-        o.generations = 3;
-        op::Optimizer opt(vars, o);
-        std::vector<int> hit(8, 0);
-        for (const std::vector<double> &p : opt.ask()) ++hit[size_t(p[1] * 8.0)];
-        check(opt.ask().size() == 8 && opt.ask()[0][0] == 0.55
-                  && hit == std::vector<int>(8, 1),
-              "bayes: the first batch is a Latin hypercube starting at the "
-              "initial value");
-        opt.tell(std::vector<double>(8, std::nan("")));
-        check(opt.ask().size() == 2 && !opt.hasBest(),
-              "bayes: a batch with no result still leads to another batch");
-        o.initial = 0; o.population = 1;
-        check(op::Optimizer(vars, o).ask().size() == 6,
-              "bayes: the default first batch is 2(d + 1) points");
-        o.initial = 290; o.population = 5; o.generations = 3;
-        check(op::Optimizer(vars, o).valid(), "bayes: 300 points are allowed");
-        o.initial = 291;
-        check(!op::Optimizer(vars, o).valid(), "bayes: 301 points are refused");
-        o.initial = 1;
-        check(!op::Optimizer(vars, o).valid(), "bayes: one initial point is refused");
-    }
-    // 半分の領域が評価できない問題でも、同じ失敗を繰り返さず境界へ寄る
-    {
-        std::vector<op::Variable> vars(1);
-        vars[0].lo = -1.0; vars[0].hi = 1.0;
-        op::Options o;
-        o.method = op::Method::Bayesian; o.initial = 6; o.population = 1;
-        o.generations = 15;
-        op::Optimizer opt(vars, o);
-        int failed = 0;
-        while (!opt.done()) {
-            std::vector<double> vals;
-            for (const std::vector<double> &p : opt.ask()) {
-                const bool bad = p[0] > 0.3;
-                if (bad && opt.generation() > 0) ++failed;
-                vals.push_back(bad ? std::nan("") : (p[0] - 0.2) * (p[0] - 0.2));
             }
-            opt.tell(vals);
-        }
-        check(std::fabs(opt.best()[0] - 0.2) < 0.01 && failed <= 5,
-              "bayes: points that cannot be evaluated are avoided, not retried");
+        check(ok, "air: air absorption matches ISO 9613-2 Table 2");
+        check(ofd::acoustics::air::absorptionDbPerM(1000, 20, -1) == 0.0
+                  && ofd::acoustics::air::absorptionDbPerM(1000, -300, 50) == 0.0
+                  && ofd::acoustics::air::absorptionDbPerM(0, 20, 50) == 0.0,
+              "air: impossible air states yield no absorption");
+        // 古典吸収は 1/p に比例する。緩和が効かない乾いた空気の高い周波数で比べる
+        const double a1 = ofd::acoustics::air::absorptionDbPerM(1e6, 20, 0, 101.325);
+        const double a2 = ofd::acoustics::air::absorptionDbPerM(1e6, 20, 0, 50.6625);
+        check(std::fabs(a2 / a1 - 2.0) < 1e-3,
+              "air: classical absorption scales with 1/pressure");
     }
 }
 
@@ -38046,7 +37659,7 @@ int main(int argc, char *argv[])
     testBandSpectrumCsv();
     testTouchstoneToCsv();
     testOptimizer();
-    testBayesOpt();
+    testAirAbsorption();
     testUnitResize();
     testFlankingTransmission();
     testTransmissionLine();

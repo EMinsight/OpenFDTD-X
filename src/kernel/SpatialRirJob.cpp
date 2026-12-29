@@ -1,7 +1,7 @@
 // SpatialRirJob.cpp — プロジェクト → 鏡像法の入力
 #include "SpatialRirJob.h"
 
-#include "../acoustics/core/EnvironmentalNoise.h"
+#include "../acoustics/core/AirAbsorption.h"
 #include "../core/Project.h"
 #include "../core/RoomAcoustics.h"
 #include "../io/SofaIO.h"
@@ -59,7 +59,7 @@ bool fillRoom(const Project &p, acoustics::ShoeboxRoom *room)
     for (int b = 0; b < kIsmBands; ++b) {
         for (int w = 0; w < 6; ++w) room->alpha[w][b] = alpha[w][std::min(b, 5)];
         room->scatter[b] = qBound(0.0, scatter.at(std::min(b, int(scatter.size()) - 1)).toDouble(), 1.0);
-        if (air) room->airDbPerM[b] = outdoor::airAbsorptionDbPerM(kIsmBandHz[b], temp, humid, press);
+        if (air) room->airDbPerM[b] = air::absorptionDbPerM(kIsmBandHz[b], temp, humid, press);
     }
     return true;
 }

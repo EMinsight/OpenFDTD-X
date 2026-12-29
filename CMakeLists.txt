@@ -165,7 +165,6 @@ set(CORE_SOURCES
     # OptimizeTab の PSO / GA 手法の実体で、selftest から解析的に最適解が
     # 分かっているテスト関数と突き合わせる
     src/core/Optimizer.cpp
-    src/core/GaussianProcess.cpp
     src/core/UnitResize.cpp
     src/core/Optimizer.h
     # トポロジー最適化の密度場パラメータ化 (フィルタ/射影/矩形分解) — Qt Core のみ
@@ -943,6 +942,7 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/RoomModes.cpp
     # 屋外騒音伝搬 (ISO 9613-2 幾何拡散 / 前川チャート / 環境基準) —
     # OutdoorNoiseTab の計算実体
+    src/acoustics/core/AirAbsorption.cpp
     src/acoustics/core/EnvironmentalNoise.cpp
     # 集束超音波の軸上音場 (O'Neil 1949 の閉形式) と MI / Gol'dberg 数 —
     # UltrasoundTab の焦点音圧計算の実体

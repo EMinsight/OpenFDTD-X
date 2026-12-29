@@ -1,6 +1,6 @@
 // test_spatial_rir_panel.cpp — 鏡像法の RIR の欄と、音源モデリングタブのレンダリングを動かす。
 #include "I18n.h"
-#include "acoustics/core/EnvironmentalNoise.h"
+#include "acoustics/core/AirAbsorption.h"
 #include "acoustics/qt/QtAcousticAdapter.h"
 #include "core/Project.h"
 #include "core/RoomAcoustics.h"
@@ -186,7 +186,7 @@ int main(int argc, char **argv)
     check(prepareSpatialRir(p, &job) == St::Ok && job.sources.size() == 1 && near(job.room.size[0], 8, 1e-12)
               && near(job.sources[0].pos[0], 6, 1e-12) && near(job.sources[0].pos[1], 4, 1e-12) && near(job.receiver[0], 2, 1e-12)
               && near(job.config.facing_deg, std::atan2(1.8, 4) * 180 / 3.14159265358979, 1e-9) && near(job.room.soundSpeed, roomac::soundSpeed(10), 1e-12)
-              && near(job.room.airDbPerM[6], acoustics::outdoor::airAbsorptionDbPerM(8000, 10, 30, 101.325), 1e-15)
+              && near(job.room.airDbPerM[6], acoustics::air::absorptionDbPerM(8000, 10, 30, 101.325), 1e-15)
               && near(job.room.alpha[3][7], 0.4, 1e-12),
           "the room is measured from the corner of the mesh, with the first source only");
     a.multiSource = true;

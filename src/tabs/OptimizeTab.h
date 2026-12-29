@@ -110,8 +110,6 @@ private:
     // ハイパーパラメータ / Hyper-parameters
     SectionBox *m_hyperSec;
     QWidget    *m_pagePop;               // PSO / GA
-    QWidget    *m_pageBayes;             // ベイズ
-    QLineEdit  *m_bInit, *m_bBatch, *m_bIters;
     QWidget    *m_pageAdjoint;           // 随伴
     QWidget    *m_pageTopology;          // トポロジー (光)
     QWidget    *m_adjointWarnRow;        // 光以外での注意バッジ

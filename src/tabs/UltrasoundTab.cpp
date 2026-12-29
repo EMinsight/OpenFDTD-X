@@ -4,7 +4,7 @@
 #include "Worker.h"
 #include "TabHelpers.h"
 #include "../acoustics/core/ArrayBeam.h"
-#include "../acoustics/core/EnvironmentalNoise.h"
+#include "../acoustics/core/AirAbsorption.h"
 #include "../acoustics/core/FocusedField.h"
 #include "../acoustics/core/UltrasoundHeat.h"
 #include "../acoustics/core/UltrasoundProbe.h"
@@ -1272,8 +1272,8 @@ void UltrasoundTab::computeBeam()
         const double d = val(m_sonarD, 1e-3), dist = val(m_sonarR, 1.0);
         p.area_m2 = 0.25 * 3.14159265358979 * d * d;
         p.pressure_Pa = 20e-6 * std::sqrt(2.0) * std::pow(10.0, val(m_sonarSpl, 1.0) / 20.0);
-        p.alphaPrimary_NpPerM = acoustics::outdoor::airAbsorptionDbPerM(p.primary_Hz, 20, 50) / 8.685889638;
-        p.alphaDifference_NpPerM = acoustics::outdoor::airAbsorptionDbPerM(p.difference_Hz, 20, 50) / 8.685889638;
+        p.alphaPrimary_NpPerM = acoustics::air::absorptionDbPerM(p.primary_Hz, 20, 50) / 8.685889638;
+        p.alphaDifference_NpPerM = acoustics::air::absorptionDbPerM(p.difference_Hz, 20, 50) / 8.685889638;
         const ParametricResult r = parametricArray(p);
         if (!ok || !r.valid) { m_result->setText(I18n::tr("us_bad")); return; }
         const double level = db(r.pressureAt1m_Pa * std::exp(-p.alphaDifference_NpPerM * dist)

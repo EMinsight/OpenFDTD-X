@@ -24,7 +24,6 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <cmath>
 #include <cstdio>
 
 using namespace ofd;
@@ -172,58 +171,6 @@ int main(int argc, char **argv)
               && !after.contains(I18n::tr("sp_build_section")),
           "only the scenario on screen is written");
     checkMatchesScreen(sound, "soundproofing/reverb", false);
-
-    // ── 屋外騒音: 空気吸収・地面効果・気象補正のチェックが予測に効く ──
-    {
-        auto *res   = noise.findChild<QLabel *>("onz_pred_result");
-        auto *air   = noise.findChild<QCheckBox *>("onz_a_atm");
-        auto *gr    = noise.findChild<QCheckBox *>("onz_a_gr");
-        auto *met   = noise.findChild<QCheckBox *>("onz_c_met");
-        auto *bands = noise.findChild<QTableWidget *>("onz_prop_bands");
-        check(res && air && gr && met && bands, "outdoor controls are found");
-        if (res && air && gr && met && bands) {
-            const QString first = res->text();
-            check(!air->isChecked() && !gr->isChecked() && !met->isChecked()
-                      && !first.contains("A_atm") && !first.contains("A_gr"),
-                  "the added terms are off by default");
-            check(bands->rowCount() == 8
-                      && bands->item(3, 0)->text() == "500"
-                      // ISO 9613-2 表 2 の 20 ℃ 70 % 500 Hz = 2.8 dB/km
-                      && std::fabs(bands->item(3, 1)->text().toDouble() - 2.8) < 0.05
-                      && bands->item(0, 3)->text() == "-3.0",
-                  "band table lists the ISO values");
-            for (QCheckBox *c : { air, gr, met }) c->setChecked(true);
-            const QString all = res->text();
-            check(all != first && all.contains("A_atm = 0.1 dB")
-                      && all.contains("A_gr") && all.contains("C_met = 0.6 dB"),
-                  "ticking the terms changes the prediction");
-            for (QCheckBox *c : { air, gr, met }) c->setChecked(false);
-            check(res->text() == first, "unticking restores the original result");
-
-            // オクターブ帯域ごとの計算
-            auto *spec = noise.findChild<QCheckBox *>("onz_spec");
-            auto *levels = noise.findChild<QLineEdit *>("onz_spec_db");
-            check(spec && levels && !spec->isChecked() && !levels->isEnabled()
-                      && bands->item(0, 4)->text() == QString::fromUtf8("—"),
-                  "the band calculation is off by default");
-            if (spec && levels) {
-                spec->setChecked(true);
-                const QString pink = res->text();
-                levels->setText("20, 15, 10, 5, 0, -5, -10, -15");
-                const QString lowPitched = res->text();
-                check(pink != first && lowPitched != pink && levels->isEnabled()
-                          && bands->item(7, 4)->text().toDouble()
-                                 < bands->item(3, 4)->text().toDouble(),
-                      "the band levels reach the prediction");
-                levels->setText("1 2 3");
-                check(res->text() == I18n::tr("onz_spec_bad"),
-                      "a wrong number of bands is refused");
-                levels->setText("0 0 0 0 0 0 0 0");
-                spec->setChecked(false);
-                check(res->text() == first, "turning it off restores the result");
-            }
-        }
-    }
 
     // ── ボタン → 保存ダイアログ → ファイル ──
     QTemporaryDir dir;
