@@ -9123,9 +9123,9 @@ static void testMetaDesign()
         }
 
         OpticalOpts heavy;
-        heavy.rcwaNx = 159;
+        heavy.rcwaNx = 239;
         heavy.rcwaNy = 3;
-        check(rcwaMatrixSize(heavy) == 2 * 319 * 7 && rcwaMatrixSize(heavy) > kMetaMaxCellMatrix,
+        check(rcwaMatrixSize(heavy) == 2 * 479 * 7 && rcwaMatrixSize(heavy) > kMetaMaxCellMatrix,
               "meta-design: a very long supercell counts as too heavy to verify");
         // 検証の大きさと残り時間の見積り
         OpticalOpts unit;
@@ -9141,7 +9141,7 @@ static void testMetaDesign()
               "meta-design: FMM uses its own number of harmonics");
         check(rcwaMetaMaxHarmonics(3, 2 * 49 * 17) == 8
                   && rcwaMetaMaxHarmonics(3, 2 * 49 * 17 - 1) == 7
-                  && rcwaMetaMaxHarmonics(3, kMetaMaxCellMatrix) == 8
+                  && rcwaMetaMaxHarmonics(3, kMetaMaxCellMatrix) == 11
                   && rcwaMetaMaxHarmonics(3, 10) == 0,
               "meta-design: the largest number of harmonics that can still be checked");
         check(metaParallelRuns(300, 4, 8) == 4 && metaParallelRuns(300, 8, 2) == 2
