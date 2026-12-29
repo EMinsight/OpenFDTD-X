@@ -753,6 +753,10 @@ struct AcousticOpts {
         // 3 次・4 次の 1 本の経路に含む鏡面反射の上限
         // (acoustic.ga.diffraction_reflections)
         bool   hasDiffractionRefl = false; int diffractionRefl = 2; // 0..5
+        // 三角形メッシュの室 (ADR-0019) の稜線でも回折する
+        // (acoustic.ga.diffraction_room_edges。既定 false)。diffraction が
+        // true のときだけ効く
+        bool   hasDiffractionRoom = false; bool diffractionRoom = false;
     };
     GaParams ga;
 
