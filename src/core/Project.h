@@ -94,12 +94,13 @@ struct RcwaPole {
 struct RcwaShape {
     int    layer = 2;          // 層番号 (rcwaLayerList の 1 始まりの添字、2..N−1)
     bool   ellipse = false;    // false = 円 (半径 rx_nm、ry_nm は使わない)
-    bool   rect = false;       // true = 軸に平行な矩形 (ellipse は見ない)。
+    bool   rect = false;       // true = 矩形 (ellipse は見ない)。
                                // rx_nm / ry_nm は半径ではなく全幅 wx / wy
     double cx_nm = 0.0;        // 中心 [nm] (周期内の座標。範囲外は周期で折り返す)
     double cy_nm = 0.0;
     double rx_nm = 100.0;      // 半径 [nm] (円の半径 / 楕円の x 半径 / 矩形の全幅 wx)
     double ry_nm = 100.0;      // 楕円の y 半径 / 矩形の全幅 wy [nm]
+    double angle_deg = 0.0;    // 矩形の回転 [deg] (中心のまわりの反時計回り)。円・楕円は使わない
 };
 
 // レンズ面テーブルの 1 行 (レンズエディタタブ / 光解析タブが共有する)。
@@ -276,7 +277,8 @@ bool rcwaNeeds2D(bool rcwa2d, const QVector<RcwaLayer> &layers);
 // 上に加えて、円・楕円の形状 (rcwashape) があれば 2D。書き出しはこちらで判定する。
 bool rcwaNeeds2D(const OpticalOpts &o);
 // 円・楕円の妥当性。層番号 2..nLayers−1 (半無限層は不可)、有限値、
-// 0 < rx ≤ Λx、0 < ry ≤ Λy (円は rx を両方に使う)。カーネル
+// 0 < rx ≤ Λx、0 < ry ≤ Λy (円は rx を両方に使う)。傾いた矩形は外接する
+// 長方形の半幅が周期以下であること。カーネル
 // (OpenRCWA/sol/input_data.c) と同じ条件。
 bool isValidRcwaShape(const RcwaShape &shape, int nLayers,
                       double periodX_nm, double periodY_nm);

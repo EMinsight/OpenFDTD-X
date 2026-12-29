@@ -1046,7 +1046,7 @@ double metaCheckRemaining(const QVector<int> &running, const QVector<double> &ag
 int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &sizes, bool diagonal)
 {
     if (sizes.isEmpty()) return 1;
-    if (diagonal && (sizes.size() % 2 || o.metaShape == 2)) return 1;
+    if (diagonal && sizes.size() % 2) return 1;
     if (layer < 2 || layer > o.rcwaLayerList.size() - 1) return 2;
     const int n = sizes.size();
     const double p = o.metaPeriod_nm, h = std::sqrt(0.5);
@@ -1063,6 +1063,17 @@ int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &siz
         const double u = (x + y) * h, w = (y - x) * h;
         q.cx_nm = u - lx * std::floor(u / lx + 1e-12);
         q.cy_nm = w - ly * std::floor(w / ly + 1e-12);
+        if (q.rect) {
+            q.angle_deg -= 45.0;
+            // 軸に平行になった矩形は全幅が周期以下でないと書けない。周期より長い矩形は
+            // 折り返すと周期全体を覆うので、周期ちょうどに切っても同じ
+            const double a = std::fabs(std::remainder(q.angle_deg, 180.0));
+            const bool along = a < 1e-9, across = std::fabs(a - 90.0) < 1e-9;
+            if (along || across) {
+                q.rx_nm = std::min(q.rx_nm, along ? lx : ly);
+                q.ry_nm = std::min(q.ry_nm, along ? ly : lx);
+            }
+        }
         return q;
     };
     QVector<RcwaShape> shapes;
@@ -1083,7 +1094,6 @@ int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &siz
         RcwaLayer &q = o.rcwaLayerList[l - 1];
         const double fy = q.fill_y;
         if (shaped || (q.fill >= 1.0 && fy >= 1.0)) continue;
-        if (diagonal && q.fill > 0.0 && fy > 0.0) return 3;
         if (!(q.fill > 0.0 && fy > 0.0)) {     // 全面 ε2
             q.eps1 = q.eps2;
             q.eps1i = q.eps2i;
@@ -1102,9 +1112,12 @@ int applyRcwaMetaSupercell(OpticalOpts &o, int layer, const QVector<double> &siz
     // 他の層の形状
     for (const RcwaShape &sh : o.rcwaShapes) {
         if (sh.layer == layer) continue;
-        if (diagonal && (sh.rect || (sh.ellipse && sh.rx_nm != sh.ry_nm))) return 3;
+        if (diagonal && !sh.rect && sh.ellipse && sh.rx_nm != sh.ry_nm) return 3;
         for (int i = 0; i < n; ++i) shapes.push_back(place(sh, i));
     }
+    if (diagonal)                          // 書けない形が残るなら、縦横だけで解いてもらう
+        for (const RcwaShape &sh : shapes)
+            if (!isValidRcwaShape(sh, o.rcwaLayerList.size(), lx, ly)) return 3;
     // FMM は Nx の代わりに fmmHarmonics を使うので RCWA へそろえる
     const int nx = o.solver == OpticalSolver::FMM ? o.fmmHarmonics : o.rcwaNx;
     if (o.solver == OpticalSolver::FMM) o.rcwaNy = o.fmmHarmonics;

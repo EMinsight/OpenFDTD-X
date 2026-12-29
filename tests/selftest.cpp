@@ -860,7 +860,8 @@ static void compareProjects(const Project &a, const Project &b)
         const RcwaShape &x = oa.rcwaShapes[i], &y = ob.rcwaShapes[i];
         check(x.layer == y.layer && x.ellipse == y.ellipse && x.rect == y.rect &&
               nearlyEq(x.cx_nm, y.cx_nm) && nearlyEq(x.cy_nm, y.cy_nm) &&
-              nearlyEq(x.rx_nm, y.rx_nm) && nearlyEq(x.ry_nm, y.ry_nm),
+              nearlyEq(x.rx_nm, y.rx_nm) && nearlyEq(x.ry_nm, y.ry_nm) &&
+              nearlyEq(x.angle_deg, y.angle_deg),
               "rcwashape params round-trip");
     }
     check(oa.rcwaRaster == ob.rcwaRaster, "rcwaraster round-trip");
@@ -7471,6 +7472,37 @@ static void testRcwaMetaCell()
                   p3.optical().rcwaShapes[0].rx_nm == 500.0 &&
                   p3.optical().rcwaShapes[0].ry_nm == 100.0,
               "rcwa-meta: rect .ofdx round-trip");
+        QFile plain(ofdxPath);
+        check(plain.open(QIODevice::ReadOnly) && !plain.readAll().contains("angle_deg"),
+              "rcwa-meta: an unturned rect writes no angle");
+        plain.close();
+
+        // 傾いた矩形: 角度は 0 でないときだけ書き、往復する
+        p.optical().rcwaShapes[0].angle_deg = -45.0;
+        const QString turned = OfdIO::serialize(p);
+        check(turned.contains("\nrcwashape = 2 rect 2.5e-07 2e-07 5e-07 1e-07 -45\n"),
+              "rcwa-meta: the angle of a turned rect is the last value");
+        Project p4, p5;
+        stack(p5);
+        check(OfdIO::parse(turned, p4, &err) && p4.extraLines().isEmpty()
+                  && p4.optical().rcwaShapes.value(0).angle_deg == -45.0
+                  && OfdIO::serialize(p4) == turned,
+              "rcwa-meta: turned rect .ofd byte round-trip");
+        check(OfdxIO::save(ofdxPath, p) && OfdxIO::load(ofdxPath, p5)
+                  && p5.optical().rcwaShapes.value(0).angle_deg == -45.0,
+              "rcwa-meta: turned rect .ofdx round-trip");
+        // 範囲はカーネルと同じ: 90° は縦横を入れ替え、それ以外は外接長方形の半幅 ≤ 周期
+        auto ok = [&](double wx, double wy, double deg, double px, double py) {
+            RcwaShape t = q;
+            t.rx_nm = wx; t.ry_nm = wy; t.angle_deg = deg;
+            return isValidRcwaShape(t, 3, px, py);
+        };
+        check(ok(400, 500, 90, 500, 400) && !ok(500, 400, 90, 500, 400)
+                  && ok(400, 500, -270, 500, 400) && ok(500, 400, 180, 500, 400)
+                  && ok(600, 100, 80, 200, 800) && !ok(600, 100, 10, 200, 800)
+                  && ok(1000, 100, 45, 400, 400) && !ok(1100, 100, 45, 400, 400)
+                  && !ok(100, 100, std::nan(""), 500, 400) && !ok(100, 0, 45, 500, 400),
+              "rcwa-meta: the range of a turned rect");
     }
     // (b) 単位セル: 柱・穴は直径 D の円 1 つ、十字は L × W と W × L の矩形
     {
@@ -8384,12 +8416,42 @@ static void testMetaDesign()
         OpticalOpts disk = d;
         sq.rect = false;
         disk.rcwaShapes = { sq };
+        // 十字・縞・矩形は 45° 傾けた矩形になる。楕円だけは傾けて書けない
+        OpticalOpts oval = disk;
+        oval.rcwaShapes[0].ellipse = true;
+        oval.rcwaShapes[0].ry_nm = 60.0;
         check(applyRcwaMetaSupercell(odd, 2, { 100.0, 100.0, 100.0 }, true) == 1
-                  && applyRcwaMetaSupercell(cross, 2, { 100.0, 100.0 }, true) == 1
-                  && applyRcwaMetaSupercell(line, 2, z, true) == 3
-                  && applyRcwaMetaSupercell(box, 2, z, true) == 3
+                  && applyRcwaMetaSupercell(oval, 2, z, true) == 3
+                  && applyRcwaMetaSupercell(cross, 2, { 200.0, 300.0 }, true) == 0
+                  && applyRcwaMetaSupercell(line, 2, z, true) == 0
+                  && applyRcwaMetaSupercell(box, 2, z, true) == 0
                   && applyRcwaMetaSupercell(disk, 2, z, true) == 0 && disk.rcwaShapes.size() == 8,
-              "meta-design: only round structures can be placed along the diagonal");
+              "meta-design: everything but ellipses can be placed along the diagonal");
+        bool tilt = cross.rcwaShapes.size() == 4 && line.rcwaShapes.size() == 8
+                    && box.rcwaShapes.size() == 8 && isValidRcwaOptions(cross)
+                    && isValidRcwaOptions(line) && isValidRcwaOptions(box);
+        for (const OpticalOpts *t : { &cross, &line, &box })
+            for (const RcwaShape &sh : t->rcwaShapes)
+                tilt = tilt && sh.angle_deg == (sh.rect ? -45.0 : 0.0);
+        check(tilt && cross.rcwaShapes[0].rx_nm == 200.0 && cross.rcwaShapes[0].ry_nm == 100.0
+                  && cross.rcwaShapes[2].rx_nm == 300.0 && line.rcwaShapes[4].rx_nm == 200.0
+                  && line.rcwaShapes[4].ry_nm == 400.0,
+              "meta-design: rectangles are turned with the lattice");
+        // 他の層の斜めの長い矩形は軸に平行になる。1 周期 (4h × 2h、2 個なら 2h × 2h) に切る
+        for (const double deg : { 45.0, -45.0 })
+            for (const int n : { 2, 4 }) {
+                OpticalOpts bar = d;
+                RcwaShape b;
+                b.layer = 3; b.rect = true;
+                b.rx_nm = 1000.0; b.ry_nm = 100.0; b.angle_deg = deg;
+                bar.rcwaShapes = { b };
+                const double most = (deg > 0 ? n : 2) * h;
+                check(applyRcwaMetaSupercell(bar, 2, z.mid(0, n), true) == 0
+                          && isValidRcwaOptions(bar)
+                          && nearlyEq(bar.rcwaShapes.last().rx_nm, std::min(1000.0, most))
+                          && bar.rcwaShapes.last().ry_nm == 100.0,
+                      "meta-design: a long diagonal bar is cut to one period");
+            }
     }
 
     // GDS: 往復しても円の面積と位置が保たれる
@@ -14306,7 +14368,8 @@ static void testOrcwaIntegration()
 
         // 対角に並べた 1 周期 (2 個 = 市松) を −45° 回した入射面で解いた値は、2p × 2p の
         // 正方形の周期を元の入射面で解いた値と一致する
-        {
+        // (円の柱と、傾いた矩形で書く十字)
+        for (const bool cross : { false, true }) {
             double got[2][2] = {};
             for (const bool turned : { false, true }) {
                 Project c;
@@ -14315,31 +14378,39 @@ static void testOrcwaIntegration()
                 o.rcwaRaster = 32;
                 o.rcwaTheta_deg = 20.0;
                 o.rcwaPhi_deg = turned ? 30.0 - 45.0 : 30.0;
-                bool ok = applyRcwaMetaSupercell(o, 2, { 140.0, 220.0 }, turned) == 0;
+                if (cross) {
+                    o.metaShape = 2;
+                    o.metaCrossW_nm = 90.0;
+                }
+                bool ok = applyRcwaMetaSupercell(o, 2, { cross ? 150.0 : 140.0,
+                                                         cross ? 280.0 : 220.0 }, turned) == 0;
                 if (!turned) {
                     QVector<RcwaShape> more;
-                    for (int k = 0; k < 2; ++k) {
+                    const int each = cross ? 2 : 1;            // 構造 1 個の形状の数
+                    for (int k = 0; k < 2 * each; ++k) {
                         RcwaShape h = o.rcwaShapes[k];
-                        h.cx_nm = (1.5 - k) * 350.0;
+                        h.cx_nm = (1.5 - k / each) * 350.0;
                         h.cy_nm += 350.0;
                         more << h;
                     }
                     o.rcwaShapes += more;
                     o.rcwaPeriodY = o.rcwaPeriodX;
                     o.rcwaNy = o.rcwaNx;
-                    ok = ok && o.rcwaShapes.size() == 4;
+                    ok = ok && o.rcwaShapes.size() == 4 * each;
                 }
                 check(ok, "orcwa: the diagonal cell is applied");
-                const QString at = runCase(c, turned ? "diag_turned" : "diag_square", nullptr);
+                const QString at = runCase(c, QStringLiteral("diag_%1%2").arg(turned).arg(cross), nullptr);
                 for (const rcwa::OrderPoint &op :
                      rcwa::readOrders(at + QStringLiteral("/rcwa_orders.csv")).points)
                     if (op.m == -1 && op.n == (turned ? 0 : -1)) got[turned][op.te] = op.t;
             }
-            std::printf("  diagonal bend at 20/30 deg: TE %.5f %.5f, TM %.5f %.5f\n",
-                        got[0][1], got[1][1], got[0][0], got[1][0]);
+            std::printf("  diagonal bend at 20/30 deg (%s): TE %.5f %.5f, TM %.5f %.5f\n",
+                        cross ? "cross" : "pillar", got[0][1], got[1][1], got[0][0], got[1][0]);
+            // 角のある十字は次数に対する収束が遅い。次数を 3 → 8 にすると差は 8 % → 2 % に縮む
+            const double tol = cross ? 0.10 : 0.05;
             check(got[0][0] > 0.01 && got[0][1] > 0.01
-                      && std::fabs(got[0][0] - got[1][0]) < 0.05 * got[0][0]
-                      && std::fabs(got[0][1] - got[1][1]) < 0.05 * got[0][1],
+                      && std::fabs(got[0][0] - got[1][0]) < tol * got[0][0]
+                      && std::fabs(got[0][1] - got[1][1]) < tol * got[0][1],
                   "orcwa: the diagonal cell equals the square cell of the same pattern");
         }
 
