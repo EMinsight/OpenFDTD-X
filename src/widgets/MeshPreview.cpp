@@ -28,16 +28,29 @@ static QVector<double> expandAxis(const MeshAxis &ax)
     return out;
 }
 
+// 平面ごとの (横軸, 縦軸) の軸番号
+static int hAxis(int plane) { return (plane == 0) ? 0 : (plane == 1) ? 1 : 2; }
+static int vAxis(int plane) { return (plane == 0) ? 1 : (plane == 1) ? 2 : 0; }
+
+QString MeshPreview::title() const
+{
+    static const char *planeName[3] = { "XY", "YZ", "ZX" };
+    static const char *axName[3]    = { "X", "Y", "Z" };
+    const int ha = hAxis(m_plane), va = vAxis(m_plane);
+    const qint64 nh = m_p->mesh(ha).totalCells(), nv = m_p->mesh(va).totalCells();
+    return QStringLiteral("%1 平面メッシュ — %2 %3 × %4 %5 = %6 cells")
+        .arg(planeName[m_plane])
+        .arg(axName[ha]).arg(nh)
+        .arg(axName[va]).arg(nv)
+        .arg(nh * nv);
+}
+
 void MeshPreview::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, false);
 
-    // 平面ごとの (横軸, 縦軸) の軸番号
-    const int ha = (m_plane == 0) ? 0 : (m_plane == 1) ? 1 : 2;
-    const int va = (m_plane == 0) ? 1 : (m_plane == 1) ? 2 : 0;
-    static const char *planeName[3] = { "XY", "YZ", "ZX" };
-    static const char *axName[3]    = { "X", "Y", "Z" };
+    const int ha = hAxis(m_plane), va = vAxis(m_plane);
 
     const QVector<double> hs = expandAxis(m_p->mesh(ha));
     const QVector<double> vs = expandAxis(m_p->mesh(va));
@@ -50,12 +63,7 @@ void MeshPreview::paintEvent(QPaintEvent *)
         return;
     }
     p.drawText(QRect(0, 0, width(), headH), Qt::AlignLeft | Qt::AlignVCenter,
-        QStringLiteral("%1 平面メッシュ — %2 %3 × %4 = %5 cells")
-            .arg(planeName[m_plane])
-            .arg(axName[ha], axName[va])
-            .arg(m_p->mesh(ha).totalCells())
-            .arg(m_p->mesh(va).totalCells())
-            .arg(qint64(m_p->mesh(ha).totalCells()) * m_p->mesh(va).totalCells()));
+               title());
 
     QRect area(8, headH + 4, width() - 16, height() - headH - 12);
     if (area.width() < 20 || area.height() < 20) return;

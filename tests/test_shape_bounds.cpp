@@ -168,6 +168,24 @@ int main(int argc, char **argv)
         check(std::abs(tableKa(g, ofd) - ka) < 1e-3, what + "ka of the largest half size");
     }
 
+    // メッシュのプレビューの見出し : 軸ごとの分割数と、その積
+    {
+        Project p;
+        const int n[3] = { 10, 20, 30 };
+        for (int a = 0; a < 3; ++a) {
+            p.mesh(a).nodes = { 0.0, 1.0 };
+            p.mesh(a).divs = { n[a] };
+        }
+        MeshPreview w(&p);
+        const char *const want[3] = { "XY 平面メッシュ — X 10 × Y 20 = 200 cells",
+                                      "YZ 平面メッシュ — Y 20 × Z 30 = 600 cells",
+                                      "ZX 平面メッシュ — Z 30 × X 10 = 300 cells" };
+        for (int plane = 0; plane < 3; ++plane) {
+            w.setPlane(plane);
+            check(w.title() == QString::fromUtf8(want[plane]), "heading: " + w.title());
+        }
+    }
+
     // 形状変換 (単位 um)
     const double slabG[6] = { 1, 4, 1, 4, 0, 0.22 };
     const double insideG[8] = { 0, 0.2, 2.5, 2.5, 1, 1, 1, 1 };        // 43 : 領域の中
