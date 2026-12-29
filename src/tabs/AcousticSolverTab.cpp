@@ -456,6 +456,28 @@ const bool s_i18n = [] {
         "runs off the end of a reflector. The number of edge pairs grows with the "
         "square of the number of obstacles, so it takes even longer. Only effective "
         "while the diffraction order is 2 or higher.");
+    I18n::reg("acs_ga_diffrroom", "室の角でも回折する (メッシュの室)",
+              "Also diffraction at corners of a mesh room");
+    I18n::reg("acs_ga_diffrroom_note",
+        "オンで .ofdx に acoustic.ga.diffraction_room_edges を書き、三角形メッシュの"
+        "室の、室の側へ出張った角 (L 字の角・バルコニーや舞台の縁など) でも回折する。"
+        "オフ (既定) では、回り込む音が出るのは障害物の稜線だけ。壁の吸音率に"
+        "よらず剛な角として計算するので、吸音の大きい壁の角では大きめに出る。"
+        "回折の次数が 2 以上だと、同じ形を障害物で置くより時間がかかる。曲がった面に"
+        "沿って回り込む音は入らない。直方体の室では効かない (角は 90 度で回折しない)。"
+        "稜線の回折がオンのときだけ効く。対応した幾何音響ソルバーが要る "
+        "(古いソルバーは黙って無視する。solver.log の稜線の数で確かめられる)。",
+        "On: writes acoustic.ga.diffraction_room_edges to the .ofdx, so the corners "
+        "of a triangle-mesh room that stick out into the air (the corner of an L "
+        "shape, the rim of a balcony or stage) diffract as well. Off (default): only "
+        "the edges of obstacles do. The corners count as rigid whatever the wall "
+        "absorption, so highly absorbing walls give somewhat too much. With "
+        "diffraction order 2 or higher this takes longer than the same shape built "
+        "from obstacles. Sound that creeps along a curved surface is not included. "
+        "No effect in box-shaped rooms (90-degree corners do not diffract). Only "
+        "effective while edge diffraction is on, and only with a geometric solver "
+        "that knows this setting (older ones ignore it silently; solver.log lists "
+        "the number of edges).");
     I18n::reg("acs_ga_temp", "温度 [°C]", "Temperature [°C]");
     I18n::reg("acs_ga_humid", "相対湿度 [%]", "Relative humidity [%]");
     I18n::reg("acs_ga_press", "気圧 [kPa]", "Pressure [kPa]");
@@ -846,6 +868,9 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
         m_gaDiffrGap = new QCheckBox(I18n::tr("acs_ga_diffrgap"), m_extGroup);
         m_gaDiffrGap->setToolTip(I18n::tr("acs_ga_diffrgap_note"));
         gf->addRow(QString(), m_gaDiffrGap);
+        m_gaDiffrRoom = new QCheckBox(I18n::tr("acs_ga_diffrroom"), m_extGroup);
+        m_gaDiffrRoom->setToolTip(I18n::tr("acs_ga_diffrroom_note"));
+        gf->addRow(QString(), m_gaDiffrRoom);
         m_gaDiffrRefl = new QSpinBox(m_extGroup);
         m_gaDiffrRefl->setRange(0, 5);
         m_gaDiffrRefl->setToolTip(I18n::tr("acs_ga_diffrefl_note"));
@@ -882,7 +907,7 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
                                     m_gaRadius, m_gaDur })
             connect(sp, &QDoubleSpinBox::valueChanged, this,
                     [this](double) { apply(); });
-        for (QCheckBox *cb : { m_gaAir, m_gaDiffr, m_gaDiffrGap,
+        for (QCheckBox *cb : { m_gaAir, m_gaDiffr, m_gaDiffrRoom, m_gaDiffrGap,
                                m_gaRadiusAuto, m_gaDurAuto })
             connect(cb, &QCheckBox::toggled, this, [this](bool) { apply(); });
     }
@@ -1295,6 +1320,11 @@ void AcousticSolverTab::apply()
             g.diffractionGap = m_gaDiffrGap->isChecked();
             g.hasDiffractionGap = g.diffractionGap != d.diffractionGap;
         }
+        if (m_gaDiffrRoom->isChecked() != g.diffractionRoom) {
+            g.diffractionRoom = m_gaDiffrRoom->isChecked();
+            g.hasDiffractionRoom = g.diffractionRoom != d.diffractionRoom;
+        }
+        m_gaDiffrRoom->setEnabled(g.diffraction);
         m_gaDiffrGap->setEnabled(g.diffraction && g.diffractionOrder >= 2);
         m_gaDiffrRefl->setEnabled(g.diffraction && g.diffractionOrder >= 3);
         if (moved(m_gaTemp->value(), g.temperatureC, m_gaTemp->decimals())) {
@@ -1566,6 +1596,8 @@ void AcousticSolverTab::refresh()
         m_gaDiffrOrder->setEnabled(g.diffraction);
         m_gaDiffrRefl->setValue(g.diffractionRefl);
         m_gaDiffrRefl->setEnabled(g.diffraction && g.diffractionOrder >= 3);
+        m_gaDiffrRoom->setChecked(g.diffractionRoom);
+        m_gaDiffrRoom->setEnabled(g.diffraction);
         m_gaDiffrGap->setChecked(g.diffractionGap);
         m_gaDiffrGap->setEnabled(g.diffraction && g.diffractionOrder >= 2);
         m_gaTemp->setValue(g.temperatureC);

@@ -4590,6 +4590,20 @@ static void testAudioEditEngine()
                   && dh8.acoustic().ga.hasDiffractionRefl
                   && dh8.acoustic().ga.diffractionRefl == 1,
                   "ga-ofdx: diffraction order 4 and its reflection limit round-trip");
+            // メッシュの室の稜線の回折 : 既定 false では書かない
+            check(!ga8().contains("diffraction_room_edges")
+                  && !dh8.acoustic().ga.hasDiffractionRoom
+                  && !dh8.acoustic().ga.diffractionRoom,
+                  "ga-ofdx: diffraction at room edges defaults to off (no key)");
+            dh8.acoustic().ga.hasDiffractionRoom = true;
+            dh8.acoustic().ga.diffractionRoom = true;
+            check(dh8.save(p8, &e8)
+                  && ga8().value("diffraction_room_edges").toBool(false),
+                  "ga-ofdx: diffraction at room edges is written under acoustic.ga");
+            ofd::Project dr8;
+            check(dr8.load(p8, &e8) && dr8.acoustic().ga.hasDiffractionRoom
+                  && dr8.acoustic().ga.diffractionRoom,
+                  "ga-ofdx: diffraction at room edges round-trips");
             df8.acoustic().ga = ofd::AcousticOpts::GaParams{};
             check(df8.save(p8, &e8) && bytes8() == base8,
                   "ga-ofdx: clearing diffraction restores byte-identical output");
