@@ -76,6 +76,11 @@ void registerStrings()
               "つなぎました。実際の効率はこれより低いことが多くなります。",
               "For %1 % of the aperture the nearby 45° direction was not solved, so only the "
               "values along x and y are used. The real efficiency is often lower.");
+    I18n::reg("mdg_old_orcwa",
+              "お使いの orcwa は傾いた矩形に対応していないため、斜め 45° は解いていません。"
+              "orcwa を新しい版にすると解けます。",
+              "This orcwa does not support turned rectangles, so the 45° directions were not "
+              "solved. A newer orcwa can solve them.");
     I18n::reg("mdg_obl_steep",
               "開口の %1 % は解いた範囲より急に曲げるため、最も急な所の値で代用しました。"
               "実際の効率はこれより低い可能性があります。",
@@ -422,6 +427,7 @@ void MetaDesignPanel::invalidate()
         m_discard = true;          // 古い条件の結果を新しい設計の横に出さない
         abortCells();
     }
+    m_retry = false;
     m_design = MetaDesign();
     m_phasePlot->setVisible(false);
     m_sizePlot->setVisible(false);
@@ -637,6 +643,12 @@ void MetaDesignPanel::verifyOrStop()
         abortCells();
         return;
     }
+    m_noTurned = false;
+    startVerify();
+}
+
+void MetaDesignPanel::startVerify()
+{
     m_cells.clear();
     m_order.clear();
     m_sizes.clear();
@@ -653,10 +665,11 @@ void MetaDesignPanel::verifyOrStop()
     if (s.kind != MetaPhaseKind::Steering) {
         auto cells = [&](int size) { return rcwaMetaMaxCells(o, size); };
         const bool lens = s.kind == MetaPhaseKind::Lens;
-        // 格子の対角の向きは、円の柱・穴だけの構造なら解ける
+        // 格子の対角の向きは、傾けて書けない楕円の層が無ければ解ける
         OpticalOpts turned = o;
         const double size = m_lib.points.isEmpty() ? 0.0 : m_lib.points.first().size_nm;
-        const bool diagonal = applyRcwaMetaSupercell(turned, m_ctx.layer, { size, size }, true) == 0;
+        const bool diagonal = !m_noTurned
+            && applyRcwaMetaSupercell(turned, m_ctx.layer, { size, size }, true) == 0;
         auto diagonalCells = [&](int most) { return diagonal ? rcwaMetaMaxCells(o, most, true) : 0; };
         if (s.oblique()) {                 // 向きごとに数個解くので、1 個を軽くする
             m_cells = metaObliqueCells(s, m_lib, cells(1100), cells(800), diagonalCells(1100),
@@ -700,7 +713,7 @@ void MetaDesignPanel::verifyOrStop()
     for (const int i : m_order) m_sizes.push_back(matrix(m_cells[i]));
     if (m_rateParallel != m_parallel) m_rate = 0.0;    // 並べると 1 つ当たりは遅くなる
     m_rateParallel = m_parallel;
-    m_stopped = m_discard = false;
+    m_stopped = m_discard = m_retry = false;
     m_failText.clear();
     m_steer = rcwa::Orders();
     if (!m_dirLock.acquire(m_ctx.workDir)) {
@@ -754,6 +767,9 @@ void MetaDesignPanel::addSlot()
     q.runner = new Runner(this);
     m_slots.push_back(q);
     connect(q.runner, &Runner::logLine, this, &MetaDesignPanel::logLine);
+    connect(q.runner, &Runner::logLine, this, [this, i](const QString &line) {
+        if (line.contains(QLatin1String("invalid rcwashape"))) m_slots[i].badShape = true;
+    });
     connect(q.runner, &Runner::finished, this, [this, i](bool ok) { onCellFinished(i, ok); });
 }
 
@@ -803,6 +819,7 @@ void MetaDesignPanel::startCell(int slot)
     }
     QFile::remove(QDir(rc.workingDir).filePath(QStringLiteral("rcwa_orders.csv")));
     m_slots[slot].at = at;
+    m_slots[slot].badShape = false;
     m_slots[slot].dir = rc.workingDir;
     m_slots[slot].time.start();
     m_slots[slot].runner->start(&work, rc);     // 入力はここで書き出される
@@ -830,6 +847,12 @@ void MetaDesignPanel::onCellFinished(int slot, bool ok)
     const rcwa::Orders ord = ok
         ? rcwa::readOrders(QDir(m_slots[slot].dir).filePath(QStringLiteral("rcwa_orders.csv")))
         : rcwa::Orders();
+    // 入力は書き出す前に確かめているので、対角の形状だけを断るのは傾いた矩形を知らない版
+    if (!ok && m_slots[slot].badShape && m_cells[m_order[at]].diagonal()) {
+        m_retry = true;
+        abortCells();
+        return;
+    }
     if (!ord.valid()) {
         m_failText = I18n::tr("mdg_verify_fail");
         abortCells();
@@ -868,6 +891,14 @@ void MetaDesignPanel::finishIfIdle()
     updateButtons();
     if (m_discard) m_discard = false;
     else if (m_stopped) setStatus(m_verifyStatus, I18n::tr("mdg_verify_stop"), false);
+    else if (m_retry) {
+        // abortCells() が各実行を止めている途中かもしれないので、戻ってから始め直す
+        QMetaObject::invokeMethod(this, [this] {
+            if (m_busy || !m_retry) return;
+            m_noTurned = true;
+            startVerify();
+        }, Qt::QueuedConnection);
+    }
     else if (!m_failText.isEmpty()) setStatus(m_verifyStatus, m_failText, true);
     else if (m_kind == 1) showSteering();
     else showAveraged();
@@ -912,6 +943,7 @@ void MetaDesignPanel::showAveraged()
         if (c.steep >= 0.015) text += QLatin1Char('\n') + I18n::tr("mdg_obl_steep").arg(pc(c.steep));
         if (c.axesOnly >= 0.02)            // 2 % 未満の向きは解かずに済ませている
             text += QLatin1Char('\n') + I18n::tr("mdg_obl_axes").arg(pc(c.axesOnly));
+        if (m_noTurned) text += QLatin1Char('\n') + I18n::tr("mdg_old_orcwa");
         if (c.center >= 5e-4)
             text += QLatin1Char('\n') + I18n::tr("mdg_vortex_center").arg(pc(c.center));
         setStatus(m_verifyStatus, text, false);
@@ -931,8 +963,9 @@ void MetaDesignPanel::showAveraged()
     }
     const double efficiency = metaAveragedEfficiency(s, m_design.efficiency, m_cells, m_cellT);
     // 対角を解いていなければ、その重み (半分) を縦横の値で代用している
-    const QString axes = straight < m_cells.size() ? QString()
-                       : QLatin1Char('\n') + I18n::tr("mdg_obl_axes").arg(pc(0.5));
+    QString axes = straight < m_cells.size() ? QString()
+                 : QLatin1Char('\n') + I18n::tr("mdg_obl_axes").arg(pc(0.5));
+    if (m_noTurned) axes += QLatin1Char('\n') + I18n::tr("mdg_old_orcwa");
     if (s.kind == MetaPhaseKind::Vortex) {
         QString text = I18n::tr("mdg_vortex_verified")
                            .arg(pc(efficiency),

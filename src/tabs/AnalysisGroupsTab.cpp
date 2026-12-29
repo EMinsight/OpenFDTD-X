@@ -428,6 +428,12 @@ void AnalysisGroupsTab::rebuildGroups()
                 rebuildGroups();
             });
         });
+        // 列の幅は中身から自動で決まるが、ボタンはセルの余白 (Theme の
+        // ::item、左右 5 px) の内側に置かれる。その分を足さないと文字が切れる
+        auto *delCell = new QTableWidgetItem;
+        delCell->setFlags(Qt::ItemIsEnabled);
+        delCell->setSizeHint(delBtn->sizeHint() + QSize(12, 0));
+        m_groups->setItem(i, 5, delCell);
         m_groups->setCellWidget(i, 5, delBtn);
     }
     // ＋ グループを追加… 行 (クリックで 1 行追加)

@@ -21,6 +21,7 @@ class QCheckBox;
 class QDoubleSpinBox;
 class QStackedWidget;
 class QTableWidget;
+class QTableWidgetItem;
 
 namespace ofd {
 
@@ -81,6 +82,7 @@ private:
     void        refreshRcwaPoles();
     // 円・楕円テーブル ↔ モデル (rcwashape / rcwaraster 行)。戻り値は警告文。
     QStringList applyRcwaShapes();
+    void        setRcwaAngleCell(QTableWidgetItem *it, bool rect);
     void        refreshRcwaShapes();
     void        refreshOpticalSystem();  // 面データ表 (レンズエディタと共有)
     void        updateGeoMethodView();   // 解法 → 波動ソルバー設定の有効・無効
@@ -113,7 +115,7 @@ private:
     QPushButton  *m_rcwaAdd, *m_rcwaDel;
     QTableWidget *m_rcwaPoles;      // 分散極: 層 / 材質 / ε∞ / ae / be / ce
     QPushButton  *m_rcwaPoleAdd, *m_rcwaPoleDel;
-    QTableWidget *m_rcwaShapes;     // 形状: 層 / 種類 / cx / cy / rx (wx) / ry (wy) [nm]
+    QTableWidget *m_rcwaShapes;     // 形状: 層 / 種類 / cx / cy / rx (wx) / ry (wy) [nm] / 角度
     QPushButton  *m_rcwaShapeAdd, *m_rcwaShapeDel;
     QSpinBox     *m_rcwaRaster;     // 形状の層の格子 (rcwaraster)
     QLabel       *m_rcwaWarn;
