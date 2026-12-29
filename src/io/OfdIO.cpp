@@ -1204,6 +1204,8 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 go["diffraction_between_obstacles"] = g.diffractionGap;
             if (g.hasDiffractionRefl)
                 go["diffraction_reflections"] = g.diffractionRefl;
+            if (g.hasDiffractionRoom)
+                go["diffraction_room_edges"] = g.diffractionRoom;
             if (!go.isEmpty()) ac["ga"] = go;
         }
         if (!(a.imageSource == AcousticOpts::ImageSource())) {   // 鏡像法の RIR
@@ -2459,6 +2461,11 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 g.hasDiffractionOrder = true;
                 g.diffractionOrder =
                     go["diffraction_order"].toInt(g.diffractionOrder);
+            }
+            if (go.contains("diffraction_room_edges")) {
+                g.hasDiffractionRoom = true;
+                g.diffractionRoom =
+                    go["diffraction_room_edges"].toBool(g.diffractionRoom);
             }
             if (go.contains("diffraction_reflections")) {
                 g.hasDiffractionRefl = true;
