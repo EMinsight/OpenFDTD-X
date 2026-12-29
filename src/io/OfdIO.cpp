@@ -9,6 +9,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QLocale>
+
+#include <cmath>
 
 using namespace ofd;
 
@@ -47,6 +50,147 @@ static AcousticSourceRow sourceRowFromJson(const QJsonObject &o) {
     r.signal   = o.value("signal").toString(r.signal);
     r.level_dB = o.value("level_db").toDouble(r.level_dB);
     return r;
+}
+
+// ── 三角形メッシュの室 (acoustic.room.mesh — ADR-0019) ─────────────────────
+// 頂点と三角形の番号は数が多く、既定の整形 (1 個 1 行) ではファイルが 5 倍ほどに
+// なる。いったん目印の文字列を置き、整形したあとで 1 行 12 個の並びに置き換える。
+struct PackedArrays {
+    QVector<QByteArray> text;         // 目印の番号順 = 出力に現れる順
+    static QByteArray token(int i) {
+        return "@@ofdx-array-" + QByteArray::number(i) + "@@";
+    }
+    template <typename T> QString put(const QVector<T> &v) {
+        QByteArray t;
+        t.reserve(v.size() * 8);
+        for (int i = 0; i < v.size(); ++i) {
+            if (i) t += ',';
+            if (i % 12 == 0) t += '\n'; else t += ' ';
+            t += number(v[i]);
+        }
+        text.push_back(t);
+        return QString::fromLatin1(token(text.size() - 1));
+    }
+    static QByteArray number(int v) { return QByteArray::number(v); }
+    // QJson と同じ書き方 (読み戻すと同じ値になる最短の桁)
+    static QByteArray number(double v) {
+        return std::isfinite(v)
+            ? QByteArray::number(v, 'g', QLocale::FloatingPointShortest)
+            : QByteArray("null");
+    }
+    // 整形済みの JSON の目印を中身に置き換える。目印は値の位置にだけ現れる
+    // (文字列の中の " は \" と書かれるので、key + 目印の並びと混同しない)
+    QByteArray expand(const QByteArray &json) const {
+        QByteArray out;
+        int from = 0;
+        for (int i = 0; i < text.size(); ++i) {
+            const QByteArray mark = '"' + token(i) + '"';
+            int at = -1;
+            for (const char *key : { "\"triangles\": ", "\"vertices\": " }) {
+                const int k = json.indexOf(key + mark, from);
+                if (k >= 0) { at = k + int(qstrlen(key)); break; }
+            }
+            if (at < 0) continue;
+            int bol = at, ind = 0;            // その行の字下げに合わせる
+            while (bol > 0 && json[bol - 1] != '\n') --bol;
+            while (json[bol + ind] == ' ') ++ind;
+            const QByteArray pad(ind + 4, ' ');
+            out += json.mid(from, at - from) + '[';
+            QByteArray body = text[i];
+            out += body.replace("\n", "\n" + pad);
+            if (!body.isEmpty()) out += '\n' + QByteArray(ind, ' ');
+            out += ']';
+            from = at + mark.size();
+        }
+        return from == 0 ? json : out + json.mid(from);
+    }
+};
+
+static QJsonValue roomMeshToJson(const AcousticOpts::RoomMesh &m,
+                                 PackedArrays &packed) {
+    if (!m.unreadable.isUndefined()) return m.unreadable;
+    QJsonArray parts;
+    for (const AcousticOpts::RoomMeshPart &q : m.parts) {
+        QJsonObject o = q.extra;
+        if (!q.name.isEmpty()) o["name"] = q.name;
+        o["role"] = q.role;
+        if (q.smooth) o["smooth"] = true;
+        if (q.hasAlpha) {
+            QJsonArray al;
+            for (double v : q.alpha) al.append(v);
+            o["alpha"] = al;
+        }
+        o["triangles"] = packed.put(q.triangles);
+        parts.append(o);
+    }
+    QJsonObject o = m.extra;
+    o["parts"] = parts;
+    o["vertices"] = packed.put(m.vertices);
+    return o;
+}
+
+// 数の並び (3 の倍数個)。だめなら false
+static bool roomMeshNumbers(const QJsonValue &v, bool integer,
+                            QVector<double> *d, QVector<int> *n) {
+    if (v.isUndefined()) return true;
+    if (!v.isArray()) return false;
+    const QJsonArray a = v.toArray();
+    if (a.size() % 3 != 0) return false;
+    if (d) d->reserve(a.size());
+    if (n) n->reserve(a.size());
+    for (const QJsonValue &x : a) {
+        if (!x.isDouble()) return false;
+        const double t = x.toDouble();
+        if (integer && (t != std::floor(t) || std::abs(t) > 1e9)) return false;
+        if (d) d->push_back(t);
+        if (n) n->push_back(int(t));
+    }
+    return true;
+}
+
+// ソルバーが「書き方の誤り」として止まる物は unreadable に入れ、直さずに残す
+static AcousticOpts::RoomMesh roomMeshFromJson(const QJsonValue &value) {
+    AcousticOpts::RoomMesh m;
+    if (value.isUndefined() || value.isNull()) return m;    // null = 無いのと同じ
+    AcousticOpts::RoomMesh bad;
+    bad.unreadable = value;
+    if (!value.isObject()) return bad;
+    QJsonObject o = value.toObject();
+    const QJsonValue parts = o.value("parts");
+    if (!roomMeshNumbers(o.value("vertices"), false, &m.vertices, nullptr)
+        || !(parts.isArray() || parts.isUndefined()))
+        return bad;
+    for (const QJsonValue &v : parts.toArray()) {
+        if (!v.isObject()) return bad;
+        QJsonObject q = v.toObject();
+        AcousticOpts::RoomMeshPart part;
+        const QJsonValue name = q.value("name"), smooth = q.value("smooth"),
+                         alpha = q.value("alpha");
+        if (!(name.isString() || name.isUndefined())
+            || !(smooth.isBool() || smooth.isUndefined())
+            || !(alpha.isArray() || alpha.isUndefined())
+            || !roomMeshNumbers(q.value("triangles"), true, nullptr,
+                                &part.triangles))
+            return bad;
+        part.name = name.toString();
+        part.smooth = smooth.toBool();
+        part.role = q.value("role").toInt(0);        // 1..4 以外は点検が止める
+        const QJsonArray al = alpha.toArray();
+        part.hasAlpha = !al.isEmpty();
+        for (int b = 0; b < 6 && part.hasAlpha; ++b) {
+            const QJsonValue x = al.at(qMin(b, int(al.size()) - 1));
+            if (!x.isDouble()) return bad;
+            part.alpha[b] = qBound(0.0, x.toDouble(), 1.0);
+        }
+        for (const char *k : { "name", "role", "smooth", "alpha", "triangles" })
+            q.remove(QLatin1String(k));
+        part.extra = q;
+        m.parts.push_back(part);
+    }
+    o.remove("vertices");
+    o.remove("parts");
+    m.extra = o;
+    return m;
 }
 
 // Split off a trailing " # name" comment (GUI metadata the kernel tokenizer
@@ -766,6 +910,7 @@ static QJsonObject ofdxMergeExtra(QJsonObject fresh, const QJsonObject &extra)
 QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
 {
     QJsonObject root;
+    PackedArrays packed;       // メッシュの室の頂点・三角形 (整形のあとで入れる)
     // schemaVersion は最後に決める (下の schemaVersionFor)。
     root["domain"] = domainKey(p.activeDomain());
 
@@ -1028,8 +1173,9 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             }
             ac["obstacles"] = obs;
         }
-        // 直方体でない室 (ADR-0017) — 行が無ければキー自体を書かない
-        // (旧ファイルとバイト一致。絶対規則 2)
+        // 直方体でない室 (ADR-0017 の埋め草 / ADR-0019 の三角形メッシュ) —
+        // どちらも無ければキー自体を書かない (旧ファイルとバイト一致。絶対規則 2)
+        QJsonObject room;
         if (!a.roomFills.isEmpty()) {
             QJsonArray fill;
             for (const AcousticOpts::RoomFill &f : a.roomFills) {
@@ -1038,8 +1184,10 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 o["role"] = f.role;
                 fill.append(o);
             }
-            ac["room"] = QJsonObject{ {"fill", fill} };
+            room["fill"] = fill;
         }
+        if (!a.roomMesh.isEmpty()) room["mesh"] = roomMeshToJson(a.roomMesh, packed);
+        if (!room.isEmpty()) ac["room"] = room;
         {   // feed ごとのゲイン・遅延 (ADR-0010 Decision 7) — 全行が既定
             // (gain = 1, delay = 0) ならキー自体を書かない (旧ファイルと
             // バイト一致。絶対規則 2)。キー名が "sources" でないのは、
@@ -1668,7 +1816,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         root.value("acoustic").toObject().contains("opera_analysis");
     root["schemaVersion"] = hasOpera ? "1.1" : "1.0";
 
-    return QJsonDocument(root).toJson(QJsonDocument::Indented);
+    return packed.expand(QJsonDocument(root).toJson(QJsonDocument::Indented));
 }
 
 bool OfdxIO::save(const QString &path, const Project &p, QString *err)
@@ -2016,6 +2164,9 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 a.roomFills.push_back(f);
             }
         }
+        // 三角形メッシュの室 (ADR-0019) — 追加キー。欠落時・null は無し
+        a.roomMesh = roomMeshFromJson(
+            ac.value("room").toObject().value("mesh"));
         if (ac.contains("absorption")) {
             a.absorption.clear();
             for (const QJsonValue &v : ac["absorption"].toArray()) {
