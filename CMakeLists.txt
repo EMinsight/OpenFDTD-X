@@ -98,6 +98,12 @@ set(CORE_SOURCES
     # 直方体でない室 (ADR-0017) の埋め草の計算と内外判定
     src/core/RoomFill.cpp
     src/core/RoomFill.h
+    # 三角形メッシュの室 (ADR-0019) の点検・部位分け・格子合わせ
+    src/core/RoomMesh.cpp
+    src/core/RoomMesh.h
+    # 曲がった壁・天井の室のひな形 (ADR-0019)
+    src/core/RoomTemplate.cpp
+    src/core/RoomTemplate.h
     # 左ナビのタブキー → カテゴリ対応表 (ヘッダのみ)。
     # MainWindow::buildLeftNav / selftest が共有する (二重管理の防止)
     src/core/NavCatalog.h
@@ -572,6 +578,9 @@ set(GUI_SOURCES
     src/tabs/MaterialTab.h
     src/tabs/GeometryTab.cpp
     src/tabs/GeometryTab.h
+    # 形状タブの「室をモデルから作る (音響)」(ADR-0019)
+    src/tabs/RoomMeshSection.cpp
+    src/tabs/RoomMeshSection.h
     src/tabs/SourceTab.cpp
     src/tabs/SourceTab.h
     src/tabs/Post1Tab.cpp
@@ -1046,6 +1055,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # プロジェクトを開いたときの、配色の当て直しと読み込みの通知の回数
+    qt_add_executable(ofdx_test_project_open tests/test_project_open.cpp)
+    target_include_directories(ofdx_test_project_open PRIVATE src)
+    target_link_libraries(ofdx_test_project_open PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_project_open PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.project_open COMMAND ofdx_test_project_open)
+    if(UNIX)
+        set_tests_properties(gui.project_open PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 回路・光回路のファイル (GDS 階層 / KiCad / Gerber / ネットリスト) の取込
     qt_add_executable(ofdx_test_circuit_files tests/test_circuit_files.cpp)
     target_include_directories(ofdx_test_circuit_files PRIVATE src)
@@ -1076,20 +1099,6 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
-    # 公差タブの要因表の編集を .ofdx に保存する (Project::toleranceSources)
-    qt_add_executable(ofdx_test_tolerance_save tests/test_tolerance_save.cpp)
-    target_include_directories(ofdx_test_tolerance_save PRIVATE src)
-    target_link_libraries(ofdx_test_tolerance_save PRIVATE ofdx_gui)
-    set_target_properties(ofdx_test_tolerance_save PROPERTIES
-        WIN32_EXECUTABLE OFF
-        MACOSX_BUNDLE    OFF
-    )
-    add_test(NAME gui.tolerance_save COMMAND ofdx_test_tolerance_save)
-    if(UNIX)
-        set_tests_properties(gui.tolerance_save PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    endif()
-
     # 結合線路のクロストーク (core/CoupledLines)
     qt_add_executable(ofdx_test_coupled_lines tests/test_coupled_lines.cpp)
     target_include_directories(ofdx_test_coupled_lines PRIVATE src)
@@ -1101,6 +1110,20 @@ if(BUILD_TESTS)
     add_test(NAME circuit.coupled_lines COMMAND ofdx_test_coupled_lines)
     if(UNIX)
         set_tests_properties(circuit.coupled_lines PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 公差タブの要因表の編集を .ofdx に保存する (Project::toleranceSources)
+    qt_add_executable(ofdx_test_tolerance_save tests/test_tolerance_save.cpp)
+    target_include_directories(ofdx_test_tolerance_save PRIVATE src)
+    target_link_libraries(ofdx_test_tolerance_save PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_tolerance_save PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.tolerance_save COMMAND ofdx_test_tolerance_save)
+    if(UNIX)
+        set_tests_properties(gui.tolerance_save PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
@@ -1143,6 +1166,22 @@ if(BUILD_TESTS)
     add_test(NAME geometry.part_assignment COMMAND ofdx_test_part_assignment)
     if(UNIX)      # 画面の無い環境でも動くように (Windows は既定のまま)
         set_tests_properties(geometry.part_assignment PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 形状タブの「室をモデルから作る」と、それを使う他のタブ (ADR-0019。タブを
+    # 実際に動かし、計算はモックソルバーで回す)
+    qt_add_executable(ofdx_test_room_mesh tests/test_room_mesh.cpp)
+    target_include_directories(ofdx_test_room_mesh PRIVATE src)
+    target_link_libraries(ofdx_test_room_mesh PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_room_mesh PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME geometry.room_mesh COMMAND ofdx_test_room_mesh
+        $<TARGET_FILE:ofdx_mock_acoustic_solver>)
+    if(UNIX)
+        set_tests_properties(geometry.room_mesh PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
