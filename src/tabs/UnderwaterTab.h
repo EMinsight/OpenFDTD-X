@@ -147,7 +147,6 @@ private:
     QSpinBox       *m_numRays;
     QComboBox      *m_beamType, *m_calcMode;
     QDoubleSpinBox *m_angMin, *m_angMax;
-    QCheckBox      *m_visRay, *m_visTL, *m_visEcho;
     QDoubleSpinBox *m_peAngular;
     QCheckBox      *m_peFine;
     QLabel         *m_peNote, *m_peStatus;

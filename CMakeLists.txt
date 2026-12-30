@@ -780,9 +780,11 @@ set(GUI_SOURCES
     src/tabs/AuralRender.cpp
     src/tabs/RirPhase.cpp
     src/tabs/AbxPanel.cpp
+    src/tabs/MaterialAssign.cpp
     src/tabs/AuralRender.h
     src/tabs/RirPhase.h
     src/tabs/AbxPanel.h
+    src/tabs/MaterialAssign.h
     src/tabs/ThinFilmTab.cpp
     src/tabs/ThinFilmTab.h
     src/tabs/IlluminationTab.cpp
@@ -1796,6 +1798,22 @@ if(BUILD_TESTS)
     set_tests_properties(acoustics.abx PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.abx PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 吸音バジェットの編集と材質の割当 (室内音響タブ)
+    qt_add_executable(ofdx_test_room_materials tests/test_room_materials.cpp)
+    target_include_directories(ofdx_test_room_materials PRIVATE src)
+    target_link_libraries(ofdx_test_room_materials PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_room_materials PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.room_materials COMMAND ofdx_test_room_materials)
+    # 止まったときに CI のジョブ全体 (40 分) を使い切らないように
+    set_tests_properties(acoustics.room_materials PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.room_materials PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

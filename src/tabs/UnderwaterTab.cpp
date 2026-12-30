@@ -83,10 +83,6 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_mode_coher", "コヒーレント", "Coherent");
     I18n::reg("uwx_mode_incoh", "インコヒーレント", "Incoherent");
     I18n::reg("uwx_mode_arr", "到達時間", "Arrivals");
-    I18n::reg("uwx_visualize", "可視化", "Visualization");
-    I18n::reg("uwx_vis_ray", "レイ図", "Ray diagram");
-    I18n::reg("uwx_vis_tl", "TL等高線", "TL contours");
-    I18n::reg("uwx_vis_echo", "エコー応答", "Echo response");
     // PE パラメータ
     I18n::reg("uwx_pe_algo", "アルゴリズム", "Algorithm");
     I18n::reg("uwx_pe_pade", "分割ステップ・パデ近似 (%1 項)", "Split-step Padé (%1 terms)");
@@ -798,15 +794,6 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     m_propNote->setWordWrap(true);
     m_propNote->setObjectName("uwx_prop_note");
     bhForm->addRow(m_propNote);
-    m_visRay  = makeCheck(I18n::tr("uwx_vis_ray"), true, m_bellhopPanel);
-    m_visTL   = makeCheck(I18n::tr("uwx_vis_tl"), true, m_bellhopPanel);
-    m_visEcho = makeCheck(I18n::tr("uwx_vis_echo"), false, m_bellhopPanel);
-    auto *visRow = new QHBoxLayout();
-    visRow->addWidget(m_visRay);
-    visRow->addWidget(m_visTL);
-    visRow->addWidget(m_visEcho);
-    visRow->addStretch(1);
-    bhForm->addRow(I18n::tr("uwx_visualize"), visRow);
     sv->vbox()->addWidget(m_bellhopPanel);
 
     // TL 断面 (計算結果) — .shd を読めたときだけ中身が入る

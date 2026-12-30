@@ -16,7 +16,10 @@
 // ホールプリセット選択は室容積 V を AcousticOpts に反映する。
 #pragma once
 #include <QScrollArea>
+#include "../core/Project.h"
 #include "../core/RoomAcoustics.h"
+#include "../io/AbsorptionCsv.h"
+#include <vector>
 
 class QCheckBox;
 class QComboBox;
@@ -32,6 +35,7 @@ namespace ofd {
 class Project;
 class MiniPlot;
 class SeatMapView;
+class MaterialAssign;
 class SeatSpatialPanel;
 class SpeakerSystemPanel;
 
@@ -108,7 +112,8 @@ private:
     QWidget *buildReinforcePage();
     QWidget *buildNoisePage();
     QWidget *buildDefectsPage();
-    void applyBudgetTable();
+    void showEvent(QShowEvent *e) override;   // 他のタブで吸音率を変えたら追随する
+    void applyBudgetCell(int row, int col);
     void importMaterials();   // 吸音率 α の表 (CSV) を読んで材質表へ足す
     void importRoomModel();   // 室形状 (STL/OBJ/PLY/3MF) から V と S を数える
     void refreshBudgetDerived();
@@ -146,6 +151,9 @@ private:
     QLabel      *m_hallType, *m_hallInfo, *m_hallNote;
     QTableWidget *m_hallMetrics;
     QTableWidget *m_alphaTable = nullptr;      // 吸音率 α の表 (取込で行が増える)
+    std::vector<AbsorptionMaterial> m_materials;   // 上の表と同じ並び
+    QVector<AbsorptionRow> m_shownRows;       // 画面に出している吸音バジェット
+    MaterialAssign *m_assign = nullptr;       // 面への割当
     QLabel       *m_matImportNote = nullptr;   // 取込の説明と結果
     QComboBox    *m_modelUnit = nullptr;       // 取込モデルの単位 (m/mm/cm)
     QLabel       *m_modelNote = nullptr;       // 取込モデルの説明と結果

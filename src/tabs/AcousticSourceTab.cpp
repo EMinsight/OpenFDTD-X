@@ -94,8 +94,8 @@ const bool s_i18n = [] {
     I18n::reg("asrc_sig_title", "音源の入力信号 (WAV)",
               "Source input signal (WAV)");
     I18n::reg("asrc_sig_filter",
-              "音声ファイル (*.wav *.flac *.aiff *.ogg);;すべてのファイル (*)",
-              "Audio files (*.wav *.flac *.aiff *.ogg);;All files (*)");
+              "WAV ファイル (*.wav);;すべてのファイル (*)",
+              "WAV files (*.wav);;All files (*)");
     I18n::reg("asrc_sig_norow",
               "音源の行が選択されていません — 信号を設定したい行をクリックして"
               "選んでから、もう一度押してください (最終行の「＋ 音源を追加…」は"
@@ -299,14 +299,6 @@ const bool s_i18n = [] {
     I18n::reg("asrc_coherence", "音源間相互コヒーレンス",
               "Inter-source mutual coherence");
     // signal
-    I18n::reg("asrc_signal_section", "入力信号", "Source signal");
-    I18n::reg("asrc_sig_kind", "信号種別", "Signal type");
-    I18n::reg("asrc_sig_impulse", "インパルス", "Impulse");
-    I18n::reg("asrc_sig_sweep", "スイープ (TSP/ESS)", "Sweep (TSP/ESS)");
-    I18n::reg("asrc_sig_chirp", "チャープ", "Chirp");
-    I18n::reg("asrc_sig_tone", "正弦波", "Sine tone");
-    I18n::reg("asrc_sig_noise", "ノイズ", "Noise");
-    I18n::reg("asrc_sig_wav", "WAV ファイル", "WAV file");
     I18n::reg("asrc_wav_section", "WAV ファイル入力", "Audio file");
     I18n::reg("asrc_file", "ファイル", "File");
     I18n::reg("asrc_browse", "📁 参照…", "📁 Browse…");
@@ -330,17 +322,16 @@ const bool s_i18n = [] {
               "The trim range lies outside the signal, so nothing is left after "
               "pre-processing — please revise the settings.");
     I18n::reg("asrc_formats", "対応形式", "Supported formats");
-    I18n::reg("asrc_channels", "チャンネル", "Channels");
-    I18n::reg("asrc_ch_mono", "モノ → 1音源", "Mono → 1 source");
-    I18n::reg("asrc_ch_stereo", "ステレオ → 2音源", "Stereo → 2 sources");
-    I18n::reg("asrc_ch_51", "5.1ch → 6音源", "5.1ch → 6 sources");
+    I18n::reg("asrc_formats_v", "WAV (整数 16 / 24 / 32 bit、浮動小数点 32 bit)",
+              "WAV (16 / 24 / 32-bit integer, 32-bit float)");
+    I18n::reg("asrc_ch_note",
+              "▸ 可聴化では、全チャンネルの平均を 1 つの音源として鳴らします。標本化周波数が RIR と違うときは、"
+              "RIR のほうを自動で合わせます。",
+              "▸ The auralization plays the mean of all channels as one source. When the sample rate differs from "
+              "the RIR, the RIR is converted automatically.");
     I18n::reg("asrc_srate", "サンプリングレート", "Sample rate");
     // ファイル未選択のうちは値を出さない (実測値と誤認させない — 絶対規則 5)
     I18n::reg("asrc_srate_none", "— (ファイル未選択)", "— (no file selected)");
-    I18n::reg("asrc_resample", "自動リサンプル", "Auto resample");
-    I18n::reg("asrc_loop", "ループ", "Loop");
-    I18n::reg("asrc_loop_chk", "ファイル末尾でループ再生",
-              "Loop playback at end of file");
     I18n::reg("asrc_trim", "トリミング", "Trim");
     I18n::reg("asrc_gain", "ゲイン", "Gain");
     I18n::reg("asrc_hpf", "ハイパス", "High-pass");
@@ -825,7 +816,6 @@ const bool s_i18n = [] {
     I18n::reg("asrc_beam_steer", "ビームの向き", "Beam steering");
     I18n::reg("asrc_q_itdg", "ITDG (初期時間遅延)",
               "ITDG (Initial Time Delay Gap)");
-    I18n::reg("asrc_ch_ambi", "アンビソニックス (B フォーマット)", "Ambisonics (B-format)");
     I18n::reg("asrc_polar_info",
               "<b>帯域:</b> %1<br><b>-3 dB の幅 (水平 / 垂直):</b> %2 / %3<br><b>-6 dB の幅 (水平 / 垂直):</b> %4 / %5<br>"
               "<b>前後比:</b> %6<br><b>指向係数 Q:</b> %7 (DI %8 dB)",
@@ -1565,18 +1555,6 @@ QWidget *AcousticSourceTab::buildSignalPage()
     auto *v = new QVBoxLayout(page);
     v->setSpacing(8);
 
-    auto *s = new SectionBox(I18n::tr("asrc_signal_section"), page);
-    m_sigKind = new QComboBox(s);
-    m_sigKind->addItem(I18n::tr("asrc_sig_impulse"));
-    m_sigKind->addItem(I18n::tr("asrc_sig_sweep"));
-    m_sigKind->addItem(I18n::tr("asrc_sig_chirp"));
-    m_sigKind->addItem(I18n::tr("asrc_sig_tone"));
-    m_sigKind->addItem(I18n::tr("asrc_sig_noise"));
-    m_sigKind->addItem(I18n::tr("asrc_sig_wav"));
-    m_sigKind->setCurrentIndex(5);   // mock: value="wav"
-    s->form()->addRow(I18n::tr("asrc_sig_kind"), m_sigKind);
-    v->addWidget(s);
-
     auto *sw = new SectionBox(I18n::tr("asrc_wav_section"), page);
     auto *fileRow = new QHBoxLayout();
     // 実在しないファイル名を初期値に置かない (「選択済み」に見えてしまう) —
@@ -1590,32 +1568,12 @@ QWidget *AcousticSourceTab::buildSignalPage()
     fileRow->addWidget(listen);
     sw->form()->addRow(I18n::tr("asrc_file"), fileRow);
 
-    auto *fmtRow = new QHBoxLayout();
-    for (const char *b : { "WAV", "FLAC", "AIFF", "OGG", "PCM", "24/32-bit" })
-        fmtRow->addWidget(makeBadge(QString::fromUtf8(b), sw));
-    fmtRow->addStretch(1);
-    sw->form()->addRow(I18n::tr("asrc_formats"), fmtRow);
-
-    auto *ch = new QComboBox(sw);
-    ch->addItem(I18n::tr("asrc_ch_mono"));
-    ch->addItem(I18n::tr("asrc_ch_stereo"));
-    ch->addItem(I18n::tr("asrc_ch_51"));
-    ch->addItem(I18n::tr("asrc_ch_ambi"));
-    sw->form()->addRow(I18n::tr("asrc_channels"), ch);
-
-    auto *srRow = new QHBoxLayout();
+    sw->form()->addRow(I18n::tr("asrc_formats"), new QLabel(I18n::tr("asrc_formats_v"), sw));
     // ファイル未解析の間は値を出さない
     // (プレビューで実読込に成功したら実測値へ置き換える)
     m_srateValue = new QLabel(I18n::tr("asrc_srate_none"), sw);
-    srRow->addWidget(m_srateValue);
-    auto *resample = new QCheckBox(I18n::tr("asrc_resample"), sw);
-    resample->setChecked(true);
-    srRow->addWidget(resample);
-    srRow->addStretch(1);
-    sw->form()->addRow(I18n::tr("asrc_srate"), srRow);
-
-    auto *loop = new QCheckBox(I18n::tr("asrc_loop_chk"), sw);
-    sw->form()->addRow(I18n::tr("asrc_loop"), loop);
+    m_srateValue->setObjectName(QStringLiteral("asrc_wav_format"));
+    sw->form()->addRow(I18n::tr("asrc_srate"), m_srateValue);
 
     // ── 前処理 (トリム / ゲイン / HPF) — モデル (.ofdx acoustic.source_wav) の
     //    View。波形プレビューと可聴化へ渡すドライ音源の両方に効く。
@@ -1650,7 +1608,7 @@ QWidget *AcousticSourceTab::buildSignalPage()
     hpfRow->addWidget(new QLabel("Hz", sw));
     hpfRow->addStretch(1);
     sw->form()->addRow(I18n::tr("asrc_hpf"), hpfRow);
-    auto *prepNote = new QLabel(I18n::tr("asrc_prep_note"), sw);
+    auto *prepNote = new QLabel(I18n::tr("asrc_prep_note") + QLatin1Char('\n') + I18n::tr("asrc_ch_note"), sw);
     prepNote->setWordWrap(true);
     prepNote->setStyleSheet("font-size:11px; color:palette(mid);");
     sw->vbox()->addWidget(prepNote);
@@ -1742,7 +1700,6 @@ QWidget *AcousticSourceTab::buildSignalPage()
             this, I18n::tr("asrc_lib_register"), QString(),
             I18n::tr("asrc_sig_filter"));
         if (path.isEmpty()) return;
-        m_sigKind->setCurrentIndex(5);   // 信号種別 = WAV ファイル
         m_wavFile->setText(path);
         loadWavPreview(path);
     });
