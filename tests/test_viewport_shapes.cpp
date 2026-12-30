@@ -36,7 +36,7 @@ static Geometry shape(int code, const double (&g)[8])
     return s;
 }
 
-struct Camera { double az, el; };                 // el = 0 が真上から
+struct Camera { double az, el; };                 // 視点のある向き (el = 90 が真上)
 
 static QImage draw(const QVector<Geometry> &shapes, ViewStyle style, Camera cam)
 {
@@ -95,7 +95,7 @@ struct Outline {
     }
 };
 
-// 描かれた範囲が同じか (仰角 89 度の傾きと線の太さで、2 画素ほど違うことがある)
+// 描かれた範囲が同じか (線の太さで、2 画素ほど違うことがある)
 static bool sameExtent(const QRect &a, const QRect &b)
 {
     return std::max({ std::abs(a.left() - b.left()), std::abs(a.right() - b.right()),
@@ -115,9 +115,9 @@ static double mismatch(const Outline &a, const Outline &b)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    const Camera oblique{ -60, 25 }, low{ 35, 60 };
-    // x, y, z 軸の向きから (仰角は 89 度までなので、奥行きが 1 画素ほど混じる)
-    const Camera along[3] = { { 90, 89 }, { 0, 89 }, { 0, 0 } };
+    const Camera oblique{ -60, 25 }, low{ 125, 30 };
+    // x, y, z 軸の向きから
+    const Camera along[3] = { { 0, 0 }, { -90, 0 }, { -90, 90 } };
     // 3 軸とも位置と長さが違う範囲 (軸や寸法を取り違えると合わない)
     const double lo[3] = { -0.8, -0.2, 0.1 }, hi[3] = { 0.1, 0.8, 0.8 };
     const Geometry box = shape(1, { lo[0], hi[0], lo[1], hi[1], lo[2], hi[2] });
@@ -219,7 +219,7 @@ int main(int argc, char **argv)
     }
 
     // 縦の面は塗らない : 側面が縦で上面が水平な形では、塗られるのは上面だけなので、
-    // 仰角 60 度の面積は真上から見たときの cos 60° = 1/2 (線に隠れる分だけ、それより
+    // 仰角 30 度の面積は真上から見たときの sin 30° = 1/2 (線に隠れる分だけ、それより
     // 少し小さい)。縦の面の判定が丸めに左右されると、積和演算 (FMA) を使うビルドでだけ、
     // 軸の範囲の向きによって手前か奥の側面まで塗られる。奥の側面は上面の裏に隠れるので、
     // 両方の向きで見る

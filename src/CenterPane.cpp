@@ -250,7 +250,7 @@ CenterPane::CenterPane(Project *project, QWidget *parent)
     m_azLabel = new QLabel(m_vpToolbar);
     m_azLabel->setFixedWidth(36);
     m_elSlider = new QSlider(Qt::Horizontal, m_vpToolbar);
-    m_elSlider->setRange(-89, 89);
+    m_elSlider->setRange(-90, 90);
     m_elSlider->setFixedWidth(80);
     m_elLabel = new QLabel(m_vpToolbar);
     m_elLabel->setFixedWidth(36);
