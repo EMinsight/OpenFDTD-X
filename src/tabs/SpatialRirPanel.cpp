@@ -1,6 +1,7 @@
 // SpatialRirPanel.cpp — 鏡像法の多チャネル RIR
 #include "SpatialRirPanel.h"
 #include "Worker.h"
+#include "../acoustics/qt/QtAcousticAdapter.h"
 
 #include "../I18n.h"
 #include "../acoustics/io/WavWriter.h"
@@ -556,7 +557,7 @@ bool SpatialRirPanel::save(const QString &path, bool use, QString *err)
 {
     if (!m_r) return false;
     const acoustics::AcousticResult<bool> w =
-        acoustics::writeWavFile(std::string(QFile::encodeName(path).constData()), m_r->rir.rir, acoustics::WavSampleFormat::Float32);
+        QtAcousticAdapter::writeWav(path, m_r->rir.rir, acoustics::WavSampleFormat::Float32);
     if (!w.success()) { if (err) *err = QString::fromStdString(w.message()); return false; }
     QString done = I18n::tr("srir_saved").arg(path);
     if (use) {

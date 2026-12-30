@@ -1,5 +1,6 @@
 // TabHelpers.cpp
 #include "TabHelpers.h"
+#include "../acoustics/qt/QtAcousticAdapter.h"
 #include <QStandardItemModel>
 #include <QComboBox>
 #include "../core/PostPrereq.h"
@@ -152,8 +153,7 @@ convolveWithPrep(const QString &dryPath, const QString &rirPath,
                     .compare(target, Qt::CaseInsensitive) == 0)
                 clash = true;
         if (!clash) {
-            const AcousticResult<bool> wr = acoustics::writeWavFile(
-                std::string(QFile::encodeName(target).constData()), dryBuf,
+            const AcousticResult<bool> wr = QtAcousticAdapter::writeWav(target, dryBuf,
                 acoustics::WavSampleFormat::Float32);
             if (outPreppedDryWritten) *outPreppedDryWritten = wr.success();
         }

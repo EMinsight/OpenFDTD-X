@@ -5,6 +5,7 @@
 #include "DomainBar.h"
 #include "RightDock.h"
 #include "TabNavigator.h"
+#include "widgets/PageRestyler.h"
 #include "CenterPane.h"
 #include "Theme.h"
 #include "I18n.h"
@@ -666,57 +667,59 @@ void MainWindow::buildLeftNav(QWidget *parent)
     m_pages = new QStackedWidget(parent);
 
     auto *P = m_project;
+    // ページは最初から m_pages の中に作る。親なしで作って後から入れると、Qt は
+    // スタイルシートをページの中の全部に設定し直す (起動の時間の 3 割がそれだった)。
     // ── Setup ──
-    m_tabGeometry     = new GeometryTab(P);
-    m_tabMaterial     = new MaterialTab(P);
-    m_tabSolverRegion = new SolverRegionTab(P);
-    m_tabSource       = new SourceTab(P);
-    m_tabMonitors     = new MonitorsTab(P);
-    m_tabGeneral      = new GeneralTab(P);
-    m_tabMesh         = new MeshTab(P);
-    m_tabPerFace      = new PerFaceBCTab(P);
+    m_tabGeometry     = new GeometryTab(P, m_pages);
+    m_tabMaterial     = new MaterialTab(P, m_pages);
+    m_tabSolverRegion = new SolverRegionTab(P, m_pages);
+    m_tabSource       = new SourceTab(P, m_pages);
+    m_tabMonitors     = new MonitorsTab(P, m_pages);
+    m_tabGeneral      = new GeneralTab(P, m_pages);
+    m_tabMesh         = new MeshTab(P, m_pages);
+    m_tabPerFace      = new PerFaceBCTab(P, m_pages);
     // ── Library ──
-    m_tabComponents   = new ComponentsTab(P);
-    m_tabMatExplorer  = new MaterialExplorerTab(P);
-    m_tabGlass        = new GlassCatalogTab(P);
-    m_tabLens         = new LensEditorTab(P);
-    m_tabGds          = new LayoutGDSTab(P);
-    m_tabSchematic    = new SchematicTab(P);
-    m_tabPhotonics    = new PhotonicsSolversTab(P);
-    m_tabAcSource     = new AcousticSourceTab(P);
-    m_tabAudioEdit    = new AudioEditorTab(P);
-    m_tabModeSolver   = new ModeSolverTab(P);
-    m_tabAcSolver     = new AcousticSolverTab(P);
-    m_tabOceanEnv     = new OceanEnvironmentTab(P);
-    m_tabRoomAc       = new RoomAcousticsTab(P);
-    m_tabRirAnalysis  = new RirAnalysisTab(P);
-    m_tabVocal        = new VocalAnalysisTab(P);
-    m_tabAuralization = new AuralizationTab(P);
-    m_tabSoundproof   = new SoundproofTab(P);
-    m_tabOutdoor      = new OutdoorNoiseTab(P);
-    m_tabCabin        = new CabinAcousticsTab(P);
-    m_tabUltrasound   = new UltrasoundTab(P);
+    m_tabComponents   = new ComponentsTab(P, m_pages);
+    m_tabMatExplorer  = new MaterialExplorerTab(P, m_pages);
+    m_tabGlass        = new GlassCatalogTab(P, m_pages);
+    m_tabLens         = new LensEditorTab(P, m_pages);
+    m_tabGds          = new LayoutGDSTab(P, m_pages);
+    m_tabSchematic    = new SchematicTab(P, m_pages);
+    m_tabPhotonics    = new PhotonicsSolversTab(P, m_pages);
+    m_tabAcSource     = new AcousticSourceTab(P, m_pages);
+    m_tabAudioEdit    = new AudioEditorTab(P, m_pages);
+    m_tabModeSolver   = new ModeSolverTab(P, m_pages);
+    m_tabAcSolver     = new AcousticSolverTab(P, m_pages);
+    m_tabOceanEnv     = new OceanEnvironmentTab(P, m_pages);
+    m_tabRoomAc       = new RoomAcousticsTab(P, m_pages);
+    m_tabRirAnalysis  = new RirAnalysisTab(P, m_pages);
+    m_tabVocal        = new VocalAnalysisTab(P, m_pages);
+    m_tabAuralization = new AuralizationTab(P, m_pages);
+    m_tabSoundproof   = new SoundproofTab(P, m_pages);
+    m_tabOutdoor      = new OutdoorNoiseTab(P, m_pages);
+    m_tabCabin        = new CabinAcousticsTab(P, m_pages);
+    m_tabUltrasound   = new UltrasoundTab(P, m_pages);
     // ── Solve ──
-    m_tabFamily       = new FamilySolverTab(P);
-    m_tabSolverSel    = new SolverSelectorTab(P);
-    m_tabVerification = new VerificationTab(P);
+    m_tabFamily       = new FamilySolverTab(P, m_pages);
+    m_tabSolverSel    = new SolverSelectorTab(P, m_pages);
+    m_tabVerification = new VerificationTab(P, m_pages);
     // 自動収束テストも自前で Runner を回す — 進捗を計算コンソールへ
     if (auto *ver = qobject_cast<VerificationTab *>(m_tabVerification))
         connect(ver, &VerificationTab::sweepLog, this,
                 [this](const QString &line) { m_rightDock->appendLog(line); });
-    m_tabOptimize     = new OptimizeTab(P);
-    m_tabTolerance    = new ToleranceTab(P);
+    m_tabOptimize     = new OptimizeTab(P, m_pages);
+    m_tabTolerance    = new ToleranceTab(P, m_pages);
     // モンテカルロも自前で Runner を回す — 進捗を計算コンソールへ
     if (auto *tol = qobject_cast<ToleranceTab *>(m_tabTolerance))
         connect(tol, &ToleranceTab::sweepLog, this,
                 [this](const QString &line) { m_rightDock->appendLog(line); });
-    m_tabScripts      = new ScriptsTab(P);
-    m_tabMultiphysics = new MultiphysicsTab(P);
-    m_tabTidy3d       = new Tidy3dTab(P);
+    m_tabScripts      = new ScriptsTab(P, m_pages);
+    m_tabMultiphysics = new MultiphysicsTab(P, m_pages);
+    m_tabTidy3d       = new Tidy3dTab(P, m_pages);
     // ── Post ──
-    m_tabAnalysisGroups = new AnalysisGroupsTab(P);
-    m_tabDatasets     = new DatasetsTab(P);
-    m_tabH5Viewer     = new H5ViewerTab(P);
+    m_tabAnalysisGroups = new AnalysisGroupsTab(P, m_pages);
+    m_tabDatasets     = new DatasetsTab(P, m_pages);
+    m_tabH5Viewer     = new H5ViewerTab(P, m_pages);
     // H5アニメの現在フレーム → 3D シーン (タブ ↔ CenterPane の直接依存を
     // 作らないよう MainWindow が中継する。RoomAcousticsTab と同じ流儀)
     if (auto *h5v = qobject_cast<H5ViewerTab *>(m_tabH5Viewer)) {
@@ -727,32 +730,32 @@ void MainWindow::buildLeftNav(QWidget *parent)
         connect(h5v, &H5ViewerTab::sceneSliceCleared, this,
                 [this] { m_center->clearAnimationSlice(); });
     }
-    m_tabInterop      = new InteropTab(P);
-    m_tabAntennaChar  = new AntennaCharTab(P);
-    m_tabTxLine       = new TransmissionLineTab(P);
-    m_tabScattering   = new ScatteringTab(P);
+    m_tabInterop      = new InteropTab(P, m_pages);
+    m_tabAntennaChar  = new AntennaCharTab(P, m_pages);
+    m_tabTxLine       = new TransmissionLineTab(P, m_pages);
+    m_tabScattering   = new ScatteringTab(P, m_pages);
     // 入射角スイープは自前で Runner を N 回まわす。実行設定 (エンジン /
     // スレッド数) はツールバー側が正なので開くたびに渡し、進捗ログは
     // 通常実行と同じ計算コンソールへ出す。
     if (auto *sct = qobject_cast<ScatteringTab *>(m_tabScattering))
         connect(sct, &ScatteringTab::sweepLog, this,
                 [this](const QString &line) { m_rightDock->appendLog(line); });
-    m_tabCircuit      = new CircuitSolversTab(P);
-    m_tabEmc          = new EmcTab(P);
-    m_tabSar          = new SarTab(P);
-    m_tabChannel      = new ChannelTab(P);
-    m_tabThinFilm     = new ThinFilmTab(P);
-    m_tabIllum        = new IlluminationTab(P);
-    m_tabDisplayOpt   = new DisplayOpticsTab(P);
+    m_tabCircuit      = new CircuitSolversTab(P, m_pages);
+    m_tabEmc          = new EmcTab(P, m_pages);
+    m_tabSar          = new SarTab(P, m_pages);
+    m_tabChannel      = new ChannelTab(P, m_pages);
+    m_tabThinFilm     = new ThinFilmTab(P, m_pages);
+    m_tabIllum        = new IlluminationTab(P, m_pages);
+    m_tabDisplayOpt   = new DisplayOpticsTab(P, m_pages);
     // ── ドメイン別 ──
-    m_tabOptical      = new OpticalTab(P);
+    m_tabOptical      = new OpticalTab(P, m_pages);
     // 位相ライブラリの掃引も自前で Runner を回す — 進捗を計算コンソールへ
     connect(m_tabOptical, &OpticalTab::sweepLog, this,
             [this](const QString &line) { m_rightDock->appendLog(line); });
-    m_tabAcoustic     = new AcousticTab(P);
-    m_tabUnderwater   = new UnderwaterTab(P);
-    m_tabPost1        = new Post1Tab(P);
-    m_tabPost2        = new Post2Tab(P);
+    m_tabAcoustic     = new AcousticTab(P, m_pages);
+    m_tabUnderwater   = new UnderwaterTab(P, m_pages);
+    m_tabPost1        = new Post1Tab(P, m_pages);
+    m_tabPost2        = new Post2Tab(P, m_pages);
 
     // 音響ソルバ連携が契約検証済み RIR を設定したら、実測RIR分析タブの
     // WAV 欄へ反映する。RirAnalysisTab は Project::loaded にしか繋いで
@@ -941,8 +944,11 @@ void MainWindow::buildLeftNav(QWidget *parent)
                                     : QString() });
     }
 
-    connect(m_nav, &TabNavigator::pageSelected,
-            m_pages, &QStackedWidget::setCurrentWidget);
+    m_restyler = new PageRestyler(m_pages, this);
+    connect(m_nav, &TabNavigator::pageSelected, this, [this](QWidget *page) {
+        m_restyler->restyle(page);      // 延ばしていた塗り直し
+        m_pages->setCurrentWidget(page);
+    });
 }
 
 // ── Docks ───────────────────────────────────────────────────────────────────
@@ -1052,7 +1058,16 @@ void MainWindow::applyTheme()
 {
     // QSS だけでなくパレット / カラースキームも揃える (Theme::apply に集約)。
     // QSS が触らない要素が OS の外観を拾って配色が混ざるのを防ぐ。
+    // ドメインだけが変わったときは色しか変わらない (寸法は同じ) ので、見えていない
+    // ページの塗り直しは開くまで延ばす。
+    const QString look = QStringLiteral("%1:%2:%3").arg(int(m_uiStyle))
+                             .arg(int(m_uiTheme)).arg(int(m_density));
+    const bool later = m_shownLook == look;
+    m_shownLook = look;
+    if (later) m_restyler->hold();
     Theme::apply(m_uiStyle, m_uiTheme, m_density, m_project->activeDomain());
+    if (later) m_restyler->release();
+    else       m_restyler->forget();
     // QPainter 描画のウィジェットは QSS の対象外なので明示的に伝える
     m_viewport->setDarkPalette(Theme::isDarkPalette(m_uiStyle, m_uiTheme));
 }

@@ -162,6 +162,7 @@ private:
     void renderAuralWav();                // レンダリング (実行中なら中止)
     // 可聴化品質指標: 実測 RIR (OperaAcousticSettings::rirPath) を非同期分析
     void computeAuralQuality();
+    void saveCorrectedRir();     // 位相を補正した RIR を書き出す
     void clearAuralQuality();    // 未算出状態 ("—" + 説明) へ戻す
 
     Project    *m_p;
@@ -236,6 +237,7 @@ private:
     QLabel       *m_arrFitNote = nullptr, *m_arrCovNote = nullptr, *m_arrSteerNote = nullptr;
     MiniPlot     *m_arrCovPlot = nullptr;
     AcousticOpts::LineArray m_arrShown;     // 表示中の設定
+    bool m_arrFromModel = false;            // 表示が m_arrShown どおり (打ちかけの欄が無い)
     QTableWidget *m_arrCovTable = nullptr;
     QComboBox    *m_subLayout = nullptr;
     QCheckBox    *m_subRev = nullptr;
@@ -255,6 +257,8 @@ private:
     QComboBox    *m_renderRate;
     QTableWidget *m_qualTable = nullptr;    // 可聴化品質指標 (実測 RIR 由来)
     QLabel       *m_qualNote = nullptr;
+    QLineEdit    *m_phaseWindow = nullptr;  // 直接音とみなす長さ [ms]
+    QPushButton  *m_phaseBtn = nullptr;     // 位相を補正した RIR を保存
     bool          m_qualBusy = false;       // 非同期分析中
 };
 

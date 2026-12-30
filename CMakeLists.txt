@@ -629,6 +629,8 @@ set(GUI_SOURCES
     src/widgets/Viewport3D.h
     src/widgets/PlotPanel.cpp
     src/widgets/PlotPanel.h
+    src/widgets/PageRestyler.cpp
+    src/widgets/PageRestyler.h
     src/widgets/LogConsole.cpp
     src/widgets/LogConsole.h
     src/widgets/EvCanvas.cpp
@@ -780,7 +782,9 @@ set(GUI_SOURCES
     src/tabs/RirSummaryPanel.h
     src/tabs/SpatialRirPanel.h
     src/tabs/AuralRender.cpp
+    src/tabs/RirPhase.cpp
     src/tabs/AuralRender.h
+    src/tabs/RirPhase.h
     src/tabs/ThinFilmTab.cpp
     src/tabs/ThinFilmTab.h
     src/tabs/IlluminationTab.cpp
@@ -963,6 +967,8 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/EnvironmentalNoise.cpp
     src/acoustics/core/RoadTraffic.cpp
     src/acoustics/core/NoiseEvents.cpp
+    # 直接音の過剰群遅延と最小位相への補正 (音源モデリングタブの品質指標)
+    src/acoustics/core/ExcessPhase.cpp
     # 集束超音波の軸上音場 (O'Neil 1949 の閉形式) と MI / Gol'dberg 数 —
     # UltrasoundTab の焦点音圧計算の実体
     src/acoustics/core/FocusedField.cpp
@@ -1771,6 +1777,22 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.outdoor_sources COMMAND ofdx_test_outdoor_sources)
     if(UNIX)
         set_tests_properties(acoustics.outdoor_sources PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 直接音の位相のずれと最小位相への補正 (acoustics/core/ExcessPhase・音源モデリングタブ)
+    qt_add_executable(ofdx_test_excess_phase tests/test_excess_phase.cpp)
+    target_include_directories(ofdx_test_excess_phase PRIVATE src)
+    target_link_libraries(ofdx_test_excess_phase PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_excess_phase PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.excess_phase COMMAND ofdx_test_excess_phase)
+    # 止まったときに CI のジョブ全体 (40 分) を使い切らないように
+    set_tests_properties(acoustics.excess_phase PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.excess_phase PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
