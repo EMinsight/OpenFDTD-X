@@ -6,6 +6,7 @@
 #include "../widgets/TabReport.h"
 #include "../I18n.h"
 #include "../acoustics/core/EnvironmentalNoise.h"
+#include "../acoustics/core/RoadTraffic.h"
 
 #include <QCheckBox>
 #include <QColor>
@@ -44,15 +45,18 @@ const bool s_i18n = [] {
               "道路・鉄道・工場・風車の環境騒音を距離減衰+地面効果+障壁+気象で予測。\n"
               "SoundPLAN / CadnaA 相当の機能。\n"
               "(実装済みは幾何拡散 A_div・空気吸収 A_atm・地面効果 A_gr・"
-              "障壁回折 A_bar・植栽と住宅群 A_misc・気象補正 C_met。交通量から"
-              "音響パワーを求める発生源モデルは未実装)",
+              "障壁回折 A_bar・植栽と住宅群 A_misc・気象補正 C_met。道路交通は、"
+              "車種ごとの係数を入れると交通量から計算します。鉄道・風車・航空機の"
+              "発生源モデルは未実装)",
               "Predicts environmental noise from roads, railways, plants and wind "
               "turbines with divergence + ground + barrier + meteorology.\n"
               "Equivalent to SoundPLAN / CadnaA.\n"
               "(Implemented: geometrical divergence A_div, air absorption A_atm, "
               "ground effect A_gr, barrier diffraction A_bar, "
               "foliage and housing A_misc and the meteorological correction "
-              "C_met. The traffic-based emission models are not implemented.)");
+              "C_met. Road traffic is computed from the traffic volume once you enter "
+              "the coefficients of each vehicle class. The emission models for "
+              "railways, wind turbines and aircraft are not implemented.)");
     I18n::reg("onz_src_type", "騒音源種別", "Source type");
     I18n::reg("onz_sc_road", "道路交通", "Road traffic");
     I18n::reg("onz_sc_rail", "鉄道", "Railway");
@@ -62,26 +66,90 @@ const bool s_i18n = [] {
     // 音源モデル
     I18n::reg("onz_src_section", "音源モデル", "Source model");
     I18n::reg("onz_src_note",
-              "▸ ここで計算に使われるのは「工場・設備」の音源PWL だけです "
-              "(点音源の基準レベルへ換算)。交通量・列車本数・機種・便数から"
-              "音響パワーを求める発生源モデル (ASJ RTN-Model / CNOSSOS-EU / "
-              "FHWA TNM) は未実装で、これらの入力は計算に反映されません。",
-              "▸ Of the inputs here only the plant PWL (Industry) enters the "
-              "computation, converted into the point-source reference level. "
-              "The emission models that derive sound power from traffic volume, "
-              "train counts, aircraft type or movements (ASJ RTN-Model, "
-              "CNOSSOS-EU, FHWA TNM) are not implemented, so those inputs do "
-              "not affect the result.");
+              "▸ 計算に使われるのは「道路交通」の「交通量から基準レベルを求める」と、"
+              "「工場・設備」の音源PWL です。列車本数・機種・便数から音響パワーを"
+              "求める発生源モデルは未実装で、これらの入力は計算に反映されません。",
+              "▸ The inputs that enter the computation are “Derive the reference "
+              "level from the traffic” (Road traffic) and the plant PWL "
+              "(Industry). The emission models that derive sound power from train "
+              "counts, aircraft type or movements are not implemented, so those "
+              "inputs do not affect the result.");
     // road
     I18n::reg("onz_traffic", "交通量", "Traffic volume");
     I18n::reg("onz_traffic_u", "台/日", "veh/day");
     I18n::reg("onz_heavy", "大型車混入率", "Heavy-vehicle ratio");
     I18n::reg("onz_speed", "速度", "Speed");
-    I18n::reg("onz_pavement", "路面", "Pavement");
-    I18n::reg("onz_pav_dense", "密粒", "Dense-graded");
-    I18n::reg("onz_pav_drain", "排水性 (-3dB)", "Porous (-3 dB)");
-    I18n::reg("onz_pav_cobble", "ブロック (+3dB)", "Block paving (+3 dB)");
-    I18n::reg("onz_model", "計算モデル", "Prediction model");
+    I18n::reg("onz_rt_use", "交通量から基準レベルを求める",
+              "Derive the reference level from the traffic");
+    I18n::reg("onz_rt_day", "昼間 (6〜22時) に通る割合",
+              "Share passing in daytime (06-22)");
+    I18n::reg("onz_rt_day_u", "%  (66.7 = 1 日を通して一定)",
+              "%  (66.7 = constant all day)");
+    I18n::reg("onz_rt_light", "小型車の係数  a / b", "Light vehicles  a / b");
+    I18n::reg("onz_rt_heavy", "大型車の係数  a / b", "Heavy vehicles  a / b");
+    I18n::reg("onz_rt_empty", "未入力", "empty");
+    I18n::reg("onz_rt_corr", "補正 C (路面など)", "Correction C (pavement etc.)");
+    I18n::reg("onz_rt_corr_u", "dB  (静かになる路面は負)",
+              "dB  (negative for a quieter pavement)");
+    I18n::reg("onz_rt_len", "見通せる道路の長さ  左 / 右",
+              "Visible road length  left / right");
+    I18n::reg("onz_rt_len_u", "m  (受音点の正面から。0 = 限りなく続く)",
+              "m  (from the point facing the receiver; 0 = endless)");
+    I18n::reg("onz_rt_src", "係数の出典 (メモ)", "Source of the coefficients (memo)");
+    I18n::reg("onz_rt_src_ph", "例: 規格・資料の名前と表の番号",
+              "e.g. standard or document, table number");
+    I18n::reg("onz_rt_result",
+              "%1 の 1 時間平均 %2 台 (大型車 %3 台)。1 台の L_WA は %4。"
+              "道路から 1 m の L_Aeq = %5 dB",
+              "%1: %2 vehicles per hour on average (%3 heavy). L_WA per vehicle: "
+              "%4. L_Aeq at 1 m from the road = %5 dB");
+    I18n::reg("onz_rt_lw_light", "小型車 %1 dB", "light %1 dB");
+    I18n::reg("onz_rt_lw_heavy", "大型車 %1 dB", "heavy %1 dB");
+    I18n::reg("onz_rt_need",
+              "未計算 — 車種ごとの係数 a と b を入力してください",
+              "Not computed — enter the coefficients a and b of each vehicle class");
+    I18n::reg("onz_rt_bad",
+              "未計算 — 交通量・速度は正の数、大型車混入率と昼間の割合は 0〜100 %、"
+              "道路の長さは 0 以上で入力してください (その時間帯に車が通ることも必要です)",
+              "Not computed — the traffic volume and speed must be positive, the "
+              "heavy-vehicle ratio and daytime share 0 to 100 %, and the road "
+              "length 0 or more (some traffic must pass in the chosen period)");
+    I18n::reg("onz_rt_odd",
+              "⚠ 1 台の L_WA が 60〜130 dB の外です。係数と、速度の単位 (km/h) を"
+              "確かめてください",
+              "⚠ L_WA per vehicle is outside 60 to 130 dB. Check the coefficients "
+              "and the speed unit (km/h)");
+    I18n::reg("onz_rt_note",
+              "▸ 車 1 台の A 特性音響パワーレベルを L_WA = a + b·log₁₀V + C "
+              "(V は速度 [km/h]) とします。ASJ RTN-Model の自動車の式と同じ形です。"
+              "係数の値は同梱していないので、使うモデルの原典の表から入れてください。\n"
+              "▸ 車が一定の速さで走る、まっすぐで平らな道路として、道路に沿って"
+              "エネルギーを足し合わせます。防音壁は道路と平行とみなし、斜めから届く"
+              "音の回折・空気吸収・地面効果もそれぞれの経路で求めます (植栽・住宅群の経路長は入力値のまま)。\n"
+              "▸ 信号や渋滞による加減速、坂、車線ごとの位置、エンジンの向きによる"
+              "指向性は入りません (坂などは補正 C に入れられます)。",
+              "▸ The A-weighted sound power level of one vehicle is taken as "
+              "L_WA = a + b·log₁₀V + C (V = speed [km/h]), the same form as the "
+              "vehicle equations of the ASJ RTN-Model. No coefficient values are "
+              "bundled: enter them from the tables of the model you use.\n"
+              "▸ The road is straight and level with constant speed, and the "
+              "energy is summed along it. The noise wall is taken as parallel to "
+              "the road; diffraction, air absorption and ground effect are "
+              "evaluated on each oblique path as well (foliage and housing keep "
+              "the entered path length).\n"
+              "▸ Acceleration at signals or in congestion, gradients, the position "
+              "of each lane and vehicle directivity are not included (a gradient "
+              "can be put into C).");
+    I18n::reg("onz_rt_on",
+              "道路に沿った合計です。A_bar・A_atm・A_gr・C_met・A_misc は、その項だけを"
+              "外したときとの差で、足しても全体の減衰にはなりません。A_div は道路から "
+              "1 m のレベルとの差で、道路の長さが限られる分も含みます。",
+              "Sum along the road. A_bar, A_atm, A_gr, C_met and A_misc are the "
+              "differences when only that term is left out, so they do not add up to "
+              "the total. A_div is relative to the level at 1 m and includes the "
+              "limited road length.");
+    I18n::reg("onz_src_road", "道路に沿って足し合わせ (交通量から計算)",
+              "Summed along the road (from the traffic)");
     // rail
     I18n::reg("onz_train_type", "列車種別", "Train type");
     I18n::reg("onz_train_shinkansen", "新幹線 (270km/h)", "Shinkansen (270 km/h)");
@@ -341,23 +409,24 @@ const bool s_i18n = [] {
               "▸ 幾何拡散・空気吸収・地面効果・回折減衰・植栽と住宅群・"
               "気象補正の断面計算です (反射は未考慮)。予測値の評価量は基準レベルに"
               "入力した量と同じで、LAeq を入力したときだけ環境基準と直接比較"
-              "できます。交通量・車速から音響パワーを求める発生源モデル "
-              "(ASJ RTN-Model / CNOSSOS-EU) は未実装のため、基準レベルは実測値・"
-              "カタログ値から与えてください。",
+              "できます。基準レベルは、実測値・カタログ値から与えるか、道路交通なら"
+              "交通量と係数から求めます。",
               "▸ A cross-section calculation with divergence, air absorption, "
               "ground effect, diffraction, foliage and housing and the "
               "meteorological correction (no reflections). The predicted quantity is "
               "whatever you entered as the reference level, so it can be "
               "compared with the limit directly only when that is an LAeq. "
-              "Emission models that derive sound power from traffic volume and "
-              "speed (ASJ RTN-Model, CNOSSOS-EU) are not implemented, so the "
-              "reference level must come from measurements or product data.");
+              "The reference level comes from measurements or product data, or, for "
+              "road traffic, from the traffic volume and your coefficients.");
     I18n::reg("onz_pred_line_note",
               "▸ 線音源を選んだ場合も回折減衰は点音源の式で評価しています "
-              "(ISO 9613-2 は線音源を等価点音源に分割して扱う) — 近似です。",
+              "(ISO 9613-2 は線音源を等価点音源に分割して扱う) — 近似です。"
+              "道路交通を交通量から求めるときは、点音源に分けて足し合わせます。",
               "▸ Even for a line source the diffraction loss is evaluated with "
               "the point-source formula (ISO 9613-2 splits a line source into "
-              "equivalent point sources) — this is an approximation.");
+              "equivalent point sources) — this is an approximation. When road "
+              "traffic is derived from the volume, the road is split into point "
+              "sources and summed.");
     // 断面図
     I18n::reg("onz_cv_src", "音源", "Source");
     I18n::reg("onz_cv_bar", "壁", "Wall");
@@ -746,6 +815,7 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     m_srcKind = new QLabel(sc);
     sc->form()->addRow(I18n::tr("onz_src_kind"), m_srcKind);
     m_refLevel = numEdit("75", sc);
+    m_refLevel->setObjectName(QStringLiteral("onz_ref_level"));
     sc->form()->addRow(I18n::tr("onz_ref_level"),
                        unitRow(m_refLevel, "dB(A)", sc));
     m_refDist = numEdit("1.0", sc);
@@ -772,6 +842,7 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     m_profile = new NoiseProfileView(sc);
     sc->vbox()->addWidget(m_profile);
     m_predResult = makeHint(QString(), sc);
+    m_predResult->setObjectName(QStringLiteral("onz_pred_level"));
     sc->vbox()->addWidget(m_predResult);
     auto *hm = new QHBoxLayout();
     m_judge = makeBadge(QString(), kOk, sc);
@@ -817,7 +888,17 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
         connect(c, &QComboBox::currentIndexChanged, this,
                 &OutdoorNoiseTab::recompute);
 
-    connect(project, &Project::loaded, this, &OutdoorNoiseTab::refresh);
+    connect(project, &Project::loaded, this, [this] {
+        m_rtInputOk = true;
+        refresh();
+    });
+    // ほかの所でモデルが変わったときだけ書き戻す (入力中の欄を上書きしない)
+    connect(project, &Project::changed, this, [this] {
+        if (m_rtShown == m_p->acoustic().roadTraffic) return;
+        m_rtInputOk = true;
+        refreshRoad();
+        recompute();
+    });
     refresh();
 }
 
@@ -827,6 +908,70 @@ void OutdoorNoiseTab::refresh()
     m_srcType->setCurrentIndex(m_scenario);
     m_srcStack->setCurrentIndex(m_scenario);
     m_updating = false;
+    refreshRoad();
+    recompute();
+}
+
+// ── 道路交通の入力 ⇔ AcousticOpts::roadTraffic (.ofdx) ─────────────────────
+void OutdoorNoiseTab::refreshRoad()
+{
+    const AcousticOpts::RoadTraffic &s = m_p->acoustic().roadTraffic;
+    m_updating = true;
+    const auto num = [](double v) { return QString::number(v, 'g', 10); };
+    const auto opt = [&](const std::optional<double> &v) { return v ? num(*v) : QString(); };
+    m_rtUse->setChecked(s.use);
+    m_traffic->setText(num(s.perDay));
+    m_rtDay->setText(num(s.dayPct));
+    m_heavyRatio->setText(num(s.heavyPct));
+    m_speed->setText(num(s.speed_kmh));
+    m_rtLightA->setText(opt(s.lightA));
+    m_rtLightB->setText(opt(s.lightB));
+    m_rtHeavyA->setText(opt(s.heavyA));
+    m_rtHeavyB->setText(opt(s.heavyB));
+    m_rtCorr->setText(num(s.correction_dB));
+    m_rtLeft->setText(num(s.left_m));
+    m_rtRight->setText(num(s.right_m));
+    m_rtSource->setText(s.source);
+    m_rtShown = s;
+    m_updating = false;
+}
+
+// 画面 → モデル。数でない・範囲外の欄は前の値を残し、計算は「未計算」にする
+void OutdoorNoiseTab::storeRoad()
+{
+    if (m_updating) return;
+    AcousticOpts::RoadTraffic s = m_p->acoustic().roadTraffic;
+    m_rtInputOk = true;
+    const auto num = [this](QLineEdit *e, double &v, double lo, double hi) {
+        bool ok = false;
+        const double x = e->text().toDouble(&ok);
+        if (ok && x >= lo && x <= hi) v = x;
+        else m_rtInputOk = false;
+    };
+    const auto coef = [](QLineEdit *e) -> std::optional<double> {
+        bool ok = false;
+        const double x = e->text().toDouble(&ok);
+        if (ok && std::fabs(x) <= 1000.0) return x;
+        return std::nullopt;
+    };
+    s.use = m_rtUse->isChecked();
+    num(m_traffic, s.perDay, 1e-9, 1e7);
+    num(m_rtDay, s.dayPct, 0.0, 100.0);
+    num(m_heavyRatio, s.heavyPct, 0.0, 100.0);
+    num(m_speed, s.speed_kmh, 1.0, 300.0);
+    num(m_rtCorr, s.correction_dB, -50.0, 50.0);
+    num(m_rtLeft, s.left_m, 0.0, 1e6);
+    num(m_rtRight, s.right_m, 0.0, 1e6);
+    s.lightA = coef(m_rtLightA);
+    s.lightB = coef(m_rtLightB);
+    s.heavyA = coef(m_rtHeavyA);
+    s.heavyB = coef(m_rtHeavyB);
+    s.source = m_rtSource->text();
+    m_rtShown = s;
+    if (!(s == m_p->acoustic().roadTraffic)) {
+        m_p->acoustic().roadTraffic = s;
+        m_p->touch();
+    }
     recompute();
 }
 
@@ -837,8 +982,22 @@ void OutdoorNoiseTab::recompute()
     // 道路・鉄道は線音源、工場・風車・航空機は点音源として扱う
     const bool lineSource = (m_scenario == 0 || m_scenario == 1);
     const bool industry   = (m_scenario == 2);
-    m_srcKind->setText(I18n::tr(lineSource ? "onz_src_line"
-                                           : "onz_src_point"));
+    const AcousticOpts::RoadTraffic &rt = m_p->acoustic().roadTraffic;
+    const bool traffic    = (m_scenario == 0 && rt.use);
+    m_srcKind->setText(I18n::tr(traffic      ? "onz_src_road"
+                                : lineSource ? "onz_src_line"
+                                             : "onz_src_point"));
+    // 基準レベルを計算で決める間は、利用者が入れた値を覚えておいて後で戻す
+    const bool derived = industry || traffic;
+    if (derived && !m_refDerived) {
+        m_userRefLevel = m_refLevel->text();
+        m_userRefDist  = m_refDist->text();
+    } else if (!derived && m_refDerived) {
+        QSignalBlocker b1(m_refLevel), b2(m_refDist);
+        m_refLevel->setText(m_userRefLevel);
+        m_refDist->setText(m_userRefDist);
+    }
+    m_refDerived = derived;
 
     bool okRh = false, okRd = false, okSh = false, okBh = false, okBp = false,
          okBf = false, okRl = false, okRr = false;
@@ -854,8 +1013,8 @@ void OutdoorNoiseTab::recompute()
     // 工場・設備は音源PWL から基準レベルを導ける (ISO 9613-2 §7.1)
     bool okPwl = false;
     const double pwl = m_plantPwl->text().toDouble(&okPwl);
-    m_refLevel->setEnabled(!industry);
-    m_refDist->setEnabled(!industry);
+    m_refLevel->setEnabled(!derived);
+    m_refDist->setEnabled(!derived);
     if (industry && okPwl) {
         refL = env::pointSourceLevelAt1m(pwl);
         okRl = true;
@@ -869,8 +1028,57 @@ void OutdoorNoiseTab::recompute()
     } else {
         m_pwlNote->setVisible(false);
     }
-    const double refDist = industry ? 1.0 : refD;
-    const bool okRefDist = industry ? true : (okRr && refD > 0);
+    if (industry && !okPwl) okRl = false;
+
+    // 道路交通: 交通量と係数から、道路から 1 m のレベルを求める
+    for (QLineEdit *e : { m_traffic, m_rtDay, m_heavyRatio, m_speed, m_rtLightA, m_rtLightB,
+                          m_rtHeavyA, m_rtHeavyB, m_rtCorr, m_rtLeft, m_rtRight, m_rtSource })
+        e->setEnabled(rt.use);
+    QString roadError;
+    m_rtResult->setVisible(traffic);
+    if (traffic) {
+        const bool atNight = (m_period->currentIndex() == 1);
+        acoustics::road::Traffic q;
+        q.perHour      = acoustics::road::perHour(rt.perDay, rt.dayPct, atNight);
+        q.heavyPct     = rt.heavyPct;
+        q.speedKmh     = rt.speed_kmh;
+        q.correctionDb = rt.correction_dB;
+        if (rt.lightA && rt.lightB) q.light = { *rt.lightA, *rt.lightB };
+        if (rt.heavyA && rt.heavyB) q.heavy = { *rt.heavyA, *rt.heavyB };
+        const acoustics::road::Source src = acoustics::road::roadSource(q);
+        okRl = src.valid && m_rtInputOk;
+        QSignalBlocker b1(m_refLevel), b2(m_refDist);
+        m_refDist->setText("1.0");
+        if (okRl) {
+            refL = src.levelAt1mDb;
+            m_refLevel->setText(QString::number(refL, 'f', 1));
+            QStringList lw;
+            bool odd = false;
+            if (rt.heavyPct < 100.0) {
+                lw << I18n::tr("onz_rt_lw_light").arg(src.lightDb, 0, 'f', 1);
+                odd = odd || src.lightDb < 60.0 || src.lightDb > 130.0;
+            }
+            if (rt.heavyPct > 0.0) {
+                lw << I18n::tr("onz_rt_lw_heavy").arg(src.heavyDb, 0, 'f', 1);
+                odd = odd || src.heavyDb < 60.0 || src.heavyDb > 130.0;
+            }
+            QString text = I18n::tr("onz_rt_result")
+                .arg(I18n::tr(atNight ? "onz_night" : "onz_day"),
+                     QString::number(q.perHour, 'f', 0),
+                     QString::number(q.perHour * q.heavyPct / 100.0, 'f', 0),
+                     lw.join(QStringLiteral(" / ")), QString::number(refL, 'f', 1));
+            if (odd) text += QLatin1Char('\n') + I18n::tr("onz_rt_odd");
+            m_rtResult->setText(text);
+        } else {
+            m_refLevel->clear();
+            const bool needCoef = (rt.heavyPct < 100.0 && !q.light.has)
+                               || (rt.heavyPct > 0.0 && !q.heavy.has);
+            roadError = I18n::tr(m_rtInputOk && needCoef ? "onz_rt_need" : "onz_rt_bad");
+            m_rtResult->setText(roadError);
+        }
+    }
+    const double refDist = derived ? 1.0 : refD;
+    const bool okRefDist = derived || (okRr && refD > 0);
 
     // ── 防音壁 (前川チャート) ───────────────────────────────────────────
     env::BarrierGeometry g;
@@ -921,6 +1129,10 @@ void OutdoorNoiseTab::recompute()
     model.lineSource        = lineSource;
     model.srcHeightM        = srcH;
     model.divergenceEnabled = m_aDiv->isChecked();
+    model.roadEnabled       = traffic;          // 広がりは道路の積分に含まれる
+    model.roadLeftM         = rt.left_m;
+    model.roadRightM        = rt.right_m;
+    m_aDiv->setEnabled(!traffic);
     model.barrierEnabled    = m_aBar->isChecked()
                               && (m_spectrum->isChecked() ? wallOk : geomOk);
     model.barDistM       = barD;
@@ -1022,7 +1234,8 @@ void OutdoorNoiseTab::recompute()
             .arg(I18n::tr(night ? "onz_night" : "onz_day")));
 
     if (!pred.valid) {
-        m_predResult->setText(I18n::tr(okBands ? "onz_pred_bad" : "onz_spec_bad"));
+        m_predResult->setText(!roadError.isEmpty() ? roadError
+                              : I18n::tr(okBands ? "onz_pred_bad" : "onz_spec_bad"));
         m_judge->setText(I18n::tr("onz_cv_none"));
         setBadgeColor(m_judge, nullptr);
         m_profile->setData(data);
@@ -1041,7 +1254,9 @@ void OutdoorNoiseTab::recompute()
                               .arg(QString::number(pred.aMiscDb, 'f', 1))
                           + (model.spectrumEnabled
                                  ? QLatin1Char('\n') + I18n::tr("onz_spec_on")
-                                 : QString()));
+                                 : QString())
+                          + (traffic ? QLatin1Char('\n') + I18n::tr("onz_rt_on")
+                                     : QString()));
 
     const bool pass = std_.valid && (pred.levelDb <= limit);
     if (std_.valid) {
@@ -1092,19 +1307,57 @@ QWidget *OutdoorNoiseTab::buildRoadPage()
     auto *fl = new QFormLayout(page);
     fl->setContentsMargins(0, 0, 0, 0);
 
-    m_traffic = numEdit("24000", page, 100);
+    m_rtUse = makeCheck(I18n::tr("onz_rt_use"), false, page);
+    m_rtUse->setObjectName(QStringLiteral("onz_rt_use"));
+    fl->addRow(m_rtUse);
+    const auto edit = [&](const char *name, int w = 80) {
+        auto *e = numEdit(QString(), page, w);
+        e->setObjectName(QString::fromLatin1(name));
+        return e;
+    };
+    const auto pair = [&](QLineEdit *a, QLineEdit *b, const QString &unit) {
+        auto *h = new QHBoxLayout();
+        h->addWidget(a);
+        h->addWidget(new QLabel(QStringLiteral("/"), page));
+        h->addWidget(b);
+        h->addWidget(new QLabel(unit, page));
+        h->addStretch(1);
+        return h;
+    };
+    m_traffic = edit("onz_rt_volume", 100);
     fl->addRow(I18n::tr("onz_traffic"),
                unitRow(m_traffic, I18n::tr("onz_traffic_u"), page));
-    m_heavyRatio = numEdit("15", page);
+    m_rtDay = edit("onz_rt_day");
+    fl->addRow(I18n::tr("onz_rt_day"), unitRow(m_rtDay, I18n::tr("onz_rt_day_u"), page));
+    m_heavyRatio = edit("onz_rt_ratio");
     fl->addRow(I18n::tr("onz_heavy"), unitRow(m_heavyRatio, "%", page));
-    m_speed = numEdit("60", page);
+    m_speed = edit("onz_rt_speed");
     fl->addRow(I18n::tr("onz_speed"), unitRow(m_speed, "km/h", page));
-    m_pavement = makeSeg({ I18n::tr("onz_pav_dense"), I18n::tr("onz_pav_drain"),
-                           I18n::tr("onz_pav_cobble") }, 0, page);
-    fl->addRow(I18n::tr("onz_pavement"), m_pavement);
-    m_roadModel = makeSeg({ "ASJ RTN-Model 2018", "CNOSSOS-EU", "FHWA TNM" },
-                          0, page);
-    fl->addRow(I18n::tr("onz_model"), m_roadModel);
+    m_rtLightA = edit("onz_rt_light_a");
+    m_rtLightB = edit("onz_rt_light_b");
+    m_rtHeavyA = edit("onz_rt_heavy_a");
+    m_rtHeavyB = edit("onz_rt_heavy_b");
+    for (QLineEdit *e : { m_rtLightA, m_rtLightB, m_rtHeavyA, m_rtHeavyB })
+        e->setPlaceholderText(I18n::tr("onz_rt_empty"));
+    fl->addRow(I18n::tr("onz_rt_light"), pair(m_rtLightA, m_rtLightB, "dB"));
+    fl->addRow(I18n::tr("onz_rt_heavy"), pair(m_rtHeavyA, m_rtHeavyB, "dB"));
+    m_rtCorr = edit("onz_rt_corr");
+    fl->addRow(I18n::tr("onz_rt_corr"), unitRow(m_rtCorr, I18n::tr("onz_rt_corr_u"), page));
+    m_rtLeft = edit("onz_rt_left");
+    m_rtRight = edit("onz_rt_right");
+    fl->addRow(I18n::tr("onz_rt_len"), pair(m_rtLeft, m_rtRight, I18n::tr("onz_rt_len_u")));
+    m_rtSource = edit("onz_rt_src", 420);
+    m_rtSource->setPlaceholderText(I18n::tr("onz_rt_src_ph"));
+    fl->addRow(I18n::tr("onz_rt_src"), m_rtSource);
+    m_rtResult = makeHint(QString(), page);
+    m_rtResult->setObjectName(QStringLiteral("onz_rt_result"));
+    fl->addRow(m_rtResult);
+    fl->addRow(makeHint(I18n::tr("onz_rt_note"), page));
+
+    connect(m_rtUse, &QCheckBox::toggled, this, &OutdoorNoiseTab::storeRoad);
+    for (QLineEdit *e : { m_traffic, m_rtDay, m_heavyRatio, m_speed, m_rtLightA, m_rtLightB,
+                          m_rtHeavyA, m_rtHeavyB, m_rtCorr, m_rtLeft, m_rtRight, m_rtSource })
+        connect(e, &QLineEdit::textChanged, this, &OutdoorNoiseTab::storeRoad);
     return page;
 }
 

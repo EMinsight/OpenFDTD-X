@@ -2,18 +2,20 @@
 // ISO 9613-2 / CNOSSOS-EU による環境騒音予測 (SoundPLAN / CadnaA 相当):
 //   音源モデル   — 道路交通 / 鉄道 / 工場・設備 / 風力発電 / 航空機 を切替
 //   伝搬経路     — A_div (幾何拡散) / A_atm / A_gr / A_bar / A_misc / C_met
-//                  (実装済みは A_div と A_bar のみ。他はチェックしても効かない)
+//                  (どれも計算に入る。道路交通は交通量と係数から計算できる)
 //   防音壁設計   — 高さ・位置・音源高さ・受音点から回折減衰 ΔL を実計算
 //                  (前川チャート。オクターブ帯域別の表も出す)
 //   騒音予測     — 基準距離のレベルから幾何拡散 + 回折減衰で受音点レベルを求め、
 //                  騒音に係る環境基準 (平成10年環境庁告示第64号) と比較判定する
 //                  断面図つき
-// 音響ドメイン向けタブ。モックは静的プロトタイプのため、設定はローカル state
-// (メンバ既定値) のみで Project へは永続化しない。
+// 音響ドメイン向けタブ。設定はローカル state (メンバ既定値) で、
+// Project (.ofdx) に保存するのは道路交通のページ (AcousticOpts::roadTraffic) だけ。
 //
 // 計算実体は Qt 非依存の src/acoustics/core/EnvironmentalNoise に置き、
 // selftest から解析解・規格値と直接突き合わせる (GUI に式を書かない)。
 #pragma once
+#include "../core/Project.h"
+
 #include <QColor>
 #include <QScrollArea>
 #include <QString>
@@ -28,7 +30,6 @@ class QTableWidget;
 
 namespace ofd {
 
-class Project;
 
 // 断面図に立てる等レベル線 1 本 (計算で求めた距離)。
 struct NoiseContourMark {
@@ -79,6 +80,8 @@ private slots:
     void refresh();
     // 幾何拡散 + 回折減衰 + 環境基準比較を計算し直して表示へ反映する
     void recompute();
+    void refreshRoad();
+    void storeRoad();
 
 private:
     QWidget *buildRoadPage();
@@ -94,8 +97,15 @@ private:
     QStackedWidget *m_srcStack;
 
     // 道路交通 / road
-    QLineEdit *m_traffic, *m_heavyRatio, *m_speed;
-    QComboBox *m_pavement, *m_roadModel;
+    QCheckBox *m_rtUse;
+    QLineEdit *m_traffic, *m_rtDay, *m_heavyRatio, *m_speed;
+    QLineEdit *m_rtLightA, *m_rtLightB, *m_rtHeavyA, *m_rtHeavyB;
+    QLineEdit *m_rtCorr, *m_rtLeft, *m_rtRight, *m_rtSource;
+    QLabel    *m_rtResult;
+    AcousticOpts::RoadTraffic m_rtShown;   // いま画面に出ている値
+    bool       m_rtInputOk = true;         // 数でない・範囲外の欄が無い
+    bool       m_refDerived = false;       // 基準レベルを計算で決めている
+    QString    m_userRefLevel, m_userRefDist;
     // 鉄道 / rail
     QComboBox *m_trainType;
     QLineEdit *m_trainCount;

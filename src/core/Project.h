@@ -6,6 +6,7 @@
 // extension-domain settings, then hand both to Runner.
 #pragma once
 
+#include <optional>
 #include <cmath>
 #include <QMap>
 #include <QObject>
@@ -879,6 +880,25 @@ struct AcousticOpts {
         }
     };
     LineArray lineArray;
+
+    // ── 屋外騒音の道路交通 (.ofdx "acoustic.road_traffic" — 追加キー。既定のままならキー自体を書かない) ──
+    // 係数 a・b は同梱しない。利用者が入れるまで空 (std::nullopt) のまま
+    struct RoadTraffic {
+        bool   use = false;                             // 交通量から基準レベルを求める
+        double perDay = 24000.0, heavyPct = 15.0, speed_kmh = 60.0;
+        double dayPct = 66.7;                           // 昼間 (6〜22 時) に通る割合。66.7 = 1 日を通して一定
+        std::optional<double> lightA, lightB, heavyA, heavyB;
+        double correction_dB = 0.0;                     // 路面などの補正 C
+        double left_m = 0.0, right_m = 0.0;             // 左右に見通せる長さ (0 = 無限)
+        QString source;                                 // 係数の出典 (メモ)
+        bool operator==(const RoadTraffic &o) const {
+            return use == o.use && perDay == o.perDay && heavyPct == o.heavyPct && speed_kmh == o.speed_kmh
+                && dayPct == o.dayPct && lightA == o.lightA && lightB == o.lightB && heavyA == o.heavyA
+                && heavyB == o.heavyB && correction_dB == o.correction_dB && left_m == o.left_m
+                && right_m == o.right_m && source == o.source;
+        }
+    };
+    RoadTraffic roadTraffic;
 
     // geometries() の 0 起点 at に行を挿入した / at の行を削除した
     void geometryInserted(int at) {

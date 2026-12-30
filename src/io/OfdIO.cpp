@@ -1224,6 +1224,23 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             if (!s.model.isEmpty()) o["model"] = s.model;
             ac["source_directivity"] = o;
         }
+        if (!(a.roadTraffic == AcousticOpts::RoadTraffic())) {   // 屋外騒音の道路交通
+            const AcousticOpts::RoadTraffic &s = a.roadTraffic;
+            QJsonObject o{
+                { "enabled", s.use }, { "vehicles_per_day", s.perDay }, { "heavy_pct", s.heavyPct },
+                { "speed_kmh", s.speed_kmh }, { "daytime_pct", s.dayPct }, { "correction_db", s.correction_dB },
+                { "visible_length_m", QJsonArray{ s.left_m, s.right_m } } };
+            // 未入力の係数はキーを書かない
+            const auto put = [&o](const char *key, const std::optional<double> &v) {
+                if (v) o[QLatin1String(key)] = *v;
+            };
+            put("light_a", s.lightA);
+            put("light_b", s.lightB);
+            put("heavy_a", s.heavyA);
+            put("heavy_b", s.heavyB);
+            if (!s.source.isEmpty()) o["coefficient_source"] = s.source;
+            ac["road_traffic"] = o;
+        }
         if (!(a.lineArray == AcousticOpts::LineArray())) {
             const AcousticOpts::LineArray &s = a.lineArray;
             QJsonArray splay;
@@ -2398,6 +2415,33 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.height_m = qBound(0.001, o.value("height_m").toDouble(s.height_m), 10.0);
             s.model = o.value("model").toString();
             s.band = qBound(0, o.value("band").toInt(s.band), 7);
+        }
+        if (ac.value("road_traffic").isObject()) {
+            const QJsonObject o = ac["road_traffic"].toObject();
+            AcousticOpts::RoadTraffic &s = a.roadTraffic;
+            const auto num = [&o](const char *key, double was, double lo, double hi) {
+                return qBound(lo, o.value(QLatin1String(key)).toDouble(was), hi);
+            };
+            const auto coef = [&o](const char *key) {
+                const QJsonValue v = o.value(QLatin1String(key));
+                return v.isDouble() ? std::optional<double>(qBound(-1000.0, v.toDouble(), 1000.0)) : std::nullopt;
+            };
+            s.use = o.value("enabled").toBool(s.use);
+            s.perDay = num("vehicles_per_day", s.perDay, 0.0, 1e7);
+            s.heavyPct = num("heavy_pct", s.heavyPct, 0.0, 100.0);
+            s.speed_kmh = num("speed_kmh", s.speed_kmh, 1.0, 300.0);
+            s.dayPct = num("daytime_pct", s.dayPct, 0.0, 100.0);
+            s.correction_dB = num("correction_db", s.correction_dB, -50.0, 50.0);
+            const QJsonArray len = o.value("visible_length_m").toArray();
+            if (len.size() == 2) {
+                s.left_m = qBound(0.0, len[0].toDouble(), 1e6);
+                s.right_m = qBound(0.0, len[1].toDouble(), 1e6);
+            }
+            s.lightA = coef("light_a");
+            s.lightB = coef("light_b");
+            s.heavyA = coef("heavy_a");
+            s.heavyB = coef("heavy_b");
+            s.source = o.value("coefficient_source").toString();
         }
         if (ac.value("line_array").isObject()) {
             const QJsonObject o = ac["line_array"].toObject();

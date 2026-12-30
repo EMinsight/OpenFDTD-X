@@ -204,6 +204,12 @@ struct SiteModel {
     // A 特性レベルが refLevelDb になるように全体を上下にずらす
     bool   spectrumEnabled;
     double bandDb[kGroundBandCount];
+    // まっすぐな道路を点音源に分けて足し合わせる。refLevelDb は無限に長い道路から
+    // 1 m のレベル (road::Source::levelAt1mDb) で、refDistM・lineSource・
+    // divergenceEnabled・refFreeField は使わない。壁は道路と平行とみなす
+    // (斜めの経路では壁までの距離も同じ割合で伸びる)。植栽・住宅群の経路長は伸ばさない
+    bool   roadEnabled;
+    double roadLeftM, roadRightM;   // 受音点の正面から左右に見通せる長さ [m] (0 = 無限)
 
     SiteModel()
         : refLevelDb(0), refDistM(1.0), lineSource(false), srcHeightM(0),
@@ -213,7 +219,8 @@ struct SiteModel {
           groundEnabled(false), groundGeneral(false), groundFactor(0.5),
           refFreeField(false), metEnabled(false), c0Db(0.0),
           miscEnabled(false), foliageM(0.0), housingDensity(0.0),
-          housingM(0.0), spectrumEnabled(false), bandDb() {}
+          housingM(0.0), spectrumEnabled(false), bandDb(),
+          roadEnabled(false), roadLeftM(0.0), roadRightM(0.0) {}
 };
 
 struct PredictionResult {
@@ -246,6 +253,10 @@ struct PredictionResult {
 // refFreeField なら一般法の A_gr は差にせず全量を計上する。
 // 一般法の入力が範囲外 (G が 0〜1 の外など) なら valid = false。
 // spectrumEnabled なら帯域ごとに上の式で求め、A 特性の合計を返す。
+// roadEnabled なら、道路上の点ごとに上の式で求めたエネルギーを道路に沿って積分する。
+//   aDivDb は 1 m のレベルからの純粋な広がり (道路が短い分も含む)。ほかの項は、
+//   その項だけを外したときとの差。地面効果が無効か簡易法なら半空間へ放射する
+//   (反射する地面の上) とし、一般法では全空間への放射に A_gr の全量を足す。
 PredictionResult predictLevel(const SiteModel &m, double recvDistM,
                               double recvHeightM);
 

@@ -957,6 +957,7 @@ add_library(ofdx_acoustic_core STATIC
     # OutdoorNoiseTab の計算実体
     src/acoustics/core/AirAbsorption.cpp
     src/acoustics/core/EnvironmentalNoise.cpp
+    src/acoustics/core/RoadTraffic.cpp
     # 集束超音波の軸上音場 (O'Neil 1949 の閉形式) と MI / Gol'dberg 数 —
     # UltrasoundTab の焦点音圧計算の実体
     src/acoustics/core/FocusedField.cpp
@@ -1710,6 +1711,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.outdoor_noise COMMAND ofdx_test_outdoor_noise)
     if(UNIX)
         set_tests_properties(acoustics.outdoor_noise PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 交通量からの道路騒音 (acoustics/core/RoadTraffic・屋外騒音タブ)
+    qt_add_executable(ofdx_test_road_traffic tests/test_road_traffic.cpp)
+    target_include_directories(ofdx_test_road_traffic PRIVATE src)
+    target_link_libraries(ofdx_test_road_traffic PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_road_traffic PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.road_traffic COMMAND ofdx_test_road_traffic)
+    if(UNIX)
+        set_tests_properties(acoustics.road_traffic PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
