@@ -1157,6 +1157,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # ソルバー設定タブの「この精度でメッシュを細かくする」(core/MeshRefine の refineToMaxSpacing)
+    qt_add_executable(ofdx_test_solver_mesh_accuracy tests/test_solver_mesh_accuracy.cpp)
+    target_include_directories(ofdx_test_solver_mesh_accuracy PRIVATE src)
+    target_link_libraries(ofdx_test_solver_mesh_accuracy PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_solver_mesh_accuracy PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.solver_mesh_accuracy COMMAND ofdx_test_solver_mesh_accuracy)
+    if(UNIX)
+        set_tests_properties(gui.solver_mesh_accuracy PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 結合線路のクロストーク (core/CoupledLines)
     qt_add_executable(ofdx_test_coupled_lines tests/test_coupled_lines.cpp)
     target_include_directories(ofdx_test_coupled_lines PRIVATE src)
