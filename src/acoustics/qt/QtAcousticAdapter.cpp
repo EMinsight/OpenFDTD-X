@@ -90,7 +90,15 @@ AcousticResult<AudioBuffer> QtAcousticAdapter::readWav(const QString &path)
 AcousticResult<bool> QtAcousticAdapter::writeWav(const QString &path, const AudioBuffer &buffer,
                                                  WavSampleFormat format)
 {
-    return writeWavFile(std::string(QFile::encodeName(path).constData()), buffer, format);
+    const AcousticResult<std::vector<unsigned char>> wav = encodeWav(buffer, format);
+    if (!wav.success()) return AcousticResult<bool>::error(wav.errorCode(), wav.message());
+    QFile f(path);
+    const qint64 size = qint64(wav.value().size());
+    if (!f.open(QIODevice::WriteOnly)
+        || f.write(reinterpret_cast<const char *>(wav.value().data()), size) != size || !f.flush())
+        return AcousticResult<bool>::error(AcousticErrorCode::FileWriteError,
+                                           "cannot write: " + path.toStdString() + " (" + f.errorString().toStdString() + ")");
+    return AcousticResult<bool>::ok(true);
 }
 
 std::vector<double> QtAcousticAdapter::selectChannel(const AudioBuffer &buffer,
@@ -499,8 +507,7 @@ QtAcousticAdapter::convolveBuffers(const AudioBuffer &dryBuf,
         }
     }
 
-    const AcousticResult<bool> wr = writeWavFile(
-        std::string(QFile::encodeName(outputPath).constData()),
+    const AcousticResult<bool> wr = QtAcousticAdapter::writeWav(outputPath,
         out.audio, format);
     if (!wr.success())
         return Result::error(wr.errorCode(), wr.message());

@@ -1078,8 +1078,7 @@ void AcousticTab::chooseAuralSource(int index)
     const QString out = QFileDialog::getSaveFileName(
         this, I18n::tr("ac2_src_click"), suggest, I18n::tr("rir_wav_filter"));
     if (out.isEmpty()) { refreshAuralization(); return; }
-    const acoustics::AcousticResult<bool> wr = acoustics::writeWavFile(
-        std::string(QFile::encodeName(out).constData()), click,
+    const acoustics::AcousticResult<bool> wr = QtAcousticAdapter::writeWav(out, click,
         acoustics::WavSampleFormat::Float32);
     if (!wr.success()) {
         QMessageBox::warning(this, I18n::tr("ac2_src_click"),

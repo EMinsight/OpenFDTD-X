@@ -1339,8 +1339,7 @@ void RoomAcousticsTab::startSeatAuralization(const QString &dry, const QString &
                     o.error = QString::fromStdString(rir.message());
                     continue;
                 }
-                const acoustics::AcousticResult<bool> wr = acoustics::writeWavFile(
-                    std::string(QFile::encodeName(seats[i].rirPath).constData()),
+                const acoustics::AcousticResult<bool> wr = QtAcousticAdapter::writeWav(seats[i].rirPath,
                     rir.value(), acoustics::WavSampleFormat::Float32);
                 if (!wr.success()) {
                     o.error = QString::fromStdString(wr.message());

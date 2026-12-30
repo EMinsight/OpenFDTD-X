@@ -1770,6 +1770,8 @@ if(BUILD_TESTS)
         MACOSX_BUNDLE    OFF
     )
     add_test(NAME acoustics.excess_phase COMMAND ofdx_test_excess_phase)
+    # 止まったときに CI のジョブ全体 (40 分) を使い切らないように
+    set_tests_properties(acoustics.excess_phase PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.excess_phase PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

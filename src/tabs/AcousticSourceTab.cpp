@@ -813,7 +813,6 @@ const bool s_i18n = [] {
               "RIR file not found: %1");
     I18n::reg("asrc_q_fail", "分析に失敗しました: %1", "Analysis failed: %1");
     I18n::reg("asrc_q_busy", "分析中…", "Analysing…");
-    I18n::reg("asrc_q_title", "可聴化品質指標", "Auralization quality metrics");
     I18n::reg("asrc_q_refl_n", "%1 個", "%1 events");
     I18n::reg("asrc_q_lf_need",
               "音響タブの鏡像法で計算できます (直方体の室)",
@@ -3207,13 +3206,11 @@ void AcousticSourceTab::computeAuralQuality()
     const OperaAcousticSettings settings = m_p->operaAcoustic();
     const QString path = settings.rirPath.trimmed();
     if (path.isEmpty()) {
-        QMessageBox::information(this, I18n::tr("asrc_q_title"),
-                                 I18n::tr("asrc_q_norir"));
+        m_qualNote->setText(I18n::tr("asrc_q_norir"));
         return;
     }
     if (!QFileInfo::exists(path)) {
-        QMessageBox::warning(this, I18n::tr("asrc_q_title"),
-                             I18n::tr("asrc_q_nofile").arg(path));
+        m_qualNote->setText(I18n::tr("asrc_q_nofile").arg(path));
         return;
     }
 

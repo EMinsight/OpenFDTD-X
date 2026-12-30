@@ -27,7 +27,7 @@ public:
     static acoustics::AcousticResult<acoustics::AudioBuffer>
     readWav(const QString &path);
 
-    // WAV 書き出し。日本語などのパスも、その OS のファイル名の符号で渡す
+    // WAV 書き出し。QFile で開くので、OS の文字コードによらず日本語のパスに書ける
     static acoustics::AcousticResult<bool>
     writeWav(const QString &path, const acoustics::AudioBuffer &buffer,
              acoustics::WavSampleFormat format = acoustics::WavSampleFormat::Float32);

@@ -206,6 +206,10 @@ static void testTab(const QString &dir)
     check(table->item(4, 2)->text().contains(QStringLiteral("以下")), "the corrected file is within the guide");
     p.operaAcoustic().rirPath = dir + "/none.wav";
     check(!writeCorrectedRir(p.operaAcoustic(), out, &ch, &err) && !err.isEmpty(), "a missing file is reported");
+    run();   // ダイアログで止まらない
+    check(note->text().contains("none.wav"), "a missing file is reported on the page");
+    check(QFile::exists(out) && !QtAcousticAdapter::writeWav(dir + "/none/x.wav", buf).success(),
+          "a Japanese file name is written; an unwritable path is reported");
 }
 
 int main(int argc, char **argv)
