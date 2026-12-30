@@ -383,7 +383,6 @@ void Viewport3D::setViewStyle(ViewStyle s)
 {
     if (m_viewStyle == s) return;
     m_viewStyle = s;
-    m_solid = (s != ViewStyle::Wireframe);
     update();
 }
 
@@ -847,10 +846,12 @@ void Viewport3D::paintEvent(QPaintEvent *)
 
     // geometry units
     int unit = 0;
+    // 塗るかどうかは表示形式だけで決める (別の変数に持つと、選択欄と描画がずれる)
+    const bool solid = m_viewStyle != ViewStyle::Wireframe;
     for (const Geometry &g : m_project->geometries()) {
         ++unit;
         QColor col = accent;
-        col.setAlpha(m_solid ? 110 : 230);
+        col.setAlpha(solid ? 110 : 230);
         const QPen pen(col.lighter(120), 1.4);
 
         // all 6-parameter shapes are drawn from their bounding box; the
@@ -865,7 +866,7 @@ void Viewport3D::paintEvent(QPaintEvent *)
             b[2] = std::max({g.g[4], g.g[5], g.g[6], g.g[7]});
         }
 
-        if (m_solid) {
+        if (solid) {
             // shade the top face
             QPainterPath path;
             path.moveTo(projectPoint(a[0], a[1], b[2]));

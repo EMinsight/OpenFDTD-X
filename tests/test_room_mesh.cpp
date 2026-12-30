@@ -286,7 +286,7 @@ static void inMainWindow(const roommesh::Mesh &mesh)
     project->touch();
     sec->refresh();
     view->setDomain(Domain::Acoustic);
-    view->setSolidMode(true);
+    view->setViewStyle(ViewStyle::Solid);
     view->grab();                                  // 1 回目は大きさが決まるだけ
     const QImage a = view->grab().toImage();
     table->selectRow(0);
