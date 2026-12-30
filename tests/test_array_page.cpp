@@ -150,5 +150,21 @@ int main(int argc, char **argv)
     check(elems->text() == "8" && curve->currentIndex() == 2 && farEnd->value() == 42 && steer->text() == "-3.5"
               && cov->rowCount() == 7 && m.acoustic().lineArray == s,
           "the page follows the project");
+
+    // 同じ設定で読み直しても計算し直さない (表の部品が作り直されない)。自動の向きは残る
+    steerAuto->setChecked(true);
+    emit m.loaded();
+    const QString autoSteer = steer->text();
+    const QTableWidgetItem *kept = cov->item(4, 1);
+    emit m.loaded();
+    check(cov->rowCount() == 7 && cov->item(4, 1) == kept && steer->text() == autoSteer && !autoSteer.isEmpty(),
+          "reading the same settings again keeps the table");
+    // 読めない値を打ったあとは、同じ設定でも画面を作り直す
+    elems->setText("1000000000");
+    emit elems->editingFinished();
+    check(cov->rowCount() == 0, "a bad number clears the table");
+    emit m.loaded();
+    check(elems->text() == "8" && cov->rowCount() == 7 && steer->text() == autoSteer,
+          "reading the settings again brings the page back");
     return g_failures ? 1 : 0;
 }
