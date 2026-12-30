@@ -662,6 +662,16 @@ void MetaDesignPanel::startVerify()
         return;
     }
     const OpticalOpts &o = base.optical();
+    RunConfig kernel = m_runCfg;
+    kernel.kernel = Kernel::RCWA;
+    kernel.engine = Engine::CPU;
+    const bool mirrors = rcwa::solvesByMirror(Runner::resolvedSolverPath(kernel));
+    // 曲げる向き azimuth へ回した 1 周期で、orcwa が使う鏡像の軸の数
+    auto axes = [&](double azimuth) {
+        OpticalOpts q = o;
+        q.rcwaPhi_deg -= azimuth;
+        return mirrors ? metaMirrorAxes(q, m_ctx.layer, true) : 0;
+    };
     if (s.kind != MetaPhaseKind::Steering) {
         auto cells = [&](int size) { return rcwaMetaMaxCells(o, size); };
         const bool lens = s.kind == MetaPhaseKind::Lens;
@@ -676,9 +686,10 @@ void MetaDesignPanel::startVerify()
                                        diagonalCells(800));
         } else {
             const auto design = lens ? metaLensCells : metaVortexCells;
-            m_cells = design(s, m_lib, cells(kMetaMaxCellMatrix), cells(1100), false);
+            const int limit = metaMirrorLimit(kMetaMaxCellMatrix, axes(0.0));
+            m_cells = design(s, m_lib, cells(limit), cells(1100), false);
             if (!m_cells.isEmpty() && diagonal)
-                m_cells += design(s, m_lib, diagonalCells(kMetaMaxCellMatrix), diagonalCells(1100),
+                m_cells += design(s, m_lib, diagonalCells(limit), diagonalCells(1100),
                                   true);
         }
         if (m_cells.isEmpty()) {
@@ -698,19 +709,24 @@ void MetaDesignPanel::startVerify()
     auto matrix = [&o](const MetaSteeringCell &c) {
         return rcwaMetaCellMatrix(o, c.sizes_nm.size(), c.diagonal());
     };
+    // 時間は、鏡像対称で軽くなる分を換算した大きさで比べる
+    auto effort = [&](const MetaSteeringCell &c) {
+        return int(metaMirrorSize(matrix(c), axes(c.azimuth_deg)));
+    };
     int largest = 0;
     for (int i = 0; i < m_cells.size(); ++i) {
         m_order.push_back(i);
-        largest = std::max(largest, matrix(m_cells[i]));
+        largest = std::max(largest, int(metaMirrorMemorySize(matrix(m_cells[i]),
+                                                             axes(m_cells[i].azimuth_deg))));
     }
     m_parallel = std::min(int(m_cells.size()),
                           metaParallelRuns(largest, m_runCfg.threads,
                                            QThread::idealThreadCount()));
     std::stable_sort(m_order.begin(), m_order.end(), [&](int a, int b) {
-        const int na = matrix(m_cells[a]), nb = matrix(m_cells[b]);
+        const int na = effort(m_cells[a]), nb = effort(m_cells[b]);
         return m_parallel > 1 ? na > nb : na < nb;
     });
-    for (const int i : m_order) m_sizes.push_back(matrix(m_cells[i]));
+    for (const int i : m_order) m_sizes.push_back(effort(m_cells[i]));
     if (m_rateParallel != m_parallel) m_rate = 0.0;    // 並べると 1 つ当たりは遅くなる
     m_rateParallel = m_parallel;
     m_stopped = m_discard = m_retry = false;
@@ -796,7 +812,7 @@ void MetaDesignPanel::startCell(int slot)
         return;
     }
     work.optical().rcwaPhi_deg -= cell.azimuth_deg;
-    if (rcwaMatrixSize(work.optical()) > kMetaMaxCellMatrix) {
+    if (m_sizes[at] > kMetaMaxCellMatrix) {
         m_failText = I18n::tr("mdg_err_heavy").arg(cell.sizes_nm.size());
         abortCells();
         return;

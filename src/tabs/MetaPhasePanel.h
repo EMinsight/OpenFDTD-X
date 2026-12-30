@@ -53,6 +53,8 @@ signals:
 private:
     void startOrStop();
     void onFinished();
+    int mirrorAxes(bool supercell) const;    // orcwa が使う鏡像の軸の数 (対応版でなければ 0)
+    double pointSeconds() const;             // 1 点 (寸法 1 つ) の計算時間の目安 [s]
     int  parallelRuns() const;
     void showProgress(); // 実行中の点と残り時間
     void rebuild();      // 波長・偏波の選択 → 表と図

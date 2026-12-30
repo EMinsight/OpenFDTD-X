@@ -1009,6 +1009,32 @@ int rcwaMetaMaxCells(const OpticalOpts &o, int limit, bool diagonal)
     return n;
 }
 
+namespace {
+double mirrorScale(int axes) { return axes >= 2 ? 0.35 : axes == 1 ? 0.6 : 1.0; }
+}
+
+int metaMirrorAxes(const OpticalOpts &o, int layer, bool supercell)
+{
+    // 他の層の模様は中心がそろっているとは限らないので、あれば数えない
+    for (int l = 2; l < o.rcwaLayerList.size(); ++l) {
+        const RcwaLayer &q = o.rcwaLayerList[l - 1];
+        if (l != layer && (q.fill < 1.0 || q.fill_y < 1.0)) return 0;
+    }
+    for (const RcwaShape &sh : o.rcwaShapes)
+        if (sh.layer != layer) return 0;
+    // 1 周期に並べると x 方向は寸法が変わるので、y の軸だけが残る
+    const double t = std::sin(o.rcwaTheta_deg * kDeg);
+    const bool x = std::fabs(t * std::cos(o.rcwaPhi_deg * kDeg)) < 1e-13;
+    const bool y = std::fabs(t * std::sin(o.rcwaPhi_deg * kDeg)) < 1e-13;
+    return (x && !supercell ? 1 : 0) + (y ? 1 : 0);
+}
+
+double metaMirrorSize(double matrix, int axes) { return matrix * mirrorScale(axes); }
+
+double metaMirrorMemorySize(double matrix, int axes) { return axes > 0 ? 0.4 * matrix : matrix; }
+
+int metaMirrorLimit(int limit, int axes) { return int(limit / mirrorScale(axes)); }
+
 int rcwaMetaMaxHarmonics(int n, int limit)
 {
     int k = 0;

@@ -155,6 +155,7 @@ MetaSteeringCell designSteeringCell(const MetaDesignSpec &s, const MetaPhaseLibr
 // 楕円だけは傾けて書けないので 3 を返す。
 // 2D 格子の固有値問題の大きさ 2(2Nx+1)(2Ny+1)。計算時間はほぼ 3 乗で増え、
 // kMetaCheckRate の機械で 3100 が 30 分程度になる。既定の次数 (11) の構造 3 個 = 3082 が入る。
+// 鏡像対称を使える計算では、下の metaMirrorSize で換算した大きさと比べる。
 constexpr int kMetaMaxCellMatrix = 3100;
 int rcwaMatrixSize(const OpticalOpts &o);
 // 単位セルの設定 o を横に n 個並べたときの大きさ (applyRcwaMetaSupercell の後の値)
@@ -167,6 +168,16 @@ int rcwaMetaMaxCells(const OpticalOpts &o, int limit, bool diagonal = false);
 // 小さい計算は 3 乗に乗らない準備の時間が大半で、そこから見積もると 4 倍外れた。
 constexpr double kMetaCheckRate = 6e-8;        // [s]
 constexpr int    kMetaRateMinMatrix = 300;
+// orcwa は鏡像対称な構造を偶奇に分けて解く (OpenRCWA PR #31)。o (単位セル、または
+// applyRcwaMetaSupercell の後の 1 周期) で使える鏡像の軸の数 0〜2。すべての層が
+// 一様か層 layer だけに模様がある、確実なときだけ数える
+int metaMirrorAxes(const OpticalOpts &o, int layer, bool supercell);
+// 同じ時間・同じメモリで解ける、分けないときの大きさへの換算。実測の時間比は 1 軸で
+// 0.19〜0.23 倍、2 軸で 0.04 倍 (3 乗根が 0.6 と 0.35)、メモリは大きさ² の係数で 0.4² 倍
+double metaMirrorSize(double matrix, int axes);
+double metaMirrorMemorySize(double matrix, int axes);
+// 換算した大きさが limit に収まる、換算前の最大の大きさ
+int metaMirrorLimit(int limit, int axes);
 // 縦横に同じ次数を使うとき、構造 n 個の 1 周期が limit 以下に収まる最大の次数
 int rcwaMetaMaxHarmonics(int n, int limit);
 // 位相ライブラリの点を同時に解く数。orcwa はスレッドを増やしてもほとんど速く

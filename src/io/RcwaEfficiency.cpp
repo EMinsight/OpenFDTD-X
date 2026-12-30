@@ -1,6 +1,10 @@
 #include "RcwaEfficiency.h"
 
+#include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
+#include <QHash>
+#include <QPair>
 #include <QRegularExpression>
 #include <QTextStream>
 
@@ -175,6 +179,20 @@ Amplitudes readAmplitudes(const QString &csvPath)
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return Amplitudes();
     QTextStream ts(&f);
     return parseAmplitudes(ts.readAll());
+}
+
+bool solvesByMirror(const QString &path)
+{
+    static QHash<QString, QPair<QDateTime, bool>> seen;
+    const QFileInfo info(path);
+    if (path.isEmpty() || !info.isFile()) return false;
+    const auto it = seen.constFind(path);
+    if (it != seen.constEnd() && it->first == info.lastModified()) return it->second;
+    QFile f(path);
+    const bool yes = f.open(QIODevice::ReadOnly)
+                     && f.readAll().contains(QByteArrayLiteral("RCWA : mirror symmetry"));
+    seen.insert(path, { info.lastModified(), yes });
+    return yes;
 }
 
 } // namespace rcwa
