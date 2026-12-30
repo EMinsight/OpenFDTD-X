@@ -9,6 +9,7 @@
 // 音源リストの「信号」列には音声ファイル (WAV 等) をボタンから割り当てられ
 // (.ofdx acoustic.sources[].signal)、可聴化タブがドライ音源として取り込む。
 #pragma once
+#include "AuralRender.h"
 #include <QScrollArea>
 #include <QVector>
 #include <atomic>
@@ -71,6 +72,30 @@ public:
     // リンクしないため、selftest から直接検証できるようヘッダ内 inline 定義の
     // static メソッドにしてある。
     struct SyncReport { int unrepresentable = 0; int noAim = 0; };
+    // 1 行ぶんの指向性と向き (ゲイン 1・遅延 0)
+    static AcousticOpts::FeedDrive driveOf(const Project &p, const AcousticSourceRow &r, SyncReport *rep)
+    {
+        AcousticOpts::FeedDrive d;
+        static const char *const kFirst[5] = { "", "cardioid", "supercardioid", "hypercardioid", "figure8" };
+        const AcousticOpts::SourceDirectivity &shape = p.acoustic().sourceDirectivity;
+        QString first;                       // 一次指向性の名前。空なら無指向
+        if (r.kind == AcousticSourceRow::Cardioid)
+            first = QStringLiteral("cardioid");
+        else if (r.kind == AcousticSourceRow::Directional && shape.kind == AcousticOpts::SourceDirectivity::FirstOrder)
+            first = QLatin1String(kFirst[qBound(0, shape.pattern, 4)]);
+        else if (r.kind != AcousticSourceRow::Omni)
+            ++rep->unrepresentable;
+        if (first.isEmpty()) return d;
+        double v[3];
+        d.directivity = first;
+        if (parseAim(r.aim, v)) {
+            d.hasAim = true;
+            d.aim[0] = v[0]; d.aim[1] = v[1]; d.aim[2] = v[2];
+        } else {
+            ++rep->noAim;
+        }
+        return d;
+    }
     static int syncFeedsFromSources(Project &p, SyncReport *report = nullptr)
     {
         QVector<Feed> next;
@@ -84,28 +109,8 @@ public:
             f.y = r.y_m;
             f.z = r.z_m;
             next.push_back(f);
-            AcousticOpts::FeedDrive d;       // ゲイン 1・遅延 0
-            static const char *const kFirst[5] = { "", "cardioid", "supercardioid", "hypercardioid", "figure8" };
-            const AcousticOpts::SourceDirectivity &shape = p.acoustic().sourceDirectivity;
-            QString first;                   // 一次指向性の名前。空なら無指向
-            if (r.kind == AcousticSourceRow::Cardioid)
-                first = QStringLiteral("cardioid");
-            else if (r.kind == AcousticSourceRow::Directional && shape.kind == AcousticOpts::SourceDirectivity::FirstOrder)
-                first = QLatin1String(kFirst[qBound(0, shape.pattern, 4)]);
-            else if (r.kind != AcousticSourceRow::Omni)
-                ++rep.unrepresentable;
-            if (!first.isEmpty()) {
-                double v[3];
-                d.directivity = first;
-                if (parseAim(r.aim, v)) {
-                    d.hasAim = true;
-                    d.aim[0] = v[0]; d.aim[1] = v[1]; d.aim[2] = v[2];
-                }
-                else {
-                    ++rep.noAim;
-                }
-                anyDir = true;
-            }
+            const AcousticOpts::FeedDrive d = driveOf(p, r, &rep);
+            anyDir = anyDir || !d.directivity.isUndefined();
             drives.push_back(d);
         }
         if (next.isEmpty()) return 0;        // feed は変更しない
@@ -159,6 +164,8 @@ private:
     // 畳み込み設定の受音点・入力WAV をモデルの実データで埋める
     void refreshSharedInputs();
     void refreshConvBindings();
+    // 同時に鳴らす音源を集める。used は音源リストの行番号 (0 起点)、skipped は使わない有効な行の名前
+    std::vector<SpatialVoice> collectVoices(AuralRenderJob *job, QVector<int> *used, QStringList *skipped, SyncReport *rep) const;
     void renderAuralWav();                // レンダリング (実行中なら中止)
     // 可聴化品質指標: 実測 RIR (OperaAcousticSettings::rirPath) を非同期分析
     void computeAuralQuality();
@@ -249,6 +256,9 @@ private:
     QString       m_convRir;              // 前に見た operaAcoustic().rirPath
     QComboBox    *m_outChannels = nullptr, *m_headModel = nullptr, *m_renderBits = nullptr;
     QLineEdit    *m_renderFile = nullptr;
+    QCheckBox    *m_mix = nullptr;            // 音源リストを同時に鳴らす
+    QLabel       *m_mixNote = nullptr;
+    QPushButton  *m_convPick = nullptr;       // 入力 WAV の参照ボタン
     QPushButton  *m_renderBtn = nullptr;
     QLabel       *m_renderStatus = nullptr;
     std::shared_ptr<std::atomic<bool>> m_renderCancel;   // レンダリング中だけ

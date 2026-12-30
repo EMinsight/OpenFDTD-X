@@ -1219,6 +1219,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 { "format", s.format }, { "max_order", s.maxOrder }, { "duration_s", s.duration_s },
                 { "face_source", s.faceSource }, { "facing_deg", s.facing_deg }, { "probe", s.probe } };
             if (!s.hrtf.isEmpty()) o["hrtf"] = s.hrtf;
+            if (s.mixSources) o["mix_sources"] = true;
             ac["image_source"] = o;
         }
         if (!(a.sourceDirectivity == AcousticOpts::SourceDirectivity())) {
@@ -2430,6 +2431,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.facing_deg = qBound(-360.0, o.value("facing_deg").toDouble(s.facing_deg), 360.0);
             s.probe = qMax(0, o.value("probe").toInt(s.probe));
             s.hrtf = o.value("hrtf").toString();
+            s.mixSources = o.value("mix_sources").toBool(false);
         }
         if (ac.value("source_directivity").isObject()) {
             static const char *const kKind[5] = { "first_order", "piston", "coverage", "line_element", "measured" };

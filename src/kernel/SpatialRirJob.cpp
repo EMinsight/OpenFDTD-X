@@ -103,7 +103,7 @@ QString spatialFormatTag(acoustics::SpatialFormat f)
     return QString();
 }
 
-SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job)
+SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, const std::vector<SpatialVoice> &voices)
 {
     using namespace acoustics;
     typedef SpatialRirStatus St;
@@ -119,18 +119,24 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job)
     for (const AcousticOpts::RoomFill &f : a.roomFills)
         if (f.extra.value("enabled").toBool(true)) return St::NotBox;
     job->objects = int(p.geometries().size());
-    if (p.feeds().isEmpty()) return St::NoSource;
+    if (p.feeds().isEmpty() && voices.empty()) return St::NoSource;
     if (p.probes().isEmpty()) return St::NoReceiver;
 
     if (!fillRoom(p, &job->room)) return St::NoAbsorption;
     for (int b = 0; b < 6; ++b) job->predictedRt[b] = eyringTime(job->room, b);
 
-    const int n = a.multiSource ? int(p.feeds().size()) : 1;
-    for (int i = 0; i < n; ++i) {
+    std::vector<SpatialVoice> all = voices;
+    for (int i = 0; voices.empty() && i < (a.multiSource ? int(p.feeds().size()) : 1); ++i) {
         const Feed &f = p.feeds().at(i);
-        const AcousticOpts::FeedDrive d = i < a.feedDrives.size() ? a.feedDrives.at(i) : AcousticOpts::FeedDrive();
+        SpatialVoice q;
+        q.pos[0] = f.x; q.pos[1] = f.y; q.pos[2] = f.z;
+        if (i < a.feedDrives.size()) q.drive = a.feedDrives.at(i);
+        all.push_back(q);
+    }
+    for (int i = 0; i < int(all.size()); ++i) {
+        const AcousticOpts::FeedDrive &d = all[std::size_t(i)].drive;
+        const double *v = all[std::size_t(i)].pos;
         IsmSource s;
-        const double v[3] = { f.x, f.y, f.z };
         job->number = i + 1;
         for (int k = 0; k < 3; ++k) {
             s.pos[k] = v[k] - lo[k];

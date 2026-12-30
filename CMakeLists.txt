@@ -1333,6 +1333,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 音源リストの音源を同時に鳴らす可聴化
+    qt_add_executable(ofdx_test_aural_mix tests/test_aural_mix.cpp)
+    target_include_directories(ofdx_test_aural_mix PRIVATE src)
+    target_link_libraries(ofdx_test_aural_mix PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_aural_mix PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.aural_mix COMMAND ofdx_test_aural_mix)
+    if(UNIX)
+        set_tests_properties(acoustics.aural_mix PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # ホール解析タブの、席ごとの空間印象の分布
     qt_add_executable(ofdx_test_seat_spatial tests/test_seat_spatial.cpp)
     target_include_directories(ofdx_test_seat_spatial PRIVATE src)

@@ -13,7 +13,16 @@
 
 namespace ofd {
 
+// 同時に鳴らす音源の 1 つ。位置と指向性は AuralRenderJob::spatial.sources の同じ番号
+struct AuralVoice {
+    QString path, name;
+    double  level_dB = 0.0;               // 1 m での音圧レベル。音源どうしの差だけを使う
+};
+
 struct AuralRenderJob {
+    // 空でなければ、dryPath と rirPath の代わりに使う。それぞれの平均の強さ (RMS) を
+    // レベルに合わせ、位置ごとの RIR と畳み込んで足す。レベルが最大の音源の大きさは変えない
+    std::vector<AuralVoice> voices;
     QString dryPath, outPath;
     QString rirPath;                      // 空なら spatial から計算する
     SpatialRirJob spatial;
@@ -29,6 +38,7 @@ struct AuralRenderResult {
     SpatialRirStatus status = SpatialRirStatus::Ok;   // RIR の計算の結果
     SpatialRirResult rir;                 // 計算したとき
     acoustics::ConvolutionInfo info;
+    int reference = 0;                    // voices のうち、大きさを変えなかったもの
     int channels = 0;
     double seconds = 0.0;
     QtAcousticAdapter::RirResampleNote note;          // RIR のサンプリング周波数を変えたか
