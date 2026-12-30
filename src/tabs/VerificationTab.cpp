@@ -188,7 +188,7 @@ const bool s_i18n = [] {
               "here from the log (%1) in the working directory");
     I18n::reg("ver_time_reload", "⟳ 実行ログを再読込", "⟳ Reload run log");
     I18n::reg("ver_time_src_fmt", "読込元: %1 (%2 点)", "Source: %1 (%2 points)");
-    I18n::reg("ver_time_x", "step", "step");
+    I18n::reg("ver_time_x", "ステップ", "step");
     I18n::reg("ver_time_y", "log10 (平均振幅)", "log10 (mean amplitude)");
     I18n::reg("ver_time_thresh", "収束判定値", "convergence threshold");
     I18n::reg("ver_time_note", "▸ 高Q構造では時間を延長してください",
@@ -330,6 +330,9 @@ const bool s_i18n = [] {
               "(core/SeriesCompare)");
     I18n::reg("ver_uw_cross", "比較ソルバの選択",
               "the cross-check solver selection");
+    I18n::reg("ver_cross_fem", "FEM (周波数領域)", "FEM (Frequency)");
+    I18n::reg("ver_cross_stack", "多層膜の転送行列 (STACK)", "STACK");
+    I18n::reg("ver_cross_t3", "tidy3d (クラウド)", "tidy3d (Cloud)");
     return true;
 }();
 
@@ -1049,7 +1052,7 @@ void VerificationTab::loadReferenceCsv()
 {
     const QString path = QFileDialog::getOpenFileName(
         this, I18n::tr("ver_cross_load"), QString(),
-        QStringLiteral("CSV (*.csv *.txt);;All files (*)"));
+        QStringLiteral("CSV (*.csv *.txt);;") + I18n::tr("flt_all"));
     if (path.isEmpty()) return;
 
     // 読み方の規則は tidy3d タブと共有 (io/SeriesCsv)
@@ -1397,7 +1400,8 @@ void VerificationTab::refreshDomain()
     m_crossBox->clear();
     switch (d) {
         case Domain::Optical:
-            m_crossBox->addItems({ "RCWA", "STACK", "tidy3d (Cloud)" });
+            m_crossBox->addItems({ "RCWA", I18n::tr("ver_cross_stack"),
+                                   I18n::tr("ver_cross_t3") });
             break;
         case Domain::Acoustic:
             m_crossBox->addItems({ I18n::tr("ver_cross_ism"),
@@ -1407,7 +1411,7 @@ void VerificationTab::refreshDomain()
             m_crossBox->addItems({ I18n::tr("ver_cross_pe"), "BEM" });
             break;
         default:   // EM
-            m_crossBox->addItem("FEM (Frequency)");
+            m_crossBox->addItem(I18n::tr("ver_cross_fem"));
             break;
     }
 

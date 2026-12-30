@@ -18,6 +18,7 @@ class QLineEdit;
 class QPushButton;
 class QSpinBox;
 class QCheckBox;
+class QDoubleSpinBox;
 class QStackedWidget;
 class QTableWidget;
 class QTableWidgetItem;
@@ -48,6 +49,8 @@ public:
 
     // ツールバーの実行設定 (スレッド数など)。位相ライブラリの掃引が使う
     void setRunConfig(const RunConfig &cfg);
+    // 波長範囲を周波数1 (ofd / orcwa が解く周波数) に写す。範囲が不正なら何もしない
+    static bool wavelengthsToFrequency(Project &p);
 
 signals:
     void sweepLog(const QString &line);     // 位相ライブラリの進捗
@@ -58,6 +61,10 @@ private slots:
 private:
     void apply();
     void updateTpaWidgetState();
+    void refreshFrequencyNote();
+    bool m_applying = false;                    // apply() からの changed
+    QLabel *m_lambdaFreqNote = nullptr;
+    QPushButton *m_lambdaToFreq = nullptr;
     // mock の {mode === "…" && <Section…>} 相当: 選択モードのセクションだけ表示
     void updateModeSections();
     // S パラメータの書き出し (カーネルの test.snp → Touchstone / CSV)
@@ -165,7 +172,7 @@ private:
     QSpinBox    *m_phcRcwaLayer = nullptr;
     QPushButton *m_phcToRcwa    = nullptr;
     QLabel      *m_phcRcwaStatus = nullptr;
-    // 近傍界→遠方界変換 (ofd_post 連携は未実装 — 設定の保存のみ)
+    // 近傍界→遠方界変換 (ofd_post へは渡らない。画面に注記)
     QComboBox *m_nfffSurface;
     QLineEdit *m_nfffDistance;
     // S パラメータ (入力/出力ポート番号は S21 抽出の対象ポート対)
@@ -181,6 +188,7 @@ private:
     QComboBox *m_raySampling;
     QCheckBox *m_raySpecular, *m_rayDiffuse;
     QCheckBox *m_rayPolarized, *m_rayDispersion, *m_rayFresnel;
+    QDoubleSpinBox *m_rayAbbe;
     QCheckBox *m_rayVizEnable;
     MiniPlot  *m_rayPlot = nullptr;    // 光線図 (r–z 断面)
     // 追跡の実行 (optics/IlluminationTrace)。系は照明タブと共有の

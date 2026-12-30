@@ -55,7 +55,7 @@ const bool s_i18n = [] {
     I18n::reg("ant_rad_sll", "サイドローブレベル (SLL)", "Side-lobe level (SLL)");
     I18n::reg("ant_rad_fb", "フロントバック比 (F/B)", "Front-to-back ratio (F/B)");
     I18n::reg("ant_rad_gain", "ゲイン (dBi, 絶対)", "Gain (dBi, absolute)");
-    I18n::reg("ant_rad_dir", "指向性 (Directivity)", "Directivity");
+    I18n::reg("ant_rad_dir", "指向性利得", "Directivity");
     I18n::reg("ant_rad_eff", "放射効率 η_rad", "Radiation efficiency η_rad");
     I18n::reg("ant_rad_tot", "アンテナ効率 η_tot (整合損含む)",
               "Antenna efficiency η_tot (incl. mismatch loss)");

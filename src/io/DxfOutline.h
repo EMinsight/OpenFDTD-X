@@ -47,6 +47,9 @@ struct DxfLoop {
     bool   selfIntersecting = false;   // true なら area は信用できない
 };
 
+// 線分 1 本 (図面の単位のまま)
+struct DxfLine { double x1 = 0, y1 = 0, x2 = 0, y2 = 0; };
+
 struct DxfOutline {
     bool ok = false;
     DxfUnit unit = DxfUnit::Unknown;
@@ -54,6 +57,12 @@ struct DxfOutline {
     int openPolylines = 0;     // 閉じていない LWPOLYLINE の本数
     int lineSegments = 0;      // LINE の本数 (輪郭には組み立てない)
     int skippedEntities = 0;   // 読まなかった実体 (CIRCLE / SPLINE など)
+    // 間取りの読み取り (io/FloorPlanImport) 用: LINE と、LWPOLYLINE・POLYLINE の辺を
+    // 開閉を問わずすべて並べたもの。円弧の辺は弦。POLYLINE は面積の計算では
+    // 従来どおり skippedEntities に数え、本数を oldPolylines に入れる
+    QVector<DxfLine> lines;
+    int oldPolylines = 0;
+    int arcEdges = 0;          // lines のうち、本当は円弧の LWPOLYLINE の辺
     double bbox[4] = { 0, 0, 0, 0 };   // xmin, ymin, xmax, ymax
     bool hasBBox = false;
 };

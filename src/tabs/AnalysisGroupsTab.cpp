@@ -36,7 +36,7 @@ namespace {
 const bool s_i18n = [] {
     ofd::I18n::reg("ag_title", "解析グループ", "Analysis Groups");
     ofd::I18n::reg("ag_hint",
-        "モニター+スクリプトをまとめた再利用可能なポスト処理単位。Lumerical の Analysis Group 相当。\n"
+        "モニターとスクリプトをひとまとめにした、再利用できるポスト処理の単位です。\n"
         "同じ解析を異なるシミュレーションで使い回せます。",
         "Reusable post-processing units bundling monitors + scripts — the equivalent of "
         "Lumerical's Analysis Groups.\nThe same analysis can be reused across different simulations.");
@@ -285,7 +285,7 @@ void AnalysisGroupsTab::pickScript()
     }
     const QString path = QFileDialog::getOpenFileName(
         this, I18n::tr("ag_pick"), QFileInfo(grps[row].script).absolutePath(),
-        QStringLiteral("Python (*.py);;All files (*)"));
+        QStringLiteral("Python (*.py);;") + I18n::tr("flt_all"));
     if (path.isEmpty()) return;
     grps[row].script = path;
     m_p->touch();
@@ -383,9 +383,9 @@ void AnalysisGroupsTab::applyGroups()
         };
         if (QTableWidgetItem *ck = m_groups->item(i, 0))
             grps[i].enabled = (ck->checkState() == Qt::Checked);
-        grps[i].name = cell(1);
-        grps[i].monitors = cell(2);
-        grps[i].output = cell(3);
+        grps[i].name = tabhelp::storedDefault(cell(1));
+        grps[i].monitors = tabhelp::storedDefault(cell(2));
+        grps[i].output = tabhelp::storedDefault(cell(3));
     }
     m_p->touch();
 }
@@ -405,11 +405,11 @@ void AnalysisGroupsTab::rebuildGroups()
         ck->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
         ck->setCheckState(grps[i].enabled ? Qt::Checked : Qt::Unchecked);
         m_groups->setItem(i, 0, ck);
-        auto *nm = new QTableWidgetItem(grps[i].name);
+        auto *nm = new QTableWidgetItem(tabhelp::shownDefault(grps[i].name));
         nm->setForeground(QColor("#0078D4"));    // badge acc 相当
         m_groups->setItem(i, 1, nm);
-        m_groups->setItem(i, 2, new QTableWidgetItem(grps[i].monitors));
-        m_groups->setItem(i, 3, new QTableWidgetItem(grps[i].output));
+        m_groups->setItem(i, 2, new QTableWidgetItem(tabhelp::shownDefault(grps[i].monitors)));
+        m_groups->setItem(i, 3, new QTableWidgetItem(tabhelp::shownDefault(grps[i].output)));
         // スクリプトは読取専用 (「スクリプトを選択…」で設定する)
         auto *sc = new QTableWidgetItem(
             grps[i].script.isEmpty() ? QStringLiteral("—")
@@ -461,7 +461,7 @@ void AnalysisGroupsTab::rebuildMonitorChoices()
     const QVector<MonitorRow> &mons = m_p->monitors();
     QStringList names;
     for (const MonitorRow &m : mons)
-        names << QStringLiteral("%1 (%2)").arg(m.name, m.type);
+        names << QStringLiteral("%1 (%2)").arg(m.name, I18n::tr("mon_s_" + m.type));
     if (names == m_monNames) return;      // 変化なし (changed() の度の再構築を避ける)
     m_monNames = names;
     m_monitors->clear();

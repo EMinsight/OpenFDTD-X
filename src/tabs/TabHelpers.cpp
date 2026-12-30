@@ -386,5 +386,137 @@ QString saveTextFile(QWidget *parent, const QString &caption,
     return path;
 }
 
+
+// ── 既定値の表示名 ──────────────────────────────────────────────────────────
+namespace {
+struct DefaultLabel { const char *stored, *ja, *en; };   // en = nullptr は stored
+const DefaultLabel kDefaultLabels[] = {
+    // レンズの表 (core/Project.cpp の既定の処方)
+    { "Object",         "物体面",              nullptr },
+    { "Stop",           "絞り",                nullptr },
+    { "L1 front",       "L1 前面",             nullptr },
+    { "L1 back",        "L1 後面",             nullptr },
+    { "L2 front (neg)", "L2 前面 (負レンズ)",  nullptr },
+    { "L2 back",        "L2 後面",             nullptr },
+    { "L3 front",       "L3 前面",             nullptr },
+    { "L3 back",        "L3 後面",             nullptr },
+    { "Image plane",    "像面",                nullptr },
+    // 解析グループ (core/Project.h defaultAnalysisGroups)
+    { "Q-factor analyzer",     "Q 値の解析",            nullptr },
+    { "Transmission spectrum", "透過スペクトル",        nullptr },
+    { "Mode source coupler",   "モード波源の結合",      nullptr },
+    { "NTFF analyzer",         "遠方界の解析",          nullptr },
+    { "S-matrix extractor",    "S 行列の抽出",          nullptr },
+    { "Polarization analyzer", "偏光の解析",            nullptr },
+    { "RT60 calculator",       "残響時間の計算",        nullptr },
+    { "Clarity (C80/D50)",     "明瞭度 (C80/D50)",      nullptr },
+    { "Auralization",          "可聴化",                nullptr },
+    { "Spatial impulse",       "空間インパルス応答",    nullptr },
+    { "TL analyzer",           "伝搬損失の解析",        nullptr },
+    { "Eigenray finder",       "固有音線の探索",        nullptr },
+    { "Beam pattern",          "指向性パターン",        nullptr },
+    { "Antenna patterns",      "アンテナの指向性",      nullptr },
+    { "S-parameter",           "S パラメータ",          nullptr },
+    { "SAR analyzer",          "SAR の解析",            nullptr },
+    { "3 time monitors",       "時間モニター 3 個",     nullptr },
+    { "2 frequency monitors",  "周波数モニター 2 個",   nullptr },
+    { "1 mode monitor",        "モードモニター 1 個",   nullptr },
+    { "6 box monitors",        "箱形のモニター 6 面",   nullptr },
+    { "N port monitors",       "ポートモニター N 個",   nullptr },
+    { "1 plane monitor",       "面モニター 1 個",       nullptr },
+    { "3 point monitors",      "点モニター 3 個",       nullptr },
+    { "binaural monitor",      "両耳モニター",          nullptr },
+    { "line monitors",         "線モニター",            nullptr },
+    { "range monitors",        "距離方向のモニター",    nullptr },
+    { "point monitors",        "点モニター",            nullptr },
+    { "sphere monitor",        "球面モニター",          nullptr },
+    { "feed monitor",          "給電点モニター",        nullptr },
+    { "volume monitor",        "体積モニター",          nullptr },
+    { "Stokes parameters",     "ストークスパラメータ",  nullptr },
+    { ".s2p Touchstone",       ".s2p (Touchstone 形式)", nullptr },
+    { "TL(range, depth)",      "伝搬損失 (距離・深さ)",  nullptr },
+    { "S11/S21 .sNp",          "S11/S21 (.sNp)",        nullptr },
+    { "Q値, 共振λ, FWHM",      "Q 値、共振波長、半値幅", "Q, resonance, FWHM" },
+    { "結合効率, η",           "結合効率 η",            "coupling efficiency η" },
+    { "遠方界 E(θ,φ)",         "遠方界 E(θ,φ)",         "far field E(θ,φ)" },
+    { "RT60(オクターブ)",      "RT60 (オクターブ帯域)", "RT60 (octave)" },
+    { ".wav (HRTF畳み込み)",   ".wav (HRTF を畳み込み)", ".wav (HRTF convolution)" },
+    { "反射面別エネルギー",    "反射面ごとのエネルギー", "energy by surface" },
+    { "ソナー指向性 B(θ,φ)",   "ソナーの指向性 B(θ,φ)", "sonar pattern B(θ,φ)" },
+    { "遠方界・ゲイン・効率",  "遠方界、利得、効率",    "far field, gain, efficiency" },
+    { "局所/全身SAR",          "局所・全身の SAR",      "local / whole-body SAR" },
+    // 水中音源の既定の信号 (core/Project.h)
+    { "chirp 3-5kHz", "チャープ 3〜5 kHz",  nullptr },
+    { "tone 12kHz",   "単一周波数 12 kHz",  nullptr },
+};
+
+// 表示だけに使うもの (物性データベースの一覧。読み戻さない)
+const DefaultLabel kShownOnly[] = {
+    { "W (Tungsten)",             "W (タングステン)",             nullptr },
+    { "Graphene (surface cond.)", "グラフェン (表面導電率)",      nullptr },
+    { "VO2 (phase change)",       "VO2 (相変化)",                 nullptr },
+    { "ITO (epsilon-near-zero)",  "ITO (ε が 0 に近い)",          nullptr },
+    { "Multi-coefficient",        "多係数モデル",                 nullptr },
+    { "Sampled",                  "補間",                         nullptr },
+    { "Sampled 3D",               "補間 (3D)",                    nullptr },
+    { "Sampled (T依存)",          "補間 (温度依存)",              "Sampled (T-dependent)" },
+    { "Drude",                    "ドルーデ",                     nullptr },
+    { "Lorentz",                  "ローレンツ",                   nullptr },
+    { "Drude+Lorentz",            "ドルーデ+ローレンツ",          nullptr },
+    { "Sellmeier",                "セルマイヤー",                 nullptr },
+    { "Kubo",                     "久保公式",                     nullptr },
+    { "vis–IR",                   "可視〜赤外",                   nullptr },
+    { "THz–IR",                   "テラヘルツ〜赤外",             nullptr },
+};
+
+QString labelOf(const DefaultLabel &d)
+{
+    if (I18n::instance().lang() == QLatin1String("en"))
+        return QString::fromUtf8(d.en ? d.en : d.stored);
+    return QString::fromUtf8(d.ja);
+}
+} // namespace
+
+QString shownDefault(const QString &stored)
+{
+    for (const DefaultLabel &d : kDefaultLabels)
+        if (stored == QString::fromUtf8(d.stored)) return labelOf(d);
+    for (const DefaultLabel &d : kShownOnly)
+        if (stored == QString::fromUtf8(d.stored)) return labelOf(d);
+    return stored;
+}
+
+QString storedDefault(const QString &shown)
+{
+    for (const DefaultLabel &d : kDefaultLabels)
+        if (shown == labelOf(d)) return QString::fromUtf8(d.stored);
+    return shown;
+}
+
+QString oneLanguage(const char *bilingual)
+{
+    const QString s = QString::fromUtf8(bilingual), lang = I18n::instance().lang();
+    const int cut = s.indexOf(QStringLiteral(" / "));
+    if (cut < 0 || lang == QLatin1String("both")) return s;
+    return lang == QLatin1String("en") ? s.mid(cut + 3) : s.left(cut);
+}
+
+QString materialLabel(const char *label)
+{
+    QString s = QString::fromUtf8(label);
+    const bool en = I18n::instance().lang() == QLatin1String("en");
+    static const struct { const char *from, *ja, *en; } kWords[] = {
+        { "fused silica",            "溶融石英",           "fused silica" },
+        { "sapphire, ordinary ray",  "サファイア、常光線", "sapphire, ordinary ray" },
+        { "rutile, ordinary ray",    "ルチル、常光線",     "rutile, ordinary ray" },
+        { "extraordinary ray",       "異常光線",           "extraordinary ray" },
+        { "Air / vacuum",            "空気・真空",         "Air / vacuum" },
+        { "無分散",                  "無分散",             "no dispersion" },
+    };
+    for (const auto &w : kWords)
+        s.replace(QString::fromUtf8(w.from), QString::fromUtf8(en ? w.en : w.ja));
+    return s;
+}
+
 } // namespace tabhelp
 } // namespace ofd

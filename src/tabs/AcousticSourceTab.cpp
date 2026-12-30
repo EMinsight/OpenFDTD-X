@@ -1,20 +1,29 @@
 // AcousticSourceTab.cpp
 #include "AcousticSourceTab.h"
+#include "Worker.h"
 #include "../core/Project.h"
 #include "../core/RoomMesh.h"
+#include "../acoustics/core/ArrayCoverage.h"
 #include "../acoustics/core/ArrayDirectivity.h"
 #include "../core/LevelSum.h"
 #include "../acoustics/qt/QtAcousticAdapter.h"
+#include "AuralRender.h"
+#include "SpatialRirPanel.h"
+#include "SpeakerSystemPanel.h"
 #include "../audio/AudioEditEngine.h"
 #include "../widgets/MiniPlot.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
 #include "TabHelpers.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -22,14 +31,17 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QThread>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -45,7 +57,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_tab_signal", "入力信号 (WAV)", "Input signal (WAV)");
     I18n::reg("asrc_tab_directivity", "指向性", "Directivity");
     I18n::reg("asrc_tab_array", "アレイ・ライン音源", "Array / line sources");
-    I18n::reg("asrc_tab_aural", "可聴化 / Auralization", "Auralization");
+    I18n::reg("asrc_tab_aural", "可聴化", "Auralization");
     // sources
     I18n::reg("asrc_sources_section", "音源一覧", "Sources");
     I18n::reg("asrc_src_hint_uw",
@@ -53,11 +65,8 @@ const bool s_i18n = [] {
               "Place sonar transmitters and underwater sources. WAV/PCM, chirp "
               "and tone signals can be fed directly.");
     I18n::reg("asrc_src_hint_room",
-              "AFMG EASE / Odeon 風のスピーカー配置。CLF/GLL指向性ファイルは"
-              "パーサ未実装 — ファイル名の記録のみ。",
-              "AFMG EASE / Odeon style loudspeaker placement. CLF/GLL "
-              "directivity files: parser not implemented — only the file name "
-              "is recorded.");
+              "スピーカーの配置です。種類を「指向性」にした音源は、指向性ページで決めた形になります。",
+              "Loudspeaker placement. A source of the type “Directional” has the shape set on the Directivity page.");
     I18n::reg("asrc_col_name", "名前", "Name");
     I18n::reg("asrc_col_kind", "種類", "Type");
     I18n::reg("asrc_col_pos", "位置 (x,y,z)", "Position (x,y,z)");
@@ -73,24 +82,10 @@ const bool s_i18n = [] {
     I18n::reg("asrc_btn_clflib", "CLF/GLL ライブラリ", "CLF/GLL library");
     // ボタンが「押せない理由」を文言とツールチップの両方で示す
     // (無効化されているだけでは理由が分からない — CLAUDE.md 絶対規則 5)
-    I18n::reg("asrc_btn_clflib_ni", "CLF/GLL (未実装)",
-              "CLF/GLL (not impl.)");
+    I18n::reg("asrc_btn_clflib_ni", "CLF/GLL (読めません)", "CLF/GLL (cannot be read)");
     I18n::reg("asrc_clflib_note",
-              "▸ CLF/GLL パーサは未実装です。指向性は「種別」列の"
-              "解析モデル (無指向 / カーディオイド / 指向性) を"
-              "使ってください。",
-              "▸ The CLF/GLL parser is not implemented. Use the analytic "
-              "directivity models in the \"Kind\" column "
-              "(omni / cardioid / directional) instead.");
-    I18n::reg("asrc_clflib_tip",
-              "CLF/GLL パーサは未実装です — 指向性は解析モデル "
-              "(無指向 / カーディオイド等) を使ってください。"
-              "下の「CLF/GLL ファイル」欄はファイル名を記録するだけで、"
-              "指向性データは読み込みません。",
-              "The CLF/GLL parser is not implemented — use an analytic "
-              "directivity model (omni / cardioid / …) instead. The "
-              "\"CLF/GLL file\" field below only records a file name; no "
-              "directivity data is read from it.");
+              "▸ CLF / GLL は読めません。測定値を CSV か FRD に書き出して、指向性ページで読み込んでください。",
+              "▸ CLF and GLL files cannot be read. Export the measured data as CSV or FRD and load them on the Directivity page.");
     // 信号 (WAV) の選択導線 — 「信号」列は自由記述だがファイル選択の導線が
     // 無かったため、選択行に対してファイルを割り当てられるようにする
     I18n::reg("asrc_btn_sigpick", "🎵 信号 (WAV) を選択…",
@@ -125,7 +120,7 @@ const bool s_i18n = [] {
               "選択した行の「信号」列を空にします。",
               "Clears the “Signal” cell of the selected row.");
     I18n::reg("asrc_btn_preset", "プリセット", "Presets");
-    I18n::reg("asrc_col_spl_room", "SPL@1m [dB]", "SPL@1m [dB]");
+    I18n::reg("asrc_col_spl_room", "1 m の SPL [dB]", "SPL@1m [dB]");
     I18n::reg("asrc_col_spl_uw", "SL [dB re μPa·m]", "SL [dB re μPa·m]");
     I18n::reg("asrc_new_src", "新規音源", "New source");
     // 音源一覧はモデル (.ofdx) に保存されるが、まだソルバー入力には
@@ -169,15 +164,16 @@ const bool s_i18n = [] {
               "現在の波源 %1 個を、音源リストの有効な音源 %2 個で"
               "置き換えます。\n\n反映されるのは位置と指向性です — 種類が"
               "カーディオイドの行は向きつきのカーディオイド、無指向の行は無指向"
-              "になります (バイポーラ・指向性は 1 次パターンで表せないので"
-              "無指向)。WAV・レベルはソルバへは渡りません (可聴化・解析側で"
+              "になります。種類が「指向性」の行は、指向性ページが一次指向性なら"
+              "その形で渡ります (それ以外の形とバイポーラは無指向)。WAV・レベルはソルバへは渡りません (可聴化・解析側で"
               "使用します)。振幅・位相・内部抵抗と feed ごとのゲイン・遅延は"
               "既定値になります。よろしいですか？",
               "Replace the current %1 feed(s) with the %2 enabled source(s) of "
               "this list?\n\nPositions and directivity are applied — cardioid "
-              "rows become cardioid feeds with their aim, omni rows stay omni "
-              "(bipolar / directional cannot be expressed as a first-order "
-              "pattern and are applied as omni). WAV and level are not passed "
+              "rows become cardioid feeds with their aim, omni rows stay omni. "
+              "Directional rows are passed as they are when the Directivity "
+              "page is set to a first-order pattern (other shapes and bipolar "
+              "are applied as omni). WAV and level are not passed "
               "to the solver (they are used by auralization / analysis). "
               "Amplitude, phase, internal impedance and the per-feed gain / "
               "delay are set to their defaults.");
@@ -190,10 +186,10 @@ const bool s_i18n = [] {
               "• %1 row(s) are bipolar / directional, which the solvers' "
               "first-order pattern cannot express — applied as omni.");
     I18n::reg("asrc_sync_noaim",
-              "・%1 行はカーディオイドですが向き (例: +X / -Z 30° / 0,0,-1) が"
+              "・%1 行は指向性がありますが向き (例: +X / -Z 30° / 0,0,-1) が"
               "読めません。🔌 音響ソルバ連携タブの feed 表で向きを入れてください"
               " (向きの無い指向性ではソルバーが止まります)。",
-              "• %1 cardioid row(s) have an aim that cannot be read (e.g. +X / "
+              "• %1 row(s) with a directivity have an aim that cannot be read (e.g. +X / "
               "-Z 30° / 0,0,-1). Enter the aim in the feed table of the "
               "Acoustic Solver tab (the solvers stop on a directivity without "
               "an aim).");
@@ -222,12 +218,12 @@ const bool s_i18n = [] {
               "The feeds were not changed.");
     I18n::reg("asrc_sync_note",
               "▸ ソルバ (計算実行) が使う点音源は「④波源」タブの feed です。"
-              "上の反映ボタンで有効行の位置と指向性 (カーディオイド + 向き) を"
+              "上の反映ボタンで有効行の位置と指向性 (一次指向性と向き) を"
               "feed へ書き込めます。WAV・レベルは可聴化/解析用でソルバへは"
               "渡りません (レベル [dB] は校正が無いため振幅へ換算しません)。",
               "▸ The point sources the solver (run button) uses are the feeds "
               "of the ④ Sources tab. The apply button above writes the "
-              "positions and directivity (cardioid + aim) of the enabled rows "
+              "positions and directivity (first order, with the aim) of the enabled rows "
               "into the feeds. WAV and level are for auralization / analysis "
               "and are not passed to the solver (level [dB] is not converted "
               "to an amplitude because there is no calibration).");
@@ -251,14 +247,27 @@ const bool s_i18n = [] {
     I18n::reg("asrc_drive_hint",
               "有効な音源と 1 番目の有効な受音点の位置から、直接音の距離・"
               "到達時刻・受音レベルを求めます。レベルは各音源の「基準SPL @1m」"
-              "から自由音場の逆二乗則 −20·log10(d) で引いた値で、室の反射は"
-              "含みません (直接音のみ)。上の 3 つのチェックがここに効きます。",
+              "から自由音場の逆二乗則 −20·log10(d) で引き、音源の種類と向きに"
+              "よる差を足した値です。室の反射は含みません (直接音のみ)。"
+              "種類が「指向性」の音源は、指向性ページの形と帯域を使います。"
+              "バイポーラは形が 1 つに決まらないので、差を 0 とします。"
+              "上の 3 つのチェックがここに効きます。",
               "From the positions of the enabled sources and the first enabled "
               "receiver: direct-sound distance, arrival time and level. The "
               "level is each source's reference SPL at 1 m less the free-field "
-              "inverse-square loss -20 log10(d); room reflections are not "
-              "included (direct sound only). The three check boxes above act "
-              "here.");
+              "inverse-square loss -20 log10(d), plus the difference due to the "
+              "type and aim of the source. Room reflections are not included "
+              "(direct sound only). A source of the type “Directional” uses "
+              "the shape and band of the Directivity page. Bipolar has no "
+              "single shape, so its difference is taken as 0. The three check "
+              "boxes above act here.");
+    I18n::reg("asrc_dr_dir", "向きの差 [dB]", "Off-axis [dB]");
+    I18n::reg("asrc_dr_away",
+              " %1 は受音点のほうを向いていません (向きの差が −12 dB より小さい)。音源リストの「向き」を確かめてください。",
+              " %1 does not point at the receiver (more than 12 dB off the axis level). Check the aim in the source list.");
+    I18n::reg("asrc_dr_noaim",
+              " 向きの差が「—」の音源は、向きか指向性が決まらないので無指向として足しています。",
+              " Sources shown with “—” have no usable aim or directivity and are added as omnidirectional.");
     I18n::reg("asrc_dr_src",    "音源",           "Source");
     I18n::reg("asrc_dr_dist",   "距離 [m]",       "Distance [m]");
     I18n::reg("asrc_dr_arrive", "到達 [ms]",      "Arrival [ms]");
@@ -338,7 +347,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_hpf_chk", "DC除去 20Hz", "DC removal 20 Hz");
     I18n::reg("asrc_lib_section", "ライブラリ", "Library");
     I18n::reg("asrc_lib_hint",
-              "可聴化・明瞭度評価に使う無響録音 (anechoic recordings) の"
+              "可聴化・明瞭度評価に使う無響録音の"
               "推奨素材一覧 (用途の指針)。",
               "Recommended anechoic recording material for auralization and "
               "intelligibility work (guidance, not files).");
@@ -384,7 +393,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_preview_fail", "読み込み失敗: %1", "Load failed: %1");
     // 未読込時は数値を出さない ("—")
     I18n::reg("asrc_preview_none",
-              "RMS: — · Peak: — · Crest factor: —",
+              "RMS: — · ピーク: — · 波高率: —",
               "RMS: — · Peak: — · Crest factor: —");
     I18n::reg("asrc_preview_placeholder",
               "▸ ファイル未選択 — 波形は形状のプレースホルダで、実測値では"
@@ -395,7 +404,7 @@ const bool s_i18n = [] {
               "RMS / Peak / crest factor.");
     // 書式は日英共通 (数値と単位のみ)
     I18n::reg("asrc_preview_stats",
-              "RMS: %1 dBFS · Peak: %2 dBFS · Crest factor: %3 dB",
+              "RMS: %1 dBFS · ピーク: %2 dBFS · 波高率: %3 dB",
               "RMS: %1 dBFS · Peak: %2 dBFS · Crest factor: %3 dB");
     // WAV 試聴 (外部 CLI プレイヤ — QtMultimedia は使わない)
     I18n::reg("asrc_listen_title", "WAV 試聴", "WAV preview");
@@ -412,94 +421,96 @@ const bool s_i18n = [] {
     // directivity
     I18n::reg("asrc_dir_section", "指向性パターン", "Directivity");
     I18n::reg("asrc_dir_hint",
-              "音源の放射特性。CLF (Common Loudspeaker Format) / GLL (Generic "
-              "Loudspeaker Library) / 測定 polar データ / 解析モデルから選択 "
-              "(CLF/GLL はパーサ未実装 — ファイル名の記録のみ)。",
-              "Radiation characteristics of the source. Choose from CLF (Common "
-              "Loudspeaker Format) / GLL (Generic Loudspeaker Library) / "
-              "measured polar data / analytic models. (CLF/GLL parser not "
-              "implemented — only the file name is recorded.)");
-    I18n::reg("asrc_model_section", "モデル選択", "Model");
+              "音源リストで種類を「指向性」にした音源の形です。同時駆動の見積りに使います。"
+              "音響ソルバーへ渡せるのは一次指向性だけです。",
+              "The shape of the sources whose type is “Directional” in the source list. It is used by the level estimate. "
+              "Only first-order patterns can be passed to the acoustic solvers.");
+    I18n::reg("asrc_dk", "形の決め方", "Shape from");
+    I18n::reg("asrc_dk0", "一次指向性 (カーディオイドなど)", "First-order pattern (cardioid etc.)");
+    I18n::reg("asrc_dk1", "円形ピストン (口径から計算)", "Circular piston (from the diameter)");
+    I18n::reg("asrc_dk2", "ホーン (公称の指向角)", "Horn (nominal coverage)");
+    I18n::reg("asrc_dk3", "ラインアレイの要素 (高さから計算)", "Line array element (from the height)");
+    I18n::reg("asrc_dk4", "測定した指向性 (CSV / FRD)", "Measured directivity (CSV / FRD)");
+    I18n::reg("asrc_dn0",
+              "音圧が a + (1 − a)·cosθ に比例する形で、どの帯域でも同じです。",
+              "The pressure follows a + (1 − a)·cosθ, the same in every band.");
+    I18n::reg("asrc_dn1",
+              "広い壁に埋めた、一様に動く円板の式です。壁の後ろへは音が出ません。箱に入ったスピーカーでは、低い音ほど後ろへ回り込むので、"
+              "この式より広がります。値は 1 オクターブの帯域のエネルギー平均です。",
+              "The formula for a disc that moves uniformly in a large wall. No sound goes behind the wall. With a loudspeaker in a "
+              "box, low frequencies bend round to the rear, so the real pattern is wider. Values are energy means over an octave.");
+    I18n::reg("asrc_dn2",
+              "正面から 6 dB 下がる方向までの全幅を入れます。角度の 2 乗で下がり、−20 dB で止まる形で、どの帯域でも同じとみなします。",
+              "Enter the full width between the directions 6 dB below the axis. The level falls with the square of the angle down to "
+              "−20 dB, and is taken as the same in every band.");
+    I18n::reg("asrc_dn3",
+              "縦に長い音源 1 台の形です。垂直は高さの分だけ一様に鳴る直線音源の式、水平は公称の指向角で、方位と仰角の積とみなします。"
+              "何台か積んだときの形は「アレイ・ライン音源」ページで計算します。値は 1 オクターブの帯域のエネルギー平均です。",
+              "The shape of one tall element: vertically the formula for a uniform line source of that height, horizontally the "
+              "nominal coverage, taken as the product of azimuth and elevation. The Array page computes a stack of them. Values "
+              "are energy means over an octave.");
+    I18n::reg("asrc_dn4",
+              "水平面と垂直面の間の向きは、2 つの面の値から補います。縦長の音源のように片方の面だけ鋭い形では、指向係数が実際より"
+              "小さめに出ます。値は 1 オクターブの帯域のエネルギー平均です。測った周波数の外は、"
+              "端の値のままです。読み込んだ測定値は、ホール解析タブのスピーカーでも選べます。",
+              "Directions between the two planes are interpolated from both. When only one plane is narrow, as with a tall source, Q "
+              "comes out lower than it really is. Values are energy means over an octave; outside the "
+              "measured frequencies the end value is kept. The loaded data can also be chosen for the loudspeakers of the Hall "
+              "Analysis tab.");
+    I18n::reg("asrc_dn4_none",
+              "測定値がまだありません。「読み込む」で選んでください。それまでは無指向として扱います。",
+              "There are no measured data yet. Choose them with “Load”. Until then the source is treated as omnidirectional.");
+    I18n::reg("asrc_model_section", "指向性の形", "Shape");
     I18n::reg("asrc_m_omni", "無指向性", "Omni");
     I18n::reg("asrc_m_card", "カーディオイド", "Cardioid");
     I18n::reg("asrc_m_super", "スーパーカーディオイド", "Supercardioid");
     I18n::reg("asrc_m_hyper", "ハイパーカーディオイド", "Hypercardioid");
-    I18n::reg("asrc_m_fig8", "双指向性 (Fig-8)", "Figure-8");
-    I18n::reg("asrc_s_piston", "円形ピストン", "Circular piston");
-    I18n::reg("asrc_s_horn", "ホーン (CD型)", "Horn (CD type)");
-    I18n::reg("asrc_s_line", "ラインアレイ要素", "Line array element");
-    I18n::reg("asrc_s_clf", "CLF/GLL ファイル", "CLF/GLL file");
-    I18n::reg("asrc_s_measured", "測定 polar (.txt)", "Measured polar (.txt)");
-    I18n::reg("asrc_gll_section", "CLF/GLL ファイル", "Loudspeaker file");
-    I18n::reg("asrc_origin", "参照点 (origin)", "Reference point (origin)");
-    I18n::reg("asrc_o_acoustic", "音響中心", "Acoustic centre");
-    I18n::reg("asrc_o_physical", "物理中心", "Physical centre");
-    I18n::reg("asrc_o_custom", "カスタム", "Custom");
-    I18n::reg("asrc_freqres", "周波数分解能", "Frequency resolution");
-    I18n::reg("asrc_f_oct", "1オクターブ", "1 octave");
-    I18n::reg("asrc_f_third", "1/3オクターブ", "1/3 octave");
-    I18n::reg("asrc_f_sixth", "1/6オクターブ", "1/6 octave");
-    I18n::reg("asrc_f_narrow", "狭帯域", "Narrow band");
-    I18n::reg("asrc_angres", "角度分解能", "Angular resolution");
-    I18n::reg("asrc_angres_val", "5° × 5° (球面)", "5° × 5° (spherical)");
+    I18n::reg("asrc_m_fig8", "双指向性", "Figure-8");
+    I18n::reg("asrc_dp_pattern", "種類", "Pattern");
+    I18n::reg("asrc_dp_dia", "振動板の直径", "Diaphragm diameter");
+    I18n::reg("asrc_dp_h", "水平の指向角", "Horizontal coverage");
+    I18n::reg("asrc_dp_v", "垂直の指向角", "Vertical coverage");
+    I18n::reg("asrc_dp_height", "音源の高さ", "Source height");
+    I18n::reg("asrc_dp_data", "測定値", "Data");
+    I18n::reg("asrc_dp_load", "📂 読み込む…", "📂 Load…");
+    I18n::reg("asrc_dp_nodata", "(なし)", "(none)");
+    I18n::reg("asrc_dp_filter", "指向性の測定値 (*.csv *.txt *.frd);;すべてのファイル (*)",
+              "Measured directivity (*.csv *.txt *.frd);;All files (*)");
+    I18n::reg("asrc_dp_formats",
+              "1 行目が「angle, 125, 250, …」(水平だけ) か「plane, angle, 125, …」(plane は H か V) の CSV、または角度ごとの"
+              "周波数特性 (FRD。ファイル名に「hor 30」「ver -10」のように面と角度) を、全部まとめて選びます。CLF / GLL / XGLC / SPK / "
+              "SO8 は読めません。",
+              "Choose a CSV whose first line is “angle, 125, 250, …” (horizontal only) or “plane, angle, 125, …” (plane is H or V), "
+              "or one frequency response per angle (FRD, with the plane and angle in the name, such as “hor 30” or “ver -10”), all "
+              "together. CLF, GLL, XGLC, SPK and SO8 files cannot be read.");
+    I18n::reg("asrc_dp_info", "水平 %1 方向、垂直 %2、%3〜%4 Hz。", "%1 horizontal directions, vertical: %2, %3 to %4 Hz.");
+    I18n::reg("asrc_dp_vn", "%1 方向", "%1 directions");
+    I18n::reg("asrc_dp_v0", "なし (正面の軸のまわりに対称とみなします)", "none (taken as symmetric about the axis)");
+    I18n::reg("asrc_dp_band", "図と見積りの帯域", "Band of the plot and the estimate");
+    I18n::reg("asrc_dp_csv", "帯域ごとの指向性を CSV に保存…", "Save the directivity per band as CSV…");
+    I18n::reg("asrc_dp_csv_ok", "保存しました: %1", "Saved: %1");
+    I18n::reg("asrc_dp_csv_ng", "保存できませんでした: %1", "Could not be saved: %1");
     I18n::reg("asrc_band_section", "周波数別指向性", "Per-band directivity");
-    // 帯域表の出所を明示する (解析式の実計算 / ファイル未解析)
-    I18n::reg("asrc_band_note_model",
-              "一次指向性モデル r(θ) = a + b·cosθ は周波数非依存のため、"
-              "全帯域で同じ値になります (表の値は閉形式の実計算: "
-              "-6dB 全角 = 2·acos((10^(-6/20)(a+b)−a)/b)、"
-              "Q = (a+b)²/(a²+b²/3)、DI = 10·log10 Q)。"
-              "実機の帯域別指向性には CLF/GLL または測定 polar が必要です"
-              " (パーサ未実装)。",
-              "The first-order model r(θ) = a + b·cosθ is frequency "
-              "independent, so every band shares the same value (computed in "
-              "closed form: -6 dB full angle = 2·acos((10^(-6/20)(a+b)−a)/b), "
-              "Q = (a+b)²/(a²+b²/3), DI = 10·log10 Q). Per-band data of a real "
-              "loudspeaker needs CLF/GLL or measured polar data (parser not "
-              "implemented).");
-    I18n::reg("asrc_band_note_file",
-              "CLF/GLL・測定 polar はパーサ未実装のため、帯域別の値を算出"
-              "できません (「—」)。解析モデル (円形ピストン / ホーン / "
-              "ラインアレイ要素) を選ぶと、選択中の一次指向性モデルの理論値を"
-              "表示します。",
-              "The CLF/GLL and measured-polar parsers are not implemented, so "
-              "per-band values cannot be computed (shown as “—”). Selecting an "
-              "analytic source (circular piston / horn / line-array element) "
-              "shows the theoretical values of the selected first-order model.");
     I18n::reg("asrc_col_band", "帯域", "Band");
-    I18n::reg("asrc_col_h6", "水平 -6dB", "Horizontal -6dB");
-    I18n::reg("asrc_col_v6", "垂直 -6dB", "Vertical -6dB");
-    I18n::reg("asrc_col_q", "Q値", "Q");
-    I18n::reg("asrc_polar_section", "可視化", "Polar plot preview");
+    I18n::reg("asrc_col_h6", "水平 -6 dB の幅", "Horizontal -6 dB width");
+    I18n::reg("asrc_col_v6", "垂直 -6 dB の幅", "Vertical -6 dB width");
+    I18n::reg("asrc_col_q", "指向係数 Q", "Q");
+    I18n::reg("asrc_polar_section", "指向性の図", "Polar plot");
     I18n::reg("asrc_polar_hint",
-              "水平面 (azimuth) ポーラパターン — 一次指向性モデル "
-              "r = a + b·cosθ (周波数非依存)",
-              "Horizontal (azimuth) polar pattern — first-order model "
-              "r = a + b·cosθ (frequency-independent)");
-    I18n::reg("asrc_polar_note_clf",
-              "CLF/GLL・測定 polar のパーサは未実装 — 表示は選択中の解析モデル"
-              " (一次指向性) の理論パターンです。",
-              "CLF/GLL and measured-polar parsers are not implemented — the "
-              "plot shows the theoretical pattern of the selected analytic "
-              "(first-order) model.");
-    I18n::reg("asrc_fr_section", "周波数特性",
-              "Frequency response (on-axis)");
+              "正面が 0 dB、外側の円から内へ 6 dB ずつです。緑の実線が水平面、橙の破線が垂直面。左半分は、水平面では音源から見て左、"
+              "垂直面では上です。",
+              "The axis is 0 dB and each circle inwards is 6 dB less. Green solid line: horizontal plane; orange dashed line: "
+              "vertical plane. The left half is the left of the source in the horizontal plane, and up in the vertical plane.");
+    I18n::reg("asrc_fr_section", "正面の周波数特性", "On-axis frequency response");
     I18n::reg("asrc_fr_note_model",
-              "一次指向性モデルの軸上応答は定義上フラット (0 dB, 相対) — "
-              "周波数依存性を持ちません。実機の周波数特性を表示するには "
-              "CLF/GLL または測定データが必要です (パーサ未実装)。",
-              "The on-axis response of a first-order model is flat by "
-              "definition (0 dB, relative) — it has no frequency dependence. "
-              "Showing a real device response needs CLF/GLL or measured data "
-              "(parser not implemented).");
+              "計算で決めた形は、正面を基準にしています。正面の周波数特性は含まないので、どの周波数でも 0 dB です。",
+              "Computed shapes are relative to the axis. They do not contain an on-axis response, so it is 0 dB at every frequency.");
     I18n::reg("asrc_fr_note_file",
-              "CLF/GLL・測定 polar は未解析のため、軸上周波数特性を表示"
-              "できません (グラフは空)。",
-              "CLF/GLL and measured polar data are not parsed, so the on-axis "
-              "frequency response cannot be shown (empty plot).");
+              "測ったままのレベルです。見積りには使いません (使うのは正面との差だけです)。",
+              "The level as measured. It is not used in the estimate (only the difference from the axis is).");
     // array
-    I18n::reg("asrc_array_section", "ラインアレイ (EASE / D&B / L-Acoustics 風)",
-              "Line array (EASE / D&B / L-Acoustics style)");
+    I18n::reg("asrc_array_section", "ラインアレイ (EASE / d&&b / L-Acoustics 風)",
+              "Line array (EASE / d&&b / L-Acoustics style)");
     I18n::reg("asrc_array_hint",
               "複数スピーカーをライン状に配置し、各要素の遅延・ゲインで指向性を制御。"
               "コンサートホール・PA システム設計に必須。",
@@ -522,24 +533,42 @@ const bool s_i18n = [] {
     I18n::reg("asrc_uniform", "均一性目標", "Uniformity target");
     I18n::reg("asrc_grating", "蜂巣構造防止 (グレーティングローブ抑制)",
               "Grating lobe suppression");
-    I18n::reg("asrc_airabs", "Air absorption 補償",
+    I18n::reg("asrc_airabs", "空気吸収の補償",
               "Air absorption compensation");
     I18n::reg("asrc_steer_unit", "° (下向き正)", "° (down positive)");
-    // 「未実装」ではなく「この画面の量には効かない」— 理由を取り違えると
-    // 実装すれば絵が変わると読めてしまう
-    I18n::reg("asrc_why_airabs",
-              "この節が描くのは最大を 0 dB とした相対パターンで、空気吸収は"
-              "同じ半径の全方向に共通の減衰なので形が変わりません "
-              "(補償が効くのは距離を決めたときの周波数特性です)",
-              "this section draws a pattern normalised to 0 dB at its maximum, "
-              "and air absorption attenuates every direction at the same "
-              "radius equally, so the shape does not change (compensation "
-              "acts on the frequency response at a stated distance)");
-    I18n::reg("asrc_why_render",
-              "この画面からは実行できません (畳み込みは可聴化タブが行います。"
-              "下の A/B 比較で入力 WAV を引き渡せます)",
-              "it cannot be run from this screen (the auralization tab does "
-              "the convolution; the A/B button below hands over the input WAV)");
+    I18n::reg("asrc_air_tip",
+              "遠くを向いた箱ほど空気で高音が減る分を、箱ごと・帯域ごとに上げます。いちばん近くを向いた箱が 0 dB です。",
+              "Raises each box, band by band, by the treble the air takes on its longer throw. The box with the shortest "
+              "throw stays at 0 dB.");
+    I18n::reg("asrc_steer_note", "客席でいちばん小さい音が最も大きくなる向き: %1°", "Best angle for the quietest seat: %1 deg");
+    I18n::reg("asrc_top", "最上段の箱の高さ", "Height of the top box");
+    I18n::reg("asrc_ear", "耳の高さ (手前 / 奥)", "Ear height (front / back)");
+    I18n::reg("asrc_airstate", "気温 / 相対湿度", "Temperature / relative humidity");
+    I18n::reg("asrc_fit", "傾斜を客席に合わせる", "Fit the splay to the seats");
+    I18n::reg("asrc_fit_tip",
+              "最上段の箱を奥の席、最下段の箱を手前の席へ向けます。J カーブは下の箱ほど角度を増やし、バナナは等間隔にします。",
+              "Aims the top box at the back seats and the bottom box at the front seats. A J-curve opens up towards the "
+              "bottom; a banana has equal angles.");
+    I18n::reg("asrc_fit_ng", "この高さと範囲では作れません。最上段の高さか受聴範囲を変えてください。",
+              "Not possible with this height and range. Change the height of the top box or the listening range.");
+    I18n::reg("asrc_cov_section", "客席に沿ったレベル", "Level along the seats");
+    I18n::reg("asrc_cov_hint",
+              "席ごとに、箱までの実際の距離と角度で音を足し合わせます。空気吸収を含み、床や壁の反射と、箱そのものの周波数特性は含みません。"
+              "0 dB は箱 1 台の正面 1 m の大きさで、絶対 SPL ではありません。",
+              "At each seat the boxes are summed with their actual distance and angle. Air absorption is included; reflections "
+              "from the floor and walls and the response of the box itself are not. 0 dB is one box at 1 m on axis, not absolute SPL.");
+    I18n::reg("asrc_cov_x", "距離 [m]", "Distance [m]");
+    I18n::reg("asrc_cov_band", "帯域", "Band");
+    I18n::reg("asrc_cov_spread", "ばらつき [± dB]", "Spread [± dB]");
+    I18n::reg("asrc_cov_fn", "奥 − 手前 [dB]", "Back − front [dB]");
+    I18n::reg("asrc_cov_air", "奥の席の空気吸収 [dB]", "Air loss at the back [dB]");
+    I18n::reg("asrc_cov_comp", "補償の最大 [dB]", "Largest boost [dB]");
+    I18n::reg("asrc_cov_judge", "目標", "Target");
+    I18n::reg("asrc_cov_ok", "範囲内", "Within");
+    I18n::reg("asrc_cov_ng", "超過", "Exceeded");
+    I18n::reg("asrc_cov_legend", "青の実線: %1 のレベル。灰色の破線: 目標の幅 (±%2 dB、レベルの中央が中心)。",
+              "Blue solid line: level at %1. Grey dashed lines: the target width (±%2 dB around the middle of the levels).");
+    I18n::reg("asrc_cov_bad", "受聴範囲の奥を手前より遠くにしてください。", "The far end of the listening range must be beyond the near end.");
     // ── 合成された指向性 (実計算) ────────────────────────────────────────
     I18n::reg("asrc_beam_section", "合成された指向性 (鉛直面)",
               "Synthesised directivity (vertical plane)");
@@ -572,9 +601,9 @@ const bool s_i18n = [] {
               "lobe as strong as the main beam appears in another direction. "
               "Use a smaller spacing or a lower frequency.");
     I18n::reg("asrc_beam_bad",
-              "素子数・素子間隔が数値として読めないため合成できません。",
-              "The element count or spacing is not a number, so nothing can be "
-              "synthesised.");
+              "素子数 (1〜128) か素子間隔が正しくないため合成できません。",
+              "The element count (1 to 128) or the spacing is not valid, so "
+              "nothing can be synthesised.");
     // ── サブアレイ ───────────────────────────────────────────────────────
     I18n::reg("asrc_sub_single",
               "単発なので指向性は生まれません (低域では無指向)。",
@@ -601,54 +630,61 @@ const bool s_i18n = [] {
     I18n::reg("asrc_l_endfire", "エンドファイア", "End-fire");
     I18n::reg("asrc_l_cardioid", "カーディオイド", "Cardioid");
     I18n::reg("asrc_l_gradient", "勾配", "Gradient");
-    I18n::reg("asrc_rev_rear", "位相反転 (rear)", "Polarity invert (rear)");
+    I18n::reg("asrc_rev_rear", "後方の位相反転", "Polarity invert (rear)");
     I18n::reg("asrc_rev_chk", "ON (前方放射重視)",
               "ON (front radiation priority)");
-    I18n::reg("asrc_delay_rear", "遅延 (rear)", "Delay (rear)");
+    I18n::reg("asrc_delay_rear", "後方の遅延", "Delay (rear)");
     // aural
     I18n::reg("asrc_aural_section", "可聴化", "Auralization");
     I18n::reg("asrc_aural_hint",
-              "シミュレーション結果のIRF (Impulse Response) と入力WAVを畳み込み、"
-              "その空間で聴いた音を再現。<br/>ここで選ぶ入力 WAV が可聴化の音源に"
-              "なり、畳み込み処理は可聴化タブで実行します。",
-              "Convolves the simulated IRF (impulse response) with the input WAV "
-              "to reproduce the sound heard in that space.<br/>The input WAV chosen "
-              "here becomes the auralization source; the convolution itself runs "
-              "in the Auralization tab.");
+              "部屋の響き (RIR) と入力 WAV を畳み込んで、その場所で聞こえる音を作ります。RIR は、直方体の室なら観測点を選ぶだけで計算します。測定した RIR や外部ソルバーの RIR も選べます。",
+              "Convolves the room response (RIR) with the input WAV to make the sound heard at that place. For a box-shaped room, choose an observation point and the RIR is computed. A measured RIR or one from an external solver can be used too.");
     I18n::reg("asrc_conv_section", "畳み込み設定", "Convolution");
     I18n::reg("asrc_input_wav", "入力WAV", "Input WAV");
-    I18n::reg("asrc_recv_irf", "受音点 (IRF)", "Receiver (IRF)");
+    I18n::reg("asrc_recv_calc", "観測点 #%1 (%2, %3, %4) m — 鏡像法で計算",
+              "Observation point #%1 (%2, %3, %4) m, computed with image sources");
+    I18n::reg("asrc_recv_loaded", "RIR 分析の RIR: %1", "RIR of the RIR analysis: %1");
+    I18n::reg("asrc_recv_file", "%1 の RIR: %2", "RIR of %1: %2");
+    I18n::reg("asrc_oc_tip", "WAV の RIR を使うときは、出力のチャネル数は RIR と同じです。",
+              "With an RIR from a WAV file, the output has as many channels as the RIR.");
+    I18n::reg("asrc_hrtf_sphere", "剛な球の頭 (計算)", "Rigid sphere (computed)");
+    I18n::reg("asrc_out_tip", "フォルダを書かなければ、プロジェクト (未保存なら入力 WAV) と同じフォルダに書きます。",
+              "Without a folder, the file goes next to the project, or next to the input WAV if the project is not saved.");
+    I18n::reg("asrc_r_stop", "中止", "Stop");
+    I18n::reg("asrc_r_running", "レンダリング中… %1 %", "Rendering… %1 %");
+    I18n::reg("asrc_r_done", "書き出しました: %1\n%2ch、%3 s、最大 %4 dBFS。", "Written: %1\n%2 channels, %3 s, peak %4 dBFS.");
+    I18n::reg("asrc_r_clip",
+              " ⚠ %1 サンプルが頭打ちになっています。可聴化タブのゲインを「推奨ゲイン適用」にするか、32-bit float で書き出してください。",
+              " ⚠ %1 samples are clipped. Set the gain on the Auralization tab to the suggested gain, or write 32-bit float.");
+    I18n::reg("asrc_r_clip_float", " ⚠ %1 サンプルが 0 dBFS を超えています (再生すると歪みます)。",
+              " ⚠ %1 samples exceed 0 dBFS and will distort on playback.");
+    I18n::reg("asrc_r_resampled", "RIR のサンプリング周波数を %1 Hz から %2 Hz に変えました。", "The RIR was resampled from %1 Hz to %2 Hz.");
+    I18n::reg("asrc_r_nodry", "入力 WAV を選んでください。", "Choose an input WAV.");
+    I18n::reg("asrc_r_noout", "出力ファイルの名前を入れてください。", "Enter an output file name.");
+    I18n::reg("asrc_r_same", "出力ファイルが入力 WAV か RIR と同じです。別の名前にしてください。",
+              "The output file is the same as the input WAV or the RIR. Use another name.");
+    I18n::reg("asrc_r_overwrite", "%1 は既にあります。上書きしますか?", "%1 already exists. Overwrite it?");
+    I18n::reg("asrc_r_error", "書き出せませんでした (%1)", "Could not render (%1)");
+    I18n::reg("asrc_recv_irf",
+              "受音点 (RIR)",
+              "Receiver (RIR)");
     I18n::reg("asrc_p1", "P1_center (中央前列)", "P1_center (front centre)");
     I18n::reg("asrc_p2", "P2_left  (左サイド)", "P2_left (left side)");
     I18n::reg("asrc_p3", "P3_back  (後方)", "P3_back (rear)");
     I18n::reg("asrc_p4", "P4_balcony (バルコニー)", "P4_balcony (balcony)");
     I18n::reg("asrc_outch", "出力チャネル", "Output channels");
-    I18n::reg("asrc_oc_mono", "モノ", "Mono");
-    I18n::reg("asrc_oc_stereo", "ステレオ", "Stereo");
-    I18n::reg("asrc_oc_binaural", "バイノーラル (HRTF)", "Binaural (HRTF)");
-    I18n::reg("asrc_hrtf", "HRTFデータベース", "HRTF database");
-    I18n::reg("asrc_hrtf_personal", "個人化 HRTF (.sofa)",
-              "Personalised HRTF (.sofa)");
+    I18n::reg("asrc_hrtf",
+              "頭のモデル (HRTF)",
+              "Head model (HRTF)");
+    I18n::reg("asrc_hrtf_personal", "測定した頭 (SOFA ファイル…)",
+              "Measured head (SOFA file…)");
     I18n::reg("asrc_convmode", "畳み込み方式", "Convolution method");
     I18n::reg("asrc_conv_wired",
-              "入力 WAV は可聴化タブのドライ音源として保存され、受音点は"
-              "プロジェクトの受音点リストそのものです。レンダリング (畳み込み) は"
-              "可聴化タブで実行します。",
-              "The input WAV is stored as the auralization tab's dry source, "
-              "and the receiver list is the project's own. The rendering "
-              "(convolution) itself is run from the auralization tab.");
-    I18n::reg("asrc_oc_why",
-              "バイノーラルは HRTF データベース、Ambisonics / 5.1ch / 22.2ch は"
-              "デコーダが要ります。どちらも同梱していないため選べません "
-              "(畳み込みエンジンが出せるのはモノとステレオです)。",
-              "Binaural needs an HRTF database and Ambisonics / 5.1 / 22.2 "
-              "need a decoder; neither is bundled, so they cannot be chosen "
-              "(the convolution engine produces mono and stereo).");
+              "入力 WAV は可聴化タブのドライ音源と同じものです。複数チャネルの WAV は 1ch に混ぜます。室と吸音率は音響タブの設定を使います。",
+              "The input WAV is the same as the dry source on the Auralization tab. A multichannel WAV is mixed to one channel. The room and its absorption come from the Acoustics tab.");
     I18n::reg("asrc_hrtf_why",
-              "HRTF データベース (KEMAR / CIPIC / SADIE II) は第三者のデータで"
-              "同梱していないため選べません。",
-              "The HRTF databases (KEMAR / CIPIC / SADIE II) are third-party "
-              "data and are not bundled, so they cannot be selected.");
+              "剛な球の頭は計算で求めます。耳介が無いので、上下と前後は聞き分けにくくなります。測定したデータベース (KEMAR / CIPIC / SADIE II) は第三者のもので、同梱していません。配布元の SOFA ファイルを「測定した頭」で選べば使えます。",
+              "The rigid-sphere head is computed. It has no outer ear, so up/down and front/back are hard to tell apart. The measured databases (KEMAR / CIPIC / SADIE II) belong to third parties and are not bundled; choose their SOFA file under \"Measured head\".");
     I18n::reg("asrc_cv_why",
               "畳み込みエンジンは FFT の重畳加算で固定です。直接畳み込みと"
               "分割畳み込みの違いは実時間処理の遅延と CPU 負荷で、"
@@ -656,7 +692,9 @@ const bool s_i18n = [] {
               "The convolution engine always uses FFT overlap-add. Direct and "
               "partitioned convolution differ only in latency and CPU load for "
               "real-time use; for offline rendering the result is the same.");
-    I18n::reg("asrc_recv_none", "(受音点が未定義)", "(no receiver defined)");
+    I18n::reg("asrc_recv_none",
+              "(RIR も観測点もありません)",
+              "(no RIR and no observation point)");
     I18n::reg("asrc_cv_direct", "直接畳み込み", "Direct convolution");
     I18n::reg("asrc_cv_fft", "FFT (オフライン)", "FFT (offline)");
     I18n::reg("asrc_cv_part", "分割畳み込み (リアルタイム)",
@@ -670,10 +708,8 @@ const bool s_i18n = [] {
     I18n::reg("asrc_btn_ab", "A/B 比較 (素音 vs 残響付)",
               "A/B compare (dry vs reverberant)");
     I18n::reg("asrc_norender",
-              "レンダリング済みの WAV がありません。畳み込み (レンダリング) は"
-              "可聴化 (Auralization) タブで実行してください。",
-              "No rendered WAV yet. Run the convolution (render) in the "
-              "Auralization tab first.");
+              "書き出した WAV がまだありません。先に「レンダリング」を押してください。",
+              "No rendered WAV yet. Press Render first.");
     I18n::reg("asrc_ab_handoff",
               "A/B 比較 (dry / wet の書き出しと波形比較) は可聴化 "
               "(Auralization) タブで実行します。入力WAV を可聴化タブの dry "
@@ -747,8 +783,9 @@ const bool s_i18n = [] {
     I18n::reg("asrc_q_busy", "分析中…", "Analysing…");
     I18n::reg("asrc_q_title", "可聴化品質指標", "Auralization quality metrics");
     I18n::reg("asrc_q_refl_n", "%1 個", "%1 events");
-    I18n::reg("asrc_q_lf_need", "2ch 測定が必要 (ISO 3382-1)",
-              "needs 2-channel measurement (ISO 3382-1)");
+    I18n::reg("asrc_q_lf_need",
+              "音響タブの鏡像法で計算できます (直方体の室)",
+              "use Image-Source on the Acoustics tab (box-shaped rooms)");
     I18n::reg("asrc_uw_norm",
               "正規化・遅延・位相のチェックの、ソルバ入力への反映 "
               "(.ofd に対応キーがありません)",
@@ -760,18 +797,30 @@ const bool s_i18n = [] {
               "boxes drive");
     I18n::reg("asrc_uw_array",
               "このページの設定 (ソルバ入力に対応するキーがありません)。"
-              "画面の「合成された指向性」は、この設定から GUI が実計算した"
-              "ものです",
+              "画面の「合成された指向性」と「客席に沿ったレベル」は、この設定から "
+              "GUI が実計算したものです",
               "the settings on this page (there is no matching key in the "
-              "solver input). The synthesised directivity shown above is "
+              "solver input). The synthesised directivity and the level along the seats shown above are "
               "computed by the GUI from these very settings");
     I18n::reg("asrc_uw_conv", "畳み込み設定 (レンダリング品質・HRTF・出力形式)",
               "the convolution settings (render quality, HRTF, output format)");
+    I18n::reg("asrc_ax_rel", "相対レベル [dB]", "rel. level [dB]");
+    I18n::reg("asrc_beam_steer", "ビームの向き", "Beam steering");
+    I18n::reg("asrc_q_itdg", "ITDG (初期時間遅延)",
+              "ITDG (Initial Time Delay Gap)");
+    I18n::reg("asrc_ch_ambi", "アンビソニックス (B フォーマット)", "Ambisonics (B-format)");
+    I18n::reg("asrc_polar_info",
+              "<b>帯域:</b> %1<br><b>-3 dB の幅 (水平 / 垂直):</b> %2 / %3<br><b>-6 dB の幅 (水平 / 垂直):</b> %4 / %5<br>"
+              "<b>前後比:</b> %6<br><b>指向係数 Q:</b> %7 (DI %8 dB)",
+              "<b>Band:</b> %1<br><b>-3 dB width (horizontal / vertical):</b> %2 / %3<br><b>-6 dB width (horizontal / vertical):</b> "
+              "%4 / %5<br><b>Front to back:</b> %6<br><b>Q:</b> %7 (DI %8 dB)");
+    I18n::reg("asrc_over", "%1 dB 以上", "over %1 dB");
     return true;
 }();
 
 // 音響アクセント色 (mock の var(--acc-acoustic))
 const QColor kAcc("#2E8B57");
+const QColor kVertical("#D2691E");
 
 // バッジ風 QLabel (badge / badge ok / badge acc 相当, スタイルは最小限)
 QLabel *makeBadge(const QString &text, QWidget *parent,
@@ -848,7 +897,7 @@ void decorateSignalCell(QTableWidgetItem *it, const QString &signal,
                         const QBrush &missingBrush, const QBrush &normalBrush)
 {
     if (!looksLikeAudioPath(signal)) {
-        it->setText(signal);
+        it->setText(tabhelp::shownDefault(signal));
         it->setToolTip(QString());
         it->setForeground(normalBrush);
         return;
@@ -879,32 +928,18 @@ int matchingFeedIndex(const ofd::Project &p, const AcousticSourceRow &r)
     return 0;
 }
 
-// ── 一次指向性 r(θ) = a + b·cosθ の閉形式 (ポーラ図・帯域表で共用) ─────────
-// 係数は omni / cardioid / super / hyper / fig-8 の順。
-const double kAB[5][2] = {
-    { 1.0, 0.0 }, { 0.5, 0.5 }, { 0.37, 0.63 }, { 0.25, 0.75 }, { 0.0, 1.0 },
-};
-
-// |r(θ)| が軸上値から dropDb 落ちる全角 [deg]。
-// そこまで落ちない (omni 等) 場合は 0 を返し、呼び出し側は「—」を表示する。
-double beamWidthDeg(double a, double b, double dropDb)
+const int kDirBands = 8;
+double dirBandHz(int i) { return 125.0 * std::pow(2.0, i); }
+QString dirBandName(int i)
 {
-    if (b <= 0.0) return 0.0;
-    const double c = (std::pow(10.0, -dropDb / 20.0) * (a + b) - a) / b;
-    if (c <= -1.0 || c >= 1.0) return 0.0;
-    return 2.0 * std::acos(c) * 180.0 / M_PI;
+    const double f = dirBandHz(i);
+    return f < 1000.0 ? QStringLiteral("%1 Hz").arg(f, 0, 'f', 0) : QStringLiteral("%1 kHz").arg(f / 1000.0, 0, 'f', 0);
 }
 
-// 指向性係数 (回転対称 3D): Q = (a+b)² / (a² + b²/3)
-// (∫|a+b·cosθ|² dΩ / 4π = a² + b²/3 — 一次指向性の標準的な閉形式)
-double directivityFactor(double a, double b)
-{
-    return (a + b) * (a + b) / (a * a + b * b / 3.0);
-}
-
+// 下がりきらない (幅が決まらない) ときは「—」
 QString beamText(double deg)
 {
-    return deg > 0.0 ? QStringLiteral("%1°").arg(qRound(deg)) : kDash;
+    return deg < 360.0 ? QStringLiteral("%1°").arg(deg, 0, 'f', deg < 10.0 ? 1 : 0) : kDash;
 }
 
 // WAV を外部 CLI プレイヤで再生する (QtMultimedia は依存に追加しない —
@@ -944,17 +979,16 @@ void playWavExternal(QWidget *parent, const QString &path)
 }
 } // namespace
 
-// ── PolarPatternView — 一次指向性 r = a + b·cosθ を QPainter で描画 ────────
+// ── PolarPatternView — 水平面と垂直面の指向性 [dB] を QPainter で描く ─────────
 PolarPatternView::PolarPatternView(QWidget *parent)
     : QWidget(parent)
 {
-    setFixedSize(200, 200);
+    setFixedSize(270, 270);
 }
 
-void PolarPatternView::setPattern(double a, double b)
+void PolarPatternView::setBand(const acoustics::SpeakerBand &band)
 {
-    m_a = a;
-    m_b = b;
+    m_band = band;
     update();
 }
 
@@ -966,51 +1000,52 @@ void PolarPatternView::paintEvent(QPaintEvent *)
     p.setPen(QPen(palette().mid().color(), 1));
     p.drawRect(rect().adjusted(0, 0, -1, -1));
 
-    // viewBox -110..110 → widget 座標
-    const double s = qMin(width(), height()) / 220.0;
+    const double range = 30.0;             // 中心は −30 dB
     p.translate(width() / 2.0, height() / 2.0);
-    p.scale(s, s);
-
-    // 同心円 (dashed) + 放射線
+    const double s = qMin(width(), height()) / 2.0 - 18.0;
     QPen grid(palette().mid().color(), 1);
     grid.setDashPattern({ 2, 2 });
     p.setPen(grid);
     p.setBrush(Qt::NoBrush);
-    for (int r : { 20, 40, 60, 80, 100 })
-        p.drawEllipse(QPointF(0, 0), double(r), double(r));
+    for (int db = 0; db < 30; db += 6)
+        p.drawEllipse(QPointF(0, 0), s * (1.0 - db / range), s * (1.0 - db / range));
     grid.setDashPattern({ 1, 2 });
     p.setPen(grid);
-    for (int a : { 0, 30, 60, 90, 120, 150 }) {
-        const double rad = a * M_PI / 180.0;
-        p.drawLine(QPointF(0, 0),
-                   QPointF(100 * std::cos(rad), 100 * std::sin(rad)));
+    for (int a = 0; a < 180; a += 30) {
+        const QPointF e(s * std::cos(a * M_PI / 180.0), s * std::sin(a * M_PI / 180.0));
+        p.drawLine(-e, e);
     }
 
-    // 一次指向性 r = 100·|a + b·cosθ| / (a+b)  (θ = 0° を上向きに描く。
-    // fig-8 の後方ローブは絶対値で表す — 音圧振幅の極座標表示)
-    const double norm = std::max(std::fabs(m_a + m_b), 1e-9);
-    QPainterPath path;
-    for (int i = 0; i <= 180; ++i) {
-        const double th = i * 2.0 * M_PI / 180.0;
-        const double r =
-            100.0 * std::fabs(m_a + m_b * std::cos(th)) / norm;
-        const QPointF pt(r * std::sin(th), -r * std::cos(th));
-        if (i == 0) path.moveTo(pt); else path.lineTo(pt);
-    }
-    path.closeSubpath();
-    QColor fill = kAcc;
-    fill.setAlphaF(0.3);
-    p.setPen(QPen(kAcc, 1.5));
-    p.setBrush(fill);
-    p.drawPath(path);
+    // 正面を上に描く。正の角度 (左、上) は図の左
+    const auto curve = [&](const std::vector<double> &c, const QColor &color, bool fill, Qt::PenStyle style) {
+        QPainterPath path;
+        for (int d = -180; d <= 180; d += 1) {
+            const double db = c.empty() ? 0.0 : c[std::size_t(180 + d)];
+            const double r = s * std::max(0.0, 1.0 + db / range), th = d * M_PI / 180.0;
+            const QPointF pt(-r * std::sin(th), -r * std::cos(th));
+            if (d == -180) path.moveTo(pt); else path.lineTo(pt);
+        }
+        path.closeSubpath();
+        QColor inside = color;
+        inside.setAlphaF(0.2f);
+        p.setPen(QPen(color, 1.6, style));
+        p.setBrush(fill ? QBrush(inside) : QBrush(Qt::NoBrush));
+        p.drawPath(path);
+    };
+    curve(m_band.h, kAcc, true, Qt::SolidLine);
+    curve(m_band.v, kVertical, false, Qt::DashLine);
 
-    // 角度ラベル
     p.setPen(palette().text().color());
     QFont f = p.font();
     f.setPointSizeF(7.5);
     p.setFont(f);
-    p.drawText(QRectF(-20, -100, 40, 12), Qt::AlignCenter, "0°");
-    p.drawText(QRectF(70, -3, 40, 12), Qt::AlignCenter, "90°");
+    const auto text = [&](double x, double y, const QString &t) { p.drawText(QRectF(x - 24, y - 7, 48, 14), Qt::AlignCenter, t); };
+    text(0, -s - 9, QStringLiteral("0°"));
+    text(0, s + 9, QStringLiteral("180°"));
+    text(-s - 5, -9, QStringLiteral("90°"));
+    text(s + 5, -9, QStringLiteral("90°"));
+    for (int db : { 6, 12, 18, 24 })
+        text(s * (1.0 - db / range) * std::sin(M_PI / 12.0) + 6, -s * (1.0 - db / range) * std::cos(M_PI / 12.0), QStringLiteral("−%1").arg(db));
 }
 
 // ── AcousticSourceTab ───────────────────────────────────────────────────────
@@ -1086,12 +1121,11 @@ QWidget *AcousticSourceTab::buildSourcesPage()
     auto *delBtn = new QPushButton(I18n::tr("asrc_btn_delrow"), s);
     auto *libBtn = new QPushButton(I18n::tr("asrc_btn_clflib"), s);
     m_presetBtn = new QPushButton(s);
-    // CLF/GLL ライブラリはパーサ未実装のまま (ファイル名の記録のみ)。
-    // 無効化だけでは「なぜ押せないのか」が分からないので、ボタン文言と
-    // ツールチップの両方に理由と代替手段 (解析モデル) を書く。
+    // CLF / GLL は読めない。無効化だけでは「なぜ押せないのか」が分からないので、
+    // ボタンの文言とツールチップの両方に理由と代わりの方法を書く。
     tabhelp::markNotImplemented(libBtn, I18n::tr(tabhelp::notimpl::kParser));
     libBtn->setText(I18n::tr("asrc_btn_clflib_ni"));
-    libBtn->setToolTip(I18n::tr("asrc_clflib_tip"));
+    libBtn->setToolTip(I18n::tr("asrc_clflib_note"));
     row->addWidget(addBtn);
     row->addWidget(delBtn);
     row->addStretch(1);
@@ -1156,7 +1190,7 @@ QWidget *AcousticSourceTab::buildSourcesPage()
     connect(addBtn, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("asrc_btn_addfile"), QString(),
-            "Audio (*.wav *.flac *.aiff *.ogg);;All files (*)");
+            I18n::tr("asrc_sig_filter"));
         if (path.isEmpty()) return;
         AcousticSourceRow n;
         n.name = QFileInfo(path).completeBaseName();
@@ -1320,11 +1354,13 @@ QWidget *AcousticSourceTab::buildSourcesPage()
     auto *dhint = new QLabel(I18n::tr("asrc_drive_hint"), sd2);
     dhint->setWordWrap(true);
     sd2->vbox()->addWidget(dhint);
-    m_driveTable = new QTableWidget(0, 5, sd2);
+    m_driveTable = new QTableWidget(0, 6, sd2);
+    m_driveTable->setObjectName(QStringLiteral("asrcDrive"));
     m_driveTable->setHorizontalHeaderLabels({ I18n::tr("asrc_dr_src"),
                                               I18n::tr("asrc_dr_dist"),
                                               I18n::tr("asrc_dr_arrive"),
                                               I18n::tr("asrc_dr_delay"),
+                                              I18n::tr("asrc_dr_dir"),
                                               I18n::tr("asrc_dr_level") });
     m_driveTable->verticalHeader()->setVisible(false);
     m_driveTable->verticalHeader()->setDefaultSectionSize(24);
@@ -1334,6 +1370,7 @@ QWidget *AcousticSourceTab::buildSourcesPage()
     m_driveTable->setMinimumHeight(150);
     sd2->vbox()->addWidget(m_driveTable);
     m_driveSummary = new QLabel(sd2);
+    m_driveSummary->setObjectName(QStringLiteral("asrcDriveSummary"));
     m_driveSummary->setWordWrap(true);
     sd2->vbox()->addWidget(m_driveSummary);
     v->addWidget(sd2);
@@ -1346,6 +1383,10 @@ QWidget *AcousticSourceTab::buildSourcesPage()
     // 音源リストや受音点が変われば作り直す
     connect(m_p, &Project::changed, this, [this] {
         updateDrive();
+        // 指向性の計算は帯域の数だけ重いので、関係する設定が変わったときだけ
+        if (!(m_dirShown == m_p->acoustic().sourceDirectivity && m_dirModels == m_p->acoustic().pa.models)) refreshDirectivity();
+        if (!(m_arrShown == m_p->acoustic().lineArray)) refreshArray();
+        refreshSharedInputs();
         refreshConvBindings();
     });
     updateDrive();
@@ -1388,7 +1429,7 @@ void AcousticSourceTab::applySourceCell(int row, int col)
         const QString t = it->text();
         const bool unchangedDisplay =
             looksLikeAudioPath(r.signal) && t == QFileInfo(r.signal).fileName();
-        if (!unchangedDisplay) r.signal = t;
+        if (!unchangedDisplay) r.signal = tabhelp::storedDefault(t);
         // 実在チェックとツールチップを新しい値に合わせる (グレー表示のまま
         // 別のファイルに書き換えられた、等の食い違いを残さない)。
         m_updating = true;   // 再入 (cellChanged) を止める
@@ -1565,7 +1606,7 @@ QWidget *AcousticSourceTab::buildSignalPage()
     ch->addItem(I18n::tr("asrc_ch_mono"));
     ch->addItem(I18n::tr("asrc_ch_stereo"));
     ch->addItem(I18n::tr("asrc_ch_51"));
-    ch->addItem("Ambisonics (B-format)");
+    ch->addItem(I18n::tr("asrc_ch_ambi"));
     sw->form()->addRow(I18n::tr("asrc_channels"), ch);
 
     auto *srRow = new QHBoxLayout();
@@ -1685,7 +1726,7 @@ QWidget *AcousticSourceTab::buildSignalPage()
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("asrc_wav_section"), QString(),
-            "Audio (*.wav *.flac *.aiff *.ogg);;All files (*)");
+            I18n::tr("asrc_sig_filter"));
         if (path.isEmpty()) return;
         m_wavFile->setText(path);
         loadWavPreview(path);
@@ -1705,7 +1746,7 @@ QWidget *AcousticSourceTab::buildSignalPage()
     connect(libReg, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("asrc_lib_register"), QString(),
-            "Audio (*.wav *.flac *.aiff *.ogg);;All files (*)");
+            I18n::tr("asrc_sig_filter"));
         if (path.isEmpty()) return;
         m_sigKind->setCurrentIndex(5);   // 信号種別 = WAV ファイル
         m_wavFile->setText(path);
@@ -1775,7 +1816,7 @@ void AcousticSourceTab::loadWavPreview(const QString &path)
     // プレビューは前処理 (トリム/HPF/ゲイン) を適用した後の信号を出す —
     // 設定を変えたら波形と RMS/Peak/Crest がその場で追従する。
     const audioedit::SourcePrep prep = wavPrep();
-    QThread *th = QThread::create([p, d, prep] {
+    QThread *th = createWorker([p, d, prep] {
         const acoustics::AcousticResult<acoustics::AudioBuffer> res =
             acoustics::readWavFile(p);
         if (!res.success()) {
@@ -1842,107 +1883,106 @@ QWidget *AcousticSourceTab::buildDirectivityPage()
     s->vbox()->addWidget(hint);
     v->addWidget(s);
 
+    // ── 形 ──
     auto *sm = new SectionBox(I18n::tr("asrc_model_section"), page);
+    m_dirKind = new QComboBox(sm);
+    m_dirKind->setObjectName(QStringLiteral("asrcDirKind"));
+    for (const char *k : { "asrc_dk0", "asrc_dk1", "asrc_dk2", "asrc_dk3", "asrc_dk4" }) m_dirKind->addItem(I18n::tr(k));
+    sm->form()->addRow(I18n::tr("asrc_dk"), m_dirKind);
+    m_dirForm = new QFormLayout();                 // 選んだ形の寸法だけを見せる
+    m_dirForm->setContentsMargins(0, 0, 0, 0);
+    const auto spin = [sm](const char *name, double lo, double hi, int decimals, const QString &unit) {
+        auto *b = new QDoubleSpinBox(sm);
+        b->setObjectName(QLatin1String(name));
+        b->setRange(lo, hi);
+        b->setDecimals(decimals);
+        b->setSuffix(QLatin1Char(' ') + unit);
+        b->setKeyboardTracking(false);
+        return b;
+    };
     m_dirModel = new QComboBox(sm);
-    m_dirModel->addItem(I18n::tr("asrc_m_omni"));
-    m_dirModel->addItem(I18n::tr("asrc_m_card"));
-    m_dirModel->addItem(I18n::tr("asrc_m_super"));
-    m_dirModel->addItem(I18n::tr("asrc_m_hyper"));
-    m_dirModel->addItem(I18n::tr("asrc_m_fig8"));
-    m_dirModel->setCurrentIndex(1);   // ポーラプレビューは Cardioid
-    sm->vbox()->addWidget(m_dirModel);
-    m_dirSource = new QComboBox(sm);
-    m_dirSource->addItem(I18n::tr("asrc_s_piston"));
-    m_dirSource->addItem(I18n::tr("asrc_s_horn"));
-    m_dirSource->addItem(I18n::tr("asrc_s_line"));
-    m_dirSource->addItem(I18n::tr("asrc_s_clf"));
-    m_dirSource->addItem(I18n::tr("asrc_s_measured"));
-    m_dirSource->setCurrentIndex(3);   // mock: value="clf"
-    sm->vbox()->addWidget(m_dirSource);
+    m_dirModel->setObjectName(QStringLiteral("asrcDirPattern"));
+    for (const char *k : { "asrc_m_omni", "asrc_m_card", "asrc_m_super", "asrc_m_hyper", "asrc_m_fig8" }) m_dirModel->addItem(I18n::tr(k));
+    m_dirDiameter = spin("asrcDirDiameter", 1.0, 10000.0, 0, QStringLiteral("mm"));
+    m_dirH = spin("asrcDirH", 1.0, 360.0, 0, QStringLiteral("°"));
+    m_dirV = spin("asrcDirV", 1.0, 360.0, 0, QStringLiteral("°"));
+    m_dirHeight = spin("asrcDirHeight", 1.0, 10000.0, 0, QStringLiteral("mm"));
+    m_dirData = new QComboBox(sm);
+    m_dirData->setObjectName(QStringLiteral("asrcDirData"));
+    m_dirLoad = new QPushButton(I18n::tr("asrc_dp_load"), sm);
+    auto *data = new QWidget(sm);
+    auto *dataRow = new QHBoxLayout(data);
+    dataRow->setContentsMargins(0, 0, 0, 0);
+    dataRow->addWidget(m_dirData, 1);
+    dataRow->addWidget(m_dirLoad);
+    m_dirInfo = new QLabel(sm);
+    m_dirInfo->setObjectName(QStringLiteral("asrcDirInfo"));
+    m_dirInfo->setWordWrap(true);
+    m_dirInfo->setStyleSheet("font-size:11px; color:palette(mid);");
+    // 行ごとに、どの形で使うか (形の番号のビット)
+    const auto row = [&](const char *label, QWidget *w, int kinds) {
+        auto *l = new QLabel(label ? I18n::tr(label) : QString(), sm);
+        m_dirForm->addRow(l, w);
+        m_dirRows.push_back({ l, w, kinds });
+    };
+    row("asrc_dp_pattern", m_dirModel, 1);
+    row("asrc_dp_dia", m_dirDiameter, 2);
+    row("asrc_dp_height", m_dirHeight, 8);
+    row("asrc_dp_h", m_dirH, 4 | 8);
+    row("asrc_dp_v", m_dirV, 4);
+    row("asrc_dp_data", data, 16);
+    row(nullptr, m_dirInfo, 16);
+    sm->vbox()->addLayout(m_dirForm);
+    m_dirNote = new QLabel(sm);
+    m_dirNote->setWordWrap(true);
+    sm->vbox()->addWidget(m_dirNote);
     v->addWidget(sm);
 
-    auto *sf = new SectionBox(I18n::tr("asrc_gll_section"), page);
-    auto *fileRow = new QHBoxLayout();
-    // 同上 (CLF/GLL はパーサ未実装 — ファイル名の記録のみ)
-    m_gllFile = new QLineEdit(sf);
-    m_gllFile->setPlaceholderText("EAW_KF730_v2.gll");
-    auto *browse = new QPushButton(I18n::tr("asrc_browse"), sf);
-    fileRow->addWidget(m_gllFile, 1);
-    fileRow->addWidget(browse);
-    sf->form()->addRow(I18n::tr("asrc_file"), fileRow);
-    auto *fmtRow = new QHBoxLayout();
-    fmtRow->addWidget(makeBadge(".CLF (CLF v2)", sf));
-    fmtRow->addWidget(makeBadge(".GLL (Ease GLL)", sf, "#2E8B57"));
-    fmtRow->addWidget(makeBadge(".XGLC", sf));
-    fmtRow->addWidget(makeBadge(".SPK (Odeon)", sf));
-    fmtRow->addWidget(makeBadge(".so8 (CATT)", sf));
-    fmtRow->addStretch(1);
-    sf->form()->addRow(I18n::tr("asrc_formats"), fmtRow);
-    auto *origin = new QComboBox(sf);
-    origin->addItem(I18n::tr("asrc_o_acoustic"));
-    origin->addItem(I18n::tr("asrc_o_physical"));
-    origin->addItem(I18n::tr("asrc_o_custom"));
-    sf->form()->addRow(I18n::tr("asrc_origin"), origin);
-    auto *freqres = new QComboBox(sf);
-    freqres->addItem(I18n::tr("asrc_f_oct"));
-    freqres->addItem(I18n::tr("asrc_f_third"));
-    freqres->addItem(I18n::tr("asrc_f_sixth"));
-    freqres->addItem(I18n::tr("asrc_f_narrow"));
-    freqres->setCurrentIndex(1);   // mock: value="third"
-    sf->form()->addRow(I18n::tr("asrc_freqres"), freqres);
-    sf->form()->addRow(I18n::tr("asrc_angres"),
-                       new QLabel(I18n::tr("asrc_angres_val"), sf));
-    v->addWidget(sf);
-
-    // 帯域別指向性: 解析モデル選択時は閉形式の実計算 (周波数非依存)、
-    // CLF/GLL・測定 polar 選択時はファイル未解析なので "—" (偽値を出さない)
-    auto *sb = new SectionBox(I18n::tr("asrc_band_section"), page);
-    m_bandTable = new QTableWidget(5, 5, sb);
-    setupTable(m_bandTable, { I18n::tr("asrc_col_band"), I18n::tr("asrc_col_h6"),
-                              I18n::tr("asrc_col_v6"), I18n::tr("asrc_col_q"),
-                              "DI [dB]" }, 150);
-    static const char *kBandName[5] = {
-        "125 Hz", "500 Hz", "1 kHz", "4 kHz", "16 kHz" };
-    for (int r = 0; r < 5; ++r)
-        m_bandTable->setItem(r, 0, new QTableWidgetItem(
-            QString::fromUtf8(kBandName[r])));
-    sb->vbox()->addWidget(m_bandTable);
-    m_bandNote = new QLabel(sb);
-    m_bandNote->setWordWrap(true);
-    m_bandNote->setStyleSheet("font-size:11px; color:palette(mid);");
-    sb->vbox()->addWidget(m_bandNote);
-    v->addWidget(sb);
-
+    // ── 図 ──
     auto *sp = new SectionBox(I18n::tr("asrc_polar_section"), page);
-    auto *polarHint = new QLabel(I18n::tr("asrc_polar_hint"), sp);
-    polarHint->setWordWrap(true);
-    sp->vbox()->addWidget(polarHint);
+    m_dirBand = new QComboBox(sp);
+    m_dirBand->setObjectName(QStringLiteral("asrcDirBand"));
+    for (int i = 0; i < kDirBands; ++i) m_dirBand->addItem(dirBandName(i));
+    sp->form()->addRow(I18n::tr("asrc_dp_band"), m_dirBand);
     auto *polarRow = new QHBoxLayout();
     m_polar = new PolarPatternView(sp);
     polarRow->addWidget(m_polar);
     m_polarInfo = new QLabel(sp);
+    m_polarInfo->setObjectName(QStringLiteral("asrcDirSummary"));
     m_polarInfo->setTextFormat(Qt::RichText);
+    m_polarInfo->setWordWrap(true);
     m_polarInfo->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    polarRow->addSpacing(16);
-    polarRow->addWidget(m_polarInfo);
-    polarRow->addStretch(1);
+    polarRow->addSpacing(12);
+    polarRow->addWidget(m_polarInfo, 1);
     sp->vbox()->addLayout(polarRow);
-    // CLF/GLL・測定 polar 選択時のみ「ファイルは未解析」の注記を出す
-    m_polarClfNote = new QLabel(I18n::tr("asrc_polar_note_clf"), sp);
-    m_polarClfNote->setWordWrap(true);
-    m_polarClfNote->setStyleSheet("font-size:11px; color:#B8860B;");
-    sp->vbox()->addWidget(m_polarClfNote);
+    auto *polarHint = new QLabel(I18n::tr("asrc_polar_hint"), sp);
+    polarHint->setWordWrap(true);
+    polarHint->setStyleSheet("font-size:11px; color:palette(mid);");
+    sp->vbox()->addWidget(polarHint);
     v->addWidget(sp);
 
-    // 軸上周波数特性: 一次指向性モデルの軸上応答は定義上フラット (0 dB)。
-    // モックにあった凹凸カーブ (低域/高域ロールオフ + sin リップル) は
-    // どの音源にも対応しない作り物なので描かない (絶対規則 5)。
+    // ── 帯域ごとの表 ──
+    auto *sb = new SectionBox(I18n::tr("asrc_band_section"), page);
+    m_bandTable = new QTableWidget(kDirBands, 5, sb);
+    m_bandTable->setObjectName(QStringLiteral("asrcDirBands"));
+    setupTable(m_bandTable, { I18n::tr("asrc_col_band"), I18n::tr("asrc_col_h6"), I18n::tr("asrc_col_v6"), I18n::tr("asrc_col_q"),
+                              QStringLiteral("DI [dB]") }, 30 + 22 * kDirBands);
+    m_bandTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    sb->vbox()->addWidget(m_bandTable);
+    auto *csvRow = new QHBoxLayout();
+    auto *csv = new QPushButton(I18n::tr("asrc_dp_csv"), sb);
+    m_dirSaved = new QLabel(sb);
+    m_dirSaved->setWordWrap(true);
+    csvRow->addWidget(csv);
+    csvRow->addWidget(m_dirSaved, 1);
+    sb->vbox()->addLayout(csvRow);
+    v->addWidget(sb);
+
+    // ── 正面の周波数特性 ──
     auto *sr = new SectionBox(I18n::tr("asrc_fr_section"), page);
     m_freqResp = new MiniPlot(sr);
-    m_freqResp->setLabels("f [Hz] (log)", "rel. level [dB]");
     m_freqResp->setXTickPow10(true);
-    m_freqResp->setYRange(-12.0, 12.0);
-    m_freqResp->setMinimumHeight(110);
+    m_freqResp->setMinimumHeight(140);
     sr->vbox()->addWidget(m_freqResp);
     m_frNote = new QLabel(sr);
     m_frNote->setWordWrap(true);
@@ -1951,24 +1991,112 @@ QWidget *AcousticSourceTab::buildDirectivityPage()
     v->addWidget(sr);
     v->addStretch(1);
 
-    connect(browse, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(
-            this, I18n::tr("asrc_gll_section"), QString(),
-            "Loudspeaker (*.clf *.gll *.xglc *.spk *.so8);;All files (*)");
-        if (!path.isEmpty()) m_gllFile->setText(path);
+    for (QComboBox *c : { m_dirKind, m_dirModel, m_dirData, m_dirBand })
+        connect(c, &QComboBox::currentIndexChanged, this, &AcousticSourceTab::storeDirectivity);
+    for (QDoubleSpinBox *b : { m_dirDiameter, m_dirH, m_dirV, m_dirHeight })
+        connect(b, &QDoubleSpinBox::valueChanged, this, &AcousticSourceTab::storeDirectivity);
+    connect(m_dirLoad, &QPushButton::clicked, this, [this] {
+        const QStringList f = QFileDialog::getOpenFileNames(this, I18n::tr("asrc_dk4"), QString(), I18n::tr("asrc_dp_filter"));
+        if (!f.isEmpty()) loadDirectivity(f);
     });
-    connect(m_dirModel, &QComboBox::currentIndexChanged, this,
-            [this](int) { updateDirectivity(); });
-    connect(m_dirSource, &QComboBox::currentIndexChanged, this,
-            [this](int) { updateDirectivity(); });
-    updateDirectivity();
+    connect(csv, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getSaveFileName(this, I18n::tr("asrc_dp_csv"), QStringLiteral("directivity.csv"),
+                                                       QStringLiteral("CSV (*.csv)"));
+        if (f.isEmpty()) return;
+        QString err;
+        m_dirSaved->setText(saveDirectivity(f, &err) ? I18n::tr("asrc_dp_csv_ok").arg(QDir::toNativeSeparators(f))
+                                                     : I18n::tr("asrc_dp_csv_ng").arg(err));
+    });
+    refreshDirectivity();
     return page;
 }
 
-// 選択された一次指向性モデル r(θ) = a + b·cosθ をポーラ図・帯域別指向性表・
-// 軸上周波数特性へ反映する。ビーム幅・F/B 比・指向性係数 Q は閉形式の実計算。
-// 音源データが CLF/GLL・測定 polar のときはパーサ未実装なので、帯域表と
-// 周波数特性は値を出さない ("—" / 空グラフ) — 偽の数値を出さない (絶対規則 5)。
+// widgets → model
+void AcousticSourceTab::storeDirectivity()
+{
+    if (m_updating) return;
+    AcousticOpts::SourceDirectivity &d = m_p->acoustic().sourceDirectivity;
+    const AcousticOpts::SourceDirectivity was = d;
+    d.kind = m_dirKind->currentIndex();
+    d.pattern = m_dirModel->currentIndex();
+    // 表示の桁で丸めた値で、変えていない寸法を書き換えない
+    const auto take = [](double *value, const QDoubleSpinBox *b, double scale) {
+        if (std::fabs(b->value() - *value * scale) > 0.5) *value = b->value() / scale;
+    };
+    take(&d.diameter_m, m_dirDiameter, 1000.0);
+    take(&d.height_m, m_dirHeight, 1000.0);
+    take(&d.coverageH, m_dirH, 1.0);
+    take(&d.coverageV, m_dirV, 1.0);
+    d.band = m_dirBand->currentIndex();
+    const QStringList names = m_p->acoustic().pa.models.keys();
+    if (d.kind == AcousticOpts::SourceDirectivity::Measured && m_dirData->currentIndex() >= 0 && m_dirData->currentIndex() < names.size())
+        d.model = names[m_dirData->currentIndex()];
+    if (d == was) return;
+    m_p->touch();                                  // changed → refreshDirectivity と見積りの更新
+}
+
+// model → widgets
+void AcousticSourceTab::refreshDirectivity()
+{
+    if (!m_dirKind) return;
+    const AcousticOpts &a = m_p->acoustic();
+    const AcousticOpts::SourceDirectivity &d = a.sourceDirectivity;
+    m_dirShown = d;
+    m_dirModels = a.pa.models;
+    const bool outer = m_updating;
+    m_updating = true;
+    m_dirKind->setCurrentIndex(d.kind);
+    m_dirModel->setCurrentIndex(d.pattern);
+    m_dirDiameter->setValue(d.diameter_m * 1000.0);
+    m_dirHeight->setValue(d.height_m * 1000.0);
+    m_dirH->setValue(d.coverageH);
+    m_dirV->setValue(d.coverageV);
+    m_dirBand->setCurrentIndex(d.band);
+    QStringList names = a.pa.models.keys();
+    const int at = int(names.indexOf(d.model));
+    if (at < 0) names << (d.model.isEmpty() ? I18n::tr("asrc_dp_nodata") : d.model);    // 選んだ測定値が無い
+    m_dirData->clear();
+    m_dirData->addItems(names);
+    m_dirData->setCurrentIndex(at >= 0 ? at : int(names.size()) - 1);
+    m_updating = outer;
+    for (const DirRow &r : m_dirRows) {
+        const bool on = r.kinds >> d.kind & 1;
+        r.label->setVisible(on);
+        r.field->setVisible(on);
+    }
+    updateDirectivity();
+}
+
+bool AcousticSourceTab::loadDirectivity(const QStringList &paths)
+{
+    QString name, err;
+    acoustics::SpeakerPolar polar;
+    if (!readSpeakerPolar(paths, &name, &polar, &err)) {
+        m_dirInfo->setText(err);
+        return false;
+    }
+    m_p->acoustic().pa.models.insert(name, polar);
+    m_p->acoustic().sourceDirectivity.kind = AcousticOpts::SourceDirectivity::Measured;
+    m_p->acoustic().sourceDirectivity.model = name;
+    m_p->touch();
+    return true;
+}
+
+bool AcousticSourceTab::saveDirectivity(const QString &path, QString *err) const
+{
+    std::vector<double> hz;
+    std::vector<acoustics::SpeakerBand> bands;
+    for (int i = 0; i < kDirBands; ++i) {
+        hz.push_back(dirBandHz(i));
+        bands.push_back(pa::sourceBand(m_p->acoustic(), hz.back()));
+    }
+    const QByteArray text = QByteArray::fromStdString(acoustics::polarTableText(hz, bands));
+    QSaveFile f(path);
+    if (f.open(QIODevice::WriteOnly) && f.write(text) == text.size() && f.commit()) return true;
+    if (err) *err = f.errorString();
+    return false;
+}
+
 // ── アレイページ: 設定 → 遠方界パターン (acoustics/ArrayDirectivity) ────────
 // ソルバは要らない。素子位置と遅延が決まれば遠方界は和で書ける。
 // ── 同時駆動の見積り ────────────────────────────────────────────────────────
@@ -1979,25 +2107,39 @@ QWidget *AcousticSourceTab::buildDirectivityPage()
 void AcousticSourceTab::refreshConvBindings()
 {
     if (m_convRecv) {
-        const QVector<ReceiverRow> &rx = m_p->acoustic().receivers;
-        const int keep = m_convRecv->currentIndex();
+        // 使える RIR だけを並べる。項目の data は WAV のパス、計算するものは観測点の番号
+        const QVariant keep = m_convRecv->currentData();
         const bool was = m_updating;
         m_updating = true;
         m_convRecv->clear();
+        // 新しく読み込んだ (か計算した) RIR があれば、それを選ぶ
+        const QString loaded = m_p->operaAcoustic().rirPath.trimmed();
+        const bool fresh = loaded != m_convRir;
+        m_convRir = loaded;
+        if (!loaded.isEmpty())
+            m_convRecv->addItem(I18n::tr("asrc_recv_loaded").arg(QFileInfo(loaded).fileName()), loaded);
+        for (int i = 0; i < m_p->probes().size(); ++i) {
+            const Probe &r = m_p->probes().at(i);
+            m_convRecv->addItem(I18n::tr("asrc_recv_calc").arg(i + 1).arg(r.x).arg(r.y).arg(r.z), i);
+        }
+        const QVector<ReceiverRow> &rx = m_p->acoustic().receivers;
         for (int i = 0; i < rx.size(); ++i) {
-            QString label = rx[i].name.isEmpty()
-                                ? QStringLiteral("#%1").arg(i + 1)
-                                : rx[i].name;
-            if (!rx[i].enabled) label += QStringLiteral(" (無効)");
-            if (!rx[i].rirFile.isEmpty())
-                label += QStringLiteral("  ← ")
-                         + QFileInfo(rx[i].rirFile).fileName();
-            m_convRecv->addItem(label);
+            if (rx[i].rirFile.isEmpty()) continue;
+            const QString name = rx[i].name.isEmpty() ? QStringLiteral("#%1").arg(i + 1) : rx[i].name;
+            m_convRecv->addItem(I18n::tr("asrc_recv_file").arg(name, QFileInfo(rx[i].rirFile).fileName()), rx[i].rirFile);
         }
         if (m_convRecv->count() == 0)
             m_convRecv->addItem(I18n::tr("asrc_recv_none"));
-        if (keep >= 0 && keep < m_convRecv->count())
-            m_convRecv->setCurrentIndex(keep);
+        const AcousticOpts::ImageSource &s = m_p->acoustic().imageSource;
+        const bool calc = keep.userType() == QMetaType::Int || (!keep.isValid() && loaded.isEmpty());
+        const int at = fresh && !loaded.isEmpty() ? 0 : m_convRecv->findData(calc ? QVariant(s.probe) : keep);
+        m_convRecv->setCurrentIndex(qMax(0, at));
+        const bool computed = m_convRecv->currentData().userType() == QMetaType::Int;
+        m_outChannels->setCurrentIndex(s.format);
+        m_outChannels->setEnabled(computed);
+        m_headModel->setItemText(4, s.hrtf.isEmpty() ? I18n::tr("asrc_hrtf_personal") : I18n::tr("srir_h_file").arg(QFileInfo(s.hrtf).fileName()));
+        m_headModel->setCurrentIndex(s.hrtf.isEmpty() ? 0 : 4);
+        m_headModel->setEnabled(computed && s.format == int(acoustics::SpatialFormat::Binaural));
         m_updating = was;
     }
     if (m_convDry) {
@@ -2022,9 +2164,12 @@ void AcousticSourceTab::updateDrive()
     for (int i = 0; i < rx.size(); ++i)
         if (rx[i].enabled) { ri = i; break; }
 
-    struct Row { QString name; double dist, arrive, level; };
+    struct Row { QString name; double dist, arrive, level, dir; bool known; };
     QVector<Row> rows;
     if (ri >= 0) {
+        const acoustics::SpeakerBand shape = pa::sourceBand(m_p->acoustic(), dirBandHz(m_p->acoustic().sourceDirectivity.band));
+        const bool shaped = !shape.h.empty();      // 測定値を選んだのに無ければ false
+        const double q[3] = { rx[ri].x, rx[ri].y, rx[ri].z };
         for (const AcousticSourceRow &s : m_p->acoustic().sources) {
             if (!s.enabled) continue;
             const double dx = s.x_m - rx[ri].x;
@@ -2035,7 +2180,9 @@ void AcousticSourceTab::updateDrive()
             r.name = s.name.isEmpty() ? QStringLiteral("—") : s.name;
             r.dist = d;
             r.arrive = d / c * 1000.0;      // [ms]
-            r.level = s.level_dB + levelsum::spreadingLoss_db(d);
+            r.dir = pa::sourceGainDb(s, shape, q, &r.known);
+            if (s.kind == AcousticSourceRow::Directional && !shaped) r.known = false;
+            r.level = s.level_dB + levelsum::spreadingLoss_db(d) + r.dir;
             rows.push_back(r);
         }
     }
@@ -2068,7 +2215,8 @@ void AcousticSourceTab::updateDrive()
                               item(align ? QString::number(maxArrive - r.arrive,
                                                            'f', 2)
                                          : QStringLiteral("—"), true));
-        m_driveTable->setItem(i, 4,
+        m_driveTable->setItem(i, 4, item(r.known ? QString::number(r.dir, 'f', 1) : QStringLiteral("—"), true));
+        m_driveTable->setItem(i, 5,
                               item(QString::number(r.level, 'f', 1), true));
         levels.push_back(r.level);
     }
@@ -2099,13 +2247,136 @@ void AcousticSourceTab::updateDrive()
         msg += I18n::tr("asrc_dr_nodelay")
                    .arg(QString::number(maxArrive - minArrive, 'f', 2));
     }
+    for (const Row &r : rows)
+        if (!r.known) { msg += I18n::tr("asrc_dr_noaim"); break; }
+    QStringList away;
+    for (const Row &r : rows)
+        if (r.known && r.dir < -12.0) away << r.name;
+    if (!away.isEmpty()) msg += I18n::tr("asrc_dr_away").arg(away.join(QStringLiteral(", ")));
     m_driveSummary->setText(msg);
+}
+
+// widgets → model
+void AcousticSourceTab::storeArray()
+{
+    if (m_updating || !m_arrCovTable) return;
+    AcousticOpts::LineArray &s = m_p->acoustic().lineArray;
+    const AcousticOpts::LineArray was = s;
+    // 読めない欄は前の値のまま (画面には理由が出る)
+    const auto number = [](const QLineEdit *e, double *value, double lo, double hi) {
+        bool ok = false;
+        const double v = e->text().trimmed().toDouble(&ok);
+        if (ok && v >= lo && v <= hi) *value = v;
+    };
+    double n = s.elements;
+    number(m_arrElems, &n, 1.0, 128.0);
+    s.elements = int(n);
+    number(m_arrSpacing, &s.spacing_m, 0.01, 10.0);
+    s.curve = m_arrCurve->currentIndex();
+    QVector<double> splay;
+    for (const QString &p : m_arrSplay->text().split(QRegularExpression("[,\\s]+"), Qt::SkipEmptyParts)) {
+        bool ok = false;
+        const double v = p.toDouble(&ok);
+        if (ok && splay.size() < 128) splay.push_back(qBound(-180.0, v, 180.0));
+    }
+    s.splay_deg = splay;
+    s.steerAuto = m_arrSteer->isChecked();
+    if (!s.steerAuto) number(m_arrSteerDeg, &s.steer_deg, -90.0, 90.0);
+    s.near_m = m_arrNear->value();
+    s.far_m = m_arrFar->value();
+    s.uniform_dB = m_arrUniform->value();
+    s.gratingWarn = m_arrGrating->isChecked();
+    s.airCompensation = m_arrAir->isChecked();
+    s.top_m = m_arrTop->value();
+    s.earNear_m = m_arrEar0->value();
+    s.earFar_m = m_arrEar1->value();
+    s.temperature_C = m_arrTemp->value();
+    s.humidity_pct = m_arrHum->value();
+    s.band = m_arrFreq->currentIndex();
+    s.subLayout = m_subLayout->currentIndex();
+    s.subReverse = m_subRev->isChecked();
+    number(m_subDelay, &s.subDelay_ms, 0.0, 1000.0);
+    updateArray();
+    if (!(s == was)) m_p->touch();
+}
+
+// model → widgets
+void AcousticSourceTab::refreshArray()
+{
+    if (!m_arrCovTable) return;
+    const AcousticOpts::LineArray &s = m_p->acoustic().lineArray;
+    const bool outer = m_updating;
+    m_updating = true;
+    const auto text = [](double v) { return QString::number(v, 'g', 6); };
+    m_arrElems->setText(QString::number(s.elements));
+    m_arrSpacing->setText(text(s.spacing_m));
+    m_arrCurve->setCurrentIndex(s.curve);
+    QStringList splay;
+    for (double v : s.splay_deg) splay << text(v);
+    m_arrSplay->setText(splay.join(QStringLiteral(", ")));
+    m_arrSteer->setChecked(s.steerAuto);
+    m_arrSteerDeg->setText(text(s.steer_deg));
+    m_arrNear->setValue(s.near_m);
+    m_arrFar->setValue(s.far_m);
+    m_arrUniform->setValue(s.uniform_dB);
+    m_arrGrating->setChecked(s.gratingWarn);
+    m_arrAir->setChecked(s.airCompensation);
+    m_arrTop->setValue(s.top_m);
+    m_arrEar0->setValue(s.earNear_m);
+    m_arrEar1->setValue(s.earFar_m);
+    m_arrTemp->setValue(s.temperature_C);
+    m_arrHum->setValue(s.humidity_pct);
+    m_arrFreq->setCurrentIndex(s.band);
+    m_subLayout->setCurrentIndex(s.subLayout);
+    m_subRev->setChecked(s.subReverse);
+    m_subDelay->setText(text(s.subDelay_ms));
+    m_updating = outer;
+    updateArray();
+}
+
+namespace {
+acoustics::AudienceLine audienceOf(const AcousticOpts::LineArray &s)
+{
+    acoustics::AudienceLine l;
+    l.topHeight_m = s.top_m;
+    l.near_m = s.near_m;
+    l.far_m = s.far_m;
+    l.earNear_m = s.earNear_m;
+    l.earFar_m = s.earFar_m;
+    return l;
+}
+} // namespace
+
+// 箱の傾きを受聴範囲から求めて、入力欄 (0.1° 単位) へ入れる
+void AcousticSourceTab::fitArrayCurve()
+{
+    const AcousticOpts::LineArray &s = m_p->acoustic().lineArray;
+    const std::vector<double> fit = acoustics::fitSplay(s.elements, s.spacing_m, audienceOf(s), s.curve != 2);
+    m_arrFitNote->setText(fit.empty() ? I18n::tr("asrc_fit_ng") : QString());
+    m_arrFitNote->setVisible(fit.empty());
+    if (fit.empty()) return;
+    QStringList text;
+    double sum = 0.0, shown = 0.0;                    // 丸めた値の和が、丸める前の和から離れないようにする
+    for (double v : fit) {
+        sum += v;
+        const double r = std::round((sum - shown) * 10.0) / 10.0;
+        shown += r;
+        text << QString::number(r + 0.0, 'g', 6);
+    }
+    m_arrSplay->setText(text.join(QStringLiteral(", ")));
+    storeArray();
 }
 
 void AcousticSourceTab::updateArray()
 {
-    if (!m_arrPlot || !m_arrTable) return;
-    const double c = 343.0;               // 20 °C の空気 (室内音響の既定)
+    if (!m_arrPlot || !m_arrTable || !m_arrCovTable) return;
+    const AcousticOpts::LineArray &s = m_p->acoustic().lineArray;
+    m_arrShown = s;
+    const acoustics::AudienceLine seats = audienceOf(s);
+    acoustics::ArrayAir air;
+    air.temperature_C = s.temperature_C;
+    air.humidity_pct = s.humidity_pct;
+    const double c = air.soundSpeed();                // 20 °C で 343 m/s
 
     auto rowItem = [](const QString &t, bool right) {
         auto *it = new QTableWidgetItem(t);
@@ -2119,41 +2390,46 @@ void AcousticSourceTab::updateArray()
     bool okN = false, okD = false;
     const int nEl = m_arrElems->text().trimmed().toInt(&okN);
     const double spacing = m_arrSpacing->text().trimmed().toDouble(&okD);
-    const double freq = [this] {
-        const double table[7] = { 125, 250, 500, 1000, 2000, 4000, 8000 };
-        return table[qBound(0, m_arrFreq->currentIndex(), 6)];
-    }();
+    const double table[7] = { 125, 250, 500, 1000, 2000, 4000, 8000 };
+    const double freq = table[qBound(0, m_arrFreq->currentIndex(), 6)];
+    m_arrSteerDeg->setReadOnly(m_arrSteer->isChecked());
+    m_arrFit->setEnabled(m_arrCurve->currentIndex() != 0);
 
-    if (!okN || !okD || nEl <= 0 || spacing <= 0.0) {
+    if (!okN || !okD || nEl <= 0 || nEl > 128 || spacing < 0.01 || spacing > 10.0) {
         m_arrPlot->setSeries({});
         m_arrTable->clearContents();
         m_arrTable->setRowCount(1);
         m_arrTable->setItem(0, 0, rowItem(I18n::tr("asrc_beam_bad"), false));
         m_arrTable->setItem(0, 1, rowItem(QStringLiteral("—"), true));
         m_arrNote->setVisible(false);
+        m_arrSteerNote->clear();
+        m_arrCovPlot->setSeries({});
+        m_arrCovTable->setRowCount(0);
+        m_arrCovNote->setText(I18n::tr("asrc_beam_bad"));
         return;
     }
 
     // splay: ストレートを選んだら 0、それ以外は入力欄の並びを読む
     std::vector<double> splay;
-    if (m_arrCurve->currentIndex() != 0) {
-        const QStringList parts =
-            m_arrSplay->text().split(QRegularExpression("[,\\s]+"),
-                                     Qt::SkipEmptyParts);
-        for (const QString &p : parts) {
-            bool ok = false;
-            const double v = p.toDouble(&ok);
-            if (ok) splay.push_back(v);
-        }
+    if (s.curve != 0) splay.assign(s.splay_deg.constBegin(), s.splay_deg.constEnd());
+    double steer = s.steer_deg;
+    if (s.steerAuto) {
+        steer = acoustics::bestSteering(acoustics::buildLineArray(nEl, spacing, splay, 0.0, c), spacing, seats, air,
+                                        s.airCompensation);
+        const QSignalBlocker hold(m_arrSteerDeg);
+        m_arrSteerDeg->setText(QString::number(steer, 'f', 1));
     }
-    const double steer = m_arrSteer->isChecked()
-                             ? m_arrSteerDeg->text().trimmed().toDouble()
-                             : 0.0;
+    m_arrSteerNote->setText(s.steerAuto && seats.valid() ? I18n::tr("asrc_steer_note").arg(steer, 0, 'f', 1) : QString());
 
     const std::vector<acoustics::ArrayElement> els =
         acoustics::buildLineArray(nEl, spacing, splay, steer, c);
+    std::vector<acoustics::ArrayElement> driven = els;        // 補償を入れた箱ごとのゲイン
+    if (s.airCompensation) {
+        const std::vector<double> g = acoustics::airCompensationDb(els, seats, air, freq);
+        for (std::size_t k = 0; k < g.size(); ++k) driven[k].gain = std::pow(10.0, g[k] / 20.0);
+    }
     const acoustics::ArrayPattern pat =
-        acoustics::beamPattern(els, freq, c, spacing, -90.0, 90.0, 1801);
+        acoustics::beamPattern(driven, freq, c, spacing, -90.0, 90.0, 1801);
     const acoustics::BeamMetrics bm = acoustics::beamMetrics(pat);
 
     QVector<QPointF> pts;
@@ -2202,6 +2478,40 @@ void AcousticSourceTab::updateArray()
     m_arrNote->setVisible(over && m_arrGrating->isChecked());
     if (over) m_arrNote->setText(I18n::tr("asrc_beam_glwarn"));
 
+    // ── 客席に沿ったレベル ──────────────────────────────────────────────
+    m_arrCovTable->setRowCount(0);
+    m_arrCovPlot->setSeries({});
+    if (!seats.valid()) {
+        m_arrCovNote->setText(I18n::tr("asrc_cov_bad"));
+    } else {
+        m_arrCovTable->setRowCount(7);
+        for (int b = 0; b < 7; ++b) {
+            std::vector<double> g;
+            if (s.airCompensation) g = acoustics::airCompensationDb(els, seats, air, table[b]);
+            const acoustics::AudienceLevels a = acoustics::audienceLevels(els, spacing, seats, air, table[b], g);
+            const double dx = seats.far_m - els.front().x, dz = seats.topHeight_m - seats.earFar_m;
+            const bool ok = a.spreadDb() <= s.uniform_dB;
+            const QString cell[6] = { m_arrFreq->itemText(b), QString::number(a.spreadDb(), 'f', 1),
+                                      QString::number(a.farMinusNearDb(), 'f', 1),
+                                      QString::number(air.absorption(table[b]) * std::sqrt(dx * dx + dz * dz), 'f', 1),
+                                      g.empty() ? QStringLiteral("—") : QString::number(*std::max_element(g.begin(), g.end()), 'f', 1),
+                                      I18n::tr(ok ? "asrc_cov_ok" : "asrc_cov_ng") };
+            for (int k = 0; k < 6; ++k) m_arrCovTable->setItem(b, k, rowItem(cell[k], k > 0 && k < 5));
+            m_arrCovTable->item(b, 5)->setForeground(QColor(ok ? "#16A34A" : "#B45309"));
+            if (b != m_arrFreq->currentIndex()) continue;
+            MiniSeries level, lo, hi;
+            level.color = QColor("#0078D4");
+            lo.color = hi.color = QColor("#8A8886");
+            lo.dashed = hi.dashed = true;
+            for (std::size_t i = 0; i < a.db.size(); ++i) level.pts.push_back(QPointF(a.x_m[i], a.db[i]));
+            const double mid = 0.5 * (a.maxDb + a.minDb);
+            lo.pts = { QPointF(seats.near_m, mid - s.uniform_dB), QPointF(seats.far_m, mid - s.uniform_dB) };
+            hi.pts = { QPointF(seats.near_m, mid + s.uniform_dB), QPointF(seats.far_m, mid + s.uniform_dB) };
+            m_arrCovPlot->setSeries({ level, lo, hi });
+            m_arrCovNote->setText(I18n::tr("asrc_cov_legend").arg(m_arrFreq->itemText(b)).arg(s.uniform_dB, 0, 'g', 3));
+        }
+    }
+
     // ── サブアレイ ──────────────────────────────────────────────────────
     if (!m_subInfo) return;
     if (m_subLayout->currentIndex() == 0) {          // 単発
@@ -2217,74 +2527,70 @@ void AcousticSourceTab::updateArray()
     const double tau = tauMs * 1e-3;
     const double dSub = c * tau;                     // 遅延に見合う間隔
     const bool rev = m_subRev->isChecked();
+    // 上の評価周波数 (125 Hz〜8 kHz) はサブの帯域ではないので、前方が最大になる周波数で見る
+    const double subHz = std::min(120.0, std::max(30.0, c / (4.0 * dSub)));
     const acoustics::EndfireResult ef =
-        acoustics::endfire(dSub, tau, freq, c, rev);
+        acoustics::endfire(dSub, tau, subHz, c, rev);
     QString text = I18n::tr("asrc_sub_fb")
                        .arg(QString::number(dSub, 'f', 2),
-                            QString::number(ef.frontBackDb, 'f', 1),
+                            ef.frontBackDb > 60.0 ? QStringLiteral("> 60") : QString::number(ef.frontBackDb, 'f', 1),
                             QString::number(ef.frontDb, 'f', 1),
-                            QString::number(ef.backDb, 'f', 1),
-                            QString::number(freq, 'f', 0),
+                            ef.backDb < -60.0 ? QStringLiteral("< -60") : QString::number(ef.backDb, 'f', 1),
+                            QString::number(subHz, 'f', 0),
                             QString::number(ef.bestFreqHz, 'f', 0));
     if (!rev) text += QStringLiteral(" ") + I18n::tr("asrc_sub_needrev");
     m_subInfo->setText(text);
 }
 
+// 図・表・正面の特性を、モデルの設定から作り直す
 void AcousticSourceTab::updateDirectivity()
 {
-    const int idx = qBound(0, m_dirModel->currentIndex(), 4);
-    const double a = kAB[idx][0], b = kAB[idx][1];
-    m_polar->setPattern(a, b);
-    // 3 = CLF/GLL ファイル、4 = 測定 polar (.txt)
-    const bool fileBased = (m_dirSource->currentIndex() == 3 ||
-                            m_dirSource->currentIndex() == 4);
-    m_polarClfNote->setVisible(fileBased);
+    typedef AcousticOpts::SourceDirectivity D;
+    const AcousticOpts &a = m_p->acoustic();
+    const D &d = a.sourceDirectivity;
+    bool ok = true;
+    const acoustics::SpeakerBand band = pa::sourceBand(a, dirBandHz(d.band), &ok);
+    m_polar->setBand(band);
+    static const char *const kNote[5] = { "asrc_dn0", "asrc_dn1", "asrc_dn2", "asrc_dn3", "asrc_dn4" };
+    m_dirNote->setText(I18n::tr(ok ? kNote[d.kind] : "asrc_dn4_none"));
+    QString info = I18n::tr("asrc_dp_formats");
+    const auto model = a.pa.models.constFind(d.model);
+    const bool measured = d.kind == D::Measured && ok;
+    if (measured)
+        info = I18n::tr("asrc_dp_info").arg(model->horizontal.angle_deg.size())
+                   .arg(model->vertical.angle_deg.empty() ? I18n::tr("asrc_dp_v0") : I18n::tr("asrc_dp_vn").arg(model->vertical.angle_deg.size()))
+                   .arg(model->freqHz.front(), 0, 'f', 0).arg(model->freqHz.back(), 0, 'f', 0) + QLatin1Char('\n') + info;
+    m_dirInfo->setText(info);
 
-    // F/B 比 = 20·log10(|r(0°)| / |r(180°)|)。背面ヌル (cardioid) は ∞
-    const double back = std::fabs(a - b);
-    const QString fb = back < 1e-9
-        ? QStringLiteral("∞")
-        : QStringLiteral("%1 dB").arg(QString::number(
-              20.0 * std::log10((a + b) / back), 'f', 1));
-    const double q = directivityFactor(a, b);
-    const double di = 10.0 * std::log10(q);
-    m_polarInfo->setText(QStringLiteral(
-        "<b>Type:</b> %1<br>"
-        "<b>-3 dB beam:</b> %2<br>"
-        "<b>-6 dB beam:</b> %3<br>"
-        "<b>F/B ratio:</b> %4<br>"
-        "<b>Q:</b> %5 (DI %6 dB)")
-        .arg(m_dirModel->currentText(), beamText(beamWidthDeg(a, b, 3.0)),
-             beamText(beamWidthDeg(a, b, 6.0)), fb, QString::number(q, 'f', 1),
-             QString::number(di, 'f', 1)));
+    const double back = band.h.empty() ? 0.0 : -band.h[0];
+    m_polarInfo->setText(I18n::tr("asrc_polar_info")
+        .arg(dirBandName(d.band), beamText(band.coverage_deg(false, 3.0)), beamText(band.coverage_deg(true, 3.0)),
+             beamText(band.coverage_deg(false)), beamText(band.coverage_deg(true)),
+             back > 59.0 ? I18n::tr("asrc_over").arg(59) : QStringLiteral("%1 dB").arg(back, 0, 'f', 1))
+        .arg(band.q, 0, 'f', 1).arg(10.0 * std::log10(band.q), 0, 'f', 1));
 
-    // ── 帯域別指向性 (列 1..4: 水平 -6dB / 垂直 -6dB / Q / DI) ──
-    // 一次指向性モデルは回転対称かつ周波数非依存なので、水平 = 垂直、
-    // 全帯域で同じ値になる。
-    const QString h6 = fileBased ? kDash : beamText(beamWidthDeg(a, b, 6.0));
-    const QString qs = fileBased ? kDash : QString::number(q, 'f', 1);
-    const QString dis = fileBased ? kDash : QString::number(di, 'f', 1);
-    for (int r = 0; r < 5; ++r) {
-        m_bandTable->setItem(r, 1, new QTableWidgetItem(h6));
-        m_bandTable->setItem(r, 2, new QTableWidgetItem(h6));
-        m_bandTable->setItem(r, 3, new QTableWidgetItem(qs));
-        m_bandTable->setItem(r, 4, new QTableWidgetItem(dis));
+    for (int r = 0; r < kDirBands; ++r) {
+        const acoustics::SpeakerBand b = r == d.band ? band : pa::sourceBand(a, dirBandHz(r));
+        const QString cells[5] = { dirBandName(r), beamText(b.coverage_deg(false)), beamText(b.coverage_deg(true)),
+                                   QString::number(b.q, 'f', 1), QString::number(10.0 * std::log10(b.q), 'f', 1) };
+        for (int c = 0; c < 5; ++c) m_bandTable->setItem(r, c, new QTableWidgetItem(ok || c == 0 ? cells[c] : kDash));
     }
-    m_bandNote->setText(
-        I18n::tr(fileBased ? "asrc_band_note_file" : "asrc_band_note_model"));
 
-    // ── 軸上周波数特性 ──
-    // 解析モデルの軸上応答はフラット (0 dB)。ファイル由来は未解析なので空。
     MiniSeries fr;
     fr.color = kAcc;
-    if (!fileBased) {
-        // 20 Hz – 20 kHz を対数軸で 2 点 (フラットなので端点だけで足りる)
-        fr.pts.push_back({ std::log10(20.0), 0.0 });
-        fr.pts.push_back({ std::log10(20000.0), 0.0 });
+    double lo = -12.0, hi = 12.0;
+    if (measured) {
+        const std::vector<double> level = acoustics::polarOnAxis(*model);
+        for (std::size_t i = 0; i < level.size(); ++i) fr.pts.push_back({ std::log10(model->freqHz[i]), level[i] });
+        lo = 5.0 * std::floor(*std::min_element(level.begin(), level.end()) / 5.0) - 5.0;
+        hi = 5.0 * std::ceil(*std::max_element(level.begin(), level.end()) / 5.0) + 5.0;
+    } else if (ok) {
+        fr.pts = { { std::log10(20.0), 0.0 }, { std::log10(20000.0), 0.0 } };
     }
+    m_freqResp->setLabels(I18n::tr("ax_freq_log"), measured ? QStringLiteral("dB") : I18n::tr("asrc_ax_rel"));
+    m_freqResp->setYRange(lo, hi);
     m_freqResp->setSeries({ fr });
-    m_frNote->setText(
-        I18n::tr(fileBased ? "asrc_fr_note_file" : "asrc_fr_note_model"));
+    m_frNote->setText(I18n::tr(measured ? "asrc_fr_note_file" : "asrc_fr_note_model"));
 }
 
 // ── page: array ─────────────────────────────────────────────────────────────
@@ -2320,6 +2626,18 @@ QWidget *AcousticSourceTab::buildArrayPage()
     splayRow->addWidget(m_arrSplay, 1);
     splayRow->addWidget(new QLabel(I18n::tr("asrc_splay_unit"), s));
     s->form()->addRow(I18n::tr("asrc_splay"), splayRow);
+    m_arrFit = new QPushButton(I18n::tr("asrc_fit"), s);
+    m_arrFit->setToolTip(I18n::tr("asrc_fit_tip"));
+    connect(m_arrFit, &QPushButton::clicked, this, &AcousticSourceTab::fitArrayCurve);
+    auto *fitRow = new QHBoxLayout();
+    fitRow->addWidget(m_arrFit);
+    fitRow->addStretch(1);
+    s->form()->addRow(QString(), fitRow);
+    m_arrFitNote = new QLabel(s);
+    m_arrFitNote->setWordWrap(true);
+    m_arrFitNote->setStyleSheet("color:#B45309;");
+    m_arrFitNote->setVisible(false);
+    s->vbox()->addWidget(m_arrFitNote);
     v->addWidget(s);
 
     auto *sd = new SectionBox(I18n::tr("asrc_dg_section"), page);
@@ -2332,35 +2650,50 @@ QWidget *AcousticSourceTab::buildArrayPage()
     steerRow->addWidget(m_arrSteerDeg);
     steerRow->addWidget(new QLabel(I18n::tr("asrc_steer_unit"), sd));
     steerRow->addStretch(1);
-    sd->form()->addRow("Beam steering", steerRow);
-    auto *covRow = new QHBoxLayout();
-    auto *cov0 = new QLineEdit("5", sd);  cov0->setMaximumWidth(60);
-    auto *cov1 = new QLineEdit("30", sd); cov1->setMaximumWidth(60);
-    covRow->addWidget(cov0);
-    covRow->addWidget(new QLabel(QString::fromUtf8("〜"), sd));
-    covRow->addWidget(cov1);
-    covRow->addWidget(new QLabel("m", sd));
-    covRow->addStretch(1);
-    sd->form()->addRow(I18n::tr("asrc_coverage"), covRow);
-    auto *uniRow = new QHBoxLayout();
-    auto *uni = new QLineEdit("3", sd);
-    uni->setMaximumWidth(60);
-    uniRow->addWidget(new QLabel(QString::fromUtf8("±"), sd));
-    uniRow->addWidget(uni);
-    uniRow->addWidget(new QLabel("dB", sd));
-    uniRow->addStretch(1);
-    sd->form()->addRow(I18n::tr("asrc_uniform"), uniRow);
+    sd->form()->addRow(I18n::tr("asrc_beam_steer"), steerRow);
+    const auto spin = [](QWidget *parent, double lo, double hi, double step, int digits, const char *unit) {
+        auto *b = new QDoubleSpinBox(parent);
+        b->setRange(lo, hi);
+        b->setSingleStep(step);
+        b->setDecimals(digits);
+        b->setSuffix(QLatin1Char(' ') + QString::fromUtf8(unit));
+        b->setKeyboardTracking(false);
+        return b;
+    };
+    const auto pair = [sd](const char *key, QWidget *a, const char *between, QWidget *b) {
+        auto *row = new QHBoxLayout();
+        row->addWidget(a);
+        if (b) {
+            row->addWidget(new QLabel(QString::fromUtf8(between), sd));
+            row->addWidget(b);
+        }
+        row->addStretch(1);
+        sd->form()->addRow(I18n::tr(key), row);
+    };
+    m_arrSteerNote = new QLabel(sd);
+    m_arrSteerNote->setWordWrap(true);
+    sd->form()->addRow(m_arrSteerNote);
+    m_arrNear = spin(sd, 0.5, 1000.0, 1.0, 1, "m");
+    m_arrFar = spin(sd, 0.5, 1000.0, 1.0, 1, "m");
+    pair("asrc_coverage", m_arrNear, "〜", m_arrFar);
+    m_arrTop = spin(sd, 0.0, 100.0, 0.5, 2, "m");
+    pair("asrc_top", m_arrTop, "", nullptr);
+    m_arrEar0 = spin(sd, -100.0, 100.0, 0.1, 2, "m");
+    m_arrEar1 = spin(sd, -100.0, 100.0, 0.1, 2, "m");
+    pair("asrc_ear", m_arrEar0, "/", m_arrEar1);
+    m_arrTemp = spin(sd, -20.0, 50.0, 1.0, 1, "℃");
+    m_arrHum = spin(sd, 10.0, 100.0, 5.0, 0, "%");
+    pair("asrc_airstate", m_arrTemp, "/", m_arrHum);
+    m_arrUniform = spin(sd, 0.1, 30.0, 0.5, 1, "dB");
+    m_arrUniform->setPrefix(QString::fromUtf8("±"));
+    pair("asrc_uniform", m_arrUniform, "", nullptr);
     auto *chkRow = new QHBoxLayout();
     m_arrGrating = new QCheckBox(I18n::tr("asrc_grating"), sd);
     m_arrGrating->setChecked(true);
-    auto *airabs = new QCheckBox(I18n::tr("asrc_airabs"), sd);
-    // 「物理モデルが未実装」ではない — この画面が描くのは最大を 0 dB とした
-    // 相対パターンで、空気吸収は同じ半径の全方向に共通の減衰なので**厳密に
-    // 打ち消える** (tests/acoustics/test_array.cpp で 1e-12 以内を判定)。
-    // 補償が効くのは距離を決めたときの周波数特性で、この節の量ではない
-    tabhelp::markNotImplemented(airabs, I18n::tr("asrc_why_airabs"));
+    m_arrAir = new QCheckBox(I18n::tr("asrc_airabs"), sd);
+    m_arrAir->setToolTip(I18n::tr("asrc_air_tip"));
     chkRow->addWidget(m_arrGrating);
-    chkRow->addWidget(airabs);
+    chkRow->addWidget(m_arrAir);
     chkRow->addStretch(1);
     sd->vbox()->addLayout(chkRow);
     v->addWidget(sd);
@@ -2400,6 +2733,29 @@ QWidget *AcousticSourceTab::buildArrayPage()
     sr->vbox()->addWidget(m_arrNote);
     v->addWidget(sr);
 
+    auto *sa = new SectionBox(I18n::tr("asrc_cov_section"), page);
+    auto *covHint = new QLabel(I18n::tr("asrc_cov_hint"), sa);
+    covHint->setWordWrap(true);
+    sa->vbox()->addWidget(covHint);
+    m_arrCovPlot = new MiniPlot(sa);
+    m_arrCovPlot->setLabels(I18n::tr("asrc_cov_x"), "dB");
+    m_arrCovPlot->setMinimumHeight(170);
+    sa->vbox()->addWidget(m_arrCovPlot);
+    m_arrCovNote = new QLabel(sa);
+    m_arrCovNote->setWordWrap(true);
+    sa->vbox()->addWidget(m_arrCovNote);
+    m_arrCovTable = new QTableWidget(0, 6, sa);
+    m_arrCovTable->setObjectName("arrayCoverageTable");
+    m_arrCovTable->setHorizontalHeaderLabels({ I18n::tr("asrc_cov_band"), I18n::tr("asrc_cov_spread"), I18n::tr("asrc_cov_fn"),
+                                               I18n::tr("asrc_cov_air"), I18n::tr("asrc_cov_comp"), I18n::tr("asrc_cov_judge") });
+    m_arrCovTable->verticalHeader()->setVisible(false);
+    m_arrCovTable->verticalHeader()->setDefaultSectionSize(24);
+    m_arrCovTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_arrCovTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_arrCovTable->setMinimumHeight(210);
+    sa->vbox()->addWidget(m_arrCovTable);
+    v->addWidget(sa);
+
     auto *ss = new SectionBox(I18n::tr("asrc_sub_section"), page);
     m_subLayout = new QComboBox(ss);
     m_subLayout->addItem(I18n::tr("asrc_l_single"));
@@ -2427,22 +2783,26 @@ QWidget *AcousticSourceTab::buildArrayPage()
     v->addWidget(tabhelp::unwiredNote(page, I18n::tr("asrc_uw_array")));
     v->addStretch(1);
 
-    // 入力が変わったら合成し直す
-    const QLineEdit *edits[5] = { m_arrElems, m_arrSpacing, m_arrSplay,
-                                  m_arrSteerDeg, m_subDelay };
-    for (int i = 0; i < 5; ++i)
-        connect(const_cast<QLineEdit *>(edits[i]), &QLineEdit::editingFinished,
-                this, &AcousticSourceTab::updateArray);
-    connect(m_arrCurve, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, [this](int) { updateArray(); });
-    connect(m_arrFreq, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, [this](int) { updateArray(); });
-    connect(m_subLayout, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, [this](int) { updateArray(); });
-    connect(m_arrSteer, &QCheckBox::toggled, this, [this](bool) { updateArray(); });
-    connect(m_arrGrating, &QCheckBox::toggled, this, [this](bool) { updateArray(); });
-    connect(m_subRev, &QCheckBox::toggled, this, [this](bool) { updateArray(); });
-    updateArray();
+    // 入力が変わったら保存して合成し直す
+    for (QLineEdit *e : { m_arrElems, m_arrSpacing, m_arrSplay, m_arrSteerDeg, m_subDelay })
+        connect(e, &QLineEdit::editingFinished, this, &AcousticSourceTab::storeArray);
+    for (QComboBox *b : { m_arrCurve, m_arrFreq, m_subLayout })
+        connect(b, &QComboBox::currentIndexChanged, this, &AcousticSourceTab::storeArray);
+    for (QCheckBox *b : { m_arrSteer, m_arrGrating, m_arrAir, m_subRev })
+        connect(b, &QCheckBox::toggled, this, &AcousticSourceTab::storeArray);
+    for (QDoubleSpinBox *b : { m_arrNear, m_arrFar, m_arrUniform, m_arrTop, m_arrEar0, m_arrEar1, m_arrTemp, m_arrHum })
+        connect(b, &QDoubleSpinBox::valueChanged, this, &AcousticSourceTab::storeArray);
+    m_arrElems->setObjectName("arrayElements");
+    m_arrCurve->setObjectName("arrayCurve");
+    m_arrSplay->setObjectName("arraySplay");
+    m_arrFit->setObjectName("arrayFit");
+    m_arrSteer->setObjectName("arraySteerAuto");
+    m_arrSteerDeg->setObjectName("arraySteer");
+    m_arrFar->setObjectName("arrayFar");
+    m_arrUniform->setObjectName("arrayUniform");
+    m_arrAir->setObjectName("arrayAir");
+    m_arrTable->setObjectName("arrayBeamTable");
+    refreshArray();
     return page;
 }
 
@@ -2478,30 +2838,46 @@ QWidget *AcousticSourceTab::buildAuralPage()
         m_p->operaAcoustic().auralizationDryFile = wav;
         m_p->touch();
     });
-    // 受音点はプロジェクトの受音点リストそのもの (mock の固定 4 点ではない)
+    // RIR: 読み込んだ WAV か、観測点を選んで鏡像法で計算する
     m_convRecv = tabhelp::contentsCombo(sc);
+    m_convRecv->setObjectName(QStringLiteral("auralReceiver"));
     sc->form()->addRow(I18n::tr("asrc_recv_irf"), m_convRecv);
-    // 出力チャネル: 畳み込みエンジンが出せるのはモノとステレオだけ。
-    // バイノーラル (HRTF) と Ambisonics / 5.1 / 22.2 (デコーダ) は同梱して
-    // いないので、選べないようにして理由を書く (絶対規則 5)
-    auto *outch = new QComboBox(sc);
-    outch->addItem(I18n::tr("asrc_oc_mono"));
-    outch->addItem(I18n::tr("asrc_oc_stereo"));
-    outch->addItem(I18n::tr("asrc_oc_binaural"));
-    outch->addItem("Ambisonics (B-format)");
-    outch->addItem("5.1ch");
-    outch->addItem("22.2ch");
-    outch->setCurrentIndex(1);   // 出せるもののうち既定はステレオ
-    tabhelp::disableComboItems(outch, { 2, 3, 4, 5 }, I18n::tr("asrc_oc_why"));
-    sc->form()->addRow(I18n::tr("asrc_outch"), outch);
-    auto *hrtf = new QComboBox(sc);
-    hrtf->addItem("KEMAR (MIT)");
-    hrtf->addItem("CIPIC (UC Davis)");
-    hrtf->addItem("SADIE II (York)");
-    hrtf->addItem(I18n::tr("asrc_hrtf_personal"));
-    hrtf->setEnabled(false);
-    hrtf->setToolTip(I18n::tr("asrc_hrtf_why"));
-    sc->form()->addRow(I18n::tr("asrc_hrtf"), hrtf);
+    // 出力チャネルは計算するときだけ選べる (音響タブの Image-Source と同じ設定)
+    m_outChannels = new QComboBox(sc);
+    m_outChannels->setObjectName(QStringLiteral("auralChannels"));
+    m_outChannels->addItems(SpatialRirPanel::formatNames());
+    m_outChannels->setToolTip(I18n::tr("asrc_oc_tip"));
+    sc->form()->addRow(I18n::tr("asrc_outch"), m_outChannels);
+    for (QComboBox *c : { m_convRecv, m_outChannels }) {
+        connect(c, &QComboBox::currentIndexChanged, this, [this] {
+            if (m_updating) return;
+            AcousticOpts::ImageSource &s = m_p->acoustic().imageSource;
+            if (m_convRecv->currentData().userType() == QMetaType::Int) s.probe = m_convRecv->currentData().toInt();
+            s.format = m_outChannels->currentIndex();
+            m_p->touch();
+        });
+    }
+    m_headModel = new QComboBox(sc);
+    m_headModel->addItem(I18n::tr("asrc_hrtf_sphere"));
+    m_headModel->addItem("KEMAR (MIT)");
+    m_headModel->addItem("CIPIC (UC Davis)");
+    m_headModel->addItem("SADIE II (York)");
+    m_headModel->addItem(I18n::tr("asrc_hrtf_personal"));
+    m_headModel->setToolTip(I18n::tr("asrc_hrtf_why"));
+    tabhelp::disableComboItems(m_headModel, { 1, 2, 3 }, I18n::tr("asrc_hrtf_why"));
+    m_headModel->setObjectName(QStringLiteral("auralHead"));
+    connect(m_headModel, &QComboBox::activated, this, [this](int i) {
+        AcousticOpts::ImageSource &s = m_p->acoustic().imageSource;
+        QString file;
+        if (i == 4) {
+            file = SpatialRirPanel::askHead(this, s.hrtf);
+            if (file.isEmpty()) file = s.hrtf;
+        }
+        s.hrtf = file;
+        m_p->touch();
+        refreshConvBindings();
+    });
+    sc->form()->addRow(I18n::tr("asrc_hrtf"), m_headModel);
     // 畳み込みは FFT 重畳加算で固定 (差が出るのは実時間処理だけ)
     auto *conv = new QComboBox(sc);
     conv->addItem(I18n::tr("asrc_cv_direct"));
@@ -2519,28 +2895,35 @@ QWidget *AcousticSourceTab::buildAuralPage()
     v->addWidget(sc);
 
     auto *sr = new SectionBox(I18n::tr("asrc_render_section"), page);
-    auto *outFile = new QLineEdit("aural_concert_hall_P1.wav", sr);
-    sr->form()->addRow(I18n::tr("asrc_outfile"), outFile);
+    m_renderFile = new QLineEdit(QStringLiteral("auralized.wav"), sr);
+    m_renderFile->setObjectName(QStringLiteral("auralOutput"));
+    m_renderFile->setToolTip(I18n::tr("asrc_out_tip"));
+    sr->form()->addRow(I18n::tr("asrc_outfile"), m_renderFile);
     m_renderRate = new QComboBox(sr);
     m_renderRate->addItems({ "44.1 kHz", "48 kHz", "96 kHz", "192 kHz" });
     m_renderRate->setCurrentIndex(1);   // mock: value="48"
     sr->form()->addRow(I18n::tr("asrc_srate"), m_renderRate);
-    auto *bits = new QComboBox(sr);
-    bits->addItems({ "16-bit", "24-bit", "32-bit float" });
-    bits->setCurrentIndex(1);   // mock: value="24"
-    sr->form()->addRow(I18n::tr("asrc_bits"), bits);
+    m_renderBits = new QComboBox(sr);
+    m_renderBits->setObjectName(QStringLiteral("auralBits"));
+    m_renderBits->addItems({ "16-bit", "24-bit", "32-bit float" });
+    m_renderBits->setCurrentIndex(1);   // mock: value="24"
+    sr->form()->addRow(I18n::tr("asrc_bits"), m_renderBits);
     auto *btnRow = new QHBoxLayout();
-    auto *renderBtn = new QPushButton(I18n::tr("asrc_btn_render"), sr);
+    m_renderBtn = new QPushButton(I18n::tr("asrc_btn_render"), sr);
+    m_renderBtn->setObjectName(QStringLiteral("auralRender"));
     auto *listenBtn = new QPushButton(I18n::tr("asrc_btn_listen2"), sr);
     auto *abBtn     = new QPushButton(I18n::tr("asrc_btn_ab"), sr);
-    // 畳み込みエンジンが無いのではなく、可聴化タブが担っている。
-    // 隣の A/B ボタンと同じく「どこでできるか」を理由に書く
-    tabhelp::markNotImplemented(renderBtn, I18n::tr("asrc_why_render"));
-    btnRow->addWidget(renderBtn);
+    connect(m_renderBtn, &QPushButton::clicked, this, &AcousticSourceTab::renderAuralWav);
+    btnRow->addWidget(m_renderBtn);
     btnRow->addWidget(listenBtn);
     btnRow->addWidget(abBtn);
     btnRow->addStretch(1);
     sr->vbox()->addLayout(btnRow);
+    m_renderStatus = new QLabel(sr);
+    m_renderStatus->setObjectName(QStringLiteral("auralStatus"));
+    m_renderStatus->setWordWrap(true);
+    m_renderStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    sr->vbox()->addWidget(m_renderStatus);
     v->addWidget(sr);
 
     auto *sa = new SectionBox(I18n::tr("asrc_ab_section"), page);
@@ -2597,7 +2980,7 @@ QWidget *AcousticSourceTab::buildAuralPage()
     connect(inBtn, &QPushButton::clicked, this, [this, inWav] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("asrc_input_wav"), QString(),
-            "Audio (*.wav *.flac *.aiff *.ogg);;All files (*)");
+            I18n::tr("asrc_sig_filter"));
         if (!path.isEmpty()) inWav->setText(path);
     });
     connect(m_renderRate, &QComboBox::currentIndexChanged, this,
@@ -2632,13 +3015,116 @@ QWidget *AcousticSourceTab::buildAuralPage()
     return page;
 }
 
+AcousticSourceTab::~AcousticSourceTab()
+{
+    if (m_renderCancel) *m_renderCancel = true;   // スレッドは写しだけを使うので待たない
+}
+
+// 選んだ RIR (WAV か、観測点から計算) と入力 WAV を畳み込んで書き出す
+void AcousticSourceTab::renderAuralWav()
+{
+    if (m_renderCancel) {                 // 実行中 → 中止
+        *m_renderCancel = true;
+        m_renderCancel.reset();
+        m_renderBtn->setText(I18n::tr("asrc_btn_render"));
+        m_renderStatus->setText(SpatialRirPanel::statusText(SpatialRirStatus::Cancelled, 0));
+        return;
+    }
+    OperaAcousticSettings &o = m_p->operaAcoustic();
+    AuralRenderJob job;
+    job.dryPath = o.auralizationDryFile.trimmed();
+    const QString name = m_renderFile->text().trimmed();
+    if (job.dryPath.isEmpty()) { m_renderStatus->setText(I18n::tr("asrc_r_nodry")); return; }
+    if (name.isEmpty()) { m_renderStatus->setText(I18n::tr("asrc_r_noout")); return; }
+    const QFileInfo base(m_p->filePath().isEmpty() ? job.dryPath : m_p->filePath());
+    job.outPath = QDir::cleanPath(base.absoluteDir().absoluteFilePath(name));
+    const QVariant rir = m_convRecv->currentData();
+    if (rir.userType() == QMetaType::Int || !rir.isValid()) {
+        const SpatialRirStatus s = prepareSpatialRir(*m_p, &job.spatial);
+        if (s != SpatialRirStatus::Ok) {
+            m_renderStatus->setText(SpatialRirPanel::statusText(s, job.spatial.number));
+            return;
+        }
+    } else {
+        job.rirPath = rir.toString();
+    }
+    for (const QString &in : { job.dryPath, job.rirPath }) {
+        if (!in.isEmpty() && QFileInfo(in) == QFileInfo(job.outPath)) {
+            m_renderStatus->setText(I18n::tr("asrc_r_same"));
+            return;
+        }
+    }
+    if (QFileInfo::exists(job.outPath) && job.outPath != o.auralizationOutputFile
+        && QMessageBox::question(this, I18n::tr("asrc_btn_render"), I18n::tr("asrc_r_overwrite").arg(job.outPath))
+               != QMessageBox::Yes)
+        return;
+    job.prep = tabhelp::sourcePrep(m_p->acoustic());
+    job.gainMode = o.auralizationGainMode;
+    static const double kRates[4] = { 44100, 48000, 96000, 192000 };
+    job.rate = kRates[qBound(0, m_renderRate->currentIndex(), 3)];
+    const int bits = m_renderBits->currentIndex();
+    job.format = bits == 0 ? acoustics::WavSampleFormat::Pcm16 : bits == 1 ? acoustics::WavSampleFormat::Pcm24
+                                                                           : acoustics::WavSampleFormat::Float32;
+
+    auto out = std::make_shared<AuralRenderResult>();
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_renderCancel = cancel;
+    m_renderBtn->setText(I18n::tr("asrc_r_stop"));
+    m_renderStatus->setText(I18n::tr("asrc_r_running").arg(0));
+    const QPointer<AcousticSourceTab> self(this);
+    QThread *th = createWorker([job, out, cancel, self] {
+        int shown = 0;
+        const auto progress = [&](double q) {
+            const int pct = int(100.0 * q);
+            if (pct < shown + 5) return;
+            shown = pct;
+            QMetaObject::invokeMethod(qApp, [self, cancel, pct] {
+                if (self && self->m_renderCancel == cancel)
+                    self->m_renderStatus->setText(I18n::tr("asrc_r_running").arg(pct));
+            }, Qt::QueuedConnection);
+        };
+        // 例外 (メモリ不足など) をスレッドの外へ漏らさない
+        try { *out = renderAural(job, cancel.get(), progress); } catch (...) { out->status = SpatialRirStatus::Failed; }
+    });
+    connect(th, &QThread::finished, th, &QObject::deleteLater);
+    connect(th, &QThread::finished, this, [this, out, cancel, job] {
+        if (m_renderCancel != cancel) return;
+        m_renderCancel.reset();
+        m_renderBtn->setText(I18n::tr("asrc_btn_render"));
+        const AuralRenderResult &r = *out;
+        if (!r.ok) {
+            m_renderStatus->setText(r.status != SpatialRirStatus::Ok ? SpatialRirPanel::statusText(r.status, r.rir.job.number)
+                                                                    : I18n::tr("asrc_r_error").arg(r.error));
+            return;
+        }
+        QString text = I18n::tr("asrc_r_done").arg(job.outPath).arg(r.channels).arg(QString::number(r.seconds, 'f', 2),
+                                                  QString::number(r.info.outputPeakDbfs, 'f', 1));
+        if (r.info.clipped)
+            text += I18n::tr(job.format == acoustics::WavSampleFormat::Float32 ? "asrc_r_clip_float" : "asrc_r_clip")
+                        .arg(r.info.clippedSampleCount);
+        if (r.note.fromHz > 0.0 && r.note.fromHz != r.note.toHz)
+            text += QLatin1Char('\n') + I18n::tr("asrc_r_resampled").arg(r.note.fromHz).arg(r.note.toHz);
+        if (job.rirPath.isEmpty()) {
+            const QString w = SpatialRirPanel::warnings(r.rir);
+            if (!w.isEmpty()) text += QLatin1Char('\n') + w;
+        }
+        m_renderStatus->setText(text);
+        if (m_p->operaAcoustic().auralizationOutputFile != job.outPath) {
+            m_p->operaAcoustic().auralizationOutputFile = job.outPath;
+            m_p->operaAcoustic().enabled = true;
+            m_p->touch();
+        }
+    });
+    th->start();
+}
+
 // 可聴化品質指標を「未算出」状態にする。値は出さず ("—")、LF と位相応答は
 // 算出できない理由を判定欄に書く (絶対規則 5・6: 偽の値を出さない)。
 void AcousticSourceTab::clearAuralQuality()
 {
     const QString items[5] = {
         I18n::tr("asrc_q_irflen"), I18n::tr("asrc_q_density"),
-        QStringLiteral("ITDG (Initial Time Delay Gap)"),
+        I18n::tr("asrc_q_itdg"),
         I18n::tr("asrc_q_lf"), I18n::tr("asrc_q_phase"),
     };
     const QString verdicts[5] = {
@@ -2688,7 +3174,7 @@ void AcousticSourceTab::computeAuralQuality()
     m_qualBusy = true;
     m_qualNote->setText(I18n::tr("asrc_q_busy"));
 
-    QThread *th = QThread::create([settings, d] {
+    QThread *th = createWorker([settings, d] {
         const acoustics::AcousticResult<acoustics::RirAnalysisResult> res =
             QtAcousticAdapter::analyzeFile(settings);
         if (!res.success()) {
@@ -2819,8 +3305,10 @@ void AcousticSourceTab::apply()
     m_p->touch();
 }
 
-void AcousticSourceTab::refresh()
+// 他のタブからも変えられる値。古い表示のままだと、ここの apply() が書き戻してしまう
+void AcousticSourceTab::refreshSharedInputs()
 {
+    const bool was = m_updating;
     m_updating = true;
     const double spl = isUnderwater() ? m_p->underwater().sonarSL_dB
                                       : m_p->acoustic().srcSPL_dB;
@@ -2828,6 +3316,13 @@ void AcousticSourceTab::refresh()
     const int sr = m_p->acoustic().sampleRate;
     m_renderRate->setCurrentIndex(
         sr == 44100 ? 0 : sr == 96000 ? 2 : sr == 192000 ? 3 : 1);
+    m_updating = was;
+}
+
+void AcousticSourceTab::refresh()
+{
+    refreshSharedInputs();
+    m_updating = true;
     // 入力信号の前処理 (.ofdx acoustic.source_wav) を読み直す
     if (m_wavTrim0) {
         const AcousticOpts &a = m_p->acoustic();
@@ -2839,6 +3334,8 @@ void AcousticSourceTab::refresh()
     }
     // 音源リスト (.ofdx) を読み直す
     refreshSourceTable();
+    refreshDirectivity();
+    refreshArray();
     // 別プロジェクトが読み込まれたら、前の RIR の分析結果は無効 — 未算出へ
     if (!m_qualBusy) clearAuralQuality();
     m_updating = false;

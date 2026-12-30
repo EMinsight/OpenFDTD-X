@@ -28,6 +28,9 @@
 
 namespace ofd {
 
+// 「obpm に渡す」を選んだときに .ofd へ書く行 (wideangle / polarization / evdamp / refindex / launch)
+QStringList bpmMethodLines(const OpticalOpts &o);
+
 class OfdIO {
 public:
     static bool load(const QString &path, Project &project, QString *err = nullptr);

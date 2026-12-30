@@ -5,6 +5,8 @@
 #include "../optics/PlasmaDispersion.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
+#include "../kernel/FieldHeating.h"
+#include "HeatingPanel.h"
 #include "TabHelpers.h"
 
 #include <QCheckBox>
@@ -25,10 +27,11 @@ const bool s_i18n = [] {
     using ofd::I18n;
     I18n::reg("mph_title", "連成解析", "Coupled simulations");
     I18n::reg("mph_hint",
-              "FDTDと他物理の連成設定画面。(連成解析は未実装 — 画面は設計モック)\n"
+              "FDTD と他の物理の連成。発熱と温度は、下の「発熱・SAR・温度上昇の分布」で計算します "
+              "(FDTD → 熱の一方向。ほかのモジュールは未実装の設計モックです)。\n"
               "※ 表示モジュールは現在のドメイン (%1) で意味のあるもののみ。",
-              "Settings page for coupling FDTD with other physics. "
-              "(Coupled simulation is not implemented — this page is a design mock)\n"
+              "Coupling FDTD with other physics. “Heat, SAR and temperature rise” below computes heat and "
+              "temperature (one way, FDTD to heat); the other modules are design mocks and not implemented.\n"
               "Note: only modules meaningful in the current domain (%1) are listed.");
     I18n::reg("mph_c_module", "モジュール", "Module");
     I18n::reg("mph_c_dir", "方向", "Direction");
@@ -54,44 +57,38 @@ const bool s_i18n = [] {
     I18n::reg("mph_thermo", "熱光学連成設定", "Thermo-optic");
     I18n::reg("mph_th_hint",
               "▸ カーネル (ofd) の熱解析レイヤは「入力キーを持たず常に動作」し、"
-              "周波数ごとの発熱密度の総和を ofd.log へ書きます。上の設定群は "
-              ".ofd に対応キーが無いためカーネルへは渡りません。"
-              "値は近傍界 DFT が入射スペクトルで正規化されていないため "
-              "「絶対的な W ではなく相対量」です。"
-              "CPU 版 (ofd) のみ — ofd_mpi / ofd_cuda には熱解析レイヤがありません。",
+              "周波数ごとの発熱の合計を ofd.log へ書きます。"
+              "給電 1 V (波高値)、または入射 1 V/m の平面波のときの値なので、実際の電力での値は "
+              "上の「発熱・SAR・温度上昇の分布」で求めてください。",
               "The kernel's thermal layer takes no input keys and always runs, "
-              "writing the integrated dissipation per frequency into ofd.log. "
-              "The settings above have no matching .ofd key and are not passed "
-              "to the kernel. The values are relative, not absolute watts "
-              "(the near-field DFT is not normalised by the incident "
-              "spectrum). CPU build only — ofd_mpi / ofd_cuda have no thermal "
-              "layer.");
+              "writing the total heat per frequency into ofd.log. "
+              "It is the heat for a feed of 1 V (peak) or a plane wave of 1 V/m; use “Heat, SAR and "
+              "temperature rise” above for the values at the actual power.");
     I18n::reg("mph_th_c_idx", "#", "#");
     I18n::reg("mph_th_c_freq", "周波数 [Hz]", "Frequency [Hz]");
-    I18n::reg("mph_th_c_val", "発熱密度の総和 (相対値)",
-              "Integrated dissipation (relative)");
+    I18n::reg("mph_th_c_val", "発熱の合計 (入射振幅 1 あたり)",
+              "Total heat (per unit incident amplitude)");
     I18n::reg("mph_th_idle",
               "未実行 — 計算を実行すると ofd.log から読み込みます",
               "Not run yet — read from ofd.log after a run");
     I18n::reg("mph_th_none",
               "この実行のログに熱解析の行がありません "
-              "(CPU 版 ofd で frequency2 を設定して実行してください)",
-              "No thermal lines in this run's log (run the CPU ofd build with "
-              "frequency2 set)");
+              "(frequency2 を設定して実行してください)",
+              "No thermal lines in this run's log (run with frequency2 set)");
     I18n::reg("mph_th_zero",
               "全周波数で 0 — 損失材料 (σ > 0) が解析領域に無いためです",
               "Zero at every frequency — there is no lossy material "
               "(sigma > 0) in the domain");
     I18n::reg("mph_th_ok", "%1 周波数を読み込みました",
               "Loaded %1 frequencies");
-    I18n::reg("mph_heatsrc", "熱源", "Heat sources");
-    I18n::reg("mph_absorb", "光吸収", "Optical absorption");
-    I18n::reg("mph_joule", "ジュール熱", "Joule heating");
-    I18n::reg("mph_tpa", "非線形吸収 (TPA)", "Nonlinear absorption (TPA)");
-    I18n::reg("mph_heat_bc", "境界条件 (HEAT)", "Boundary conditions (HEAT)");
-    I18n::reg("mph_substrate", "基板放熱", "Substrate heat sink");
-    I18n::reg("mph_convection", "自然対流", "Natural convection");
-    I18n::reg("mph_ambient", "周囲温度固定", "Fixed ambient temperature");
+    I18n::reg("mph_dn_none", "上の節で温度を計算すると、最大の Δn を出します。",
+              "The largest Δn appears after the temperature is calculated above.");
+    I18n::reg("mph_dn", "Δn = %1 (温度上昇の最大、定常 %2 K)", "Δn = %1 (peak steady rise of %2 K)");
+    I18n::reg("mph_th_scope",
+              "▸ 熱源は材料の導電率・分散による吸収です。二光子吸収 (TPA) と直流のジュール熱は入りません。"
+              "温度による屈折率の変化は、FDTD の入力へは戻していません。",
+              "▸ The heat source is absorption by conductivity and dispersion. Two-photon absorption and DC Joule "
+              "heating are not included, and the index change is not fed back into the FDTD input.");
     I18n::reg("mph_plasma", "プラズマ効果 (Drude)", "Plasma dispersion (Drude)");
     I18n::reg("mph_soref", "Soref-Bennettモデル", "Soref-Bennett model");
     I18n::reg("mph_electron", "電子濃度依存", "Electron density dependence");
@@ -149,10 +146,6 @@ const bool s_i18n = [] {
     I18n::reg("mph_perfusion", "血液灌流", "Blood perfusion");
     I18n::reg("mph_perfusion_model", "温度依存灌流モデル",
               "Temperature-dependent perfusion model");
-    I18n::reg("mph_metric", "評価指標", "Metrics");
-    I18n::reg("mph_sar10g", "局所SAR (10g)", "Local SAR (10 g)");
-    I18n::reg("mph_sar_body", "全身SAR", "Whole-body SAR");
-    I18n::reg("mph_dtemp", "温度上昇", "Temperature rise");
 
     // 音響: 振動音響
     I18n::reg("mph_vibro", "振動音響連成", "Vibro-acoustic");
@@ -173,14 +166,16 @@ const bool s_i18n = [] {
     I18n::reg("mph_current", "流れ場 (ドップラー)", "Current field (Doppler)");
     I18n::reg("mph_wave", "海面波", "Sea surface");
     I18n::reg("mph_flat", "鏡面", "Flat (specular)");
-    I18n::reg("mph_uw_all", "このタブの設定すべて (.ofd に対応キーが無く、カーネルへ渡せません)",
-              "every setting on this tab (there is no corresponding .ofd key, so nothing can be handed to the kernel)");
+    I18n::reg("mph_uw_all", "モジュールの選択と連成方式 (.ofd に対応キーが無く、カーネルへ渡せません)",
+              "the module selection and the coupling scheme (there is no corresponding .ofd key)");
+    I18n::reg("mph_uw_all_ok", "「発熱・SAR・温度上昇の分布」の設定",
+              "the settings of “Heat, SAR and temperature rise”");
     I18n::reg("mph_uw_scheme", "連成スキームの選択と収束条件 (許容誤差・最大反復)",
               "the coupling scheme and the convergence settings (tolerance, maximum iterations)");
-    I18n::reg("mph_uw_thermal", "熱解析の設定",
-              "the thermal-analysis settings");
-    I18n::reg("mph_uw_sar", "生体組織モデルと灌流の設定",
-              "the tissue model and perfusion settings");
+    I18n::reg("mph_uw_sar", "人体モデルの選択と、温度で変わる血流",
+              "the body model and the temperature-dependent blood flow");
+    I18n::reg("mph_uw_sar_ok", "材料ごとの一定の血流 (上の節の表)",
+              "a constant blood flow per material (table above)");
     I18n::reg("mph_uw_vibro", "振動音響の励振・モーダル解析の設定",
               "the vibro-acoustic excitation and modal-analysis settings");
     I18n::reg("mph_uw_ocean", "海洋環境データの選択 (水温・塩分・流れ)",
@@ -209,23 +204,23 @@ struct ModuleDef {
     const char *labelKey;
 };
 const ModuleDef kModules[9] = {
-    { true,  "CHARGE",  "半導体電子輸送", "FDTD ↔ CHARGE",
+    { true,  "電荷",  "半導体電子輸送", "FDTD ↔ 電荷",
       "電流→屈折率変調 (プラズマ効果)", OPT,      "mp_charge"  },
-    { true,  "HEAT",    "熱伝導",         "FDTD → HEAT",
+    { true,  "熱",    "熱伝導",         "FDTD → 熱",
       "光吸収→温度上昇→熱光学",         OPT | EM, "mp_heat"    },
-    { false, "STRESS",  "応力解析",       "STRESS → FDTD",
+    { false, "応力",  "応力解析",       "応力 → FDTD",
       "応力光学効果",                   OPT,      "mp_stress"  },
-    { false, "RF",      "回路",           "FDTD ↔ Circuit",
+    { false, "回路",      "回路",           "FDTD ↔ 回路",
       "SPICE/INTERCONNECT 連携",        EM | OPT, "mp_circuit" },
-    { false, "CFD",     "流体",           "CFD → 音響",
+    { false, "流体",     "流体",           "流体 → 音響",
       "流体騒音 (Aeroacoustics)",       AC,       nullptr      },
-    { false, "BIOHEAT", "生体熱輸送",     "FDTD → BioHeat",
+    { false, "生体熱", "生体熱輸送",     "FDTD → 生体熱",
       "SAR→温度上昇 (Pennes方程式)",    EM,       nullptr      },
-    { false, "VIBRO",   "構造振動",       "VIBRO ↔ Acoustic",
+    { false, "振動",   "構造振動",       "振動 ↔ 音響",
       "振動音響 (車体/楽器)",           AC | UW,  nullptr      },
-    { false, "FSI",     "流体構造連成",   "FSI ↔ Acoustic",
+    { false, "流体構造",     "流体構造連成",   "流体構造 ↔ 音響",
       "波浪・水中構造振動",             UW,       nullptr      },
-    { false, "OCEAN",   "海洋環境",       "OCEAN → Acoustic",
+    { false, "海洋",   "海洋環境",       "海洋環境 → 音響",
       "水温/塩分/流れ→音速分布",        UW,       nullptr      },
 };
 
@@ -281,8 +276,7 @@ MultiphysicsTab::MultiphysicsTab(Project *project, QWidget *parent)
     auto *sTop = new SectionBox(I18n::tr("mph_title"), body);
     m_hint = hintLabel(QString(), sTop);
     sTop->vbox()->addWidget(m_hint);
-    // タブ全体が設計モック — どの設定も計算へ反映されない
-    sTop->vbox()->addWidget(tabhelp::unwiredNote(sTop, I18n::tr("mph_uw_all")));
+    sTop->vbox()->addWidget(tabhelp::unwiredNote(sTop, I18n::tr("mph_uw_all"), I18n::tr("mph_uw_all_ok")));
 
     m_modules = new QTableWidget(0, 4, sTop);
     m_modules->setHorizontalHeaderLabels({ QString(), I18n::tr("mph_c_module"),
@@ -311,30 +305,26 @@ MultiphysicsTab::MultiphysicsTab(Project *project, QWidget *parent)
     sScheme->form()->addRow(tabhelp::unwiredNote(sScheme, I18n::tr("mph_uw_scheme")));
     v->addWidget(sScheme);
 
+    // ── EM / 光: FDTD の結果 → 発熱と温度 ─────────────────────────────────
+    m_heating = new HeatingPanel(m_p, body);
+    v->addWidget(m_heating);
+
     // ── 光: 熱光学連成設定 ─────────────────────────────────────────────────
     m_secThermo = new SectionBox(I18n::tr("mph_thermo"), body);
     {
         auto *dnRow = new QHBoxLayout();
-        dnRow->addWidget(numEdit("1.86e-4", 90, m_secThermo));
+        m_dndt = numEdit("1.86e-4", 90, m_secThermo);
+        dnRow->addWidget(m_dndt);
         dnRow->addWidget(new QLabel("/K (Si)", m_secThermo));
+        m_dndtOut = new QLabel(m_secThermo);
+        m_dndtOut->setObjectName(QStringLiteral("thermoOptic"));
+        dnRow->addWidget(m_dndtOut);
         dnRow->addStretch(1);
         m_secThermo->form()->addRow("dn/dT", dnRow);
-
-        auto *srcRow = new QHBoxLayout();
-        srcRow->addWidget(check(I18n::tr("mph_absorb"), true, m_secThermo));
-        srcRow->addWidget(check(I18n::tr("mph_joule"), false, m_secThermo));
-        srcRow->addWidget(check(I18n::tr("mph_tpa"), false, m_secThermo));
-        srcRow->addStretch(1);
-        m_secThermo->form()->addRow(I18n::tr("mph_heatsrc"), srcRow);
-
-        auto *bcRow = new QHBoxLayout();
-        bcRow->addWidget(check(I18n::tr("mph_substrate"), true, m_secThermo));
-        bcRow->addWidget(check(I18n::tr("mph_convection"), false, m_secThermo));
-        bcRow->addWidget(check(I18n::tr("mph_ambient"), true, m_secThermo));
-        bcRow->addStretch(1);
-        m_secThermo->form()->addRow(I18n::tr("mph_heat_bc"), bcRow);
-        // 上の設定群は .ofd に対応キーが無く、カーネルへ渡せない
-        m_secThermo->form()->addRow(tabhelp::unwiredNote(m_secThermo, I18n::tr("mph_uw_thermal")));
+        m_secThermo->form()->addRow(hintLabel(I18n::tr("mph_th_scope"), m_secThermo));
+        connect(m_dndt, &QLineEdit::textChanged, this, &MultiphysicsTab::updateThermoOptic);
+        connect(m_heating, &HeatingPanel::resultChanged, this, &MultiphysicsTab::updateThermoOptic);
+        updateThermoOptic();
 
         // ── カーネルの熱解析レイヤ (実測値) ──────────────────────────────
         // ofd は入力キー無しで常に発熱密度を積算し、周波数ごとに
@@ -448,13 +438,7 @@ MultiphysicsTab::MultiphysicsTab(Project *project, QWidget *parent)
         m_secSar->form()->addRow(I18n::tr("mph_tissue"), tissue);
         m_secSar->form()->addRow(I18n::tr("mph_perfusion"),
             check(I18n::tr("mph_perfusion_model"), true, m_secSar));
-        auto *metRow = new QHBoxLayout();
-        metRow->addWidget(check(I18n::tr("mph_sar10g"), true, m_secSar));
-        metRow->addWidget(check(I18n::tr("mph_sar_body"), false, m_secSar));
-        metRow->addWidget(check(I18n::tr("mph_dtemp"), true, m_secSar));
-        metRow->addStretch(1);
-        m_secSar->form()->addRow(I18n::tr("mph_metric"), metRow);
-        m_secSar->form()->addRow(tabhelp::unwiredNote(m_secSar, I18n::tr("mph_uw_sar")));
+        m_secSar->form()->addRow(tabhelp::unwiredNote(m_secSar, I18n::tr("mph_uw_sar"), I18n::tr("mph_uw_sar_ok")));
     }
     v->addWidget(m_secSar);
 
@@ -578,7 +562,7 @@ void MultiphysicsTab::rebuildDomain()
 {
     const Domain d = m_p->activeDomain();
     const unsigned bit = domainBit(d);
-    m_hint->setText(I18n::tr("mph_hint").arg(domainKey(d).toUpper()));
+    m_hint->setText(I18n::tr("mph_hint").arg(I18n::tr("d_" + domainKey(d))));
 
     // ── モジュール一覧 (ドメインフィルタ) ──────────────────────────────────
     m_modules->clearSpans();
@@ -620,6 +604,7 @@ void MultiphysicsTab::rebuildDomain()
     }
 
     // ── ドメイン別詳細セクションの表示切替 ─────────────────────────────────
+    m_heating->setVisible(d == Domain::Optical || d == Domain::EM);
     m_secThermo->setVisible(d == Domain::Optical);
     m_secPlasma->setVisible(d == Domain::Optical);
     m_secSar->setVisible(d == Domain::EM);
@@ -627,10 +612,18 @@ void MultiphysicsTab::rebuildDomain()
     m_secOcean->setVisible(d == Domain::Underwater);
 }
 
+void MultiphysicsTab::updateThermoOptic()
+{
+    bool ok = false;
+    const double c = m_dndt->text().toDouble(&ok);
+    const HeatingResult *r = m_heating->result();
+    m_dndtOut->setText(!r || !r->hasHeat || !ok ? I18n::tr("mph_dn_none")
+        : I18n::tr("mph_dn").arg(QString::number(c * r->steady.peak, 'g', 4), QString::number(r->steady.peak, 'g', 4)));
+}
+
 // ── カーネルの熱解析レイヤの読み込み ────────────────────────────────────────
-// 値は絶対的な W ではなく相対量 (近傍界 DFT が入射スペクトルで正規化されて
-// いないため — カーネル README)。単位を付けずに「相対値」と明示して出す
-// (校正なしの絶対値を出さない — 絶対規則 6 と同じ考え方)。
+// 給電 1 V / 入射 1 V/m あたりの値なので、単位を付けずにそう明示して出す
+// (実際の電力での値は HeatingPanel が出す)。
 void MultiphysicsTab::loadThermalFrom(const QString &logPath)
 {
     if (!m_thermalTbl) return;

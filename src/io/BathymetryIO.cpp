@@ -435,6 +435,35 @@ QVector<BathyPoint> BathymetryIO::sampleTrack(const BathyGrid &g,
     return out;
 }
 
+UnderwaterOpts::BathyPlan BathymetryIO::samplePlan(const BathyGrid &g, const GeoPoint &site,
+                                                   double bearing_deg, double half_km, int n,
+                                                   int *shallow)
+{
+    UnderwaterOpts::BathyPlan plan;
+    if (shallow) *shallow = 0;
+    if (!g.isValid() || n < 2 || !(half_km > 0.0)
+        || !std::isfinite(g.sampleDepth(site.lat_deg, site.lon_deg))) return plan;
+    int missing = 0;
+    for (int iy = 0; iy < n; ++iy) {
+        for (int ix = 0; ix < n; ++ix) {
+            const double x = half_km * (2.0 * ix / (n - 1) - 1.0);
+            const double y = half_km * (2.0 * iy / (n - 1) - 1.0);
+            const GeoPoint q = geoDestination(
+                site, bearing_deg + std::atan2(y, x) * 180.0 / 3.14159265358979323846,
+                std::hypot(x, y));
+            double z = g.sampleDepth(q.lat_deg, q.lon_deg);
+            if (!std::isfinite(z) || z < 1.0) { z = 1.0; ++missing; }
+            plan.depth_m.push_back(std::round(z * 10.0) / 10.0);
+        }
+    }
+    if (shallow) *shallow = missing;
+    if (4 * (qint64(n) * n - missing) < qint64(n) * n) return UnderwaterOpts::BathyPlan();
+    plan.n = n;
+    plan.half_km = half_km;
+    plan.source = g.source;
+    return plan;
+}
+
 QVector<BathyPoint> BathymetryIO::syntheticTrack(double depth_m,
                                                  double rangeMax_km, int n)
 {

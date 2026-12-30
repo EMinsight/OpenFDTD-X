@@ -30,7 +30,7 @@ namespace {
 const bool s_i18n = [] {
     using ofd::I18n;
     // 上段
-    I18n::reg("dpo_title", "ディスプレイ・AR/VR光学 / Display & near-eye optics",
+    I18n::reg("dpo_title", "ディスプレイ・AR/VR光学",
               "Display & near-eye optics");
     I18n::reg("dpo_hint",
               "FDTD/RCWAで格子・微細構造を、レイトレースで導光と瞳を解析する"
@@ -44,7 +44,7 @@ const bool s_i18n = [] {
     I18n::reg("dpo_dev_lcd",      "LCD/偏光系", "LCD / polarization optics");
 
     // 導波路コンバイナ
-    I18n::reg("dpo_wg_sec", "導波路コンバイナ / Waveguide combiner",
+    I18n::reg("dpo_wg_sec", "導波路コンバイナ",
               "Waveguide combiner");
     I18n::reg("dpo_wg_type", "方式", "Type");
     I18n::reg("dpo_wg_sr",  "表面レリーフ格子 (SRG)", "Surface-relief grating (SRG)");
@@ -70,7 +70,7 @@ const bool s_i18n = [] {
     I18n::reg("dpo_outcoupler", "出射格子長", "Out-coupler length");
     I18n::reg("dpo_eyerelief", "アイレリーフ", "Eye relief");
     I18n::reg("dpo_targets", "設計目標", "Design targets");
-    I18n::reg("dpo_tg_fov",  "FOV ≥", "FOV ≥");
+    I18n::reg("dpo_tg_fov",  "視野角 ≥", "FOV ≥");
     I18n::reg("dpo_tg_eye",  "° · アイボックス ≥", "° · eyebox ≥");
     I18n::reg("dpo_tg_see",  "mm · シースルー ≥", "mm · see-through ≥");
     I18n::reg("dpo_pct", "%", "%");
@@ -79,7 +79,7 @@ const bool s_i18n = [] {
     I18n::reg("dpo_nm", "nm", "nm");
 
     // 評価
-    I18n::reg("dpo_metric_sec", "評価 / Metrics", "Metrics");
+    I18n::reg("dpo_metric_sec", "評価", "Metrics");
     I18n::reg("dpo_c_metric", "指標", "Metric");
     I18n::reg("dpo_c_value",  "値", "Value");
     I18n::reg("dpo_c_target", "目標", "Target");
@@ -125,10 +125,13 @@ const bool s_i18n = [] {
     I18n::reg("dpo_metric_note",
               "▸ 「値」は左記の閉形式から入力値で計算した結果。"
               "「—」の行は RCWA / レイトレース (未実装) が必要な量で、"
-              "値を推定して表示することはしない。",
+              "値を推定して表示することはしない。"
+              "方式 (SRG / VHG など)・格子の深さと傾き・3 枚構成は回折効率に効く項目で、保存のみ。",
               "▸ Values are computed from the closed-form expressions listed, using "
               "the inputs above. Rows showing “—” need RCWA / ray tracing (not "
-              "implemented); no estimated numbers are shown for them.");
+              "implemented); no estimated numbers are shown for them. The type "
+              "(SRG, VHG, …), the grating depth and slant and the three-grating "
+              "layout affect the diffraction efficiency and are only recorded.");
     I18n::reg("dpo_fov_invalid",
               "この周期・波長・屈折率では 1 次回折の導波帯域が存在しない",
               "No first-order guided band exists for this period, wavelength and "
@@ -185,13 +188,13 @@ const bool s_i18n = [] {
               "substrate index).");
 
     // OLED
-    I18n::reg("dpo_oled_sec", "OLED 光取り出し / Outcoupling", "OLED outcoupling");
+    I18n::reg("dpo_oled_sec", "OLED 光取り出し", "OLED outcoupling");
     I18n::reg("dpo_structure", "構造", "Structure");
     I18n::reg("dpo_o_bottom", "ボトムエミッション", "Bottom emission");
     I18n::reg("dpo_o_top",    "トップエミッション", "Top emission");
     I18n::reg("dpo_o_cavity", "マイクロキャビティ", "Microcavity");
     I18n::reg("dpo_stack", "層構成", "Layer stack");
-    I18n::reg("dpo_stack_hint", "ITO/HTL/EML/ETL/Cathode — 材料Explorer から n,k 参照",
+    I18n::reg("dpo_stack_hint", "ITO/HTL/EML/ETL/Cathode — 材料エクスプローラー から n,k 参照",
               "ITO/HTL/EML/ETL/Cathode — n, k taken from the material explorer");
     I18n::reg("dpo_o_iqe",  "内部量子効率 IQE", "Internal quantum efficiency IQE");
     I18n::reg("dpo_o_spp",  "表面プラズモン損失を分離",
@@ -237,7 +240,7 @@ const bool s_i18n = [] {
     I18n::reg("dpo_microled_sec", "microLED 解析", "microLED analysis");
     I18n::reg("dpo_chipsize", "チップサイズ", "Chip size");
     I18n::reg("dpo_chipsize_unit", "μm 角", "μm square");
-    I18n::reg("dpo_ml_params", "GaN n / IQE", "GaN index n / IQE");
+    I18n::reg("dpo_ml_params", "GaN の屈折率 / IQE", "GaN index n / IQE");
     I18n::reg("dpo_ml_srv", "表面再結合速度 S", "Surface recombination velocity S");
     I18n::reg("dpo_ml_srv_unit", "cm/s · 寿命 τ", "cm/s · lifetime τ");
     I18n::reg("dpo_ml_ns", "ns", "ns");

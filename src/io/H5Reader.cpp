@@ -1,5 +1,6 @@
 // H5Reader.cpp
 #include "H5Reader.h"
+#include "H5Lock.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -147,6 +148,7 @@ struct Ids {
 bool H5Reader::listDatasets(const QString &path, QVector<H5DatasetInfo> &out,
                             QString *err)
 {
+    const H5Lock lock(h5Mutex());
     out.clear();
     const hid_t file = openRead(path, err);
     if (file < 0) return false;
@@ -163,6 +165,7 @@ bool H5Reader::listDatasets(const QString &path, QVector<H5DatasetInfo> &out,
 bool H5Reader::read2D(const QString &path, const QString &dset,
                       QVector<double> &out, int &rows, int &cols, QString *err)
 {
+    const H5Lock lock(h5Mutex());
     Ids id;
     id.file = openRead(path, err);
     if (id.file < 0) return false;
@@ -192,6 +195,7 @@ bool H5Reader::read2DWindow(const QString &path, const QString &dset,
                             int &rows, int &cols, QVector<double> &out,
                             QString *err)
 {
+    const H5Lock lock(h5Mutex());
     Ids id;
     id.file = openRead(path, err);
     if (id.file < 0) return false;
@@ -232,6 +236,7 @@ bool H5Reader::read1DWindow(const QString &path, const QString &dset,
                             qlonglong i0, int &count, QVector<double> &out,
                             QString *err)
 {
+    const H5Lock lock(h5Mutex());
     Ids id;
     id.file = openRead(path, err);
     if (id.file < 0) return false;
@@ -267,6 +272,7 @@ bool H5Reader::readFrame(const QString &path, const QString &dset, int frame,
                          QVector<double> &out, int &rows, int &cols,
                          QString *err)
 {
+    const H5Lock lock(h5Mutex());
     Ids id;
     id.file = openRead(path, err);
     if (id.file < 0) return false;
@@ -301,10 +307,90 @@ bool H5Reader::readFrame(const QString &path, const QString &dset, int frame,
     return true;
 }
 
+bool H5Reader::readOuter(const QString &path, const QString &dset, int index,
+                         std::vector<float> &out, QVector<qlonglong> &dims,
+                         QString *err)
+{
+    const H5Lock lock(h5Mutex());
+    out.clear();
+    dims.clear();
+    Ids id;
+    id.file = openRead(path, err);
+    if (id.file < 0) return false;
+    id.dset = H5Dopen2(id.file, dset.toUtf8().constData(), H5P_DEFAULT);
+    if (id.dset < 0) { setErr(err, QStringLiteral("no dataset %1").arg(dset)); return false; }
+    id.space = H5Dget_space(id.dset);
+    const int nd = H5Sget_simple_extent_ndims(id.space);
+    if (nd < 1) { setErr(err, QStringLiteral("%1 is a scalar").arg(dset)); return false; }
+    std::vector<hsize_t> count(static_cast<std::size_t>(nd)), start(count.size(), 0);
+    H5Sget_simple_extent_dims(id.space, count.data(), nullptr);
+    if (index < 0 || hsize_t(index) >= count[0]) {
+        setErr(err, QStringLiteral("%1: no entry %2").arg(dset).arg(index));
+        return false;
+    }
+    start[0] = hsize_t(index);
+    count[0] = 1;
+    hsize_t total = 1;
+    for (int d = 1; d < nd; ++d) {
+        dims.push_back(qlonglong(count[std::size_t(d)]));
+        total *= count[std::size_t(d)];
+    }
+    out.resize(std::size_t(total));
+    if (total == 0) return true;
+    H5Sselect_hyperslab(id.space, H5S_SELECT_SET, start.data(), nullptr, count.data(), nullptr);
+    id.mem = H5Screate_simple(1, &total, nullptr);
+    if (H5Dread(id.dset, H5T_NATIVE_FLOAT, id.mem, id.space, H5P_DEFAULT, out.data()) < 0) {
+        out.clear();
+        setErr(err, QStringLiteral("read failed: %1").arg(dset));
+        return false;
+    }
+    return true;
+}
+
+bool H5Reader::readStringAttribute(const QString &path, const QString &object,
+                                   const QString &name, QString *out)
+{
+    const H5Lock lock(h5Mutex());
+    Ids id;
+    id.file = openRead(path, nullptr);
+    if (id.file < 0) return false;
+    const QByteArray at = object.toUtf8(), key = name.toUtf8();
+    if (H5Aexists_by_name(id.file, at.constData(), key.constData(), H5P_DEFAULT) <= 0) return false;
+    const hid_t attr = H5Aopen_by_name(id.file, at.constData(), key.constData(), H5P_DEFAULT, H5P_DEFAULT);
+    if (attr < 0) return false;
+    const hid_t type = H5Aget_type(attr);
+    id.space = H5Aget_space(attr);
+    bool ok = false;
+    if (H5Tget_class(type) == H5T_STRING && H5Sget_simple_extent_npoints(id.space) == 1) {
+        if (H5Tis_variable_str(type) > 0) {
+            char *text = nullptr;
+            const hid_t mem = H5Tcopy(H5T_C_S1);
+            H5Tset_size(mem, H5T_VARIABLE);
+            H5Tset_cset(mem, H5Tget_cset(type));
+            if (H5Aread(attr, mem, &text) >= 0 && text) {
+                *out = QString::fromUtf8(text);
+                ok = true;
+            }
+            if (text) H5free_memory(text);
+            H5Tclose(mem);
+        } else {
+            QByteArray text(int(H5Tget_size(type)) + 1, '\0');
+            if (H5Aread(attr, type, text.data()) >= 0) {
+                *out = QString::fromUtf8(text.constData());
+                ok = true;
+            }
+        }
+    }
+    H5Tclose(type);
+    H5Aclose(attr);
+    return ok;
+}
+
 bool H5Reader::readAll(const QString &path, const QString &dset,
                        QVector<double> &out, QVector<qlonglong> &dims,
                        QString *err)
 {
+    const H5Lock lock(h5Mutex());
     out.clear();
     dims.clear();
     Ids id;
@@ -443,6 +529,7 @@ bool H5Reader::readOfdMidSlice(const QString &path, QVector<double> &cells,
                                int &rows, int &cols, QString *groupName,
                                QString *err)
 {
+    const H5Lock lock(h5Mutex());
     cells.clear();
     rows = cols = 0;
 
@@ -524,6 +611,7 @@ bool H5Reader::readOfdMidSlice(const QString &path, QVector<double> &cells,
 bool H5Reader::readOfdSeriesTimes(const QString &path, const QString &comp,
                                   QVector<double> &out, QString *err)
 {
+    const H5Lock lock(h5Mutex());
     out.clear();
     Ids id;
     id.file = openRead(path, err);
@@ -561,6 +649,7 @@ bool H5Reader::readOfdSeriesTimes(const QString &path, const QString &comp,
 bool H5Reader::ofdSeriesInfo(const QString &path, const QString &comp,
                              H5OfdSeriesInfo &out, QString *err)
 {
+    const H5Lock lock(h5Mutex());
     out = H5OfdSeriesInfo();
 
     // ── 新: /timeseries/<comp> {Nt, Nx+1, Ny+1, Nz+1, 3} ───────────────────
@@ -618,6 +707,7 @@ bool H5Reader::readOfdSeriesFrame(const QString &path, const QString &comp,
                                   int &rows, int &cols, QString *label,
                                   QString *err)
 {
+    const H5Lock lock(h5Mutex());
     cells.clear();
     rows = cols = 0;
     axis = qBound(0, axis, 2);
@@ -735,6 +825,7 @@ bool H5Reader::ofdGridCoords(const QString &path, QVector<double> &xs,
                              QVector<double> &ys, QVector<double> &zs,
                              QString *err)
 {
+    const H5Lock lock(h5Mutex());
     xs.clear();
     ys.clear();
     zs.clear();
@@ -820,6 +911,17 @@ bool H5Reader::readFrame(const QString &, const QString &, int,
                          QVector<double> &, int &, int &, QString *err)
 {
     if (err) *err = QStringLiteral("built without HDF5 (USE_HDF5=OFF)");
+    return false;
+}
+
+bool H5Reader::readOuter(const QString &, const QString &, int, std::vector<float> &,
+                         QVector<qlonglong> &, QString *err)
+{
+    if (err) *err = QStringLiteral("built without HDF5 (USE_HDF5=OFF)");
+    return false;
+}
+bool H5Reader::readStringAttribute(const QString &, const QString &, const QString &, QString *)
+{
     return false;
 }
 

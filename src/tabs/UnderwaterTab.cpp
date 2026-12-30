@@ -1,13 +1,14 @@
 // UnderwaterTab.cpp
 #include "UnderwaterTab.h"
+#include "Worker.h"
+#include "ReceptionPanel.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
 #include "../io/BeamPatternCsv.h"
 #include "../io/BellhopIO.h"
 #include "../io/ShdReader.h"
-#include "../io/ArrReader.h"
-#include "../acoustics/core/AudioBuffer.h"
-#include "../acoustics/io/WavWriter.h"
+#include "../io/SoundSpeedCsv.h"
+#include "../io/UnderwaterPe.h"
 #include "../core/SourceDirectivity.h"
 #include "../widgets/MiniPlot.h"
 #include "../widgets/SectionBox.h"
@@ -18,23 +19,31 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QImage>
 #include <QLabel>
+#include <QLocale>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QStringList>
 #include <QTableWidget>
+#include <QThread>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <new>
 
 using namespace ofd;
 
@@ -55,9 +64,10 @@ const bool s_i18nUnderwater = [] {
               "Gaussian-beam ray tracing — the standard for long-range (>10 km) "
               "propagation");
     I18n::reg("uwx_sv_desc_pe",
-              "Parabolic Equation — 中距離・低周波の高精度解析 (RAM相当)",
-              "Parabolic equation — accurate at mid range / low frequency "
-              "(RAM equivalent)");
+              "放物型方程式 — 低い周波数・浅い海向け。波としてそのまま解くので、"
+              "音線が成り立たない条件でも使えます (後方への反射は含みません)",
+              "Parabolic equation — for low frequencies and shallow water. It solves the "
+              "wave itself, so it works where rays break down (no backscatter)");
     I18n::reg("uwx_sv_desc_hybrid", "近距離FDTD + 遠方Bellhop の段階的解析",
               "Staged analysis: near-field FDTD + far-field Bellhop");
     // Bellhop パラメータ
@@ -79,14 +89,89 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_vis_echo", "エコー応答", "Echo response");
     // PE パラメータ
     I18n::reg("uwx_pe_algo", "アルゴリズム", "Algorithm");
-    I18n::reg("uwx_pe_ssf", "Split-Step Fourier", "Split-step Fourier");
-    I18n::reg("uwx_pe_crank", "Crank-Nicolson", "Crank-Nicolson");
-    I18n::reg("uwx_pe_angular", "アンギュラブランチ [°]", "Angular branch [°]");
+    I18n::reg("uwx_pe_pade", "分割ステップ・パデ近似 (%1 項)", "Split-step Padé (%1 terms)");
+    I18n::reg("uwx_pe_angular", "計算する角度 [±°]", "Angles computed [±°]");
+    I18n::reg("uwx_pe_fine", "刻みを半分にする (検算用、約 4 倍の時間)",
+              "Halve the steps (to check convergence, about 4 times as long)");
+    I18n::reg("uwx_pe_run", "PE で計算", "Compute with PE");
+    I18n::reg("uwx_pe_stop", "中止", "Stop");
+    I18n::reg("uwx_pe_grid", "格子: 深さ %1 点 (%2 m おき) × 距離 %3 歩 (%4 m ずつ)。",
+              "Grid: %1 points in depth (%2 m apart) × %3 steps in range (%4 m each).");
+    I18n::reg("uwx_pe_long", "時間がかかります (%1 分ほど)。",
+              "This will take a while (about %1 min).");
+    I18n::reg("uwx_pe_angle",
+              "海底は水平から %1° までの波を全反射します。計算する角度をそれ以上に"
+              "してください。",
+              "The seabed totally reflects waves up to %1° from horizontal. Compute at "
+              "least that range of angles.");
+    I18n::reg("uwx_pe_rough", "海面の粗さは入りません (平らな海面で計算します)。",
+              "Sea-surface roughness is not included (the surface is flat).");
+    I18n::reg("uwx_pe_rough_short", "波の形は入りますが、形にしなかった短い波の粗さ (σ = %1 m) は入りません。",
+              "The shape of the waves is included, but not the roughness of the shorter waves (sigma = %1 m).");
+    I18n::reg("uwx_pe_plane", "鉛直面 1 枚だけを計算します。",
+              "Only one vertical plane is computed.");
+    I18n::reg("uwx_pe_bad", "設定を確かめてください (音速・水深・周波数・距離)。",
+              "Check the settings (sound speed, depth, frequency, range).");
+    I18n::reg("uwx_pe_seabed", "音源が海底より下にあります (音源の真下の水深 %1 m)。",
+              "The source is below the seabed (water depth at the source: %1 m).");
+    I18n::reg("uwx_pe_large",
+              "格子が大きすぎます (深さ %1 点 × 距離 %2 歩)。周波数か距離を下げてください。"
+              "高い周波数では BELLHOP が向いています。",
+              "The grid is too large (%1 points × %2 steps). Lower the frequency or range. "
+              "BELLHOP suits high frequencies.");
+    I18n::reg("uwx_pe_progress", "計算中 %1 %", "Computing %1 %");
+    I18n::reg("uwx_pe_stopped", "中止しました。", "Stopped.");
+    I18n::reg("uwx_pe_done", "%1 秒で計算しました。", "Computed in %1 s.");
+    I18n::reg("uwx_pe_source", "PE、%1 Hz、音源の深さ %2 m", "PE, %1 Hz, source depth %2 m");
+    I18n::reg("uwx_sv_none", "水中音響のカーネルがありません (未実装)。",
+              "There is no underwater kernel for this (not implemented).");
+    I18n::reg("uwx_curve_depth", "曲線の深度 [m]", "Depth of the curve [m]");
+    I18n::reg("uwx_curve_src", "音源と同じ", "same as source");
+    I18n::reg("uwx_curve_x", "距離 [km]", "Range [km]");
+    I18n::reg("uwx_curve_y", "−TL [dB]", "−TL [dB]");
+    I18n::reg("uwx_curve_note", "深度 %1 m。%2", "Depth %1 m. %2");
     // 海洋環境 / SSP
     I18n::reg("uwx_c0", "基準音速 c₀", "Reference speed c₀");
     I18n::reg("uwx_calc_value", "(計算値)", "(computed)");
     I18n::reg("uwx_sofar_depth", "→ SOFARチャネル深度 ~%1m",
               "→ SOFAR channel axis ≈ %1 m");
+    // 距離で変わる音速 (断面を足したときだけ .ssp を書く)
+    I18n::reg("uws_at", "断面の位置", "Profile at");
+    I18n::reg("uws_source", "0 km (音源の位置)", "0 km (at the source)");
+    I18n::reg("uws_range", "音源からの距離", "Range from the source");
+    I18n::reg("uws_add", "断面を追加", "Add a profile");
+    I18n::reg("uws_drop", "断面を削除", "Delete the profile");
+    I18n::reg("uws_csv", "CSV を読み込む…", "Load CSV…");
+    I18n::reg("uws_one",
+        "音速は、どの距離でも同じとして計算します。離れた位置の断面を追加すると、距離で変わる海になります。",
+        "The sound speed is the same at every range. Add a profile at another range to make the sea change with range.");
+    I18n::reg("uws_many",
+        "%1 個の断面の間は、音速を距離で直線的に補います。いちばん遠い断面 (%2 km) より先は、その断面と同じです。"
+        "図の濃い線が編集中の断面、薄い線がほかの距離の断面です。",
+        "Between the %1 profiles the sound speed changes linearly with range. Beyond the farthest profile (%2 km) it stays "
+        "the same. The dark line in the plot is the profile being edited; the pale lines are the others.");
+    I18n::reg("uws_3d", "方位方向の広がりを計算するときは、伝搬方位と直角の向きには一様とみなします。",
+              "With spreading in bearing, the sea is taken as uniform across the track.");
+    I18n::reg("uws_csv_tip",
+        "列は「距離 [km], 深さ [m], 音速 [m/s]」です。音速の代わりに「水温 [℃], 塩分」の 2 列でも読めます。"
+        "距離の列が無ければ、断面 1 つとして読みます。",
+        "Columns: range [km], depth [m], sound speed [m/s]. Two columns with temperature [°C] and salinity may replace the "
+        "speed. Without a range column the file is read as one profile.");
+    I18n::reg("uws_loaded", "%1 から、%2 個の断面 (%3 点) を読み込みました。", "Read %2 profiles (%3 points) from %1.");
+    I18n::reg("uws_computed", "音速は水温と塩分から Mackenzie (1981) の式で求めました。",
+              "The sound speed was computed from temperature and salinity (Mackenzie 1981).");
+    I18n::reg("uws_e_open", "ファイルを開けませんでした。", "The file could not be opened.");
+    I18n::reg("uws_e_large", "ファイルが大きすぎます (上限 32 MB)。", "The file is too large (limit 32 MB).");
+    I18n::reg("uws_e_cols", "%1 行目: 列が足りないか、見出しから深さと音速 (または水温と塩分) の列を決められません。",
+              "Line %1: columns are missing, or the depth and speed (or temperature and salinity) columns cannot be identified.");
+    I18n::reg("uws_e_number", "%1 行目: 数値として読めない値があります。", "Line %1: a value is not a number.");
+    I18n::reg("uws_e_range", "%1 行目: 距離が 0〜20000 km の範囲にありません。", "Line %1: the range is outside 0–20000 km.");
+    I18n::reg("uws_e_depth", "%1 行目: 深さが 0〜12000 m の範囲にありません。", "Line %1: the depth is outside 0–12000 m.");
+    I18n::reg("uws_e_speed", "%1 行目: 音速が 1000〜2000 m/s の範囲にありません。",
+              "Line %1: the sound speed is outside 1000–2000 m/s.");
+    I18n::reg("uws_e_water", "%1 行目: 水温か塩分が海水の範囲 (−4〜45 ℃、0〜45) にありません。",
+              "Line %1: the temperature or salinity is outside −4–45 °C or 0–45.");
+    I18n::reg("uws_e_empty", "データの行がありません。", "There are no data rows.");
     // 海洋環境 — 水温はモック (i18n.js uw_temp) が「水温 [℃] / Water temp [℃]」。
     // I18n.cpp の共通 uw_temp は旧表記なので、表示だけモックに合わせる。
     I18n::reg("uwx_temp", "水温 [℃]", "Water temp [℃]");
@@ -103,7 +188,45 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_surface_section", "海面", "Sea surface");
     I18n::reg("uwx_wave_height", "波高 [m]", "Wave height [m]");
     I18n::reg("uwx_specular", "鏡面反射", "Specular reflection");
-    I18n::reg("uwx_bragg", "散乱モデル (Bragg)", "Scattering model (Bragg)");
+    I18n::reg("uwx_bragg", "粗さによる損失", "Loss due to roughness");
+    I18n::reg("uwx_shape", "波の形を計算に入れる", "Include the shape of the waves");
+    I18n::reg("uwx_shape_kind", "波の種類", "Kind of waves");
+    I18n::reg("uwx_shape_wind", "風浪 (いろいろな波長が混ざる)", "Wind sea (a mix of wavelengths)");
+    I18n::reg("uwx_shape_swell", "うねり (1 つの波長)", "Swell (a single wavelength)");
+    I18n::reg("uwx_shape_length", "うねりの波長 [m]", "Swell wavelength [m]");
+    I18n::reg("uwx_shape_short", "形にする最短の波長 [m]", "Shortest wavelength in the shape [m]");
+    I18n::reg("uwx_shape_auto", "自動", "Automatic");
+    I18n::reg("uwx_shape_seed", "波の並びの番号", "Number of the realization");
+    I18n::reg("uwx_shape_x", "距離 [m]", "Range [m]");
+    I18n::reg("uwx_shape_y", "高さ [m]", "Height [m]");
+    I18n::reg("uwx_shape_wind_now",
+              "いちばん強い波の波長は %1 m。波長 %2 m より長い波を形にします (波のエネルギーの %3 %)。",
+              "The strongest waves are %1 m long. Waves longer than %2 m make up the shape (%3 % of the wave energy).");
+    I18n::reg("uwx_shape_rest", "残りの短い波は、粗さ σ = %1 m として「粗さによる損失」に入ります。",
+              "The shorter waves enter “Loss due to roughness” with sigma = %1 m.");
+    I18n::reg("uwx_shape_lost",
+              "残りの短い波 (σ = %1 m) は計算に入りません。入れるには「鏡面反射」を外して「粗さによる損失」を選んでください。",
+              "The shorter waves (sigma = %1 m) are not included. To include them, clear “Specular reflection” and select "
+              "“Loss due to roughness”.");
+    I18n::reg("uwx_shape_none",
+              "波長 %1 m より長い波がほとんど無いので、形にするものがありません。",
+              "There are hardly any waves longer than %1 m, so there is nothing to include in the shape.");
+    I18n::reg("uwx_shape_range", "計算する範囲では、山が %1 m、谷が %2 m です。",
+              "Within the computed range the highest crest is %1 m and the lowest trough %2 m.");
+    I18n::reg("uwx_shape_source", "音源 (深さ %1 m) が海面から出ています。深くしてください。",
+              "The source (%1 m deep) is above the surface. Place it deeper.");
+    I18n::reg("uwx_shape_plane", "波の形は、伝搬の次元が「鉛直面 1 枚 (2D)」のときだけ入ります。今の設定では平らな海面で計算します。",
+              "The shape is used only with “One vertical plane (2D)”. With the present settings the surface is flat.");
+    I18n::reg("uwx_shape_note",
+              "▸ ある瞬間の海面を 1 通り作り、止まった反射面として扱います。波の山の線は伝搬の方位に直角と"
+              "します (横へそれる散乱は入りません)。波の動きによる周波数のずれも入りません。番号を変えると、同じ波高で"
+              "並びの違う海面になるので、いくつか計算すると結果のばらつきが分かります。BELLHOP には .ati ファイルで渡します。"
+              "音の波長が波の山の丸みに比べて短くないときは、音線の計算が粗くなるので、PE と見比べてください。",
+              "▸ One surface, frozen at an instant, is generated and used as the reflecting boundary. The crests run at right "
+              "angles to the propagation bearing (no sideways scattering), and the frequency shift due to the motion is not "
+              "included. Another number gives a different arrangement with the same wave height; computing several shows the "
+              "spread of the results. BELLHOP receives it as an .ati file. When the acoustic wavelength is not short compared "
+              "with the curvature of the crests, ray theory becomes coarse; compare with the PE.");
     // ソナー
     I18n::reg("uwx_sonar_dir", "ソナー指向性", "Sonar directivity");
     I18n::reg("uwx_dir_omni", "全方位", "Omni");
@@ -118,6 +241,47 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_tl_scatter", "散乱損失", "Scattering loss");
     I18n::reg("uwx_tl_surface", "海面ロス", "Sea-surface loss");
     I18n::reg("uwx_tl_range", "距離 [km]", "Range [km]");
+    // 方位方向の広がり
+    I18n::reg("uwx_prop", "伝搬の次元", "Dimensions");
+    I18n::reg("uwx_prop_2d", "鉛直面 1 枚 (2D)", "One vertical plane (2D)");
+    I18n::reg("uwx_prop_n2d", "方位ごとに 2D", "2D per bearing");
+    I18n::reg("uwx_prop_3d", "3D (横の屈折を含む)", "3D (with horizontal refraction)");
+    I18n::reg("uwx_bear_half", "方位の範囲 [±°]", "Bearing range [±°]");
+    I18n::reg("uwx_bear_count", "受波する方位の数", "Receiver bearings");
+    I18n::reg("uwx_bear_rays", "方位方向の射線", "Rays in bearing");
+    I18n::reg("uwx_prop_tl_only",
+              "▸ 射線・到達時間のモードでは鉛直面 1 枚で計算します。方位方向の広がりは"
+              "伝搬損失 (コヒーレント / 非干渉) で使えます。",
+              "▸ The eigenray and arrival modes compute one vertical plane. Bearings are "
+              "available for transmission loss (coherent / incoherent).");
+    I18n::reg("uwx_prop_ground_plan", "地形は %1 から読んだ面を使います。",
+              "The terrain is the area read from %1.");
+    I18n::reg("uwx_prop_ground_section",
+              "地形は、断面を伝搬方位に直角な向きへ一様に延ばして使います。面の地形は"
+              "海洋環境タブから渡せます。",
+              "The section is extended uniformly at right angles to the track. A terrain "
+              "area can be passed from the ocean environment tab.");
+    I18n::reg("uwx_prop_ground_flat",
+              "海底は平らなので、どの方位も同じ結果になります。",
+              "The bottom is flat, so every bearing gives the same result.");
+    I18n::reg("uwx_prop_n2d_note",
+              "▸ 方位ごとに独立な %1 枚の鉛直面を計算します。横への曲がりは入りません。",
+              "▸ Computes %1 independent vertical planes. Sideways bending is not included.");
+    I18n::reg("uwx_prop_3d_note",
+              "▸ 射線は上下 %1 × 方位 %2 = %3 本です。",
+              "▸ Rays: %1 in elevation × %2 in bearing = %3.");
+    I18n::reg("uwx_prop_heavy",
+              "本数が多く、長い時間がかかります。周波数か距離を下げるか、射線の数を"
+              "指定してください。",
+              "This is a large number and will take long. Lower the frequency or range, or "
+              "set the ray counts.");
+    I18n::reg("uwx_plan_view", "上から見た TL (計算結果)", "TL seen from above (run result)");
+    I18n::reg("uwx_plan_depth", "受波器の深度", "Receiver depth");
+    I18n::reg("uwx_plan_note",
+              "右が伝搬方位 (真北から %1°)、下がその右手側です。%2 方位 × %3 点、"
+              "TL %4〜%5 dB。",
+              "Right is the track (%1° from true north), down is to its right. %2 bearings "
+              "× %3 points, TL %4–%5 dB.");
     // TL 断面 (.shd の可視化)
     I18n::reg("uwx_tl_view", "TL 断面 (計算結果)", "TL section (run result)");
     I18n::reg("uwx_tl_none", "未計算 — 「計算」を実行すると表示されます",
@@ -129,62 +293,22 @@ const bool s_i18nUnderwater = [] {
               "better reach). Source: %5");
     I18n::reg("uwx_tl_err", "TL 断面を読めませんでした: %1",
               "Could not read the TL section: %1");
-    // 受信インパルス応答 (.arr → IR → WAV)
-    I18n::reg("uwx_ir_sec", "受信波形 (インパルス応答)",
-              "Received waveform (impulse response)");
-    I18n::reg("uwx_ir_depth", "受波器 深度", "Receiver depth");
-    I18n::reg("uwx_ir_range", "受波器 距離", "Receiver range");
-    I18n::reg("uwx_ir_fs", "書き出す fs", "Export sample rate");
-    I18n::reg("uwx_ir_export", "💾 受信波形を WAV で書き出す",
-              "\U0001f4be Export the received waveform as WAV");
-    I18n::reg("uwx_ir_hint",
-              "「計算モード = 到達時間」で実行すると、到達ごとの振幅・位相・"
-              "遅延から受信インパルス応答を合成できます。書き出した WAV は"
-              "「音響編集・解析」の畳み込み (リバーブ) にそのまま使えます。",
-              "Running with \u201cRun mode = Arrivals\u201d lets the received impulse "
-              "response be synthesised from each arrival's amplitude, phase "
-              "and delay. The exported WAV can be used directly by the "
-              "convolution (reverb) in Audio editing / analysis.");
-    I18n::reg("uwx_ir_narrow",
-              "▸ 到達の振幅は %1 Hz 1 波数で計算された値です。合成した波形が"
-              "正しいのは「その周波数の近傍だけ」で、広帯域の音を作るには"
-              "周波数ごとに実行して合成する必要があります (未実装)。",
-              "\u25b8 Arrival amplitudes are computed at the single frequency "
-              "%1 Hz, so the synthesised waveform is only valid near that "
-              "frequency. Broadband audio needs a run per frequency and a "
-              "combination step (not implemented).");
-    I18n::reg("uwx_ir_none",
-              "到達ファイル (.arr) がありません — 「計算モード」を"
-              "「到達時間」にして計算すると作れます。",
-              "There is no arrival file (.arr) \u2014 set Run mode to Arrivals and "
-              "run to produce one.");
-    I18n::reg("uwx_ir_ready", "%1 (%2 Hz、受波器 %3×%4 点)",
-              "%1 (%2 Hz, %3 x %4 receivers)");
-    I18n::reg("uwx_ir_ok",
-              "書き出しました: %1 — 到達 %2 本、%3 サンプル (%4 s @ %5 Hz)、"
-              "直接波 %6 s、最後の到達 %7 s、ピーク %8",
-              "Exported %1 \u2014 %2 arrivals, %3 samples (%4 s @ %5 Hz), direct "
-              "arrival %6 s, last arrival %7 s, peak %8");
-    I18n::reg("uwx_ir_empty",
-              "この受波器には到達がありません (音が届いていない)。"
-              "別の深度・距離を選んでください。",
-              "No arrivals reach this receiver. Pick another depth or range.");
-    I18n::reg("uwx_ir_err", "受信波形を作れませんでした: %1",
-              "Could not build the received waveform: %1");
-    I18n::reg("uwx_ir_norm",
-              " ※ WAV はピークで正規化しています (絶対音圧ではありません)",
-              " Note: the WAV is peak-normalised (it is not an absolute "
-              "pressure level)");
+    I18n::reg("uwx_rx_sec", "受信波形", "Received waveform");
     I18n::reg("uwx_surf_note",
-              "▸ 有義波高から海面の RMS 粗さ σ = Hs/4 を作り、BELLHOP の "
-              "SIGMA として .env へ渡します。「鏡面」(既定) では σ = 0 で "
-              "従来と同じ計算になり、「Bragg 散乱」を選んだときだけ粗さが"
-              "入ります。現在: σ = %1 m",
-              "▸ The sea-surface RMS roughness sigma = Hs/4 is derived from the "
-              "significant wave height and passed to BELLHOP as SIGMA. With "
-              "“specular” (the default) sigma = 0 and the run is unchanged; "
-              "roughness only enters when “Bragg scattering” is selected. "
-              "Now: sigma = %1 m");
+              "▸ 「粗さによる損失」を選ぶと、有義波高 Hs から海面の粗さ σ = Hs/4 を作り、海面で反射するたびに音圧を "
+              "exp(−2 (kσ sinθ)²) 倍にします (θ は海面から測った角度)。角度ごとの表を .trc に書いて BELLHOP に読ませます。"
+              "鏡面の方向へそろって返る成分だけの式なので、あちこちへ散った音は入りません。"
+              "「鏡面反射」を選んでいるときは損失なしです。",
+              "▸ With “Loss due to roughness”, the sea-surface roughness sigma = Hs/4 is derived from the significant wave "
+              "height Hs, and each surface reflection multiplies the pressure by exp(-2 (k sigma sin(theta))^2), theta being "
+              "the angle from the surface. The table over angle is written to a .trc file that BELLHOP reads. The formula "
+              "covers only the part returned coherently in the specular direction; scattered sound is not included. With "
+              "“Specular reflection” there is no loss.");
+    I18n::reg("uwx_surf_now",
+              "現在: σ = %1 m。反射 1 回の損失は 5° で %2 dB、15° で %3 dB、45° で %4 dB (%5 kHz)",
+              "Now: sigma = %1 m. Loss per reflection: %2 dB at 5°, %3 dB at 15°, %4 dB at 45° (%5 kHz)");
+    I18n::reg("uwx_surf_flat", "現在: 損失なし (σ = 0)", "Now: no loss (sigma = 0)");
+    I18n::reg("uwx_over", "%1 以上", "over %1");
     I18n::reg("uwx_beam_note",
               "▸ 指向性を選ぶと射出角の扇を ±ビーム幅/2 と交差させます "
               "(現在: %1° 〜 %2°)。ビーム内の重み付けは一様です。",
@@ -230,7 +354,7 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_sbp_plot_x", "軸からの角 [deg]", "Angle from axis [deg]");
     I18n::reg("uwx_sbp_plot_y", "相対レベル [dB]", "Relative level [dB]");
     I18n::reg("uwx_sbp_gauss",
-              "ガウス開口 (apodize した送波器)。サイドローブを持ちません。"
+              "ガウス開口 (端を弱めた送波器)。サイドローブを持ちません。"
               "半値全幅 %1°、表 %2 点 (刻み %3°)。等価幅 %4 (sinθ)",
               "Gaussian aperture (an apodised projector); no sidelobes. "
               "-3 dB width %1 deg, table %2 points (step %3 deg). "
@@ -281,11 +405,16 @@ const bool s_i18nUnderwater = [] {
               "海面の節の設定 (粗さ σ) で決まります",
               "Determined by the sea-surface section (roughness sigma)");
     I18n::reg("uwx_uw_solver",
-              "ソルバーの選択と PE のパラメータ (PE ソルバーのカーネルが無い"
-              "ため。BELLHOP は下の設定がそのまま .env になります)",
-              "the solver selection and the PE parameters (there is no PE "
-              "solver kernel; for BELLHOP the settings below become the .env "
-              "directly)");
+              "FDTD とハイブリッド (水中音響のカーネルがありません)",
+              "FDTD and hybrid (there is no underwater kernel)");
+    I18n::reg("uwx_uw_solver_ok",
+              "BELLHOP の設定 (上部の実行ボタン) と PE の設定 (このタブのボタン)",
+              "the BELLHOP settings (run button at the top) and the PE settings (button in "
+              "this tab)");
+    I18n::reg("uw_ax_depth", "深さ [m]", "depth [m]");
+    I18n::reg("uw_flat_bottom", "平らな海底", "flat bottom");
+    I18n::reg("uw_flt_table", "表 (*.csv *.txt *.dat);;すべてのファイル (*)",
+              "CSV / text (*.csv *.txt *.dat);;All files (*)");
     return true;
 }();
 
@@ -384,7 +513,7 @@ void UwTlView::paintEvent(QPaintEvent *)
         p.drawText(rect(), Qt::AlignCenter, I18n::tr("uwx_tl_none"));
         return;
     }
-    const QRectF plot(40, 8, width() - 52, height() - 34);
+    const QRectF plot(40, 16, width() - 52, height() - 34);
     // 表示レンジは有効値の下端から 60 dB (慣用の TL カラースケール幅)
     const double lo = m_lo, hi = qMin(m_hi, m_lo + 60.0);
     for (int y = 0; y < int(plot.height()); ++y) {
@@ -415,8 +544,83 @@ void UwTlView::paintEvent(QPaintEvent *)
                Qt::AlignRight | Qt::AlignVCenter,
                QStringLiteral("%1 km").arg(m_rangeMax, 0, 'f', 1));
     p.setPen(palette().mid().color());
-    p.drawText(QRectF(plot.left(), 0, plot.width(), 10),
+    p.drawText(QRectF(plot.left(), 1, plot.width(), 14),
                Qt::AlignRight | Qt::AlignVCenter, m_caption);
+}
+
+// ── UwPlanView — 上から見た TL ──────────────────────────────────────────────
+UwPlanView::UwPlanView(QWidget *parent)
+    : QWidget(parent)
+{
+    setMinimumSize(320, 260);
+}
+
+void UwPlanView::clear()
+{
+    m_tl.clear();
+    m_nb = m_nr = 0;
+    update();
+}
+
+void UwPlanView::setField(const ShdField &f, double half_deg, double rangeMin_km,
+                          double rangeMax_km)
+{
+    m_tl = f.tl_dB;
+    m_nb = f.nrz;
+    m_nr = f.nrr;
+    m_lo = f.minTL;
+    m_half = half_deg * M_PI / 180.0;
+    m_r0 = rangeMin_km;
+    m_r1 = rangeMax_km;
+    update();
+}
+
+void UwPlanView::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.fillRect(rect(), palette().base());
+    p.setPen(QPen(palette().mid().color(), 1));
+    p.drawRect(rect().adjusted(0, 0, -1, -1));
+    if (m_nb < 2 || m_nr < 2 || !(m_r1 > m_r0) || !(m_half > 0)) return;
+    // 扇を囲む矩形 [x0, 1] × [−yMax, yMax] (最大距離 = 1) を収める
+    const double x0 = qMin(0.0, std::cos(m_half));
+    const double yMax = m_half >= M_PI / 2 ? 1.0 : std::sin(m_half);
+    const double scale = qMin((width() - 20) / (1.0 - x0), (height() - 20) / (2.0 * yMax));
+    const double cx = 0.5 * width() - scale * 0.5 * (1.0 + x0), cy = 0.5 * height();
+    QImage img(size(), QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    for (int py = 0; py < height(); ++py) {
+        QRgb *row = reinterpret_cast<QRgb *>(img.scanLine(py));
+        for (int px = 0; px < width(); ++px) {
+            const double x = (px + 0.5 - cx) / scale, y = (py + 0.5 - cy) / scale;
+            const double r = std::hypot(x, y), a = std::atan2(y, x);
+            if (r > 1.0 || std::fabs(a) > m_half) continue;
+            const double km = r * m_r1;
+            if (km < m_r0) continue;
+            const int ib = qBound(0, qRound((a / m_half + 1.0) * 0.5 * (m_nb - 1)), m_nb - 1);
+            const int ir = qBound(0, qRound((km - m_r0) / (m_r1 - m_r0) * (m_nr - 1)), m_nr - 1);
+            const float tl = m_tl[qsizetype(ib) * m_nr + ir];
+            if (tl >= ShdField::kNoField) continue;
+            const double t = qBound(0.0, (m_lo + 60.0 - tl) / 60.0, 1.0);
+            row[px] = QColor::fromHsvF(float((1.0 - t) * 0.66), 0.85f,
+                                       float(0.35 + 0.6 * t)).rgb();
+        }
+    }
+    p.drawImage(0, 0, img);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPolygonF edge;
+    edge << QPointF(cx, cy);
+    for (int i = 0; i <= 90; ++i) {
+        const double a = m_half * (i / 45.0 - 1.0);
+        edge << QPointF(cx + scale * std::cos(a), cy + scale * std::sin(a));
+    }
+    p.drawPolygon(edge);
+    QFont f = p.font();
+    f.setPointSizeF(7.5);
+    p.setFont(f);
+    p.setPen(palette().text().color());
+    p.drawText(QPointF(qMin(cx + scale + 3, width() - 48.0), cy - 3),
+               QStringLiteral("%1 km").arg(m_r1, 0, 'f', 1));
 }
 
 // ── UwSspPlot ───────────────────────────────────────────────────────────────
@@ -426,9 +630,10 @@ UwSspPlot::UwSspPlot(QWidget *parent)
     setMinimumSize(310, 130);
 }
 
-void UwSspPlot::setProfile(const QVector<QPointF> &pts)
+void UwSspPlot::setProfile(const QVector<QPointF> &pts, const QVector<QVector<QPointF>> &others)
 {
     m_pts = pts;
+    m_others = others;
     update();
 }
 
@@ -444,11 +649,15 @@ void UwSspPlot::paintEvent(QPaintEvent *)
 
     // mock の xRange=[1480,1540] / yRange=[5000,0] を既定とし、外れる点は含める
     double cLo = 1480, cHi = 1540, dMax = 5000;
-    for (const QPointF &pt : m_pts) {
-        cLo = std::min(cLo, pt.x() - 5.0);
-        cHi = std::max(cHi, pt.x() + 5.0);
-        dMax = std::max(dMax, pt.y());
-    }
+    const auto include = [&](const QVector<QPointF> &pts) {
+        for (const QPointF &pt : pts) {
+            cLo = std::min(cLo, pt.x() - 5.0);
+            cHi = std::max(cHi, pt.x() + 5.0);
+            dMax = std::max(dMax, pt.y());
+        }
+    };
+    include(m_pts);
+    for (const QVector<QPointF> &o : m_others) include(o);
     if (cHi <= cLo) cHi = cLo + 1.0;
     if (dMax <= 0) dMax = 1.0;
 
@@ -473,6 +682,13 @@ void UwSspPlot::paintEvent(QPaintEvent *)
                    Qt::AlignRight | Qt::AlignVCenter, QString::number(gd, 'g', 4));
     }
 
+    QColor pale(kAccUw);
+    pale.setAlpha(90);
+    p.setPen(QPen(pale, 1.2));
+    for (const QVector<QPointF> &o : m_others)
+        for (int i = 1; i < o.size(); ++i)
+            p.drawLine(QPointF(X(o[i - 1].x()), Y(o[i - 1].y())), QPointF(X(o[i].x()), Y(o[i].y())));
+
     // プロファイル (深度は下向き)
     p.setPen(QPen(QColor(kAccUw), 1.8));
     QPainterPath path;
@@ -489,16 +705,27 @@ void UwSspPlot::paintEvent(QPaintEvent *)
     // 軸ラベル
     p.setPen(palette().text().color());
     p.drawText(QRectF(plot.left(), height() - 15, plot.width(), 14),
-               Qt::AlignCenter, QStringLiteral("c [m/s]"));
+               Qt::AlignCenter, I18n::tr("uw_speed"));
     p.save();
     p.translate(10, plot.center().y());
     p.rotate(-90);
     p.drawText(QRectF(-60, -6, 120, 12), Qt::AlignCenter,
-               QStringLiteral("depth [m]"));
+               I18n::tr("uw_ax_depth"));
     p.restore();
 }
 
 // ── UnderwaterTab ───────────────────────────────────────────────────────────
+// PE の計算 1 回ぶん (計算するスレッドと共有する)
+struct UnderwaterTab::PeJob {
+    acoustics::pe::Input in;
+    TlSet   out;
+    QString source;
+    std::atomic<bool> stop{ false };
+    std::atomic<int>  percent{ 0 };
+    bool    cancelled = false, tooLarge = false;
+    QElapsedTimer clock;
+};
+
 UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     : QScrollArea(parent), m_p(project)
 {
@@ -511,7 +738,13 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     // 条件付きパラメータ。.ofdx に対応フィールドが無いのでローカル状態。
     auto *sv = new SectionBox(I18n::tr("uwx_solver_section"), body);
     m_solver = makeSeg(sv, { I18n::tr("uwx_sv_fdtd"), I18n::tr("uwx_sv_bellhop"),
-                             I18n::tr("uwx_sv_pe"), I18n::tr("uwx_sv_hybrid") }, 0);
+                             I18n::tr("uwx_sv_pe"), I18n::tr("uwx_sv_hybrid") }, 1);
+    m_solver->setObjectName("uwx_solver");
+    if (auto *model = qobject_cast<QStandardItemModel *>(m_solver->model()))
+        for (const int i : { 0, 3 }) {
+            model->item(i)->setEnabled(false);
+            model->item(i)->setToolTip(I18n::tr("uwx_sv_none"));
+        }
     sv->vbox()->addWidget(m_solver);
     m_solverDesc = mutedLabel(QString(), sv);
     sv->vbox()->addWidget(m_solverDesc);
@@ -545,6 +778,26 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
                                            I18n::tr("uwx_mode_incoh"),
                                            I18n::tr("uwx_mode_arr") }, 1);
     bhForm->addRow(I18n::tr("uwx_calc_mode"), m_calcMode);
+    m_prop = makeSeg(m_bellhopPanel, { I18n::tr("uwx_prop_2d"), I18n::tr("uwx_prop_n2d"),
+                                       I18n::tr("uwx_prop_3d") }, 0);
+    m_prop->setObjectName("uwx_prop");
+    bhForm->addRow(I18n::tr("uwx_prop"), m_prop);
+    m_bearHalf = makeSpin(m_bellhopPanel, 1, 170, 60, 0);
+    m_bearCount = new QSpinBox(m_bellhopPanel);
+    m_bearCount->setRange(3, 361);
+    m_bearCount->setSingleStep(2);
+    m_bearCount->setMaximumWidth(120);
+    m_bearRays = new QSpinBox(m_bellhopPanel);
+    m_bearRays->setRange(0, 1000000);
+    m_bearRays->setSpecialValueText(I18n::tr("uwx_rays_auto"));
+    m_bearRays->setMaximumWidth(120);
+    bhForm->addRow(I18n::tr("uwx_bear_half"), m_bearHalf);
+    bhForm->addRow(I18n::tr("uwx_bear_count"), m_bearCount);
+    bhForm->addRow(I18n::tr("uwx_bear_rays"), m_bearRays);
+    m_propNote = mutedLabel(QString(), m_bellhopPanel);
+    m_propNote->setWordWrap(true);
+    m_propNote->setObjectName("uwx_prop_note");
+    bhForm->addRow(m_propNote);
     m_visRay  = makeCheck(I18n::tr("uwx_vis_ray"), true, m_bellhopPanel);
     m_visTL   = makeCheck(I18n::tr("uwx_vis_tl"), true, m_bellhopPanel);
     m_visEcho = makeCheck(I18n::tr("uwx_vis_echo"), false, m_bellhopPanel);
@@ -562,36 +815,37 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     tlBox->vbox()->addWidget(m_tlView);
     m_tlNote = mutedLabel(I18n::tr("uwx_tl_none"), tlBox);
     tlBox->vbox()->addWidget(m_tlNote);
+    m_tlCurve = new MiniPlot(tlBox);
+    m_tlCurve->setMinimumHeight(150);
+    m_tlCurve->setLabels(I18n::tr("uwx_curve_x"), I18n::tr("uwx_curve_y"));
+    tlBox->vbox()->addWidget(m_tlCurve);
+    m_curveDepth = makeSpin(tlBox, 0.0, 12000.0, 0.0, 1);
+    m_curveDepth->setObjectName("uwx_curve_depth");
+    m_curveDepth->setSpecialValueText(I18n::tr("uwx_curve_src"));
+    tlBox->form()->addRow(I18n::tr("uwx_curve_depth"), m_curveDepth);
+    m_curveNote = mutedLabel(QString(), tlBox);
+    tlBox->vbox()->addWidget(m_curveNote);
+    connect(m_curveDepth, &QDoubleSpinBox::valueChanged, this, &UnderwaterTab::updateTlCurve);
     sv->vbox()->addWidget(tlBox);
+    auto *planBox = new SectionBox(I18n::tr("uwx_plan_view"), sv);
+    m_planView = new UwPlanView(planBox);
+    planBox->vbox()->addWidget(m_planView);
+    m_planDepth = new QComboBox(planBox);
+    planBox->form()->addRow(I18n::tr("uwx_plan_depth"), m_planDepth);
+    m_planNote = mutedLabel(QString(), planBox);
+    m_planNote->setWordWrap(true);
+    planBox->vbox()->addWidget(m_planNote);
+    m_planBox = planBox;
+    m_planBox->hide();
+    connect(m_planDepth, &QComboBox::currentIndexChanged, this, &UnderwaterTab::showPlan);
+    sv->vbox()->addWidget(planBox);
 
-    // 受信波形 (到達 → インパルス応答 → WAV)。到達ファイルが無い間は
-    // 「未計算」ではなく **作り方** を出す (何をすれば出るかが分かるように)
     {
-        auto *irBox = new SectionBox(I18n::tr("uwx_ir_sec"), sv);
-        m_irBox = irBox;
-        auto *hint = mutedLabel(I18n::tr("uwx_ir_hint"), irBox);
-        irBox->vbox()->addWidget(hint);
-        auto *f = new QFormLayout();
-        f->setContentsMargins(0, 0, 0, 0);
-        f->setHorizontalSpacing(8);
-        f->setVerticalSpacing(4);
-        m_irDepth = new QComboBox(irBox);
-        m_irRange = new QComboBox(irBox);
-        m_irFs = new QComboBox(irBox);
-        for (const int fs : { 48000, 44100, 96000, 24000, 8000 })
-            m_irFs->addItem(QStringLiteral("%1 Hz").arg(fs), fs);
-        f->addRow(I18n::tr("uwx_ir_depth"), m_irDepth);
-        f->addRow(I18n::tr("uwx_ir_range"), m_irRange);
-        f->addRow(I18n::tr("uwx_ir_fs"), m_irFs);
-        irBox->vbox()->addLayout(f);
-        m_irExport = new QPushButton(I18n::tr("uwx_ir_export"), irBox);
-        m_irExport->setEnabled(false);
-        irBox->vbox()->addWidget(m_irExport);
-        m_irNote = mutedLabel(I18n::tr("uwx_ir_none"), irBox);
-        irBox->vbox()->addWidget(m_irNote);
-        connect(m_irExport, &QPushButton::clicked,
-                this, &UnderwaterTab::exportReceivedIr);
-        sv->vbox()->addWidget(irBox);
+        auto *rxBox = new SectionBox(I18n::tr("uwx_rx_sec"), sv);
+        m_reception = new ReceptionPanel(project, rxBox);
+        rxBox->vbox()->addWidget(m_reception);
+        connect(m_reception, &ReceptionPanel::wavExported, this, &UnderwaterTab::receivedIrExported);
+        sv->vbox()->addWidget(rxBox);
     }
 
     m_pePanel = new QWidget(sv);
@@ -599,15 +853,30 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     peForm->setContentsMargins(0, 0, 0, 0);
     peForm->setHorizontalSpacing(8);
     peForm->setVerticalSpacing(4);
-    m_peAlgo = makeSeg(m_pePanel, { I18n::tr("uwx_pe_ssf"),
-                                    I18n::tr("uwx_pe_crank") }, 0);
-    peForm->addRow(I18n::tr("uwx_pe_algo"), m_peAlgo);
-    m_peAngular = makeSpin(m_pePanel, 1, 90, 30, 0);
+    peForm->addRow(I18n::tr("uwx_pe_algo"),
+                   new QLabel(I18n::tr("uwx_pe_pade").arg(acoustics::pe::kTerms), m_pePanel));
+    m_peAngular = makeSpin(m_pePanel, 5, 80, 30, 0);
     peForm->addRow(I18n::tr("uwx_pe_angular"), m_peAngular);
-    sv->vbox()->addWidget(m_pePanel);
-    // ソルバー選択と Bellhop/PE パラメータはローカル状態のみで、
-    // 計算にも .ofdx にも反映されない (apply() 非対象)
-    sv->vbox()->addWidget(tabhelp::unwiredNote(sv, I18n::tr("uwx_uw_solver")));
+    m_peFine = makeCheck(I18n::tr("uwx_pe_fine"), false, m_pePanel);
+    peForm->addRow(m_peFine);
+    m_peNote = mutedLabel(QString(), m_pePanel);
+    m_peNote->setObjectName("uwx_pe_note");
+    peForm->addRow(m_peNote);
+    auto *peRow = new QHBoxLayout();
+    peRow->setSpacing(8);
+    m_peRun = new QPushButton(I18n::tr("uwx_pe_run"), m_pePanel);
+    m_peRun->setObjectName("uwx_pe_run");
+    m_peStatus = mutedLabel(QString(), m_pePanel);
+    m_peStatus->setObjectName("uwx_pe_status");
+    peRow->addWidget(m_peRun);
+    peRow->addWidget(m_peStatus, 1);
+    peForm->addRow(peRow);
+    connect(m_peRun, &QPushButton::clicked, this, &UnderwaterTab::runPe);
+    m_peTimer = new QTimer(this);
+    m_peTimer->setInterval(200);
+    // パネルは TL 断面より上に置く (実行した結果がすぐ下に出る)
+    sv->vbox()->insertWidget(sv->vbox()->indexOf(tlBox), m_pePanel);
+    sv->vbox()->addWidget(tabhelp::unwiredNote(sv, I18n::tr("uwx_uw_solver"), I18n::tr("uwx_uw_solver_ok")));
     v->addWidget(sv);
 
     // environment
@@ -632,6 +901,33 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
 
     // SSP table
     auto *sp = new SectionBox(I18n::tr("uw_ssp"), body);
+    m_sspAt = new QComboBox(sp);
+    m_sspAt->setObjectName(QStringLiteral("uws_at"));
+    m_sspRange = new QDoubleSpinBox(sp);
+    m_sspRange->setObjectName(QStringLiteral("uws_range"));
+    m_sspRange->setRange(0.0, 20000.0);
+    m_sspRange->setDecimals(3);
+    m_sspRange->setSuffix(QStringLiteral(" km"));
+    m_sspRange->setKeyboardTracking(false);
+    auto *at = new QFormLayout();
+    at->addRow(I18n::tr("uws_at"), m_sspAt);
+    at->addRow(I18n::tr("uws_range"), m_sspRange);
+    sp->vbox()->addLayout(at);
+    auto *sections = new QHBoxLayout();
+    auto *sectionAdd = new QPushButton(I18n::tr("uws_add"), sp);
+    sectionAdd->setObjectName(QStringLiteral("uws_add"));
+    m_sspDrop = new QPushButton(I18n::tr("uws_drop"), sp);
+    m_sspDrop->setObjectName(QStringLiteral("uws_drop"));
+    auto *csv = new QPushButton(I18n::tr("uws_csv"), sp);
+    csv->setToolTip(I18n::tr("uws_csv_tip"));
+    sections->addWidget(sectionAdd);
+    sections->addWidget(m_sspDrop);
+    sections->addWidget(csv);
+    sections->addStretch(1);
+    sp->vbox()->addLayout(sections);
+    m_sspNote = mutedLabel(QString(), sp);
+    m_sspNote->setObjectName(QStringLiteral("uws_note"));
+    sp->vbox()->addWidget(m_sspNote);
     m_ssp = new QTableWidget(0, 2, sp);
     m_ssp->setHorizontalHeaderLabels({ I18n::tr("uw_depth"), I18n::tr("uw_speed") });
     m_ssp->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
@@ -692,10 +988,41 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     surfRow->addWidget(m_surfBragg);
     surfRow->addStretch(1);
     ssf->vbox()->addLayout(surfRow);
-    // 波高と鏡面 / Bragg の選択は σ (BELLHOP の SIGMA) になって .env へ渡る
+    // 波高と鏡面 / 粗さの選択は、海面の反射係数の表 (.trc) になって BELLHOP へ渡る
     m_surfNote = mutedLabel(QString(), ssf);
+    m_surfNote->setObjectName("uwx_surf_note");
     m_surfNote->setWordWrap(true);
     ssf->vbox()->addWidget(m_surfNote);
+    // 波の形: BELLHOP へは .ati、PE へは動く境界
+    m_surfShape = makeCheck(I18n::tr("uwx_shape"), false, ssf);
+    m_surfShape->setObjectName("uwx_shape");
+    ssf->vbox()->addWidget(m_surfShape);
+    m_surfPanel = new QWidget(ssf);
+    auto *shapeForm = new QFormLayout(m_surfPanel);
+    shapeForm->setContentsMargins(0, 0, 0, 0);
+    m_surfKind = new QComboBox(m_surfPanel);
+    m_surfKind->setObjectName("uwx_shape_kind");
+    m_surfKind->addItems({ I18n::tr("uwx_shape_wind"), I18n::tr("uwx_shape_swell") });
+    shapeForm->addRow(I18n::tr("uwx_shape_kind"), m_surfKind);
+    m_swellLength = makeSpin(m_surfPanel, 5.0, 5000.0, 100.0, 1);
+    m_swellLength->setObjectName("uwx_shape_length");
+    shapeForm->addRow(I18n::tr("uwx_shape_length"), m_swellLength);
+    m_waveShortest = makeSpin(m_surfPanel, 0.0, 5000.0, 0.0, 1);
+    m_waveShortest->setObjectName("uwx_shape_short");
+    m_waveShortest->setSpecialValueText(I18n::tr("uwx_shape_auto"));
+    shapeForm->addRow(I18n::tr("uwx_shape_short"), m_waveShortest);
+    m_waveSeed = new QSpinBox(m_surfPanel);
+    m_waveSeed->setObjectName("uwx_shape_seed");
+    m_waveSeed->setRange(1, 999999);
+    shapeForm->addRow(I18n::tr("uwx_shape_seed"), m_waveSeed);
+    m_surfPlot = new MiniPlot(m_surfPanel);
+    m_surfPlot->setMinimumHeight(110);
+    shapeForm->addRow(m_surfPlot);
+    m_surfShapeNote = mutedLabel(QString(), m_surfPanel);
+    m_surfShapeNote->setObjectName("uwx_shape_note");
+    m_surfShapeNote->setWordWrap(true);
+    shapeForm->addRow(m_surfShapeNote);
+    ssf->vbox()->addWidget(m_surfPanel);
     v->addWidget(ssf);
 
     // sonar
@@ -809,8 +1136,15 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     for (auto *c : { m_beamType, m_calcMode })
         connect(c, &QComboBox::currentIndexChanged, this, applyCb);
     connect(m_numRays, &QSpinBox::valueChanged, this, applyCb);
+    connect(m_prop, &QComboBox::currentIndexChanged, this, applyCb);
+    for (auto *s : { m_bearCount, m_bearRays })
+        connect(s, &QSpinBox::valueChanged, this, applyCb);
+    connect(m_bearHalf, &QDoubleSpinBox::valueChanged, this, applyCb);
     for (auto *s : { m_angMin, m_angMax })
         connect(s, &QDoubleSpinBox::valueChanged, this, applyCb);
+
+    connect(m_peAngular, &QDoubleSpinBox::valueChanged, this, applyCb);
+    connect(m_peFine, &QCheckBox::toggled, this, applyCb);
 
     // ソルバー選択はローカル状態 (Project 非永続) → apply() は呼ばない
     connect(m_solver, &QComboBox::currentIndexChanged,
@@ -818,10 +1152,12 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     updateSolverView();
 
     // 海面 / 損失項 / 指向性 — .ofdx へ永続化し .env へ渡る
-    for (QCheckBox *c : { m_surfSpecular, m_surfBragg, m_tlAbsorb })
+    for (QCheckBox *c : { m_surfSpecular, m_surfBragg, m_surfShape, m_tlAbsorb })
         connect(c, &QCheckBox::toggled, this, applyCb);
-    for (auto *sp : { m_waveHeight, m_beamWidth, m_tlRangeMin })
+    for (auto *sp : { m_waveHeight, m_beamWidth, m_tlRangeMin, m_swellLength, m_waveShortest })
         connect(sp, &QDoubleSpinBox::valueChanged, this, applyCb);
+    connect(m_surfKind, &QComboBox::currentIndexChanged, this, applyCb);
+    connect(m_waveSeed, &QSpinBox::valueChanged, this, applyCb);
     connect(m_sonarDir, &QComboBox::currentIndexChanged, this, applyCb);
     connect(m_sbpPattern, &QCheckBox::toggled, this, applyCb);
 
@@ -833,15 +1169,52 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
         apply();
     });
 
+    connect(m_sspAt, &QComboBox::currentIndexChanged, this, [this] {
+        if (!m_updating) showSection();
+    });
+    connect(m_sspRange, &QDoubleSpinBox::valueChanged, this, [this](double km) {
+        auto &all = m_p->underwater().sspSections;
+        const int at = m_sspAt->currentIndex() - 1;
+        if (m_updating || at < 0 || at >= all.size()) return;
+        if (!(km > 0.0)) { showSection(); return; }   // 0 km は音源の位置の断面
+        SspSection moved = all.takeAt(at);
+        moved.range_km = km;
+        int i = 0;
+        while (i < all.size() && all[i].range_km <= km) ++i;
+        all.insert(i, moved);
+        selectSection(i + 1);
+        m_p->touch();
+    });
+    connect(sectionAdd, &QPushButton::clicked, this, [this] {
+        UnderwaterOpts &u = m_p->underwater();
+        const double last = u.sspSections.isEmpty() ? 0.0 : u.sspSections.last().range_km;
+        SspSection s{ last + std::max(1.0, std::round(u.rangeMax_km / 4.0)), profile() };
+        if (s.points.isEmpty()) s.points = { { 0.0, 1500.0 }, { 100.0, 1500.0 } };
+        u.sspSections.push_back(s);
+        selectSection(int(u.sspSections.size()));
+        m_p->touch();
+    });
+    connect(m_sspDrop, &QPushButton::clicked, this, [this] {
+        auto &all = m_p->underwater().sspSections;
+        const int at = m_sspAt->currentIndex() - 1;
+        if (at < 0 || at >= all.size()) return;
+        all.removeAt(at);
+        selectSection(at);
+        m_p->touch();
+    });
+    connect(csv, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, I18n::tr("uws_csv"), QString(), I18n::tr("uw_flt_table"));
+        if (!path.isEmpty()) importSsp(path);
+    });
     connect(add, &QPushButton::clicked, this, [this] {
-        auto &ssp = m_p->underwater().ssp;
+        auto &ssp = profile();
         const double depth = ssp.isEmpty() ? 0 : ssp.last().depth_m + 500;
         ssp.push_back({ depth, 1500 });
         refresh();
         m_p->touch();
     });
     connect(del, &QPushButton::clicked, this, [this] {
-        auto &ssp = m_p->underwater().ssp;
+        auto &ssp = profile();
         const int r = m_ssp->currentRow();
         if (r >= 0 && r < ssp.size()) {
             ssp.removeAt(r);
@@ -853,8 +1226,29 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
         if (!m_updating) { applySsp(); updateDerived(); m_p->touch(); }
     });
 
-    connect(project, &Project::loaded, this, &UnderwaterTab::refresh);
+    // 他のタブも同じ値を変える。古い表示のままだと、次の apply() がそれを書き戻してしまう
+    // (海の環境・音源・受信の各タブ)。音速の表の編集中に作り直さないよう、共有する値が変わったときだけ取り込む
+    connect(project, &Project::changed, this, [this] {
+        if (sharedState() != m_shared) refresh();
+    });
+    connect(project, &Project::loaded, this, [this] {
+        // 前のプロジェクトの結果は残さない
+        if (m_peJob) m_peJob->stop = true;
+        m_tlBellhop = m_tlPe = TlSet();
+        m_tlView->clear();
+        m_tlNote->setText(I18n::tr("uwx_tl_none"));
+        m_planBox->hide();
+        refresh();
+    });
     refresh();
+}
+
+QStringList UnderwaterTab::sharedState() const
+{
+    const UnderwaterOpts &u = m_p->underwater();
+    const auto n = [](double x) { return QString::number(x, 'g', 17); };
+    return { n(u.waterTemp_C), n(u.salinity_psu), u.sofar ? "1" : "0", u.bottomType, n(u.bottomC_mps), n(u.bottomRho_kgm3),
+             n(u.rangeMax_km), n(u.sonarSL_dB), u.runMode };
 }
 
 void UnderwaterTab::apply()
@@ -882,10 +1276,20 @@ void UnderwaterTab::apply()
     u.numRays = m_numRays->value();
     u.angleMin_deg = m_angMin->value();
     u.angleMax_deg = m_angMax->value();
+    u.propagation = qBound(0, m_prop->currentIndex(), 2);
+    u.bearingHalf_deg = m_bearHalf->value();
+    u.numBearings = m_bearCount->value();
+    u.numBearingRays = m_bearRays->value();
+    u.peAngle_deg = m_peAngular->value();
+    u.peFine = m_peFine->isChecked();
     // 海面 (σ) / 体積吸収 / 距離の下限 / 送信指向性
     u.waveHeight_m = m_waveHeight->value();
     u.surfSpecular = m_surfSpecular->isChecked();
     u.surfBragg = m_surfBragg->isChecked();
+    u.surfShape = m_surfShape->isChecked();
+    u.swellLength_m = m_surfKind->currentIndex() == 1 ? m_swellLength->value() : 0.0;
+    u.waveShortest_m = m_waveShortest->value();
+    u.waveSeed = m_waveSeed->value();
     u.tlAbsorb = m_tlAbsorb->isChecked();
     u.tlRangeMin_km = m_tlRangeMin->value();
     u.sonarDir = qBound(0, m_sonarDir->currentIndex(), 3);
@@ -896,12 +1300,73 @@ void UnderwaterTab::apply()
         m_tlRangeMax->setValue(u.rangeMax_km);
     }
     updateDerived();
+    m_shared = sharedState();
     m_p->touch();
+}
+
+QVector<SSPPoint> &UnderwaterTab::profile()
+{
+    UnderwaterOpts &u = m_p->underwater();
+    const int at = m_sspAt->currentIndex() - 1;
+    return at >= 0 && at < u.sspSections.size() ? u.sspSections[at].points : u.ssp;
+}
+
+void UnderwaterTab::selectSection(int index)
+{
+    const UnderwaterOpts &u = m_p->underwater();
+    {
+        QSignalBlocker block(m_sspAt);
+        m_sspAt->clear();
+        m_sspAt->addItem(I18n::tr("uws_source"));
+        for (const SspSection &s : u.sspSections) m_sspAt->addItem(QStringLiteral("%1 km").arg(s.range_km, 0, 'g', 6));
+        m_sspAt->setCurrentIndex(qBound(0, index, int(u.sspSections.size())));
+    }
+    showSection();
+}
+
+void UnderwaterTab::showSection()
+{
+    const UnderwaterOpts &u = m_p->underwater();
+    const int at = m_sspAt->currentIndex() - 1;
+    const bool side = at >= 0 && at < u.sspSections.size();
+    const bool was = m_updating;
+    m_updating = true;
+    m_sspRange->setValue(side ? u.sspSections[at].range_km : 0.0);
+    m_sspRange->setEnabled(side);
+    m_sspDrop->setEnabled(side);
+    const QVector<SSPPoint> &pts = side ? u.sspSections[at].points : u.ssp;
+    m_ssp->setRowCount(pts.size());
+    for (int r = 0; r < pts.size(); ++r) {
+        m_ssp->setItem(r, 0, new QTableWidgetItem(QString::number(pts[r].depth_m, 'g', 8)));
+        m_ssp->setItem(r, 1, new QTableWidgetItem(QString::number(pts[r].c_mps, 'g', 8)));
+    }
+    m_updating = was;
+    if (!m_updating) updateDerived();
+}
+
+// 距離ごとの音速の表 (CSV)。読めなければ何も変えない
+bool UnderwaterTab::importSsp(const QString &path)
+{
+    const sspcsv::Result r = sspcsv::load(path);
+    static const char *const kErrors[] = { "", "uws_e_open", "uws_e_large", "uws_e_cols", "uws_e_number", "uws_e_range",
+                                           "uws_e_depth", "uws_e_speed", "uws_e_water", "uws_e_empty" };
+    if (r.error != sspcsv::Error::None) {
+        const QString text = I18n::tr(kErrors[int(r.error)]);
+        m_sspNote->setText(text.contains(QLatin1String("%1")) ? text.arg(r.line) : text);
+        return false;
+    }
+    sspcsv::apply(r, &m_p->underwater());
+    selectSection(0);
+    m_p->touch();
+    QString text = I18n::tr("uws_loaded").arg(QFileInfo(path).fileName()).arg(r.sections.size()).arg(r.points);
+    if (r.computed) text += QLatin1Char('\n') + I18n::tr("uws_computed");
+    m_sspNote->setText(text + QLatin1Char('\n') + m_sspNote->text());
+    return true;
 }
 
 void UnderwaterTab::applySsp()
 {
-    auto &ssp = m_p->underwater().ssp;
+    auto &ssp = profile();
     for (int r = 0; r < m_ssp->rowCount() && r < ssp.size(); ++r) {
         if (auto *it = m_ssp->item(r, 0)) ssp[r].depth_m = it->text().toDouble();
         if (auto *it = m_ssp->item(r, 1)) ssp[r].c_mps = it->text().toDouble();
@@ -917,17 +1382,218 @@ void UnderwaterTab::updateSolverView()
     m_solverDesc->setText(I18n::tr(kDesc[i]));
     m_bellhopPanel->setVisible(i == 1);
     m_pePanel->setVisible(i == 2);
+    updatePe();
+}
+
+// ── PE ──────────────────────────────────────────────────────────────────────
+UnderwaterTab::~UnderwaterTab()
+{
+    if (!m_peThread) return;
+    m_peJob->stop = true;
+    m_peThread->wait();
+    delete m_peThread;
+}
+
+void UnderwaterTab::updatePe()
+{
+    if (m_solver->currentIndex() != 2) return;
+    const UnderwaterOpts &u = m_p->underwater();
+    const acoustics::pe::Input in = underwaterPeInput(u);
+    const PeIssue issue = underwaterPeCheck(in);
+    const acoustics::pe::Grid g = acoustics::pe::plan(in);
+    QStringList text;
+    if (issue == PeIssue::Invalid) text << I18n::tr("uwx_pe_bad");
+    if (issue == PeIssue::SourceInSeabed)
+        text << I18n::tr("uwx_pe_seabed").arg(acoustics::pe::seabedDepth(in, 0.0), 0, 'f', 1);
+    if (issue == PeIssue::TooLarge)
+        text << I18n::tr("uwx_pe_large").arg(QLocale().toString(g.cells), QLocale().toString(qlonglong(g.steps)));
+    if (issue == PeIssue::None) {
+        text << I18n::tr("uwx_pe_grid").arg(QLocale().toString(g.cells)).arg(g.dz, 0, 'g', 3)
+                    .arg(QLocale().toString(qlonglong(g.steps))).arg(g.dr, 0, 'g', 3);
+        const double minutes = g.work() * 1.2e-7 / 60.0;      // 1 点 1 歩あたりの実測
+        if (minutes > 1.0) text << I18n::tr("uwx_pe_long").arg(QLocale().toString(minutes, 'f', 0));
+        const double critical = seabedCriticalAngle(in);
+        if (critical > in.maxAngle_deg) text << I18n::tr("uwx_pe_angle").arg(critical, 0, 'f', 0);
+        if (const double sigma = BellhopIO::surfaceSigma(u); sigma > 0.0)
+            text << (in.surface.empty() ? I18n::tr("uwx_pe_rough")
+                                        : I18n::tr("uwx_pe_rough_short").arg(sigma, 0, 'f', 3));
+        if (u.propagation > 0) text << I18n::tr("uwx_pe_plane");
+    }
+    m_peNote->setText(text.join(QStringLiteral(" ")));
+    m_peRun->setEnabled(m_peThread || issue == PeIssue::None);
+}
+
+void UnderwaterTab::runPe()
+{
+    if (m_peThread) {
+        m_peJob->stop = true;
+        return;
+    }
+    const UnderwaterOpts &u = m_p->underwater();
+    auto job = std::make_shared<PeJob>();
+    job->in = underwaterPeInput(u);
+    if (underwaterPeCheck(job->in) != PeIssue::None) return;
+    job->source = I18n::tr("uwx_pe_source").arg(job->in.freq_Hz, 0, 'g', 6).arg(job->in.sourceDepth_m, 0, 'f', 1);
+    job->out.r0_km = job->in.ranges.front() / 1000.0;
+    job->out.r1_km = job->in.ranges.back() / 1000.0;
+    job->out.depth_m = job->in.depths.back();
+    job->clock.start();
+    m_peJob = job;
+    m_peThread = createWorker([job] {
+        try {
+            const acoustics::pe::Result r = acoustics::pe::solve(job->in, [&](double part) {
+                job->percent = int(100.0 * part);
+                return !job->stop;
+            });
+            job->cancelled = r.cancelled;
+            job->out.field = underwaterPeField(job->in, r);
+        } catch (const std::bad_alloc &) {
+            job->tooLarge = true;
+        }
+    });
+    connect(m_peThread, &QThread::finished, this, &UnderwaterTab::finishPe);
+    connect(m_peTimer, &QTimer::timeout, m_peThread, [this, job] {
+        m_peStatus->setText(I18n::tr("uwx_pe_progress").arg(job->percent.load()));
+    });
+    m_peRun->setText(I18n::tr("uwx_pe_stop"));
+    m_peStatus->setText(I18n::tr("uwx_pe_progress").arg(0));
+    m_peTimer->start();
+    m_peThread->start();
+}
+
+void UnderwaterTab::finishPe()
+{
+    const std::shared_ptr<PeJob> job = m_peJob;
+    m_peTimer->stop();
+    m_peThread->deleteLater();
+    m_peThread = nullptr;
+    m_peJob.reset();
+    m_peRun->setText(I18n::tr("uwx_pe_run"));
+    updatePe();
+    if (job->cancelled || job->tooLarge || !job->out.field.isValid()) {
+        const acoustics::pe::Grid g = acoustics::pe::plan(job->in);
+        m_peStatus->setText(job->cancelled ? I18n::tr("uwx_pe_stopped")
+            : I18n::tr("uwx_pe_large").arg(QLocale().toString(g.cells), QLocale().toString(qlonglong(g.steps))));
+        return;
+    }
+    m_peStatus->setText(I18n::tr("uwx_pe_done").arg(job->clock.elapsed() / 1000.0, 0, 'f', 1));
+    m_tlPe = job->out;
+    const ShdField &f = m_tlPe.field;
+    m_planBox->hide();
+    m_shdPath.clear();
+    m_tlView->setField(f, m_tlPe.r1_km, m_tlPe.depth_m, job->source);
+    m_tlNote->setText(I18n::tr("uwx_tl_ok").arg(f.nrz).arg(f.nrr)
+                          .arg(f.minTL, 0, 'f', 1).arg(f.maxTL, 0, 'f', 1).arg(job->source));
+    updateTlCurve();
+}
+
+void UnderwaterTab::updateTlCurve()
+{
+    // 0 は「音源と同じ深さ」
+    const double depth = m_curveDepth->value() > 0.0 ? m_curveDepth->value()
+                                                     : BellhopIO::sourceDepth(m_p->underwater());
+    QVector<MiniSeries> all;
+    QStringList names;
+    const auto add = [&](const TlSet &t, const QString &name, const QColor &color, bool dashed) {
+        const ShdField &f = t.field;
+        if (!f.isValid() || f.nrz < 2 || f.nrr < 2 || depth > t.depth_m) return;
+        const int row = qBound(0, qRound(depth / t.depth_m * (f.nrz - 1)), f.nrz - 1);
+        MiniSeries s;
+        s.color = color;
+        s.dashed = dashed;
+        s.label = name;
+        for (int j = 0; j < f.nrr; ++j) {
+            const float tl = f.tl_dB[qsizetype(row) * f.nrr + j];
+            if (tl < 200.0f)
+                s.pts.push_back({ t.r0_km + (t.r1_km - t.r0_km) * j / (f.nrr - 1), -double(tl) });
+        }
+        if (s.pts.isEmpty()) return;
+        all.push_back(s);
+        names << name;
+    };
+    add(m_tlBellhop, QStringLiteral("BELLHOP"), QColor("#C7701E"), true);
+    add(m_tlPe, QStringLiteral("PE"), QColor("#0078D4"), false);
+    m_tlCurve->setSeries(all);
+    m_tlCurve->setVisible(!all.isEmpty());
+    m_curveNote->setText(all.isEmpty() ? QString() : I18n::tr("uwx_curve_note").arg(depth, 0, 'f', 1).arg(names.join(QStringLiteral(" / "))));
+}
+
+// 海面の形: 音源から見た最初の部分の図と、形になった波・残った波の内訳
+void UnderwaterTab::updateSurfaceShape()
+{
+    const UnderwaterOpts &u = m_p->underwater();
+    const bool swell = m_surfKind->currentIndex() == 1;
+    m_surfPanel->setVisible(u.surfShape);
+    auto *form = static_cast<QFormLayout *>(m_surfPanel->layout());
+    for (auto [w, on] : { std::pair<QWidget *, bool>(m_swellLength, swell), std::pair<QWidget *, bool>(m_waveShortest, !swell),
+                          std::pair<QWidget *, bool>(m_waveSeed, true) }) {
+        w->setVisible(on);
+        if (QWidget *label = form->labelForField(w)) label->setVisible(on);
+    }
+    if (!u.surfShape) return;
+    const QVector<BathyPoint> track = BellhopIO::surfaceTrack(u);
+    QStringList text;
+    m_surfPlot->setVisible(!track.isEmpty());
+    if (track.isEmpty()) {
+        text << I18n::tr(BellhopIO::propagation(u) > 0 ? "uwx_shape_plane" : "uwx_surf_flat");
+    } else {
+        const acoustics::sea::State s = BellhopIO::seaState(u);
+        const acoustics::sea::Surface sea = acoustics::sea::make(s);
+        double crest = 0.0, trough = 0.0;
+        for (const BathyPoint &p : track) {
+            crest = std::max(crest, -p.depth_m);
+            trough = std::max(trough, p.depth_m);
+        }
+        const double all = u.waveHeight_m * u.waveHeight_m / 16.0;
+        if (sea.waves.empty()) text << I18n::tr("uwx_shape_none").arg(s.shortest_m, 0, 'f', 1);
+        else {
+            if (!swell)
+                text << I18n::tr("uwx_shape_wind_now").arg(sea.peakLength_m, 0, 'f', 0).arg(s.shortest_m, 0, 'f', 1)
+                            .arg(100.0 * sea.sigma_m * sea.sigma_m / all, 0, 'f', 0);
+            text << I18n::tr("uwx_shape_range").arg(crest, 0, 'f', 2).arg(trough, 0, 'f', 2);
+        }
+        if (sea.residual_m > 0.0)
+            text << I18n::tr(BellhopIO::surfaceSigma(u) > 0.0 ? "uwx_shape_rest" : "uwx_shape_lost").arg(sea.residual_m, 0, 'f', 3);
+        if (BellhopIO::sourceDepth(u) <= track.first().depth_m)
+            text << I18n::tr("uwx_shape_source").arg(BellhopIO::sourceDepth(u), 0, 'g', 4);
+        // 図は、いちばん強い波の 8 山分だけ (全体を描くと 1 つ 1 つの波が見えない)
+        const double end = std::min(track.last().range_km * 1000.0,
+                                    40.0 * std::ceil(0.2 * std::max(sea.peakLength_m, s.shortest_m)));
+        MiniSeries line;
+        line.color = QColor("#2a78d6");
+        for (int i = 0; i <= 480; ++i) line.pts.append({ end * i / 480.0, sea.at(end * i / 480.0) });
+        const double top = 0.2 * std::ceil(5.05 * std::max({ crest, trough, 0.1 }));
+        m_surfPlot->setYRange(-top, top);
+        m_surfPlot->setLabels(I18n::tr("uwx_shape_x"), I18n::tr("uwx_shape_y"));
+        m_surfPlot->setSeries({ line });
+    }
+    m_surfShapeNote->setText(text.join(QLatin1Char(' ')) + QLatin1Char('\n') + I18n::tr("uwx_shape_note"));
 }
 
 // 基準音速 c₀ / SOFAR チャネル深度 / SSP プロファイル図の再計算
 void UnderwaterTab::updateDerived()
 {
     const UnderwaterOpts &u = m_p->underwater();
+    updatePropagation();
+    // 海面の形の計算 (cos が 1000 万回ほど) を、文字列の処理が入る前に済ませておく (結果は覚えられる)
+    clearVectorState();
+    BellhopIO::surfaceTrack(u);
+    updatePe();
+    updateTlCurve();
     // 海面の粗さ σ と射出角の扇は .env へ渡る導出量。画面にも出して、
     // どの設定がどう効いたかを数字で見えるようにする。
-    if (m_surfNote)
-        m_surfNote->setText(I18n::tr("uwx_surf_note")
-            .arg(QString::number(BellhopIO::surfaceSigma(u), 'f', 3)));
+    if (m_surfNote) {
+        const auto loss = [&](double deg) {
+            const double db = -20.0 * std::log10(std::max(1e-10, BellhopIO::surfaceReflection(u, deg)));
+            return db > 100.0 ? I18n::tr("uwx_over").arg(100) : QString::number(db, 'f', 1);
+        };
+        const double sigma = BellhopIO::surfaceSigma(u);
+        m_surfNote->setText(I18n::tr("uwx_surf_note") + QLatin1Char('\n')
+            + (sigma > 0.0 ? I18n::tr("uwx_surf_now").arg(QString::number(sigma, 'f', 3), loss(5), loss(15), loss(45))
+                                 .arg(u.sonarFreq_kHz, 0, 'g', 6)
+                           : I18n::tr("uwx_surf_flat")));
+    }
+    updateSurfaceShape();
     if (m_beamNote) {
         double a1 = 0.0, a2 = 0.0;
         BellhopIO::beamAngles(u, &a1, &a2);
@@ -947,18 +1613,29 @@ void UnderwaterTab::updateDerived()
     m_c0->setText(QStringLiteral("%1 m/s")
         .arg(refSoundSpeed(u.waterTemp_C, u.salinity_psu), 0, 'f', 1));
 
-    QVector<QPointF> pts;
+    const QVector<SSPPoint> &ssp = profile();
+    const auto curve = [](const QVector<SSPPoint> &p) {
+        QVector<QPointF> out;
+        for (const SSPPoint &s : p) out.push_back(QPointF(s.c_mps, s.depth_m));
+        return out;
+    };
     int cMinIdx = -1;
-    for (int i = 0; i < u.ssp.size(); ++i) {
-        pts.push_back(QPointF(u.ssp[i].c_mps, u.ssp[i].depth_m));
-        if (cMinIdx < 0 || u.ssp[i].c_mps < u.ssp[cMinIdx].c_mps) cMinIdx = i;
-    }
-    m_sspPlot->setProfile(pts);
+    for (int i = 0; i < ssp.size(); ++i)
+        if (cMinIdx < 0 || ssp[i].c_mps < ssp[cMinIdx].c_mps) cMinIdx = i;
+    QVector<QVector<QPointF>> others;
+    if (!u.sspSections.isEmpty()) others.push_back(curve(u.ssp));
+    for (const SspSection &s : u.sspSections) others.push_back(curve(s.points));
+    m_sspPlot->setProfile(curve(ssp), others);
+    QString note = u.sspSections.isEmpty()
+        ? I18n::tr("uws_one")
+        : I18n::tr("uws_many").arg(u.sspSections.size() + 1).arg(u.sspSections.last().range_km, 0, 'g', 6);
+    if (!u.sspSections.isEmpty() && BellhopIO::propagation(u) > 0) note += QLatin1Char('\n') + I18n::tr("uws_3d");
+    m_sspNote->setText(note);
 
     // SOFAR チャネル軸 = 音速最小層の深度
     if (cMinIdx >= 0) {
         m_sofarHint->setText(I18n::tr("uwx_sofar_depth")
-            .arg(qRound(u.ssp[cMinIdx].depth_m)));
+            .arg(qRound(ssp[cMinIdx].depth_m)));
         m_sofarHint->show();
     } else {
         m_sofarHint->hide();
@@ -971,7 +1648,7 @@ void UnderwaterTab::loadBeamCsv()
 {
     const QString path = QFileDialog::getOpenFileName(
         this, I18n::tr("uwx_sbp_load"), QString(),
-        QStringLiteral("CSV / text (*.csv *.txt *.dat);;All files (*)"));
+        I18n::tr("uw_flt_table"));
     if (path.isEmpty()) return;
 
     QString err;
@@ -1070,6 +1747,55 @@ void UnderwaterTab::updateBeamPattern()
     m_sbpNote->setText(note + I18n::tr("uwx_sbp_dbnote"));
 }
 
+// 方位方向の設定の注意書きと、使える欄
+void UnderwaterTab::updatePropagation()
+{
+    if (!m_propNote) return;
+    const UnderwaterOpts &u = m_p->underwater();
+    const int dims = BellhopIO::propagation(u);
+    m_bearHalf->setEnabled(u.propagation > 0);
+    m_bearCount->setEnabled(u.propagation > 0);
+    m_bearRays->setEnabled(u.propagation == 2);
+    m_propNote->setVisible(u.propagation > 0);
+    if (u.propagation == 0) return;
+    if (dims == 0) {
+        m_propNote->setText(I18n::tr("uwx_prop_tl_only"));
+        return;
+    }
+    QString text;
+    if (dims == 2) {
+        const double el = BellhopIO::elevationRays(u), be = BellhopIO::bearingRays(u);
+        text = I18n::tr("uwx_prop_3d_note").arg(el, 0, 'f', 0).arg(be, 0, 'f', 0)
+                   .arg(QLocale().toString(el * be, 'f', 0));
+        if (el * be > 2.0e6) text += QLatin1Char(' ') + I18n::tr("uwx_prop_heavy");
+    } else {
+        text = I18n::tr("uwx_prop_n2d_note").arg(BellhopIO::bearingCount(u));
+    }
+    text += QLatin1Char(' ')
+          + (u.bathyPlan.isValid() ? I18n::tr("uwx_prop_ground_plan").arg(u.bathyPlan.source)
+             : I18n::tr(BellhopIO::btyText(*m_p).isEmpty() ? "uwx_prop_ground_flat"
+                                                           : "uwx_prop_ground_section"));
+    m_propNote->setText(text);
+}
+
+// 選んだ深度の、上から見た TL
+void UnderwaterTab::showPlan()
+{
+    if (m_shdPath.isEmpty() || m_planDepth->currentIndex() < 0) return;
+    ShdField f;
+    QString err;
+    if (!ShdReader::readPlan(m_shdPath, m_planDepth->currentIndex(), f, &err)) {
+        m_planView->clear();
+        m_planNote->setText(I18n::tr("uwx_tl_err").arg(err));
+        return;
+    }
+    m_planView->setField(f, m_planHalf, m_planR0, m_planR1);
+    m_planNote->setText(I18n::tr("uwx_plan_note")
+                            .arg(m_p->underwater().trackBearing_deg, 0, 'g', 4)
+                            .arg(f.nrz).arg(f.nrr)
+                            .arg(f.minTL, 0, 'f', 1).arg(f.maxTL, 0, 'f', 1));
+}
+
 // 実行完了時 (MainWindow から) — <ケース名>.shd を読んで TL 断面を出す
 void UnderwaterTab::showTlResult(const QString &workingDir,
                                  const QString &caseName)
@@ -1078,6 +1804,8 @@ void UnderwaterTab::showTlResult(const QString &workingDir,
     const QString path = workingDir + QLatin1Char('/') + caseName + ".shd";
     ShdField field;
     QString err;
+    m_planBox->hide();
+    m_shdPath.clear();
     if (!ShdReader::read(path, field, &err)) {
         m_tlView->clear();
         m_tlNote->setText(I18n::tr("uwx_tl_err").arg(err));
@@ -1087,10 +1815,33 @@ void UnderwaterTab::showTlResult(const QString &workingDir,
     double depthMax = 0.0;
     for (const SSPPoint &s : u.ssp) depthMax = qMax(depthMax, s.depth_m);
     for (const BathyPoint &b : u.bathymetry) depthMax = qMax(depthMax, b.depth_m);
-    const QString src = u.bathymetry.isEmpty()
-                            ? QStringLiteral("flat bottom")
+    const QString src = field.ntheta > 1 && u.bathyPlan.isValid() ? u.bathyPlan.source
+                      : u.bathymetry.isEmpty()
+                            ? I18n::tr("uw_flat_bottom")
                             : u.bathySource;
+    if (field.ntheta > 1) {
+        const double bottom = BellhopIO::bottomDepth(u);
+        depthMax = bottom;
+        m_shdPath = path;
+        m_planHalf = qBound(1.0, u.bearingHalf_deg, 170.0);
+        m_planR0 = u.tlRangeMin_km;
+        m_planR1 = u.rangeMax_km;
+        {
+            QSignalBlocker block(m_planDepth);
+            m_planDepth->clear();
+            const double step = field.nrz > 1 ? bottom / (field.nrz - 1) : 0.0;
+            for (int i = 0; i < field.nrz; ++i)
+                m_planDepth->addItem(QStringLiteral("%1 m").arg(i * step, 0, 'f', 1));
+            // 初めは音源と同じ深さ
+            m_planDepth->setCurrentIndex(step > 0.0 ? qBound(0, qRound(BellhopIO::sourceDepth(u) / step),
+                                                             field.nrz - 1) : 0);
+        }
+        m_planBox->show();
+        showPlan();
+    }
     m_tlView->setField(field, u.rangeMax_km, depthMax, field.plotType);
+    m_tlBellhop = { field, u.tlRangeMin_km, u.rangeMax_km, BellhopIO::bottomDepth(u) };
+    updateTlCurve();
     m_tlNote->setText(I18n::tr("uwx_tl_ok")
                           .arg(field.nrz).arg(field.nrr)
                           .arg(field.minTL, 0, 'f', 1)
@@ -1098,109 +1849,16 @@ void UnderwaterTab::showTlResult(const QString &workingDir,
                           .arg(src));
 }
 
-// 実行完了時 — <ケース名>.arr があれば受波器の一覧を作る
-void UnderwaterTab::showArrivalResult(const QString &workingDir,
-                                      const QString &caseName)
+// 実行完了時 — <ケース名>.arr があれば、受信波形をそこから作る
+void UnderwaterTab::showArrivalResult(const QString &workingDir, const QString &caseName)
 {
-    if (!m_irNote || !m_irDepth || !m_irRange || !m_irExport) return;
-    const QString path = workingDir + QLatin1Char('/') + caseName + ".arr";
-    m_arrPath.clear();
-    m_irDepth->clear();
-    m_irRange->clear();
-    m_irExport->setEnabled(false);
-    if (!QFileInfo::exists(path)) {
-        m_irNote->setText(I18n::tr("uwx_ir_none"));
-        return;
-    }
-    ArrHeader h;
-    QString err;
-    if (!ArrReader::readHeader(path, h, &err)) {
-        m_irNote->setText(I18n::tr("uwx_ir_err").arg(err));
-        return;
-    }
-    m_arrPath = path;
-    for (int i = 0; i < h.rz.size(); ++i)
-        m_irDepth->addItem(QStringLiteral("%1 m").arg(h.rz[i], 0, 'f', 1), i);
-    for (int i = 0; i < h.rr.size(); ++i)
-        m_irRange->addItem(QStringLiteral("%1 km").arg(h.rr[i] / 1000.0, 0, 'f', 3), i);
-    // 既定は最遠・音源に近い深度 (いちばん「聴きたい」点)
-    if (m_irRange->count() > 0) m_irRange->setCurrentIndex(m_irRange->count() - 1);
-    if (!h.sz.isEmpty() && !h.rz.isEmpty()) {
-        int best = 0;
-        for (int i = 1; i < h.rz.size(); ++i)
-            if (std::fabs(h.rz[i] - h.sz[0]) < std::fabs(h.rz[best] - h.sz[0])) best = i;
-        m_irDepth->setCurrentIndex(best);
-    }
-    m_irExport->setEnabled(true);
-    m_irNote->setText(I18n::tr("uwx_ir_ready")
-                          .arg(QFileInfo(path).fileName())
-                          .arg(h.freqHz, 0, 'f', 1)
-                          .arg(h.rz.size()).arg(h.rr.size())
-                      + QStringLiteral("\n")
-                      + I18n::tr("uwx_ir_narrow").arg(h.freqHz, 0, 'f', 1));
-}
-
-// 選んだ受波器の到達列 → インパルス応答 → WAV
-void UnderwaterTab::exportReceivedIr()
-{
-    if (m_arrPath.isEmpty()) return;
-    const int iz = m_irDepth->currentData().toInt();
-    const int ir = m_irRange->currentData().toInt();
-    const double fs = m_irFs->currentData().toDouble();
-
-    ArrHeader h;
-    QVector<ArrArrival> arrivals;
-    QString err;
-    if (!ArrReader::readArrivals(m_arrPath, iz, ir, h, arrivals, &err)) {
-        m_irNote->setText(I18n::tr("uwx_ir_err").arg(err));
-        return;
-    }
-    if (arrivals.isEmpty()) {
-        m_irNote->setText(I18n::tr("uwx_ir_empty"));
-        return;
-    }
-    IrSynthInfo info;
-    const QVector<double> ir1 = synthesizeIr(arrivals, fs, 0.05, &info);
-    if (ir1.isEmpty()) {
-        m_irNote->setText(I18n::tr("uwx_ir_empty"));
-        return;
-    }
-    // WAV はピーク正規化する (絶対音圧ではない — 注記を必ず出す)
-    acoustics::AudioBuffer buf;
-    buf.sampleRateHz = fs;
-    buf.channels.resize(1);
-    buf.channels[0].assign(ir1.begin(), ir1.end());
-    if (info.peak > 0.0)
-        for (double &v : buf.channels[0]) v /= info.peak;
-
-    const QFileInfo fi(m_arrPath);
-    const QString out = fi.path() + QLatin1Char('/') + fi.completeBaseName()
-                        + QStringLiteral("_rx_z%1_r%2.wav").arg(iz).arg(ir);
-    const auto res = acoustics::writeWavFile(out.toStdString(), buf,
-                                             acoustics::WavSampleFormat::Float32);
-    if (!res.success()) {
-        m_irNote->setText(I18n::tr("uwx_ir_err")
-                              .arg(QString::fromStdString(res.message())));
-        return;
-    }
-    m_irNote->setText(I18n::tr("uwx_ir_ok")
-                          .arg(QFileInfo(out).fileName())
-                          .arg(info.arrivals)
-                          .arg(info.length)
-                          .arg(info.length / fs, 0, 'f', 3)
-                          .arg(fs, 0, 'f', 0)
-                          .arg(info.firstDelayS, 0, 'f', 4)
-                          .arg(info.lastDelayS, 0, 'f', 4)
-                          .arg(info.peak, 0, 'g', 4)
-                      + I18n::tr("uwx_ir_norm")
-                      + QStringLiteral("\n")
-                      + I18n::tr("uwx_ir_narrow").arg(h.freqHz, 0, 'f', 1));
-    emit receivedIrExported(out);
+    m_reception->setArrivals(workingDir + QLatin1Char('/') + caseName + QStringLiteral(".arr"));
 }
 
 void UnderwaterTab::refresh()
 {
     m_updating = true;
+    m_shared = sharedState();
     const UnderwaterOpts &u = m_p->underwater();
     m_temp->setValue(u.waterTemp_C);
     m_salinity->setValue(u.salinity_psu);
@@ -1222,6 +1880,11 @@ void UnderwaterTab::refresh()
     m_waveHeight->setValue(u.waveHeight_m);
     m_surfSpecular->setChecked(u.surfSpecular);
     m_surfBragg->setChecked(u.surfBragg);
+    m_surfShape->setChecked(u.surfShape);
+    m_surfKind->setCurrentIndex(u.swellLength_m > 0.0 ? 1 : 0);
+    if (u.swellLength_m > 0.0) m_swellLength->setValue(u.swellLength_m);
+    m_waveShortest->setValue(u.waveShortest_m);
+    m_waveSeed->setValue(u.waveSeed);
     m_tlAbsorb->setChecked(u.tlAbsorb);
     m_tlRangeMin->setValue(u.tlRangeMin_km);
     m_sonarDir->setCurrentIndex(qBound(0, u.sonarDir, 3));
@@ -1238,15 +1901,15 @@ void UnderwaterTab::refresh()
         m_numRays->setValue(u.numRays);
         m_angMin->setValue(u.angleMin_deg);
         m_angMax->setValue(u.angleMax_deg);
+        m_prop->setCurrentIndex(qBound(0, u.propagation, 2));
+        m_bearHalf->setValue(u.bearingHalf_deg);
+        m_bearCount->setValue(u.numBearings);
+        m_bearRays->setValue(u.numBearingRays);
+        m_peAngular->setValue(u.peAngle_deg);
+        m_peFine->setChecked(u.peFine);
     }
 
-    m_ssp->setRowCount(u.ssp.size());
-    for (int r = 0; r < u.ssp.size(); ++r) {
-        m_ssp->setItem(r, 0, new QTableWidgetItem(
-            QString::number(u.ssp[r].depth_m, 'g', 8)));
-        m_ssp->setItem(r, 1, new QTableWidgetItem(
-            QString::number(u.ssp[r].c_mps, 'g', 8)));
-    }
+    selectSection(m_sspAt->currentIndex());
     m_updating = false;
     updateDerived();
 }

@@ -1,5 +1,6 @@
 // ThinFilmTab.cpp
 #include "ThinFilmTab.h"
+#include "Worker.h"
 #include "TabHelpers.h"
 #include "../core/GlassCatalog.h"
 #include "../core/Project.h"
@@ -57,7 +58,7 @@ namespace {
 const bool s_i18n = [] {
     using ofd::I18n;
     // 上段
-    I18n::reg("tfc_title", "薄膜多層膜設計 / Multilayer coating design",
+    I18n::reg("tfc_title", "薄膜多層膜設計",
               "Multilayer coating design");
     I18n::reg("tfc_hint",
               "特性行列法 (Abeles 行列) で R/T/A・反射位相・群遅延を厳密計算する。"
@@ -77,7 +78,7 @@ const bool s_i18n = [] {
     I18n::reg("tfc_preset_note",
               "▸ プリセットは λ₀ における四分の一波長 (QWOT) 起点の設計であり、"
               "上の「目標」を満たすよう最適化した製品設計ではない。"
-              "達成度は「分光特性」タブの指標と「最適化設計」タブの Merit で確認する。",
+              "達成度は「分光特性」タブの指標と「最適化設計」タブの評価値で確認する。",
               "▸ Each preset is a quarter-wave (QWOT) starting design at λ₀, not a "
               "design optimised to meet the target above. Check the metrics on the "
               "Spectral response tab and the merit value on the Optimization tab.");
@@ -107,7 +108,7 @@ const bool s_i18n = [] {
     I18n::reg("tfc_tab_mfg",    "製造・誤差", "Manufacturing / tolerance");
 
     // 層構成
-    I18n::reg("tfc_stack_sec", "層構成 / Layer stack", "Layer stack");
+    I18n::reg("tfc_stack_sec", "層構成", "Layer stack");
     I18n::reg("tfc_substrate", "基板", "Substrate");
     I18n::reg("tfc_sub_bk7",      "N-BK7 (Schott)", "N-BK7 (Schott)");
     I18n::reg("tfc_sub_sio2",     "溶融石英 SiO₂ (Malitson 1965)",
@@ -157,7 +158,7 @@ const bool s_i18n = [] {
               "Layers are ordered from the incident side to the substrate.");
 
     // 分光特性
-    I18n::reg("tfc_spec_sec", "分光特性 / Spectral response", "Spectral response");
+    I18n::reg("tfc_spec_sec", "分光特性", "Spectral response");
     I18n::reg("tfc_aoi", "入射角", "Angle of incidence");
     I18n::reg("tfc_aoi_unit", "° · ", "° · ");
     I18n::reg("tfc_angle_sweep", "角度スイープ 0-60° (λ₀ 固定)",
@@ -293,8 +294,8 @@ const bool s_i18n = [] {
         "result is not shown. Run it again.");
     I18n::reg("tfc_fd_l_rm", "R 特性行列", "R matrix");
     I18n::reg("tfc_fd_l_tm", "T 特性行列", "T matrix");
-    I18n::reg("tfc_fd_l_rf", "R FDTD", "R FDTD");
-    I18n::reg("tfc_fd_l_tf", "T FDTD", "T FDTD");
+    I18n::reg("tfc_fd_l_rf", "反射率 (FDTD)", "R FDTD");
+    I18n::reg("tfc_fd_l_tf", "透過率 (FDTD)", "T FDTD");
     I18n::reg("tfc_fd_note",
         "▸ OpenFDTD (%1 セル/波長) と特性行列法の差は、最大で R %2 ポイント (%3 nm)、"
         "T %4 ポイント (%5 nm)。|R+T+A−1| は最大 %6 ポイント (A は特性行列法の値)。",
@@ -355,7 +356,7 @@ const bool s_i18n = [] {
         "(outside the material data, for example)");
 
     // 最適化設計
-    I18n::reg("tfc_design_sec", "最適化設計 / Optimization", "Optimization");
+    I18n::reg("tfc_design_sec", "最適化設計", "Optimization");
     I18n::reg("tfc_method", "手法", "Method");
     I18n::reg("tfc_m_simplex", "単純降下法", "Simplex descent");
     I18n::reg("tfc_m_needle",  "ニードル法 (層追加)", "Needle method (layer insertion)");
@@ -373,14 +374,14 @@ const bool s_i18n = [] {
     I18n::reg("tfc_c_tol",      "許容 [%]", "Tolerance [%]");
     I18n::reg("tfc_c_weight",   "重み", "Weight");
     I18n::reg("tfc_run_opt", "▶ 最適化実行", "▶ Run optimization");
-    I18n::reg("tfc_merit_fmt", "Merit = %1  (現在の層構成の実計算値 / %2 点で評価)",
+    I18n::reg("tfc_merit_fmt", "評価値 = %1  (現在の層構成の実計算値 / %2 点で評価)",
               "Merit = %1  (computed for the present stack over %2 points)");
-    I18n::reg("tfc_merit_na", "Merit = — (評価できない: ターゲット帯域に"
+    I18n::reg("tfc_merit_na", "評価値 = — (評価できない: ターゲット帯域に"
                               "計算可能な波長が無い)",
               "Merit = — (cannot evaluate: no computable wavelength in the "
               "target bands)");
     I18n::reg("tfc_merit_note",
-              "▸ Merit はターゲット表と現在の層構成から実計算した値 "
+              "▸ 評価値はターゲット表と現在の層構成から実計算した値 "
               "(F = √(Σw((Q−目標)/許容)²/Σw)、Furman & Tikhonravov 1992)。"
               "F ≤ 1 が「平均して許容内」。「最適化実行」は膜厚だけを動かす"
               "シンプレックス法 (Nelder-Mead 1965) で、改善したときだけ層構成に"
@@ -408,7 +409,7 @@ const bool s_i18n = [] {
     I18n::reg("tfc_pol_p", "p", "p");
 
     // 製造・誤差
-    I18n::reg("tfc_mfg_sec", "製造誤差・歩留まり / Manufacturing tolerance",
+    I18n::reg("tfc_mfg_sec", "製造誤差・歩留まり",
               "Manufacturing tolerance and yield");
     I18n::reg("tfc_depo", "成膜法", "Deposition process");
     I18n::reg("tfc_d_eb",   "EB蒸着", "E-beam evaporation");
@@ -467,7 +468,7 @@ const bool s_i18n = [] {
     I18n::reg("tfc_yield_corr", " / 層間の相関 ρ = %1]",
               " / layer correlation rho = %1]");
     I18n::reg("tfc_yield_nominal_fail",
-              " ※ 誤差ゼロの公称設計 (Merit %1) がすでに許容外の点を含むため、"
+              " ※ 誤差ゼロの公称設計 (評価値 %1) がすでに許容外の点を含むため、"
               "歩留まりの低さは製造誤差ではなく設計が原因です "
               "(膜厚誤差を小さくしても上がりません)。",
               " Note: the nominal design itself (merit %1) already has points "
@@ -579,7 +580,7 @@ const bool s_i18n = [] {
 
     // 膜厚最適化
     I18n::reg("tfc_run_opt_tip",
-              "ターゲット表の Merit を最小化するように膜厚だけを動かします "
+              "ターゲット表の評価値を最小化するように膜厚だけを動かします "
               "(手法は上で選べます)。改善したときだけ層構成へ書き戻します。",
               "Minimises the merit value of the target table by moving the layer "
               "thicknesses only (pick the method above). The stack is updated only when "
@@ -596,12 +597,12 @@ const bool s_i18n = [] {
               "最適化できません (ターゲット帯域に計算可能な波長が無い)。",
               "Cannot optimise: no computable wavelength in the target bands.");
     I18n::reg("tfc_opt_noimprove",
-              "Merit = %1 から改善しませんでした。層構成は変更していません "
+              "評価値 = %1 から改善しませんでした。層構成は変更していません "
               "(層数や材料を変える手法が要ります)。",
               "No improvement over merit = %1, so the stack was left unchanged "
               "(a method that changes the layer count or the materials would be "
               "needed).");
-    I18n::reg("tfc_opt_done", "Merit %1 → %2 (%3 反復, %4)",
+    I18n::reg("tfc_opt_done", "評価値 %1 → %2 (%3 反復, %4)",
               "Merit %1 → %2 (%3 iterations, %4)");
     I18n::reg("tfc_opt_conv", "収束", "converged");
     I18n::reg("tfc_opt_maxiter", "反復上限", "iteration limit reached");
@@ -650,7 +651,7 @@ const bool s_i18n = [] {
               "無効にした層があります。有効にするか削除してください。",
               "Some layers are disabled. Enable or delete them first.");
     I18n::reg("tfc_tun_apply",
-              "Merit %1 → %2\n低い谷へ移った回数 %3 回 (層数 %4)\n"
+              "評価値 %1 → %2\n低い谷へ移った回数 %3 回 (層数 %4)\n"
               "膜厚だけの追い込みでは %5 まで。\n終了の理由: %6\n\n"
               "層構成を置き換えますか?",
               "Merit %1 → %2\n%3 moves to a lower valley (%4 layers)\n"
@@ -690,17 +691,17 @@ const bool s_i18n = [] {
               "屈折率データがターゲットの波長範囲を覆わないため除いた候補: %1",
               "Candidates left out because their index data does not cover the "
               "target wavelengths: %1");
-    I18n::reg("tfc_mat_swaps", "材料の入れ替え %1 回で Merit %2 まで。",
+    I18n::reg("tfc_mat_swaps", "材料の入れ替え %1 回で評価値 %2 まで。",
               "%1 material replacements brought the merit to %2.");
     I18n::reg("tfc_mat_apply",
-              "Merit %1 → %2\n材料の入れ替え %3 回、層数 %4 → %5\n"
+              "評価値 %1 → %2\n材料の入れ替え %3 回、層数 %4 → %5\n"
               "膜厚だけの追い込みでは %6 まで。\n新しい層構成: %7\n\n"
               "層構成を置き換えますか?",
               "Merit %1 → %2\n%3 material replacements, layers %4 → %5\n"
               "Thickness refinement alone reached %6.\nNew stack: %7\n\n"
               "Replace the stack?");
     I18n::reg("tfc_mat_s_gain",
-              "どの 1 層を替えても Merit の改善が 1 % に届かない",
+              "どの 1 層を替えても評価値の改善が 1 % に届かない",
               "replacing any single layer gains less than 1 % of the merit");
     I18n::reg("tfc_mat_s_lim", "入れ替え回数の上限 (%1 回) に達した",
               "the replacement limit (%1) was reached");
@@ -724,14 +725,14 @@ const bool s_i18n = [] {
     I18n::reg("tfc_ndl_internal", "設計の計算が内部エラーで止まりました: %1",
               "The design run stopped with an internal error: %1");
     I18n::reg("tfc_ndl_apply",
-              "Merit %1 → %2\n層数 %3 → %4 (挿入 %5 回)\n"
+              "評価値 %1 → %2\n層数 %3 → %4 (挿入 %5 回)\n"
               "膜厚だけの追い込みでは %6 まで。\n終了の理由: %7\n\n"
               "層構成を置き換えますか?",
               "Merit %1 → %2\nLayers %3 → %4 (%5 insertions)\n"
               "Thickness refinement alone reached %6.\nStopped because: %7\n\n"
               "Replace the stack?");
     I18n::reg("tfc_ndl_none",
-              "Merit = %1 から改善しませんでした。層構成は変更していません。\n"
+              "評価値 = %1 から改善しませんでした。層構成は変更していません。\n"
               "終了の理由: %2",
               "No improvement over merit = %1, so the stack was left "
               "unchanged.\nStopped because: %2");
@@ -739,17 +740,17 @@ const bool s_i18n = [] {
               "薄い層を入れて良くなる場所がもう無い",
               "no place is left where a thin layer would help");
     I18n::reg("tfc_ndl_s_gain",
-              "入れても Merit の改善が 1 % に届かない",
+              "入れても評価値の改善が 1 % に届かない",
               "a further insertion gains less than 1 % of the merit");
     I18n::reg("tfc_ndl_s_layers", "層数の上限 (%1 層) に達した",
               "the layer limit (%1) was reached");
     I18n::reg("tfc_ndl_s_ins", "挿入回数の上限 (%1 回) に達した",
               "the insertion limit (%1) was reached");
     // GA は収束判定を持たないので「収束」とは言わない
-    I18n::reg("tfc_opt_done_ga", "Merit %1 → %2 (%3 世代, 種 %4)",
+    I18n::reg("tfc_opt_done_ga", "評価値 %1 → %2 (%3 世代, 種 %4)",
               "Merit %1 -> %2 (%3 generations, seed %4)");
     I18n::reg("tfc_opt_noimprove_ga",
-              "Merit %1 のままでした。今より良い膜厚が範囲内に見つからな"
+              "評価値 %1 のままでした。今より良い膜厚が範囲内に見つからな"
               "かったので、設計は変えていません (探索範囲や種を変えると"
               "別の谷に届くことがあります)。",
               "The merit stayed at %1. No better thickness was found inside "
@@ -1625,7 +1626,7 @@ QWidget *ThinFilmTab::buildDesignPage()
                      || id == QLatin1String("Si3N4") || id == QLatin1String("TiO2");
         QCheckBox *c = makeCheck(id, on, s);
         c->setToolTip(QStringLiteral("%1 — %2–%3 µm")
-                          .arg(QString::fromUtf8(mi.label))
+                          .arg(tabhelp::materialLabel(mi.label))
                           .arg(mi.lmin_um).arg(mi.lmax_um));
         c->setEnabled(false);
         m_matCandidates.push_back(c);
@@ -1884,7 +1885,7 @@ void ThinFilmTab::rebuildLayerTable()
         int current = -1;
         for (size_t i = 0; i < mats.size(); ++i) {
             combo->addItem(QString::fromUtf8(mats[i].id));
-            combo->setItemData(int(i), QString::fromUtf8(mats[i].label),
+            combo->setItemData(int(i), tabhelp::materialLabel(mats[i].label),
                                Qt::ToolTipRole);
             if (QString::fromUtf8(mats[i].id) == L.mat) current = int(i);
         }
@@ -2639,7 +2640,7 @@ void ThinFilmTab::runNeedle()
         m_optButton->setText(I18n::tr("tfc_ndl_running"));
     }
     // 例外をスレッド外へ漏らさない (QThread 内で投げると std::terminate)
-    QThread *th = QThread::create([prob, start, opt, needle, tunnel, swap, cancel, out, sw, fault] {
+    QThread *th = createWorker([prob, start, opt, needle, tunnel, swap, cancel, out, sw, fault] {
         try {
             if (swap) *sw = optics::materialOptimize(prob, start, opt);
             const std::vector<optics::NeedleLayer> &from = sw->valid ? sw->stack : start;
@@ -2655,7 +2656,7 @@ void ThinFilmTab::runNeedle()
         } catch (const std::exception &e) {
             *fault = e.what();
         } catch (...) {
-            *fault = "unknown exception";
+            *fault = I18n::tr("err_unknown_exc").toStdString();
         }
     });
     connect(th, &QThread::finished, th, &QObject::deleteLater);

@@ -10,9 +10,11 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QRegularExpression>
+#include <QTableWidget>
 
 #include <cmath>
 #include <cstdio>
@@ -118,6 +120,84 @@ int main(int argc, char **argv)
         check(fol->isEnabled() && f.ok && std::fabs(f.misc - 6.5) <= 0.051
                   && std::fabs((e.L - f.L) - 6.5) <= 0.11,
               "outdoor tab: A_misc = foliage 5 dB + housing 1.5 dB lowers the level");
+    }
+
+    // 空気の条件・地面の一般法・帯域ごとの計算
+    auto edit = [&](const char *n) { return tab.findChild<QLineEdit *>(QString::fromUtf8(n)); };
+    QLineEdit *temp = edit("onz_air_temp"), *rh = edit("onz_air_rh"), *g = edit("onz_gr_g"),
+              *levels = edit("onz_spec_db");
+    auto *method = tab.findChild<QComboBox *>(QStringLiteral("onz_gr_method"));
+    auto *spec = tab.findChild<QCheckBox *>(QStringLiteral("onz_spec"));
+    auto *bands = tab.findChild<QTableWidget *>(QStringLiteral("onz_prop_bands"));
+    check(temp && rh && g && levels && method && spec && bands,
+          "outdoor tab: the band inputs exist");
+    if (temp && rh && g && levels && method && spec && bands) {
+        misc->setChecked(false);
+        met->setChecked(false);
+        const Pred base = readPred(tab);
+        auto cell = [&](int r, int c) { return bands->item(r, c)->text(); };
+        // ISO 9613-2 表 2: 20 ℃ 70 % は 500 Hz 2.8、8 kHz 76.6 dB/km。10 ℃ 70 % は 1.9 / 117
+        check(bands->rowCount() == 8 && cell(3, 0) == "500" && cell(3, 1) == "2.8"
+                  && cell(3, 2) == QStringLiteral("—") && cell(3, 5) == QStringLiteral("—"),
+              "outdoor tab: the band table lists the ISO coefficients");
+        check(!temp->isEnabled() && !rh->isEnabled(), "outdoor tab: air inputs follow A_atm");
+        atm->setChecked(true);
+        const double at20 = cell(7, 2).toDouble();
+        temp->setText(QStringLiteral("10"));
+        check(temp->isEnabled() && cell(3, 1) == "1.9" && cell(7, 2).toDouble() > 1.3 * at20,
+              "outdoor tab: the air temperature reaches the calculation");
+        rh->setText(QStringLiteral("120"));
+        check(!readPred(tab).ok, "outdoor tab: an impossible humidity is refused");
+        rh->setText(QStringLiteral("70"));
+        temp->setText(QStringLiteral("20"));
+        atm->setChecked(false);
+
+        // 一般法: 遠くの硬い地面は反射で大きくなり (負の A_gr)、柔らかい地面は 500 Hz で減る
+        gr->setChecked(true);
+        check(method->isEnabled() && !g->isEnabled(), "outdoor tab: G is for the general method");
+        method->setCurrentIndex(1);
+        QLineEdit *dist = nullptr;
+        for (QLineEdit *e2 : tab.findChildren<QLineEdit *>())
+            if (e2->text() == QLatin1String("25")) dist = e2;
+        check(dist != nullptr, "outdoor tab: the receiver distance is found");
+        if (dist) {
+            const double before = base.L;
+            dist->setText(QStringLiteral("200"));
+            g->setText(QStringLiteral("0"));
+            const Pred hard = readPred(tab);
+            check(g->isEnabled() && hard.ok && hard.gr < -2.0 && cell(0, 3).toDouble() < -2.0,
+                  "outdoor tab: hard ground raises the level");
+            g->setText(QStringLiteral("1"));
+            const Pred soft = readPred(tab);
+            check(soft.ok && soft.gr > 5.0 && std::fabs((hard.L - soft.L) - (soft.gr - hard.gr)) <= 0.21,
+                  "outdoor tab: porous ground lowers it at 500 Hz");
+            g->setText(QStringLiteral("1.2"));
+            check(!readPred(tab).ok, "outdoor tab: G above 1 is refused");
+            g->setText(QStringLiteral("0.5"));
+
+            // オクターブ帯域ごと
+            atm->setChecked(true);
+            const Pred one = readPred(tab);
+            check(!levels->isEnabled(), "outdoor tab: the band calculation is off by default");
+            spec->setChecked(true);
+            const Pred pink = readPred(tab);
+            levels->setText(QStringLiteral("20, 15, 10, 5, 0, -5, -10, -15"));
+            const Pred lowPitched = readPred(tab);
+            check(levels->isEnabled() && pink.ok && lowPitched.ok && pink.L != one.L
+                      && lowPitched.atm < pink.atm
+                      && cell(7, 5).toDouble() < cell(3, 5).toDouble(),
+                  "outdoor tab: the band levels reach the prediction");
+            levels->setText(QStringLiteral("1 2 3"));
+            check(!readPred(tab).ok, "outdoor tab: a wrong number of bands is refused");
+            levels->setText(QStringLiteral("0 0 0 0 0 0 0 0"));
+            spec->setChecked(false);
+            check(readPred(tab).L == one.L, "outdoor tab: turning the bands off restores the result");
+            dist->setText(QStringLiteral("25"));
+            method->setCurrentIndex(0);
+            gr->setChecked(false);
+            atm->setChecked(false);
+            check(readPred(tab).L == before, "outdoor tab: the original result comes back");
+        }
     }
 
     std::printf("outdoor_noise: %d checks, %d failures\n", g_checks, g_fail);

@@ -1,6 +1,7 @@
 // OpticalTab.cpp
 #include "OpticalTab.h"
 #include "../core/IlluminationScene.h"
+#include "../optics/SourceSpectrum.h"
 #include "../core/Project.h"
 #include "../io/ActivationCurve.h"
 #include "../io/Touchstone.h"
@@ -14,6 +15,7 @@
 #include "../Theme.h"
 #include "MetaPhasePanel.h"
 #include "TabHelpers.h"
+#include "WaveguideDevicePanel.h"
 
 #include <cstring>
 
@@ -21,6 +23,7 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -52,8 +55,8 @@ using namespace ofd;
 namespace {
 const bool s_i18nOptRay = [] {
     using ofd::I18n;
-    // Raycast 設定 / Geometric Optics
-    I18n::reg("optray_section", "Raycast 設定 / Geometric Optics",
+    // 幾何光学 (レイキャスト) の設定 / Geometric Optics
+    I18n::reg("optray_section", "幾何光学 (光線追跡) の設定",
               "Raycast settings / Geometric optics");
     I18n::reg("optray_num_rays", "レイ数", "# rays");
     I18n::reg("optray_rays_unit", "本", "rays");
@@ -72,18 +75,19 @@ const bool s_i18nOptRay = [] {
     I18n::reg("optray_diff_ord", "拡散次数", "Diffuse order");
     I18n::reg("optray_physics", "物理追跡", "Physical tracking");
     I18n::reg("optray_polarized", "偏波追跡", "Polarization tracking");
-    I18n::reg("optray_dispersion", "分散追跡 (Sellmeier)",
-              "Dispersion tracking");
+    I18n::reg("optray_dispersion", "分散追跡 (アッベ数)",
+              "Dispersion tracking (Abbe number)");
     I18n::reg("optray_fresnel", "フレネル係数", "Fresnel coefficients");
     I18n::reg("optray_raydiag", "光線図出力", "Ray diagram output");
     // 追跡の実行 (optics/IlluminationTrace)
     I18n::reg("optray_run", "この設定で追跡を実行",
               "Trace with these settings");
     I18n::reg("optray_scene_hint",
-              "追跡する系 (光源・リフレクタ・拡散板・評価面) は「照明/測色」"
+              "追跡する系 (光源・リフレクタ・TIR レンズ・導光板・拡散板・評価面) は「照明/測色」"
               "タブの設定を使います。ここで決まるのは追跡のしかた "
               "(レイ数・サンプリング・打ち切り・反射モデル) です。",
-              "The system being traced — source, reflector, diffuser and target "
+              "The system being traced — source, reflector, TIR lens, light guide, "
+              "diffuser and target "
               "plane — comes from the illumination tab. What this section "
               "decides is how it is traced: ray count, sampling, cut-offs and "
               "reflection model.");
@@ -101,52 +105,70 @@ const bool s_i18nOptRay = [] {
               "反射モデルを 1 つ以上選んでください (鏡面か拡散)。",
               "Select at least one reflection model (specular or diffuse).");
     I18n::reg("optray_no_raydata",
-              "実測レイデータの光源は追跡モデルに入っていません。",
-              "A measured ray-data source is not part of the trace model.");
+              "照明/測色タブで選んだレイデータのファイルを読めません。",
+              "The ray data file selected in the illumination tab cannot be read.");
     I18n::reg("optray_no_bsdf",
-              "実測 BSDF は測定データが無いので追跡できません。",
-              "A measured BSDF cannot be traced — there is no measurement data.");
+              "照明/測色タブで選んだ「BSDF実測」の表を読めません。",
+              "The table for “measured BSDF” in the illumination tab cannot be read.");
     I18n::reg("optray_no_elem",
-              "TIR レンズ・導光板・蛍光体散乱は追跡モデルに入っていません。",
-              "TIR lenses, light guides and phosphor scattering are not part of "
-              "the trace model.");
+              "照明/測色タブの蛍光体層が計算できません (レイデータの光源とは同時に使えません)。"
+              "分光分布を白色LEDにし、層の値を"
+              "確認してください。",
+              "The phosphor layer in the illumination tab cannot be computed (it cannot be "
+              "combined with ray data). Use the white "
+              "LED spectrum and check the layer values.");
     I18n::reg("optray_no_geom",
               "照明/測色タブの系が追跡できる形になっていません "
-              "(光束・焦点距離・開口半径・評価面の距離を確認してください)。",
+              "(光束・焦点距離・開口半径・レンズや導光板の寸法と重なり・レイデータの出発点・"
+              "評価面の距離を"
+              "確認してください)。",
               "The system in the illumination tab cannot be traced — check the "
-              "flux, focal length, aperture radius and target distance.");
-    I18n::reg("optray_uw_ray",
-              "偏波追跡・フレネル係数・分散追跡 (追跡モデルが"
-              "屈折率と波長を持たず、光線の経路も保存しないため — チェックを"
-              "無効にしてあります)",
-              "polarisation tracking, Fresnel coefficients, dispersion tracking "
-              "and the ray-diagram output (the trace model carries no refractive "
-              "index or wavelength and does not store ray paths — those boxes "
-              "are disabled)");
-    I18n::reg("optray_uw_ray_ok",
-              "レイ数・最大反射回数・最小エネルギー・サンプリング・反射モデル・"
-              "拡散次数 — 下の「この設定で追跡を実行」が実際にこの設定で"
-              "非順次モンテカルロ追跡を回します",
-              "the ray count, maximum bounces, minimum energy, sampling, "
-              "reflection model and diffuse order — the button below runs the "
-              "non-sequential Monte Carlo trace with exactly these settings");
+              "flux, focal length, aperture radius, the lens or light guide sizes "
+              "and overlaps, and the target distance.");
+    I18n::reg("optray_phys_hint",
+              "▸ 偏波・分散・フレネル係数は、TIR レンズか導光板の面で効きます。リフレクタと"
+              "拡散板は反射率・透過率の数値 1 つで扱うので変わりません。",
+              "▸ Polarization, dispersion and Fresnel coefficients act on the surfaces of "
+              "the TIR lens or light guide. The reflector and diffuser are each described "
+              "by one reflectance or transmittance and do not change.");
     I18n::reg("optray_tip_pol",
-              "追跡モデルは屈折率を持たないので (面は反射率 ρ・透過率 τ の"
-              "スカラー)、フレネル係数も偏波も計算できません。",
-              "The trace model has no refractive index — surfaces carry a scalar "
-              "reflectance and transmittance — so neither Fresnel coefficients "
-              "nor polarisation can be computed.");
+              "光線ごとに偏光を持たせます。光源は無偏光、拡散面で無偏光に戻ります",
+              "Carries a polarization on every ray. The source is unpolarized and diffuse "
+              "surfaces reset it to unpolarized");
     I18n::reg("optray_tip_disp",
-              "追跡は波長を追いません (分光量は測色側が別に扱います)。",
-              "The trace does not follow wavelength (spectral quantities are "
-              "handled separately by the colorimetry side).");
-    I18n::reg("optray_tip_viz",
-              "追跡は光線の経路を保存しません (集計だけを持ち帰ります)。",
-              "The trace does not store ray paths — it only brings back the "
-              "aggregates.");
+              "照明/測色タブの分光分布から光線ごとに波長を選び、屈折率をアッベ数から"
+              "コーシーの式で決めます。レンズの屈折率は d 線 (587.6 nm) の値として扱います",
+              "Picks a wavelength for every ray from the spectrum of the illumination tab "
+              "and sets the index from the Abbe number with the Cauchy formula. The lens "
+              "index is taken as the d-line (587.6 nm) value");
+    I18n::reg("optray_tip_fresnel",
+              "外すと、全反射でない面での反射を 0 にします (理想的な反射防止膜)",
+              "When off, surfaces reflect nothing below the critical angle (an ideal "
+              "anti-reflection coating)");
+    I18n::reg("optray_res_pol", " / 光軸を含む面内の偏光 %1 %",
+              " / polarized in the plane containing the axis %1 %");
+    I18n::reg("optray_res_nodisp",
+              " / 分散は TIR レンズだけに対応しています (導光板では単一の屈折率で"
+              "追跡しました)",
+              " / dispersion works with the TIR lens only (the light guide was traced "
+              "with a single index)");
+    I18n::reg("optray_res_col",
+              " / 色 (u', v') はビームの半値の内側 (%1, %2)、外側 (%3, %4)、差 %5 "
+              "(光線の本数による揺らぎは %6 くらい)",
+              " / color (u', v') inside the half-intensity beam (%1, %2), outside "
+              "(%3, %4), difference %5 (about %6 of that can be sampling noise)");
     I18n::reg("optray_viz_rays", "可視化レイ数", "Visualized rays");
     I18n::reg("optray_plot_x", "光軸 z [mm]", "Optical axis z [mm]");
     I18n::reg("optray_plot_y", "軸からの距離 r [mm]", "Distance from axis r [mm]");
+    I18n::reg("optray_plot_guide", "x [mm] (導光板の長さ方向)",
+              "x [mm] (along the light guide)");
+    I18n::reg("optray_viz_guide",
+              " / 光線図: %1 本を描画 (評価面へ %2・系の外へ %3・吸収 %4)。"
+              "導光板を横から見た x–z 面です。系の外へ出た光線の最後の線分は"
+              "向きを示すだけです。",
+              " / Ray diagram: %1 paths drawn (%2 to the target, %3 escaped, "
+              "%4 absorbed), seen from the side in the x-z plane. The last segment "
+              "of an escaping ray only shows its direction.");
     I18n::reg("optray_viz_note",
               " / 光線図: %1 本を描画 (評価面へ %2・系の外へ %3・吸収 %4)。"
               "軸対称なので r = √(x²+y²) の断面に畳んでいます。系の外へ出た"
@@ -159,7 +181,7 @@ const bool s_i18nOptRay = [] {
     I18n::reg("optray_gpu_hint", "OptiX / Embree 経由 (レイトレーサ未実装)",
               "via OptiX / Embree (ray tracer not implemented)");
     // 光学系定義 / Optical system
-    I18n::reg("optray_sys_section", "光学系定義 / Optical system",
+    I18n::reg("optray_sys_section", "光学系定義",
               "Optical system definition");
     I18n::reg("optray_col_type", "面タイプ", "Surface type");
     I18n::reg("optray_col_thick", "厚さ", "Thickness");
@@ -173,8 +195,8 @@ const bool s_i18nOptRay = [] {
     I18n::reg("optray_spot", "スポットダイアグラム", "Spot diagram");
     I18n::reg("optray_mtf", "MTF", "MTF");
     I18n::reg("optray_ray_aberr", "光線収差図", "Ray aberration plot");
-    // ハイブリッド連携 / FDTD↔Ray bridge
-    I18n::reg("optray_hyb_section", "ハイブリッド連携 / FDTD↔Ray bridge",
+    // ハイブリッド連携 (FDTD ↔ 光線)
+    I18n::reg("optray_hyb_section", "ハイブリッド連携 (FDTD ↔ 光線)",
               "Hybrid coupling / FDTD↔Ray bridge");
     I18n::reg("optray_hyb_region", "FDTD領域", "FDTD region");
     I18n::reg("optray_hyb_region_badge",
@@ -211,10 +233,12 @@ const bool s_i18nOptRay = [] {
               "The surface data is the lens editor tab's own table (shown "
               "read-only here; edits there are saved with the project).");
     I18n::reg("optm_uw_surf",
-              "この節の面データ (固定の設計例) と MTF のチェック "
-              "(MTF は回折を含む計算が要ります)",
-              "the surface data in this section (a fixed worked example) and the "
-              "MTF check box (MTF needs a diffraction calculation)");
+              "▸ 上の 4 つのチェックは計算を切り替えません。収差・スポット・MTF "
+              "(幾何と回折)・光線収差図は、レンズエディタタブの「解析プロット」で"
+              "選んで計算します。",
+              "▸ These four check boxes do not switch any calculation. Aberrations, "
+              "spots, MTF (geometric and diffraction) and ray-aberration plots are "
+              "chosen and computed under the analysis plots of the lens editor tab.");
     I18n::reg("optm_seidel_where",
               "収差解析 (Seidel) は 3 次収差の実計算がレンズエディタタブに"
               "あります — 面テーブル・入射瞳径・視野をそこで編集すると、"
@@ -256,14 +280,14 @@ const bool s_i18nOptRay = [] {
               "single equivalent Gaussian beam, which carries the diffractive "
               "spreading analytically out to the far field.");
     I18n::reg("optm_uw_hybrid2",
-              "「モード分解」と伝搬モデルの「BPM」「Physical Optics」"
+              "「モード分解」と伝搬モデルの「BPM」「物理光学」"
               "(モード分解には境界の界分布そのものが要り、BPM と物理光学は"
               "別の伝搬計算が要ります)",
               "mode decomposition and the BPM / Physical Optics propagation "
               "models (mode decomposition needs the boundary field itself, and "
               "those two need a different propagation calculation)");
     I18n::reg("optm_uw_hybrid2_ok",
-              "「ガウシアンビーム」と伝搬モデルの「Geometric」— 境界のビーム"
+              "「ガウシアンビーム」と伝搬モデルの「幾何光学」— 境界のビーム"
               "半径・波長・屈折率から、回折の広がり (optics/GaussianBeam) と"
               "幾何光学が使える距離を出します",
               "the Gaussian-beam option and the Geometric propagation model — "
@@ -315,6 +339,18 @@ const bool s_i18nOptRay = [] {
               "(optics/DispersionModels)");
     I18n::reg("optm_uw_out", "この節の設定",
               "the settings in this section");
+    I18n::reg("opt_wide_pade", "広角 パデ (1,1)", "Wide-Angle Padé(1,1)");
+    I18n::reg("opt_wide_pade2", "広角 パデ (1,1)、x と y を分けない", "Wide-Angle Padé(1,1), x and y not split");
+    I18n::reg("opt_bpm_where",
+              "obpm に渡すかどうか、電界の扱い (スカラー / 半ベクトル / 完全ベクトル) は「FDTD/RCWA/BPM/FMM」タブの BPM のページで選びます。"
+              "Δz は obpm では使われず、z メッシュの刻みで進みます。",
+              "Whether these are passed to obpm, and the field treatment (scalar, semi- or full-vector), are chosen on the BPM page of the "
+              "FDTD/RCWA/BPM/FMM tab. obpm does not use Δz; it follows the steps of the z mesh.");
+    I18n::reg("opt_in_gauss", "ガウスビーム", "Gaussian");
+    I18n::reg("opt_hyb_geo", "幾何光学", "Geometric");
+    I18n::reg("opt_hyb_po", "物理光学", "Physical Optics");
+    I18n::reg("opt_fdm_bpm", "FDM-BPM (差分)", "FDM-BPM");
+    I18n::reg("opt_fft_bpm", "FFT-BPM (フーリエ)", "FFT-BPM");
     return true;
 }();
 
@@ -359,15 +395,11 @@ const bool s_i18nOptModes = [] {
               "Design-target curve computed from the target band, Q, insertion "
               "loss and stopband rejection — not a solver result");
     // Ring 追加行
-    I18n::reg("optm_fsr", "FSR (Free Spectral Range)", "FSR");
-    I18n::reg("optm_finesse", "フィネス", "Finesse");
-    I18n::reg("optm_q_factor", "Q値", "Q-factor");
     I18n::reg("optm_thru_port", "スルーポート出力", "Thru port output");
     I18n::reg("optm_drop_port", "ドロップポート出力", "Drop port output");
     // 導波路モード解析 (opt_wg)
     I18n::reg("optm_mode_te", "TEモード", "TE mode");
     I18n::reg("optm_mode_tm", "TMモード", "TM mode");
-    I18n::reg("optm_neff", "実効屈折率 neff", "Effective index neff");
     I18n::reg("optm_loss", "損失 [dB/cm]", "Loss [dB/cm]");
     // MZI
     I18n::reg("optm_mzi_dl", "アーム長差 ΔL", "Arm length difference ΔL");
@@ -377,13 +409,13 @@ const bool s_i18nOptModes = [] {
     // メタサーフェス
     I18n::reg("optm_meta_period", "格子周期", "Lattice period");
     I18n::reg("optm_meta_nano", "ナノ構造", "Nanostructure");
-    I18n::reg("optm_meta_pillar", "柱 / Pillar", "Pillar");
-    I18n::reg("optm_meta_hole", "穴 / Hole", "Hole");
-    I18n::reg("optm_meta_cross", "クロス / Cross", "Cross");
+    I18n::reg("optm_meta_pillar", "柱", "Pillar");
+    I18n::reg("optm_meta_hole", "穴", "Hole");
+    I18n::reg("optm_meta_cross", "クロス", "Cross");
     I18n::reg("optm_meta_phase", "位相設計", "Phase design");
-    I18n::reg("optm_meta_flat", "等位相波面 (flat lens)",
+    I18n::reg("optm_meta_flat", "等位相波面 (平面レンズ)",
               "Flat phase front (flat lens)");
-    I18n::reg("optm_meta_steer", "偏向 / Beam steering", "Beam steering");
+    I18n::reg("optm_meta_steer", "偏向", "Beam steering");
     I18n::reg("optm_meta_oam", "渦光 / OAM", "Vortex beam / OAM");
     // フォトニック結晶
     I18n::reg("optm_phc_lattice", "格子タイプ", "Lattice type");
@@ -450,6 +482,19 @@ const bool s_i18nOptModes = [] {
     I18n::reg("optm_nf_box", "直方体", "Box");
     I18n::reg("optm_nf_sphere", "球面", "Sphere");
     I18n::reg("optm_nf_dist", "観測距離", "Observation distance");
+    I18n::reg("optm_lam_apply", "この波長範囲を計算の周波数にする", "Use this wavelength range as the solver frequencies");
+    I18n::reg("optm_lam_same", "ソルバー (ofd / orcwa) もこの波長範囲を解きます (%1〜%2 nm、%3 点)。",
+              "The solvers (ofd / orcwa) use this range too (%1-%2 nm, %3 points).");
+    I18n::reg("optm_lam_diff", "ソルバー (ofd / orcwa) が解くのは「全般」タブの周波数1 で、いまは %1〜%2 nm、%3 点です。上の波長範囲とは違います。",
+              "The solvers (ofd / orcwa) use frequency 1 on the General tab, now %1-%2 nm with %3 points. It differs from the range above.");
+    I18n::reg("optm_lam_bad", "波長範囲には正の値を、最小 ≤ 最大で入れてください。", "Enter positive wavelengths with minimum ≤ maximum.");
+    I18n::reg("optm_uw_nf", "変換面の形と観測距離", "the shape of the transform surface and the observation distance");
+    I18n::reg("optm_uw_nf_ok", "遠方界そのもの (「ポスト処理(2)」タブの遠方界の設定で、ofd_post が直方体の面から無限遠の値を計算します)",
+              "the far field itself (the far-field settings on the Post-Proc (2) tab: ofd_post computes it at infinity from a box surface)");
+    I18n::reg("optm_uw_phc", "「バンド構造解析」と「欠陥モード」のチェック (平面波展開の計算が要ります)",
+              "the band-structure and defect-mode check boxes (they need a plane-wave expansion calculation)");
+    I18n::reg("optm_uw_phc_ok", "格子・a・r/a (下のボタンで RCWA の周期と形状に直します)",
+              "the lattice, a and r/a (the button below turns them into the RCWA period and shapes)");
     // S パラメータ
     I18n::reg("optm_sp_ports", "ポート数", "# ports");
     I18n::reg("optm_sp_s11", "S11 (反射)", "S11 (reflection)");
@@ -499,7 +544,6 @@ const bool s_i18nOptModes = [] {
     // 分散モデル
     I18n::reg("optm_disp_section", "分散モデル", "Dispersion model");
     // 固定表示の算出値が「設計例」であることの明記 (絶対規則 5)
-    I18n::reg("optm_design_example", "(設計例)", "(design example)");
     return true;
 }();
 
@@ -522,20 +566,6 @@ QLabel *mutedLabel(const QString &text, QWidget *parent)
     auto *l = new QLabel(text, parent);
     l->setWordWrap(true);
     l->setStyleSheet("color:#7A7A7A; font-size:11px;");
-    return l;
-}
-
-// mock の <span className="mono"> 相当 (算出値の読取専用表示)
-QLabel *monoLabel(const QString &text, QWidget *parent)
-{
-    auto *l = new QLabel(text, parent);
-    QFont f = l->font();
-    f.setStyleHint(QFont::Monospace);
-    // 実在するファミリのみ指定 (Theme が環境ごとに解決済み)
-    if (const QString mf = Theme::monoFontFamily(); !mf.isEmpty())
-        f.setFamily(mf);
-    l->setFont(f);
-    l->setTextInteractionFlags(Qt::TextSelectableByMouse);
     return l;
 }
 
@@ -730,15 +760,19 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     {
         auto *page = new SectionBox(I18n::tr("opt_bpm_section"), m_solverStack);
         m_bpmAlgo = new QComboBox(page);
-        m_bpmAlgo->addItems({ "FFT-BPM", "FDM-BPM", "Wide-Angle Padé(1,1)" });
+        m_bpmAlgo->addItems({ I18n::tr("opt_fft_bpm"), I18n::tr("opt_fdm_bpm"),
+                              I18n::tr("opt_wide_pade"), I18n::tr("opt_wide_pade2") });
         m_bpmDz = new QLineEdit(page); m_bpmDz->setMaximumWidth(100);
         m_bpmN0 = new QLineEdit(page); m_bpmN0->setMaximumWidth(100);
         m_bpmInput = new QComboBox(page);
-        m_bpmInput->addItems({ "TE₀", "TE₁", "TM₀", "Gaussian" });
+        m_bpmInput->addItems({ "TE₀", "TE₁", "TM₀", I18n::tr("opt_in_gauss") });
         page->form()->addRow(I18n::tr("opt_bpm_algo"), m_bpmAlgo);
         page->form()->addRow(I18n::tr("opt_bpm_dz"), m_bpmDz);
         page->form()->addRow(I18n::tr("opt_bpm_n0"), m_bpmN0);
         page->form()->addRow(I18n::tr("opt_bpm_input"), m_bpmInput);
+        auto *bpmWhere = new QLabel(I18n::tr("opt_bpm_where"), page);
+        bpmWhere->setWordWrap(true);
+        page->form()->addRow(bpmWhere);
 
         // ── 非線形 (TPA) / ONN 活性化 (Opt. Lett. 49, 5811 (2024)) ──
         auto *tpa = new SectionBox(I18n::tr("opt_tpa_section"), page);
@@ -807,6 +841,20 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     sw->form()->addRow(I18n::tr("opt_lambda_min"), m_lambdaMin);
     sw->form()->addRow(I18n::tr("opt_lambda_max"), m_lambdaMax);
     sw->form()->addRow(I18n::tr("opt_lambda_div"), m_lambdaDiv);
+    // ofd と orcwa が解くのは「周波数1」。波長範囲とは別に持っているので、写すのはボタンで
+    m_lambdaFreqNote = new QLabel(sw);
+    m_lambdaFreqNote->setObjectName("opticalFreqNote");
+    m_lambdaFreqNote->setWordWrap(true);
+    m_lambdaToFreq = new QPushButton(I18n::tr("optm_lam_apply"), sw);
+    m_lambdaToFreq->setObjectName("opticalLambdaToFreq");
+    connect(m_lambdaToFreq, &QPushButton::clicked, this, [this] {
+        if (wavelengthsToFrequency(*m_p)) m_p->touch();
+    });
+    auto *lamBtn = new QHBoxLayout();
+    lamBtn->addWidget(m_lambdaToFreq);
+    lamBtn->addStretch(1);
+    sw->vbox()->addWidget(m_lambdaFreqNote);
+    sw->vbox()->addLayout(lamBtn);
     v->addWidget(sw);
 
     // optical mode
@@ -860,22 +908,11 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_ringGap = new QLineEdit(sr); m_ringGap->setMaximumWidth(100);
     sr->form()->addRow(I18n::tr("opt_radius"), m_ringR);
     sr->form()->addRow(I18n::tr("opt_gap"), m_ringGap);
-    // 算出値表示 (mock の <span className="mono">, R=5μm / gap=200nm の設計例)
-    // — 計算結果ではなく固定の設計例であることを明記する (絶対規則 5)
-    sr->form()->addRow(I18n::tr("optm_fsr"),
-                       hrow({ monoLabel("~16.5 nm", sr),
-                              mutedLabel("@λ=1550nm", sr),
-                              mutedLabel(I18n::tr("optm_design_example"), sr) }));
-    sr->form()->addRow(I18n::tr("optm_finesse"),
-                       hrow({ monoLabel("~85", sr),
-                              mutedLabel(I18n::tr("optm_design_example"), sr) }));
-    sr->form()->addRow(I18n::tr("optm_q_factor"),
-                       hrow({ monoLabel("~80,000", sr),
-                              mutedLabel(I18n::tr("optm_design_example"), sr) }));
     // スルー/ドロップポートの出力選択 (.ofdx "ring" thru_port / drop_port)
     m_ringThru = makeCheck(I18n::tr("optm_thru_port"), true, sr);
     m_ringDrop = makeCheck(I18n::tr("optm_drop_port"), true, sr);
     sr->vbox()->addLayout(hrow({ m_ringThru, m_ringDrop }));
+    sr->vbox()->addWidget(new WaveguideDevicePanel(m_p, WaveguideDevicePanel::Ring, sr));
     v->addWidget(sr);
 
     // ── 導波路モード解析 / Waveguide mode (mode = Waveguide) ────────────────
@@ -887,13 +924,9 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_wgTm0 = makeCheck("TM0", false, swg);
     m_wgTm1 = makeCheck("TM1", false, swg);
     swg->form()->addRow(I18n::tr("optm_mode_tm"), hrow({ m_wgTm0, m_wgTm1 }));
-    swg->form()->addRow(
-        I18n::tr("optm_neff"),
-        hrow({ monoLabel("2.412 (TE0) / 1.873 (TM0)", swg),
-               mutedLabel(I18n::tr("optm_design_example"), swg) }));
     m_wgLoss = numEdit("0.3", swg);
     swg->form()->addRow(I18n::tr("optm_loss"), m_wgLoss);
-    // モード選択・損失は .ofdx "waveguide" へ保存 (カーネル連携は未実装)
+    swg->vbox()->addWidget(new WaveguideDevicePanel(m_p, WaveguideDevicePanel::Modes, swg));
     v->addWidget(swg);
 
     // ── MZI 干渉計 (mode = MZI) ────────────────────────────────────────────
@@ -902,14 +935,11 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_mziDeltaL = numEdit("50.0", smz, 120);
     smz->form()->addRow(I18n::tr("optm_mzi_dl"),
                         hrow({ m_mziDeltaL, mutedLabel("μm", smz) }));
-    smz->form()->addRow(I18n::tr("optm_fsr"),
-                        hrow({ monoLabel("~9.6 nm", smz),
-                               mutedLabel(I18n::tr("optm_design_example"), smz) }));
     m_mziThermo  = makeCheck(I18n::tr("optm_mzi_thermo"), true, smz);
     m_mziElectro = makeCheck(I18n::tr("optm_mzi_eo"), false, smz);
     smz->form()->addRow(I18n::tr("optm_mzi_shifter"),
                         hrow({ m_mziThermo, m_mziElectro }));
-    // ΔL・位相シフタは .ofdx "mzi" へ保存
+    smz->vbox()->addWidget(new WaveguideDevicePanel(m_p, WaveguideDevicePanel::Mzi, smz));
     v->addWidget(smz);
 
     // ── メタサーフェス (mode = Metasurface) ────────────────────────────────
@@ -983,7 +1013,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_phcBand   = makeCheck(I18n::tr("optm_phc_band"), true, sph);
     m_phcDefect = makeCheck(I18n::tr("optm_phc_defect"), false, sph);
     sph->vbox()->addLayout(hrow({ m_phcBand, m_phcDefect }));
-    // 格子・a・r/a・解析チェックは .ofdx "phc" へ保存
+    sph->vbox()->addWidget(tabhelp::unwiredNote(sph, I18n::tr("optm_uw_phc"), I18n::tr("optm_uw_phc_ok")));
     m_phcRcwaLayer = new QSpinBox(sph);
     m_phcRcwaLayer->setRange(2, 1000);
     m_phcRcwaLayer->setValue(2);
@@ -1009,7 +1039,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_nfffDistance = numEdit("1.0e3", snf, 120);
     snf->form()->addRow(I18n::tr("optm_nf_dist"),
                         hrow({ m_nfffDistance, mutedLabel("λ", snf) }));
-    // 変換面・観測距離は .ofdx "nf2ff" へ保存 (ofd_post 連携は未実装)
+    snf->vbox()->addWidget(tabhelp::unwiredNote(snf, I18n::tr("optm_uw_nf"), I18n::tr("optm_uw_nf_ok")));
     v->addWidget(snf);
 
     // ── S パラメータ抽出 (mode = SParam) ──────────────────────────────────
@@ -1086,9 +1116,17 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_rayPolarized  = makeCheck(I18n::tr("optray_polarized"), false, sray);
     m_rayDispersion = makeCheck(I18n::tr("optray_dispersion"), true, sray);
     m_rayFresnel    = makeCheck(I18n::tr("optray_fresnel"), true, sray);
+    m_rayAbbe = new QDoubleSpinBox(sray);
+    m_rayAbbe->setRange(10.0, 100.0);
+    m_rayAbbe->setDecimals(1);
+    m_rayAbbe->setValue(58.0);                  // アクリル (PMMA) の代表値
+    m_rayAbbe->setObjectName("optray_abbe");
+    m_rayPolarized->setObjectName("optray_pol");
+    m_rayDispersion->setObjectName("optray_disp");
     sray->form()->addRow(
         I18n::tr("optray_physics"),
-        hrow({ m_rayPolarized, m_rayDispersion, m_rayFresnel }));
+        hrow({ m_rayFresnel, m_rayPolarized, m_rayDispersion, m_rayAbbe }));
+    sray->form()->addRow(mutedLabel(I18n::tr("optray_phys_hint"), sray));
     m_rayVizEnable = makeCheck(I18n::tr("optray_viz_rays"), false, sray);
     m_rayVizCount = new QSpinBox(sray);
     m_rayVizCount->setRange(1, 1000000);
@@ -1110,16 +1148,13 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     // IlluminationOpts を共有ヘルパー経由で読む。この節が決めるのは
     // 「どう追跡するか」だけ — 同じ設定から違う系が組まれないようにする。
     //
-    // 追跡モデルが屈折率も波長も持たず、光線の経路も保存しないので、
-    // 偏波・フレネル・分散・光線図は理由を添えて無効にする (絶対規則 5)。
-    for (QCheckBox *c : { m_rayPolarized, m_rayFresnel }) {
-        c->setChecked(false);
-        c->setEnabled(false);
-        c->setToolTip(I18n::tr("optray_tip_pol"));
-    }
+    // 既定 (フレネルだけ) は照明タブの追跡と同じ扱い
+    m_rayPolarized->setToolTip(I18n::tr("optray_tip_pol"));
     m_rayDispersion->setChecked(false);
-    m_rayDispersion->setEnabled(false);
     m_rayDispersion->setToolTip(I18n::tr("optray_tip_disp"));
+    m_rayAbbe->setEnabled(false);
+    connect(m_rayDispersion, &QCheckBox::toggled, m_rayAbbe, &QWidget::setEnabled);
+    m_rayFresnel->setToolTip(I18n::tr("optray_tip_fresnel"));
     // 光線図は経路を保存できるようにしたので有効 (optics/IlluminationTrace の
     // TraceOptions::recordPaths)。**記録しても結果は 1 ビットも変わらない**
     // ことを selftest が判定している。
@@ -1143,8 +1178,6 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     m_rayResult = mutedLabel(QString(), sray);
     m_rayResult->setWordWrap(true);
     sray->vbox()->addWidget(m_rayResult);
-    sray->vbox()->addWidget(tabhelp::unwiredNote(sray, I18n::tr("optray_uw_ray"),
-                                                 I18n::tr("optray_uw_ray_ok")));
     v->addWidget(sray);
 
     // ── 光学系定義 / Optical system ────────────────────────────────────────
@@ -1171,7 +1204,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     // 実計算 (3 次収差・スポット・光線収差図) もそちらにあるので誘導する。
     ssys->vbox()->addWidget(mutedLabel(I18n::tr("optm_surf_shared"), ssys));
     ssys->vbox()->addWidget(mutedLabel(I18n::tr("optm_seidel_where"), ssys));
-    ssys->vbox()->addWidget(tabhelp::unwiredNote(ssys, I18n::tr("optm_uw_surf")));
+    ssys->vbox()->addWidget(mutedLabel(I18n::tr("optm_uw_surf"), ssys));
     v->addWidget(ssys);
 
     // ── ハイブリッド連携 / FDTD↔Ray bridge ─────────────────────────────────
@@ -1184,7 +1217,8 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     shyb->form()->addRow(I18n::tr("optray_hyb_bconv"),
                          hrow({ m_hybModeDecomp, m_hybGaussian }));
     m_hybPropModel = new QComboBox(shyb);
-    m_hybPropModel->addItems({ "Geometric", "BPM", "Physical Optics" });
+    m_hybPropModel->addItems({ I18n::tr("opt_hyb_geo"), "BPM",
+                               I18n::tr("opt_hyb_po") });
     m_hybPropModel->setCurrentIndex(0);          // mock 既定 = Geometric
     shyb->form()->addRow(I18n::tr("optray_hyb_prop"), m_hybPropModel);
     shyb->vbox()->addWidget(mutedLabel(I18n::tr("optray_hyb_hint"), shyb));
@@ -1457,6 +1491,12 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     });
 
     connect(project, &Project::loaded, this, &OpticalTab::refresh);
+    // 他のタブ (FDTD/RCWA/BPM/FMM など) が同じ設定を変えたとき。古い表示のままだと、
+    // 次にここで何か触った拍子に apply() が元の値へ書き戻してしまう
+    connect(project, &Project::changed, this, [this] {
+        if (m_applying) refreshFrequencyNote();
+        else refresh();
+    });
     connect(project, &Project::loaded, m_metaPhasePanel, &MetaPhasePanel::clearResults);
     refresh();
     // refresh() でモード index が変わらなかった場合も初期表示を確定させる
@@ -1467,6 +1507,32 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
 // mock は {mode === "bpf" && <Section…>} のように選択モードのセクションだけを
 // 描画する。Raycast / 光学系定義 / ハイブリッド連携 / 分散モデルは mock でも
 // モードに依らず出る場合があるので常時表示のままとする。
+bool OpticalTab::wavelengthsToFrequency(Project &p)
+{
+    const OpticalOpts &o = p.optical();
+    if (!(o.lambdaMin > 0.0) || !(o.lambdaMax >= o.lambdaMin)) return false;
+    const double c = 299792458.0 * 1e9;      // nm/s
+    p.general().f1min = c / o.lambdaMax;
+    p.general().f1max = c / o.lambdaMin;
+    p.general().f1div = o.lambdaMax > o.lambdaMin ? qMax(1, o.lambdaDiv - 1) : 0;
+    return true;
+}
+
+void OpticalTab::refreshFrequencyNote()
+{
+    const OpticalOpts &o = m_p->optical();
+    const GeneralOpts &g = m_p->general();
+    const double c = 299792458.0 * 1e9;
+    const auto nm = [c](double f) { return f > 0.0 ? QString::number(c / f, 'g', 6) : QStringLiteral("—"); };
+    const bool valid = o.lambdaMin > 0.0 && o.lambdaMax >= o.lambdaMin;
+    const auto near = [](double a, double b) { return qAbs(a - b) <= 1e-6 * qAbs(b); };
+    const bool same = valid && near(g.f1min, c / o.lambdaMax) && near(g.f1max, c / o.lambdaMin)
+                   && g.f1div == (o.lambdaMax > o.lambdaMin ? qMax(1, o.lambdaDiv - 1) : 0);
+    m_lambdaFreqNote->setText(I18n::tr(!valid ? "optm_lam_bad" : same ? "optm_lam_same" : "optm_lam_diff")
+                                  .arg(nm(g.f1max), nm(g.f1min)).arg(g.f1div + 1));
+    m_lambdaToFreq->setEnabled(valid && !same);
+}
+
 void OpticalTab::updateModeSections()
 {
     const int m = m_mode->currentIndex();
@@ -1584,7 +1650,9 @@ void OpticalTab::apply()
     m_tpaWarn->setVisible(!warns.isEmpty());
     updateTpaWidgetState();
 
+    m_applying = true;
     m_p->touch();
+    m_applying = false;
 }
 
 // ── RCWA 層スタック ─────────────────────────────────────────────────────────
@@ -1856,6 +1924,7 @@ void OpticalTab::refresh()
     m_solver->setCurrentIndex(int(o.solver));
     m_solverStack->setCurrentIndex(int(o.solver));
     m_mode->setCurrentIndex(int(o.mode));
+    refreshFrequencyNote();
     m_lambdaMin->setText(QString::number(o.lambdaMin, 'g', 8));
     m_lambdaMax->setText(QString::number(o.lambdaMax, 'g', 8));
     m_lambdaDiv->setValue(o.lambdaDiv);
@@ -2359,16 +2428,17 @@ void OpticalTab::runRaycast()
     if (why != nullptr && std::strcmp(why, "rays") != 0) {
         if (std::strcmp(why, "raydata") == 0)   m_rayResult->setText(I18n::tr("optray_no_raydata"));
         else if (std::strcmp(why, "bsdf") == 0) m_rayResult->setText(I18n::tr("optray_no_bsdf"));
-        else if (std::strcmp(why, "elem") == 0) m_rayResult->setText(I18n::tr("optray_no_elem"));
+        else if (std::strncmp(why, "phosphor", 8) == 0) m_rayResult->setText(I18n::tr("optray_no_elem"));
         else                                    m_rayResult->setText(I18n::tr("optray_no_geom"));
         return;
     }
 
-    // 反射モデルの上書き (この節の選択が優先。ABG は照明タブ側の設定)
+    // 反射モデルの上書き (この節の選択が優先。ABG と実測の表は照明タブ側の設定)
+    const auto kept = [](Scatter m) { return m == Scatter::ABG || m == Scatter::Measured; };
     const Scatter model = m_rayDiffuse->isChecked() ? Scatter::Lambertian
                                                     : Scatter::Specular;
-    if (sc.reflector.model != Scatter::ABG) sc.reflector.model = model;
-    if (sc.diffuser.model  != Scatter::ABG) sc.diffuser.model  = model;
+    if (!kept(sc.reflector.model)) sc.reflector.model = model;
+    if (!kept(sc.diffuser.model)) sc.diffuser.model = model;
 
     // 画面が固まらない上限 (照明タブと同じ 200k)。切ったときはそう出す
     const long long kCap = 200000;
@@ -2390,6 +2460,15 @@ void OpticalTab::runRaycast()
     if (m_rayVizEnable && m_rayVizEnable->isChecked())
         opt.recordPaths = m_rayVizCount->value();
 
+    const bool body = sc.lens.enabled || sc.guide.enabled;
+    opt.fresnel = m_rayFresnel->isChecked();
+    opt.polarization = body && m_rayPolarized->isChecked();
+    // 導光板の配光は軸対称でないので、ビームの内と外の色を比べられない
+    if (sc.lens.enabled && m_rayDispersion->isChecked()) {
+        opt.spectrum = ofd::optics::sourceSpectrum(m_p->illumination());
+        opt.abbe = m_rayAbbe->value();
+    }
+
     if (traceBlocker(sc, nRays) != nullptr) {
         m_rayResult->setText(I18n::tr("optray_no_geom"));
         return;
@@ -2407,6 +2486,18 @@ void OpticalTab::runRaycast()
                        .arg(r.illumCenter_lx, 0, 'f', 2);
     if (r.beamValid)
         text += I18n::tr("optray_res_beam").arg(r.beamAngleFwhm_deg, 0, 'f', 1);
+    if (opt.polarization)
+        text += I18n::tr("optray_res_pol").arg(100.0 * r.meridionalShare, 0, 'f', 1);
+    if (sc.guide.enabled && m_rayDispersion->isChecked())
+        text += I18n::tr("optray_res_nodisp");
+    if (!sc.guide.enabled && r.colorInside.valid && r.colorOutside.valid) {
+        const auto &a = r.colorInside, &b = r.colorOutside;
+        text += I18n::tr("optray_res_col")
+                    .arg(a.up, 0, 'f', 4).arg(a.vp, 0, 'f', 4)
+                    .arg(b.up, 0, 'f', 4).arg(b.vp, 0, 'f', 4)
+                    .arg(std::hypot(a.up - b.up, a.vp - b.vp), 0, 'f', 4)
+                    .arg(0.001 * std::sqrt(2.0e5 / double(r.rays)), 0, 'f', 4);
+    }
     const long long cut = r.raysTrapped + r.raysDiffuseCut;
     if (cut > 0) text += I18n::tr("optray_res_cut").arg(cut);
     if (capped) text += QStringLiteral(" ") + I18n::tr("optray_cap").arg(kCap);
@@ -2426,11 +2517,16 @@ void OpticalTab::runRaycast()
                                        : QColor("#C05050");
             ms.color.setAlpha(170);
             for (const PathPoint &q : p.points) {
-                const double rr = std::sqrt(q.x_mm * q.x_mm + q.y_mm * q.y_mm);
+                // 導光板の系は軸対称でないので、折り畳まず横から見た x–z 面で描く
+                const double rr = sc.guide.enabled
+                    ? q.x_mm : std::sqrt(q.x_mm * q.x_mm + q.y_mm * q.y_mm);
                 ms.pts.push_back(QPointF(q.z_mm, rr));
             }
             series.push_back(ms);
         }
+        m_rayPlot->setLabels(I18n::tr("optray_plot_x"),
+                             I18n::tr(sc.guide.enabled ? "optray_plot_guide"
+                                                       : "optray_plot_y"));
         m_rayPlot->setSeries(series);
         m_rayPlot->setVisible(m_rayVizEnable && m_rayVizEnable->isChecked());
         if (!r.paths.empty()) {
@@ -2440,7 +2536,7 @@ void OpticalTab::runRaycast()
                 else if (p.escaped)  ++nE;
                 else                 ++nA;
             }
-            text += I18n::tr("optray_viz_note")
+            text += I18n::tr(sc.guide.enabled ? "optray_viz_guide" : "optray_viz_note")
                         .arg(int(r.paths.size())).arg(nT).arg(nE).arg(nA);
         }
     }

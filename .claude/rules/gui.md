@@ -12,12 +12,18 @@ paths:
 - 重い処理 (秒単位の分析・変換) を GUI スレッドで同期実行しない。
   手本は `VocalAnalysisTab::runAnalysis` (2026-10-19 に非同期化 — 歌声分析は
   ~33 ms / 音声 1 秒で 3 分のアリアなら約 6 秒かかる): 入力は**値で捕捉**して
-  `QThread::create` で回し、実行中はボタンを無効化 + 「分析中」表示、
+  `createWorker` (`src/tabs/Worker.h`。`QThread::create` をそのまま使うと、Qt が残した CPU の
+  状態を引き継いで計算が 4 倍ほど遅くなることがある) で回し、実行中はボタンを無効化 + 「分析中」表示、
   例外はスレッド内で受ける (投げると std::terminate)。完了時には
   **処理が読む入力だけ**を比べ (`QtAcousticAdapter::vocalInputsEqual` の形)、
   実行中に変わっていたら結果を表示せず破棄する — `Project::changed` は
   他タブの編集でも飛ぶので「何か変わったら破棄」にはしない。
   `AudioEditorTab::runHeavy` も同じ流儀 (失敗し得る処理は error 付きの多重定義)。
+- **HDF5 を呼ぶ関数は入口で `H5Lock` (`src/io/H5Lock.h`) を取る。** 既定のビルドの
+  HDF5 はスレッド安全でないので、別々のファイルを読むだけでも計算のスレッドと画面の
+  スレッドが重なると落ちる。Debian の直列版はスレッド安全なので Linux では出ず、
+  vcpkg の Windows CI だけが `em.heating_panel` で落ちた (2026-12-28)。HDF5 を読む
+  スレッドは、持ち主のデストラクタで終わるのを待つ。
 - タブ間で共有できるヘルパー (品質バッジ、CSV/JSON 保存、波形
   エンベロープ等) は既存の `RirAnalysisTab` からコピーせず、
   共有ヘッダへ抽出してから使う。

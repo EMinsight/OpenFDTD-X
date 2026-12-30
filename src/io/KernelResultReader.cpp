@@ -6,6 +6,7 @@
 #include <QTextStream>
 #include <QStringList>
 
+#include <cmath>
 #include <utility>
 
 namespace ofd {
@@ -164,6 +165,10 @@ struct Far1dCollector {
                     cur.eThetaDb.push_back(v[3]);
                     cur.ePhiDb.push_back(v[5]);
                 }
+                if (v.size() >= 7) {
+                    cur.eThetaDeg.push_back(v[4]);
+                    cur.ePhiDeg.push_back(v[6]);
+                }
             }
         } else if (line.startsWith(QStringLiteral("No."))) {
             // 列ヘッダ — 読み飛ばす
@@ -190,6 +195,69 @@ QVector<FarPattern> readFar1d(const QString &path)
     if (!eachLineOfFile(path, [&c](const QString &l) { c.feed(l); }))
         return QVector<FarPattern>();
     return c.take();
+}
+
+// ── 切断面の点と方向 (post/calcFar1d.c と同じ対応) ─────────────────────────
+bool farCutDirection(const FarPattern &p, int i, double *thetaDeg, double *phiDeg)
+{
+    if (i < 0 || i >= p.deg.size() || p.plane.isEmpty()) return false;
+    const double a = p.deg[i];
+    double fixed = 0.0;
+    const char dir = p.plane.at(0).toUpper().toLatin1();
+    if (dir == 'V' || dir == 'H') {
+        // "V-plane (phi = 30.00[deg])"
+        static const QRegularExpression re(
+            QStringLiteral("=\\s*([-+0-9.eE]+)\\s*\\[deg\\]"));
+        const QRegularExpressionMatch m = re.match(p.plane);
+        if (!m.hasMatch()) return false;
+        fixed = m.captured(1).toDouble();
+    }
+    double theta = a, phi = 0.0;
+    switch (dir) {
+    case 'X': phi = 90.0; break;
+    case 'Y': break;
+    case 'Z': theta = 90.0; phi = a; break;
+    case 'V': phi = fixed; break;
+    case 'H': theta = fixed; phi = a; break;
+    default:  return false;
+    }
+    if (thetaDeg) *thetaDeg = theta;
+    if (phiDeg)   *phiDeg = phi;
+    return true;
+}
+
+int farCutIndexAt(const FarPattern &p, double thetaDeg, double phiDeg,
+                  bool *basisOk)
+{
+    const double rad = std::acos(-1.0) / 180.0;
+    // 方向ベクトル r と、θ の増える向き t
+    struct Dir { double r[3], t[3]; };
+    const auto dirOf = [rad](double th, double ph) {
+        const double st = std::sin(th * rad), ct = std::cos(th * rad);
+        const double sp = std::sin(ph * rad), cp = std::cos(ph * rad);
+        return Dir{ { st * cp, st * sp, ct }, { ct * cp, ct * sp, -st } };
+    };
+    const auto dot = [](const double *a, const double *b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    };
+    const Dir want = dirOf(thetaDeg, phiDeg);
+    int best = -1;
+    double bestDot = std::cos(1.0 * rad) - 1e-12;
+    bool ok = false;
+    for (int i = 0; i < p.deg.size(); ++i) {
+        double th = 0, ph = 0;
+        if (!farCutDirection(p, i, &th, &ph)) break;
+        const Dir d = dirOf(th, ph);
+        const double c = dot(d.r, want.r);
+        if (c > bestDot) {
+            bestDot = c;
+            best = i;
+            // θ > 180° の側では t が逆向きになるが、大きさには効かない
+            ok = std::fabs(dot(d.t, want.t)) >= std::cos(2.0 * rad);
+        }
+    }
+    if (basisOk) *basisOk = best >= 0 && ok;
+    return best;
 }
 
 // ── ofd_post の番号付き表 (ev2d を介さないポスト表示の素データ) ─────────────

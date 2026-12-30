@@ -140,8 +140,30 @@ bool parseDxfOutline(const QString &text, DxfOutline *out, QString *err)
     bool pendingX = false;
     double curX = 0.0;
 
+    // 間取り用の線分。LINE は 2 点、LWPOLYLINE / POLYLINE は頂点の列から
+    auto addEdges = [out](const QVector<double> &x, const QVector<double> &y, bool closed) {
+        for (int i = 0; i + 1 < x.size(); ++i)
+            out->lines.push_back({ x[i], y[i], x[i + 1], y[i + 1] });
+        if (closed && x.size() >= 3)
+            out->lines.push_back({ x.back(), y.back(), x.front(), y.front() });
+    };
+    bool inLine = false, inOld = false, inVertex = false;
+    int oldFlags = 0;
+    QVector<double> lx, ly, ox, oy;
+    auto finishOld = [&]() {
+        if (inOld) addEdges(ox, oy, oldFlags & 1);
+        inOld = false;
+        ox.clear(); oy.clear();
+        oldFlags = 0;
+    };
+
     auto finishLw = [&]() {
+        if (inLine && lx.size() == 2) addEdges(lx, ly, false);
+        inLine = false;
+        lx.clear(); ly.clear();
         if (!inLw) return;
+        addEdges(px, py, lwFlags & 1);
+        out->arcEdges += arcVerts;
         // 閉じているか (グループコード 70 のビット 1)
         if ((lwFlags & 1) && px.size() >= 3) {
             DxfLoop lp;
@@ -174,6 +196,8 @@ bool parseDxfOutline(const QString &text, DxfOutline *out, QString *err)
 
         if (c == 0) {
             finishLw();                    // 実体の切れ目で確定させる
+            inVertex = (inOld && v == QLatin1String("VERTEX"));
+            if (!inVertex) finishOld();
             if (v == QLatin1String("SECTION")) { section.clear(); continue; }
             if (v == QLatin1String("ENDSEC")) { inEntities = false; continue; }
             if (v == QLatin1String("EOF")) break;
@@ -182,9 +206,14 @@ bool parseDxfOutline(const QString &text, DxfOutline *out, QString *err)
                 inLw = true;
             } else if (v == QLatin1String("LINE")) {
                 out->lineSegments++;
+                inLine = true;
             } else if (v != QLatin1String("SEQEND")
                        && v != QLatin1String("VERTEX")) {
                 out->skippedEntities++;    // CIRCLE / SPLINE / INSERT など
+                if (v == QLatin1String("POLYLINE")) {
+                    out->oldPolylines++;
+                    inOld = true;
+                }
             }
             continue;
         }
@@ -223,16 +252,23 @@ bool parseDxfOutline(const QString &text, DxfOutline *out, QString *err)
                 continue;
             }
         } else {
+            if (inOld && !inVertex) {      // POLYLINE 自身の 10 / 20 は高さだけの見出し
+                if (c == 70) oldFlags = v.toInt();
+                continue;
+            }
             // LINE の端点も外形の範囲には効かせる
             if (c == 10 || c == 11) { curX = v.toDouble(); pendingX = true; continue; }
             if ((c == 20 || c == 21) && pendingX) {
                 bump(out, curX, v.toDouble());
+                (inVertex ? ox : lx).push_back(curX);
+                (inVertex ? oy : ly).push_back(v.toDouble());
                 pendingX = false;
                 continue;
             }
         }
     }
     finishLw();
+    finishOld();
 
     out->ok = true;
     return true;

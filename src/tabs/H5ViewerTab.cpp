@@ -370,6 +370,9 @@ const bool s_i18n = [] {
     // ではない (MATLAB は .h5 をそのまま読めるので変換は要らない)
     ofd::I18n::reg("h5_int_matlab", "📐 MATLAB (h5read) で開く",
                    "📐 Open in MATLAB (h5read)");
+    ofd::I18n::reg("h5_stat_min", "最小: %1", "min: %1");
+    ofd::I18n::reg("h5_stat_max", "最大: %1", "max: %1");
+    ofd::I18n::reg("h5_cm_gray", "灰色 (Gray)", "Gray");
     return true;
 }();
 
@@ -962,7 +965,7 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
     connect(m_browseBtn, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, I18n::tr("h5_file_section"), {},
-            "HDF5 (*.h5 *.hdf5);;All files (*)");
+            QStringLiteral("HDF5 (*.h5 *.hdf5);;") + I18n::tr("flt_all"));
         if (path.isEmpty()) return;
         m_file->setText(path);
         loadFile();
@@ -999,7 +1002,7 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
     // 可視化 / Visualization
     auto *sv = new SectionBox(I18n::tr("h5_vis_section"), body);
     m_cmap = new QComboBox(sv);
-    m_cmap->addItems({ "Jet", "Viridis", "Seismic", "Gray" });
+    m_cmap->addItems({ "Jet", "Viridis", "Seismic", I18n::tr("h5_cm_gray") });
     sv->form()->addRow(I18n::tr("h5_colormap"), m_cmap);
     auto *scaleRow = new QHBoxLayout();
     m_autoScale = new QCheckBox(I18n::tr("h5_auto"), sv);
@@ -1253,8 +1256,8 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
     // 統計・派生量 / Statistics & derived — 表示中フレームの実計算値
     auto *ss = new SectionBox(I18n::tr("h5_stats_section"), body);
     auto *brow = new QHBoxLayout();
-    m_statMin  = makeBadge("min: -", ss);
-    m_statMax  = makeBadge("max: -", ss, "ok");
+    m_statMin  = makeBadge(I18n::tr("h5_stat_min").arg("-"), ss);
+    m_statMax  = makeBadge(I18n::tr("h5_stat_max").arg("-"), ss, "ok");
     m_statMean = makeBadge(I18n::tr("h5_stat_mean") + ": -", ss, "acc");
     brow->addWidget(m_statMin);
     brow->addWidget(m_statMax);
@@ -2211,8 +2214,8 @@ void H5ViewerTab::loadMultiFrames()
         }
     }
     const double mean = cnt ? sum / double(cnt) : 0.0;
-    m_statMin->setText(QString("min: %1").arg(lo, 0, 'g', 4));
-    m_statMax->setText(QString("max: %1").arg(hi, 0, 'g', 4));
+    m_statMin->setText(I18n::tr("h5_stat_min").arg(lo, 0, 'g', 4));
+    m_statMax->setText(I18n::tr("h5_stat_max").arg(hi, 0, 'g', 4));
     m_statMean->setText(QString("%1: %2").arg(I18n::tr("h5_stat_mean"))
                             .arg(mean, 0, 'g', 4));
 
@@ -3025,8 +3028,8 @@ void H5ViewerTab::showData(const QVector<double> &d, int rows, int cols)
     }
     const double mean = d.isEmpty() ? 0.0 : sum / double(d.size());
 
-    m_statMin->setText(QString("min: %1").arg(lo, 0, 'g', 4));
-    m_statMax->setText(QString("max: %1").arg(hi, 0, 'g', 4));
+    m_statMin->setText(I18n::tr("h5_stat_min").arg(lo, 0, 'g', 4));
+    m_statMax->setText(I18n::tr("h5_stat_max").arg(hi, 0, 'g', 4));
     m_statMean->setText(QString("%1: %2").arg(I18n::tr("h5_stat_mean"))
                             .arg(mean, 0, 'g', 4));
 
@@ -3095,8 +3098,8 @@ void H5ViewerTab::clearStats()
 {
     m_data.clear();
     m_rows = m_cols = 0;
-    m_statMin->setText("min: -");
-    m_statMax->setText("max: -");
+    m_statMin->setText(I18n::tr("h5_stat_min").arg("-"));
+    m_statMax->setText(I18n::tr("h5_stat_max").arg("-"));
     m_statMean->setText(I18n::tr("h5_stat_mean") + ": -");
     m_barMax->setText("-");
     m_barMin->setText("-");

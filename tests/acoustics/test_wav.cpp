@@ -190,6 +190,32 @@ int main() {
     testWriterRoundTrip(WavSampleFormat::Float32, 2, 12345.0, 1.0e-6,
                         "t_wav_f32_stereo.wav");
 
+    testWriterRoundTrip(WavSampleFormat::Pcm24, 1, 48000.0, 2.0e-7,
+                        "t_wav_pcm24w_mono.wav");
+    testWriterRoundTrip(WavSampleFormat::Pcm24, 2, 44100.0, 2.0e-7,
+                        "t_wav_pcm24w_stereo.wav");
+    {
+        // 24 bit: 1 サンプル = 3 バイトなので、奇数のデータには詰め物が付く。
+        // ±1 を超える値は端の値になり、負の値は 2 の補数
+        AudioBuffer b;
+        b.sampleRateHz = 48000.0;
+        b.channels.assign(1, std::vector<double>());
+        b.channels[0].push_back(2.0);
+        b.channels[0].push_back(-1.0);
+        b.channels[0].push_back(-1.0 / 8388607.0);
+        const std::string path = tempPath("t_wav_pcm24w_bytes.wav");
+        CHECK(writeWavFile(path, b, WavSampleFormat::Pcm24).success());
+        unsigned char v[64];
+        std::FILE *fp = std::fopen(path.c_str(), "rb");
+        const std::size_t n = fp ? std::fread(v, 1, sizeof(v), fp) : 0;
+        if (fp) std::fclose(fp);
+        const unsigned char want[10] = { 0xFF, 0xFF, 0x7F, 0x01, 0x00, 0x80,
+                                         0xFF, 0xFF, 0xFF, 0x00 };
+        CHECK(n == 54 && v[20] == 1 && v[34] == 24 && v[32] == 3 && v[40] == 9
+              && v[4] == 46);
+        for (int i = 0; i < 10; ++i) CHECK(n == 54 && v[44 + i] == want[i]);
+    }
+
     // 生バイト組み立てによる PCM24 / PCM32 (odd チャンクパディング込み)
     testRawIntRoundTrip(24, 1, 48000.0, 3.0e-7, true, "t_wav_pcm24_mono.wav");
     testRawIntRoundTrip(24, 2, 44100.0, 3.0e-7, false, "t_wav_pcm24_stereo.wav");

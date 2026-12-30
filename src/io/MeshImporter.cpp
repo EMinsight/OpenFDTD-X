@@ -1,5 +1,7 @@
-// MeshImporter.cpp — STL / OBJ / PLY の取込 (仕様は MeshImporter.h)
+// MeshImporter.cpp — STL / OBJ / PLY / 3MF の取込 (仕様は MeshImporter.h)
 #include "MeshImporter.h"
+#include "../I18n.h"
+#include "Mesh3mf.h"
 
 #include <QHash>
 
@@ -16,7 +18,7 @@ using namespace ofd;
 QStringList MeshImporter::supportedExtensions()
 {
     return { QStringLiteral("stl"), QStringLiteral("obj"),
-             QStringLiteral("ply") };
+             QStringLiteral("ply"), QStringLiteral("3mf") };
 }
 
 QString MeshImporter::fileDialogFilter()
@@ -24,15 +26,14 @@ QString MeshImporter::fileDialogFilter()
     QStringList globs;
     for (const QString &e : supportedExtensions())
         globs << QStringLiteral("*.") + e;
-    return QStringLiteral("Mesh (%1);;All files (*)").arg(globs.join(' '));
+    return I18n::tr("flt_mesh").arg(globs.join(' '))
+           + QStringLiteral(";;") + I18n::tr("flt_all");
 }
-
-namespace {
 
 // 三角形 1 枚を積む: 頂点・bbox・面積・枚数を同時に更新する。
 // (bbox は「最初の 1 頂点で初期化してから min/max」— 0 始まりにすると
 //  原点を含まないメッシュで箱が原点まで伸びる)
-void accumulate(ImportedMesh &mesh, const float v[9])
+void ofd::appendTriangle(ImportedMesh &mesh, const float v[9])
 {
     for (int i = 0; i < 9; ++i) mesh.vertices.push_back(v[i]);
     for (int k = 0; k < 3; ++k) {
@@ -55,6 +56,8 @@ void accumulate(ImportedMesh &mesh, const float v[9])
     mesh.surfaceArea += 0.5 * std::sqrt(cx*cx + cy*cy + cz*cz);
     ++mesh.numTriangles;
 }
+
+namespace {
 
 // 多角形を三角形に分ける (idx の何番目か、の 3 つ組)。凸な多角形は扇状に、
 // 凹んだ多角形 (L 字の床など) は耳を 1 つずつ切り取る。扇状のままだと多角形の
@@ -140,7 +143,7 @@ bool addPolygon(ImportedMesh &mesh, const QVector<float> &xyz,
             xyz[3*b], xyz[3*b+1], xyz[3*b+2],
             xyz[3*c], xyz[3*c+1], xyz[3*c+2],
         };
-        accumulate(mesh, v);
+        appendTriangle(mesh, v);
     }
     return true;
 }
@@ -167,6 +170,7 @@ bool MeshImporter::load(const QString &path, ImportedMesh &mesh, QString *err)
     const QString ext = QFileInfo(path).suffix().toLower();
     if (ext == QLatin1String("obj")) return loadObj(data, mesh, err);
     if (ext == QLatin1String("ply")) return loadPly(data, mesh, err);
+    if (ext == QLatin1String("3mf")) return load3mf(data, mesh, err);
     if (ext == QLatin1String("stl")) return loadStl(data, mesh, err);
 
     // 拡張子が無い / 未知: 中身で判定する (PLY はマジック、OBJ は "v " 行)
@@ -204,7 +208,7 @@ bool MeshImporter::loadStlBinary(const QByteArray &data, ImportedMesh &mesh,
     for (quint32 i = 0; i < count; ++i) {
         float v[12];                       // normal + 3 vertices
         std::memcpy(v, p, 48);
-        accumulate(mesh, v + 3);
+        appendTriangle(mesh, v + 3);
         p += 50;                           // 48 + 2 attribute bytes
     }
     if (mesh.numTriangles == 0 && err) *err = "no triangles";
@@ -224,7 +228,7 @@ bool MeshImporter::loadStlAscii(const QByteArray &data, ImportedMesh &mesh,
             in >> v[idx] >> v[idx+1] >> v[idx+2];
             idx += 3;
             if (idx == 9) {
-                accumulate(mesh, v);
+                appendTriangle(mesh, v);
                 idx = 0;
             }
         }
@@ -566,7 +570,7 @@ ImportedMesh ofd::subMeshOfGroup(const ImportedMesh &mesh, int group)
         if (mesh.triGroup[t] != group) continue;
         float v[9];
         for (int k = 0; k < 9; ++k) v[k] = mesh.vertices[t * 9 + k];
-        accumulate(out, v);      // bbox と面積もここで積む
+        appendTriangle(out, v);      // bbox と面積もここで積む
     }
     return out;
 }

@@ -68,14 +68,14 @@ const bool s_i18n = [] {
         "%1 — %2 (%3 x %4)  %5: %6 to %7  /  %8: %9 to %10  max %11");
     ofd::I18n::reg("vp_post_far", "遠方界 far2d", "Far field (far2d)");
     ofd::I18n::reg("vp_post_near", "近傍界 near2d", "Near field (near2d)");
-    ofd::I18n::reg("vp_reset",   "🔄 Reset",       "🔄 Reset");
+    ofd::I18n::reg("vp_reset",   "🔄 視点を戻す",       "🔄 Reset");
     ofd::I18n::reg("vp_select",  "選択 (Q)",       "Select (Q)");
     ofd::I18n::reg("vp_move",    "平行移動 (G)",   "Move (G)");
     ofd::I18n::reg("vp_rotate",  "回転 (R)",       "Rotate (R)");
     ofd::I18n::reg("vp_scale",   "スケール (S)",   "Scale (S)");
     ofd::I18n::reg("vp_show",    "表示:",          "Show:");
     ofd::I18n::reg("vp_gizmo_notimpl",
-                   "モード切替は未実装 (操作は Viewport のマウスドラッグ)",
+                   "モード切替は未実装 (操作は ビューポートのマウスドラッグ)",
                    "Mode switching not implemented (use mouse drag in the "
                    "viewport)");
     ofd::I18n::reg("vp_grid",    "グリッド",       "Grid");
@@ -94,17 +94,17 @@ const bool s_i18n = [] {
     ofd::I18n::reg("vp_vertex_tip",
         "スナップ動作は未実装 (表示のみ)",
         "Snap behavior not implemented (display only)");
-    ofd::I18n::reg("vp_rotlabel","Rotate:",        "Rotate:");
+    ofd::I18n::reg("vp_rotlabel","回転:",        "Rotate:");
     ofd::I18n::reg("vp_style",      "3D:",   "3D:");
-    ofd::I18n::reg("vp_style_wire", "Wire",  "Wire");
-    ofd::I18n::reg("vp_style_solid","Solid", "Solid");
-    ofd::I18n::reg("vp_style_field","+ Field","+ Field");
-    ofd::I18n::reg("vp_style_rays", "+ Rays", "+ Rays");
-    ofd::I18n::reg("vp_snapshot","📷 Snap",        "📷 Snap");
+    ofd::I18n::reg("vp_style_wire", "線だけ",  "Wire");
+    ofd::I18n::reg("vp_style_solid","面", "Solid");
+    ofd::I18n::reg("vp_style_field","＋ 場","+ Field");
+    ofd::I18n::reg("vp_style_rays", "＋ 光線", "+ Rays");
+    ofd::I18n::reg("vp_snapshot","📷 画像を保存",        "📷 Snap");
     // 「近傍界」は EM の用語 — 初期タイトルは全ドメイン中立の表現にする
     // (結果読込後は vp_slice_result で置き換わる)
     ofd::I18n::reg("vp_slice_title",
-        "場の断面分布 / Field slice", "Field slice");
+        "場の断面分布", "Field slice");
     ofd::I18n::reg("vp_slice_result",
         "解析結果 %1 (正規化 |値|)", "Result %1 (normalised |value|)");
     // 結果断面の 3D 重ね表示 (スタイルコンボの Field と同じ状態を指す)
@@ -115,7 +115,7 @@ const bool s_i18n = [] {
         "is being shown");
     ofd::I18n::reg("vp_overlay_tip",
         "3D シーンにソルバ出力の断面 (実データ) を重ねて表示する "
-        "(3D スタイル「+ Field」と同じ状態)",
+        "(3D スタイル「＋ 場」と同じ状態)",
         "Overlay the solver's result slice (actual data) on the 3D scene "
         "(same state as the 3D style \"+ Field\")");
     ofd::I18n::reg("vp_overlay_none",
@@ -141,6 +141,12 @@ const bool s_i18n = [] {
         "Grid coordinate counts do not match the slice (%3x%4 for a %1x%2 "
         "slice)");
     ofd::I18n::reg("vp_saved",   "スクリーンショットを保存", "Save screenshot");
+    ofd::I18n::reg("vp_db_range", "  (表示範囲 %1 dB)", "  (%1 dB range)");
+    ofd::I18n::reg("vp_zmid", "|E| z 方向の中央断面 (%1)", "|E| z-mid (%1)");
+    ofd::I18n::reg("vp_no_hdf5", "このビルドは HDF5 に対応していません (USE_HDF5=OFF)",
+              "HDF5 disabled (USE_HDF5=OFF)");
+    ofd::I18n::reg("vp_not_hdf5", "%1 は HDF5 ファイルではありません",
+              "%1 is not an HDF5 file");
     return true;
 }();
 } // namespace
@@ -377,7 +383,7 @@ CenterPane::CenterPane(Project *project, QWidget *parent)
         // FieldHeatmap は (cells, cols, rows) を取る
         m_post->setData(disp, m.cols, m.rows);
         m_post->setTitle(m_postPick->itemText(i)
-                         + (isDb ? QStringLiteral("  (%1 dB range)")
+                         + (isDb ? I18n::tr("vp_db_range")
                                        .arg(kPostDbRange, 0, 'g', 2)
                                  : QString()));
         m_postInfo->setText(I18n::tr("vp_post_info")
@@ -598,7 +604,7 @@ bool CenterPane::loadResultField(const QString &h5Path)
             QString group;
             if (!H5Reader::readOfdMidSlice(h5Path, cells, rows, cols, &group))
                 return false;   // 表示できる 2D 場が無い
-            shown = QStringLiteral("|E| z-mid (%1)").arg(group);
+            shown = I18n::tr("vp_zmid").arg(group);
         }
     }
 
@@ -701,9 +707,9 @@ bool CenterPane::applyResultSliceTo3D(const QString &h5Path, QString *why)
         return false;
     };
     if (!H5Reader::available())
-        return fail(QStringLiteral("HDF5 disabled (USE_HDF5=OFF)"));
+        return fail(I18n::tr("vp_no_hdf5"));
     if (!H5Reader::isHdf5(h5Path))
-        return fail(QStringLiteral("%1 is not an HDF5 file").arg(h5Path));
+        return fail(I18n::tr("vp_not_hdf5").arg(h5Path));
 
     // 2D 断面と同じ再構成 (z 中央断面の |E|)。正規化前の実値を使う
     // (Viewport3D 側が最大値で正規化し、その最大値を凡例に出す)。

@@ -10,6 +10,7 @@
 #include <QString>
 #include <vector>
 
+#include "../io/WavWriter.h"
 #include "../core/ConvolutionEngine.h"
 #include "../core/RirAnalyzer.h"
 #include "../core/SchroederDecay.h"
@@ -197,7 +198,8 @@ public:
                     std::vector<double> *outDry = nullptr,
                     std::vector<double> *outWet = nullptr,
                     double *outSampleRate = nullptr,
-                    RirResampleNote *outResample = nullptr);
+                    RirResampleNote *outResample = nullptr,
+                    acoustics::WavSampleFormat format = acoustics::WavSampleFormat::Float32);
 };
 
 } // namespace ofd

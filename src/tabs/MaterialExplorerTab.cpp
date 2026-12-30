@@ -32,7 +32,7 @@ using namespace ofd;
 // ── file-local i18n vocabulary (mex_) ───────────────────────────────────────
 namespace {
 const bool s_i18n = [] {
-    ofd::I18n::reg("mex_section", "マテリアルエクスプローラ (Ansys Lumerical 相当)",
+    ofd::I18n::reg("mex_section", "材料の分散とフィット",
                    "Material Explorer (Ansys Lumerical equivalent)");
     ofd::I18n::reg("mex_hint",
         "金属・半導体・誘電体・2D材料のデータベース。誘電体 6 種 (SiO2/Si3N4/"
@@ -126,7 +126,7 @@ const bool s_i18n = [] {
                    " 波長が重複した点が %1 点あり、最初の値を残しました。",
                    " %1 point(s) had a duplicate wavelength; the first value "
                    "was kept.");
-    ofd::I18n::reg("mex_nk_group", "取込 / Imported", "Imported");
+    ofd::I18n::reg("mex_nk_group", "取込", "Imported");
     ofd::I18n::reg("mex_prev_import",
                    "取り込んだ実測値です (%1)。曲線は測った点の線形補間で、"
                    "範囲外は外挿しません。",
@@ -140,7 +140,7 @@ const bool s_i18n = [] {
     ofd::I18n::reg("mex_db_model",    "DB モデル", "DB model");
     ofd::I18n::reg("mex_range_fmt",   "有効範囲 %1", "Valid range %1");
     ofd::I18n::reg("mex_fit_model",   "フィットモデル", "Fit model");
-    ofd::I18n::reg("mex_model_sampled", "Sampled (補間)", "Sampled (interp.)");
+    ofd::I18n::reg("mex_model_sampled", "補間", "Sampled (interp.)");
     ofd::I18n::reg("mex_fit_range",   "フィット範囲", "Fit range");
     ofd::I18n::reg("mex_ncoef",       "係数の数 (max)", "Coefficients (max)");
     ofd::I18n::reg("mex_rms_tol",     "許容 RMS 誤差", "RMS error tolerance");
@@ -187,7 +187,7 @@ const bool s_i18n = [] {
         "フィット完了: 極 %1 個 · RMS 誤差 (n) = %2 · 最大誤差 %3",
         "Fit done: %1 pole(s), RMS error (n) = %2, max error %3");
     ofd::I18n::reg("mex_fit_interp",
-        "Sampled (補間) はフィットではないため残差は定義上 0 です "
+        "補間はフィットではないため残差は定義上 0 です "
         "(参照データをそのまま使います)。",
         "Sampled (interpolation) is not a fit, so the residual is zero by "
         "definition (the reference data is used as is).");
@@ -420,9 +420,9 @@ MaterialExplorerTab::MaterialExplorerTab(Project *project, QWidget *parent)
     m_selSection->form()->addRow(I18n::tr("mex_db_model"), modelRow);
 
     m_fitModel = new QComboBox(m_selSection);
-    m_fitModel->addItem("Multi-coefficient");
-    m_fitModel->addItem("Drude");
-    m_fitModel->addItem("Lorentz");
+    m_fitModel->addItem(tabhelp::shownDefault("Multi-coefficient"));
+    m_fitModel->addItem(tabhelp::shownDefault("Drude"));
+    m_fitModel->addItem(tabhelp::shownDefault("Lorentz"));
     m_fitModel->addItem(I18n::tr("mex_model_sampled"));
     m_selSection->form()->addRow(I18n::tr("mex_fit_model"), m_fitModel);
 
@@ -654,14 +654,15 @@ void MaterialExplorerTab::buildDatabase()
     };
 
     for (const DbGroup &grp : kDb) {
-        auto *g = addGroup(QString::fromUtf8(grp.grp));
+        auto *g = addGroup(tabhelp::oneLanguage(grp.grp));
         for (const DbItem &it : grp.items)
-            addItem(g, { QString::fromUtf8(it.id), QString::fromUtf8(it.name),
-                         QString::fromUtf8(it.model), QString::fromUtf8(it.range),
+            addItem(g, { QString::fromUtf8(it.id), tabhelp::shownDefault(QString::fromUtf8(it.name)),
+                         tabhelp::shownDefault(QString::fromUtf8(it.model)),
+                         tabhelp::shownDefault(QString::fromUtf8(it.range)),
                          -1 });
     }
     // 光学ガラス (GlassCatalog 先頭12銘柄 — Sellmeier 実曲線でプレビュー)
-    auto *gGlass = addGroup(QString::fromUtf8("光学ガラス / Optical glass"));
+    auto *gGlass = addGroup(tabhelp::oneLanguage("光学ガラス / Optical glass"));
     const auto &glasses = GlassCatalog::all();
     for (int i = 0; i < glasses.size() && i < 12; ++i) {
         const Glass &g = glasses[i];

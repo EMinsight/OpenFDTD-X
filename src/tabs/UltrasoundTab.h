@@ -11,10 +11,13 @@
 // 選択した行は HIFU の焦点音場計算に使われ、ボタンで Project の材料 (ρ, c)
 // へも反映できる。焦点音圧・MI・Gol'dberg 数は O'Neil (1949) の閉形式による
 // 実計算 (固定のサンプル値ではない)。
+// 「ビームプロファイル」はアレイの送受信ビーム (ArrayBeam)、探触子と
+// パラメトリックアレイの閉形式 (UltrasoundProbe) を計算して描く。
+// 「画像の合成」(UltrasoundImagePanel) は、点散乱体の受信波形から B モード・SAFT・TFM を作る。
 #pragma once
 #include <QScrollArea>
 
-#include "../acoustics/core/FocusedField.h"
+#include "../acoustics/core/ArrayBeam.h"
 
 class QCheckBox;
 class QComboBox;
@@ -26,6 +29,9 @@ class QTableWidget;
 
 namespace ofd {
 
+class FieldHeatmap;
+class UltrasoundImagePanel;
+class MiniPlot;
 class Project;
 
 class UltrasoundTab : public QScrollArea {
@@ -38,13 +44,22 @@ private slots:
     void onAppChanged();       // 用途 → トランスデューサ/媒質/出力 を切替
     void updateHifu();         // 入力 + 選択媒質 → 焦点音場 (実計算)
     void refreshMaterials();   // Project::materials() → 反映先コンボ
+    void syncInputs();         // 用途・型式で使う入力だけを見せる
+    void clearResult();        // 設定が変わった: ビームの結果と画像を消す
+    void computeBeam();        // いまの設定でビームなどを計算して描く
     void applyMediumToMaterial();  // 選択媒質の ρ, c を材料へ書き込む
 
 private:
     ofd::acoustics::ultrasound::Medium currentMedium() const;
     QWidget *buildMedicalTrans();
+    QWidget *buildArrayBox();
     QWidget *buildHifuTrans();
     QWidget *buildFocusSection(QWidget *parent);
+    QWidget *buildHeatSection(QWidget *parent);
+    void fillHeat();               // 選んだ媒質の熱の代表値を入れる
+    // 加熱・熱線量とキャビテーション。結果の文を返し、図を描く
+    QString heatReport(const ofd::acoustics::ultrasound::FocusedSource &src,
+                       const ofd::acoustics::ultrasound::Medium &med, bool shock);
     QWidget *buildNdtTrans();
     QWidget *buildSonarTrans();
     QWidget *buildMedicalOut();
@@ -52,6 +67,11 @@ private:
     QWidget *buildNdtOut();
     QWidget *buildSonarOut();
     void fillMediumTable(bool ndt);
+    void clearBeam();
+    // アレイの設定を読む。使えなければ、理由の文を返す
+    QString arrayInput(ofd::acoustics::ultrasound::ArrayBeamInput *in) const;
+    void syncImage();              // 「画像の合成」を見せるかと、走査のしかた
+    void drawNormalScan(double D, double h, double z, double T, double f, double alpha, double c);
 
     Project        *m_p;
     bool            m_updating = false;
@@ -62,7 +82,10 @@ private:
 
     // 医療イメージング / medical
     QComboBox *m_arrayType;
-    QLineEdit *m_elements, *m_centerFreq, *m_bandwidth, *m_focusDepth;
+    QLineEdit *m_centerFreq;
+    // アレイの寸法 (医療と NDT の PAUT で共用)
+    QWidget   *m_arrayBox = nullptr;
+    QLineEdit *m_elements, *m_pitch, *m_radius, *m_bandwidth, *m_focusDepth;
     // HIFU (入力 + 実計算の表示欄)
     QComboBox *m_hifuType;
     QLineEdit *m_hifuFreq, *m_hifuPower;
@@ -80,11 +103,17 @@ private:
     QLabel *m_hifuRegime = nullptr;        // 非線形域バッジ
     QLabel *m_hifuNote = nullptr;          // 仮定と適用範囲の注記
     QWidget *m_focusSection = nullptr;     // 焦点音場セクション (HIFU のみ表示)
+    QWidget *m_heatSection = nullptr;      // 加熱と組織の値 (熱線量かキャビテーションを選んだとき)
+    QLineEdit *m_heatOn = nullptr, *m_heatDuty = nullptr, *m_heatOff = nullptr, *m_heatDose = nullptr;
+    QLineEdit *m_heatK = nullptr, *m_heatC = nullptr, *m_heatFlow = nullptr;
+    QLineEdit *m_cavP = nullptr, *m_cavSigma = nullptr;
+    QString m_heatId;                      // 熱の代表値を入れた媒質
     // NDT
     QComboBox *m_probeType, *m_ndtTarget;
-    QLineEdit *m_ndtFreq;
+    QLineEdit *m_pressure, *m_txPower;      // MI / TI の計算に使う送信の強さ
+    QLineEdit *m_ndtFreq, *m_ndtD, *m_ndtFbh, *m_ndtDepth, *m_ndtT, *m_ndtCw, *m_ndtPcs, *m_ndtCycles;
     // パラメトリックアレイ / sonar
-    QLineEdit *m_primFreq, *m_diffFreq;
+    QLineEdit *m_primFreq, *m_diffFreq, *m_sonarD, *m_sonarSpl, *m_sonarR;
 
     // 媒質 / medium (文献値データベース + 材料への反映)
     QTableWidget *m_medTable;
@@ -95,7 +124,15 @@ private:
 
     // ビームフォーミング / beamforming
     QCheckBox *m_txFocus, *m_rxFocus, *m_apod, *m_planeWave;
-    QLineEdit *m_steerAngle;
+    QLineEdit *m_steerAngle, *m_pwCount, *m_pwAngle;
+    QWidget   *m_bfSection = nullptr;
+
+    // 計算結果
+    QLabel       *m_result = nullptr;
+    MiniPlot     *m_plot = nullptr, *m_plot2 = nullptr;
+    FieldHeatmap *m_psf = nullptr, *m_cscan = nullptr;
+    QWidget      *m_imageSection = nullptr;
+    UltrasoundImagePanel *m_imagePanel = nullptr;
 
     // 出力 / outputs
     QCheckBox *m_oBeam, *m_oPsf, *m_oBmode, *m_oMiTi;          // medical

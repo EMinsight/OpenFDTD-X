@@ -24,6 +24,7 @@ class QTableWidget;
 
 namespace ofd {
 
+class GratingPolarizationPanel;
 class Project;
 
 // ソルバ選択カード (mock のクリック選択カードUI)
@@ -59,6 +60,7 @@ private:
     // 層構造テーブル = OpticalOpts::rcwaLayerList (光学タブで編集) のビュー
     void rebuildLayerTable();
     void updateIncidenceWarn();
+    void updateBpmNote();
     QWidget *buildFdtdPage();
     QWidget *buildRcwaPage();
     QWidget *buildBpmPage();
@@ -83,12 +85,16 @@ private:
     QComboBox *m_trunc;
     QSpinBox  *m_slices;
     QLineEdit *m_incTheta, *m_incPhi, *m_incPsi;
+    GratingPolarizationPanel *m_polarization;    // ψ で入射したときの次数ごとの偏光
     QLabel    *m_incWarn = nullptr;     // 入射角が範囲外のときの警告
     QLineEdit *m_lamMin, *m_lamMax;
     QSpinBox  *m_lamPts;
     // BPM
     QComboBox *m_bpmAlgo, *m_bpmDir, *m_bpmBc, *m_bpmInput;
-    QLineEdit *m_bpmDz, *m_bpmLen, *m_bpmNref;
+    QLineEdit *m_bpmDz, *m_bpmLen, *m_bpmNref, *m_bpmPolAngle, *m_bpmEvdamp;
+    QCheckBox *m_bpmPass, *m_bpmAuto;
+    QComboBox *m_bpmPol;
+    QLabel    *m_bpmNote;
     // FMM
     QSpinBox  *m_fmmM, *m_fmmN;
     QLabel    *m_fmmTotal;

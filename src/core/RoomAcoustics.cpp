@@ -1,6 +1,7 @@
 // RoomAcoustics.cpp
 #include "RoomAcoustics.h"
 #include "Project.h"
+#include "../acoustics/core/TransferPath.h"
 
 #include <cmath>
 
@@ -171,6 +172,11 @@ static SeatMetrics metricsFromEnergies(double d, double rev, double T)
     return m;
 }
 
+SeatMetrics seatMetricsFromEnergies(double direct, double reverb, double T)
+{
+    return metricsFromEnergies(direct, reverb, std::max(0.1, T));
+}
+
 SeatMetrics seatMetrics(double r, double T, double V)
 {
     r = std::max(1.0, r);
@@ -267,6 +273,36 @@ static double faceAlpha1k(const AcousticOpts &a, int role)
         return qBound(0.0, al, 0.99);
     }
     return 0.2;
+}
+
+bool faceAbsorption(const AcousticOpts &a, const double size[3], double alpha[6][6])
+{
+    enum { Ends, Sides, Bottom, Top, Rest, All, Groups };
+    double area[Groups] = { 0 }, sum[Groups][6] = { { 0 } };
+    for (const AbsorptionRow &r : a.absorption) {
+        if (!r.enabled || r.role == AbsorptionRow::Air || !(r.area > 0.0)) continue;
+        const int g = r.role == AbsorptionRow::RearWall ? Ends : r.role == AbsorptionRow::SideWall ? Sides
+                    : r.role == AbsorptionRow::Ceiling ? Top
+                    : r.role == AbsorptionRow::Floor || r.role == AbsorptionRow::Audience ? Bottom : Rest;
+        const double k = r.role == AbsorptionRow::Audience ? occupancyFactor(a.occupancy) : 1.0;
+        for (int q : { g, int(All) }) {
+            area[q] += r.area;
+            for (int b = 0; b < 6; ++b) sum[q][b] += r.area * qBound(0.0, k * r.alpha[b], 1.0);
+        }
+    }
+    if (!(area[All] > 0.0)) return false;
+    static const int face[6] = { Ends, Ends, Sides, Sides, Bottom, Top };
+    const bool complete = area[Ends] > 0 && area[Sides] > 0 && area[Bottom] > 0 && area[Top] > 0;
+    const double surface = 2.0 * (size[0] * size[1] + size[1] * size[2] + size[2] * size[0]);
+    for (int f = 0; f < 6; ++f) {
+        const int g = area[face[f]] > 0 ? face[f] : area[Rest] > 0 ? int(Rest) : int(All);
+        for (int b = 0; b < 6; ++b) {
+            double v = sum[g][b] / area[g];
+            if (complete && surface > 0) v += sum[Rest][b] / surface;
+            alpha[f][b] = qBound(0.0, v, 1.0);
+        }
+    }
+    return true;
 }
 
 QVector<Reflection> echogram(const AcousticOpts &a,
@@ -536,6 +572,33 @@ static const double kNcTable[][7] = {
     { 83, 79, 75, 72, 71, 70, 69 },   // NC-70
 };
 static const int kNcCount = int(sizeof(kNcSteps) / sizeof(int));
+
+NoiseBudget noiseBudget(const AcousticOpts &a)
+{
+    static const double octHz[7] = { 63, 125, 250, 500, 1000, 2000, 4000 };
+    NoiseBudget r;
+    double measured = 0.0, sum = 0.0;
+    for (int b = 0; b < 7; ++b) measured += acoustics::tpa::aWeight(octHz[b]) * std::pow(10.0, a.noiseLevels[b] / 10.0);
+    QVector<double> e;
+    for (const NoiseSourceRow &s : a.noiseSources) {
+        e.push_back(s.enabled ? std::pow(10.0, s.level_dBA / 10.0) : 0.0);
+        sum += e.back();
+        r.any = r.any || s.enabled;
+    }
+    r.measured_dBA = 10.0 * std::log10(measured);
+    if (!r.any) return r;
+    r.listed_dBA = 10.0 * std::log10(sum);
+    r.hasUnlisted = measured > sum;
+    if (r.hasUnlisted) r.unlisted_dBA = 10.0 * std::log10(measured - sum);
+    for (int i = 0; i < e.size(); ++i) {
+        double others = 0.0;                 // sum − e[i] は桁落ちするので足し直す
+        for (int k = 0; k < e.size(); ++k)
+            if (k != i) others += e[k];
+        r.share.push_back(e[i] / sum);
+        r.without_dBA.push_back(10.0 * std::log10(others));
+    }
+    return r;
+}
 
 int ncRating(const double levels[7])
 {

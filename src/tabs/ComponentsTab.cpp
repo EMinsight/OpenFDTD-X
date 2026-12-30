@@ -29,7 +29,7 @@ using namespace ofd;
 namespace {
 const bool s_i18n = [] {
     ofd::I18n::reg("cl_search",    "コンポーネントを検索…",      "Search components…");
-    ofd::I18n::reg("cl_search_ph", "🔎 検索 / search",            "🔎 search");
+    ofd::I18n::reg("cl_search_ph", "🔎 検索",            "🔎 search");
     ofd::I18n::reg("cl_all",       "すべて",                      "All");
     ofd::I18n::reg("cl_basic",     "基本形状",                    "Basic shapes");
     ofd::I18n::reg("cl_photonic",  "フォトニクス",                "Photonics");
@@ -357,7 +357,7 @@ void ComponentsTab::rebuildFavorites()
         const QString cat = QString::fromUtf8(c->cat);
         auto *chip = new DragChip(cat, name, domain, m_favSection,
                                   [this](const QString &n) { recordRecent(n); });
-        chip->setText(QStringLiteral("★ ") + name);
+        chip->setText(QStringLiteral("★ ") + ComponentDrop::displayName(name));
         chip->setStyleSheet("border:1px solid palette(mid); border-radius:3px;"
                             "padding:1px 6px; font-size:11px;");
         applyDragAffordance(chip, cat, name, domain);
@@ -446,7 +446,7 @@ void ComponentsTab::rebuildRecent()
         const QString cat = QString::fromUtf8(c->cat);
         auto *b = new DragChip(cat, name, domain, m_recentSection,
                                [this](const QString &n) { recordRecent(n); });
-        b->setText(QString::fromUtf8(c->icon) + " " + name);
+        b->setText(QString::fromUtf8(c->icon) + " " + ComponentDrop::displayName(name));
         b->setStyleSheet("border:1px solid palette(mid); border-radius:3px;"
                          "padding:1px 6px; font-size:11px;");
         applyDragAffordance(b, cat, name, domain);
@@ -512,6 +512,7 @@ void ComponentsTab::rebuildGrid()
 
     const QString acc = accentColor(m_p->activeDomain());
     const int cols = 4;
+    for (int c = 0; c < cols; ++c) m_grid->setColumnStretch(c, 1);
     for (int i = 0; i < filtered.size(); ++i) {
         const Component &c = *filtered[i];
         const QString name = QString::fromUtf8(c.name);
@@ -529,7 +530,11 @@ void ComponentsTab::rebuildGrid()
         top->setSpacing(6);
         auto *ic = new QLabel(QString::fromUtf8(c.icon), card);
         ic->setStyleSheet(QStringLiteral("font-size:16px; color:%1;").arg(acc));
-        auto *nm = new QLabel(name, card);
+        // 題は表示言語の名前。英語の名前 (形状名として .ofd に書かれる) は
+        // 日英の併記のときだけ下に小さく添える
+        const QString shown = ComponentDrop::displayName(name);
+        auto *nm = new QLabel(shown, card);
+        nm->setWordWrap(shown.size() > 6);   // 短い名前を途中で折らない
         nm->setStyleSheet("font-size:11px; font-weight:600;");
         // ラベルはマウスを素通りさせ、カード本体でドラッグを開始させる
         ic->setAttribute(Qt::WA_TransparentForMouseEvents, true);
@@ -557,7 +562,11 @@ void ComponentsTab::rebuildGrid()
         });
         top->addWidget(fav);
         cv->addLayout(top);
-        auto *sub = new QLabel(QString::fromUtf8(c.sub), card);
+        if (I18n::instance().lang() != QLatin1String("both")) {
+            m_grid->addWidget(card, i / cols, i % cols);
+            continue;
+        }
+        auto *sub = new QLabel(name, card);
         sub->setStyleSheet("font-size:10px; color:gray;");
         sub->setWordWrap(true);
         sub->setAttribute(Qt::WA_TransparentForMouseEvents, true);

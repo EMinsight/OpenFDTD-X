@@ -31,18 +31,9 @@ namespace ofd {
 
 class Project;
 class MiniPlot;
-
-// ── 拡声スピーカー (ホール寸法から自動配置する既定構成) ─────────────────────
-// 機種ライブラリ (GLL) を持たないため指向性は無指向近似。位置・エイミングは
-// 室寸法から決めるので、利用者が室モデルを変えれば追従する。
-struct PaSpeaker {
-    QString id;            // L / R / C / F / T
-    QString kindKey;       // 種別の I18n キー
-    double  pos[3] = { 0, 0, 0 };
-    double  gainDb = 0;    // 相対ゲイン (既定 0 dB — 個別調整は未対応)
-    bool    on = false;
-    int     designRcv = 0; // 設計受音点 (P1..P4 のインデックス)
-};
+class SeatMapView;
+class SeatSpatialPanel;
+class SpeakerSystemPanel;
 
 // 実測 IR 解析から取り出した 1 帯域 1 指標分の値 (ok=false は評価不能)
 struct MeasuredValue {
@@ -78,48 +69,6 @@ private:
     int m_band = 3;      // 0..5 帯域 / 6=平均
     QVector<double> m_values;   // 計算済みセル値 (描画とセットで更新)
     double m_mean = 0, m_std = 0;
-};
-
-// 拡声系の STI 分布マップ。客席面のグリッド各点で、有効なスピーカーまでの
-// 距離から Barron + MTF の STI を実計算する (無指向近似・無騒音仮定)。
-class StiMapWidget : public QWidget {
-    Q_OBJECT
-public:
-    explicit StiMapWidget(Project *project, QWidget *parent = nullptr);
-    void setSpeakers(const QVector<PaSpeaker> &sp);   // 再計算も行う
-    void recompute();
-    double mean() const   { return m_mean; }
-    double stddev() const { return m_std; }
-    bool   valid() const  { return m_valid; }
-protected:
-    void paintEvent(QPaintEvent *) override;
-private:
-    Project *m_p;
-    QVector<PaSpeaker> m_sp;
-    QVector<double> m_values;
-    double m_mean = 0, m_std = 0;
-    bool   m_valid = false;
-};
-
-// 客席面の LF (側方エネルギー比) マップ。StiMapWidget と同じ格子で、
-// 各点の LF を core/RoomAcoustics の lateralEnergy で実計算する。
-// **1 次鏡像法の幾何推定**なので、その旨を画面に明示すること。
-class LfMapWidget : public QWidget {
-    Q_OBJECT
-public:
-    explicit LfMapWidget(Project *project, QWidget *parent = nullptr);
-    void recompute();
-    double mean() const { return m_mean; }
-    double lo() const   { return m_lo; }
-    double hi() const   { return m_hi; }
-    bool   valid() const { return m_valid; }
-protected:
-    void paintEvent(QPaintEvent *) override;
-private:
-    Project *m_p;
-    QVector<double> m_values;
-    double m_mean = 0, m_lo = 0, m_hi = 0;
-    bool   m_valid = false;
 };
 
 class RoomAcousticsTab : public QScrollArea {
@@ -161,17 +110,14 @@ private:
     QWidget *buildDefectsPage();
     void applyBudgetTable();
     void importMaterials();   // 吸音率 α の表 (CSV) を読んで材質表へ足す
-    void importRoomModel();   // 室形状 (STL/OBJ/PLY) から V と S を数える
+    void importRoomModel();   // 室形状 (STL/OBJ/PLY/3MF) から V と S を数える
     void refreshBudgetDerived();
     void refreshIrPage();        // IR解析: 帯域別指標 / 減衰曲線 / 検証表
     void refreshSpatialPage();   // 空間印象: LF/LFC (幾何) / G_late / 未計算欄
     void refreshReinforcePage(); // 電気音響: 配置 / ディレイ / STI / GBF
     // notch 候補の表示更新 (チェックの ON/OFF)
     void refreshNotchSuggestions(bool on);
-    // LF マップの表示 (ボタン起動)
-    void showLfMap();
     void runMeasuredIr();        // 実測 IR (WAV) を解析して m_measIr を更新
-    QVector<PaSpeaker> speakerLayout() const;   // 室寸法からの自動配置
     void applyNoiseSources();     // 騒音源内訳: widgets → model
     void refreshNoiseSources();   // 騒音源内訳: model → widgets
     void applyHallPreset();      // プリセットの V を AcousticOpts へ反映
@@ -241,17 +187,18 @@ private:
     QLabel       *m_spatialNote;
 
     // 電気音響設計
-    QTableWidget *m_spTable, *m_delayTable, *m_gbfTable;
+    SpeakerSystemPanel *m_speakers;
+    QTableWidget *m_delayTable, *m_gbfTable;
     QCheckBox    *m_haasCheck;
-    StiMapWidget *m_stiMap;
+    QComboBox    *m_paQuantity;
+    SeatMapView  *m_paMap;
+    QLabel       *m_paSpread;
     QLabel       *m_stiBadge, *m_stiUniBadge, *m_splNote;
-    QLabel       *m_gbfBadge, *m_micPos, *m_spNote, *m_delayNote, *m_gbfNote;
+    QLabel       *m_gbfBadge, *m_micPos, *m_delayNote, *m_gbfNote;
     // notch 候補 (室のモードから求める。鳴く周波数の予測ではない)
     QTableWidget *m_notchTable = nullptr;
     QLabel       *m_notchNote = nullptr;
-    // LF マップ (客席面。押されるまで隠しておく)
-    LfMapWidget  *m_lfMap = nullptr;
-    QLabel       *m_lfMapNote = nullptr;
+    SeatSpatialPanel *m_seatPanel = nullptr;    // 客席の BQI・LF・LFC の分布
 
     // ステージ/可変音響
     QLabel *m_stageRtBadge;
@@ -280,6 +227,8 @@ private:
     MiniPlot  *m_ncPlot;
     QLabel    *m_ncBadge;
     QTableWidget *m_noiseSrc;    // 騒音源内訳 (編集可)
+    QLabel       *m_noiseSum;    // 内訳の合計・実測との差
+    void showNoiseBudget();
 
     // defects
     QTableWidget *m_defects;

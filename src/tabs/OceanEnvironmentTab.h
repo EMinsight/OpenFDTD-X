@@ -108,10 +108,13 @@ class OceanEnvironmentTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit OceanEnvironmentTab(Project *project, QWidget *parent = nullptr);
+    // .env と、それが参照する .bty / .sbp / .trc を同じ名前で書く
+    bool exportEnv(const QString &path);
 
 private slots:
     void requery();          // 緯度経度 → 海域照会 + SSP 再計算 + 表示更新
-    void applyToSolver();    // SSP/底質を UnderwaterOpts へ反映
+    void applyToSolver();
+    void applyPlan();    // SSP/底質を UnderwaterOpts へ反映
     void openDownloadManager();
     void rebuildDatasetTable();   // データセットフォルダを走査して配置状態を更新
 
@@ -154,6 +157,9 @@ private:
 
     // apply
     QCheckBox *m_chkSsp, *m_chkBty, *m_chkBottom;
+    QCheckBox *m_chkPlan = nullptr;     // 3D 用に、まわりの地形も渡す
+    QLabel    *m_planNote = nullptr;
+    QLabel    *m_exportNote = nullptr;
 };
 
 } // namespace ofd

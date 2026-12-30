@@ -4,6 +4,8 @@
 #include "../core/Project.h"
 #include "../io/PhotometricIO.h"
 #include "../core/IlluminationScene.h"
+#include "../io/BsdfCsv.h"
+#include "../io/RayFileIO.h"
 #include "../optics/IlluminationTrace.h"
 #include "../optics/SourceSpectrum.h"
 #include "../widgets/FieldHeatmap.h"
@@ -41,7 +43,7 @@ namespace {
 const bool s_i18n = [] {
     using ofd::I18n;
     // 上段
-    I18n::reg("ilm_title", "照明光学・測色 / Illumination & colorimetry",
+    I18n::reg("ilm_title", "照明光学・測色",
               "Illumination & colorimetry");
     I18n::reg("ilm_hint",
               "非結像光学系の配光設計と測色評価。LightTools / Photopia 相当。"
@@ -57,7 +59,7 @@ const bool s_i18n = [] {
     I18n::reg("ilm_app_solar",     "太陽光集光", "Solar concentrator");
 
     // 光源
-    I18n::reg("ilm_src_sec", "光源 / Light source", "Light source");
+    I18n::reg("ilm_src_sec", "光源", "Light source");
     I18n::reg("ilm_model", "モデル", "Model");
     I18n::reg("ilm_mdl_lambert", "ランバート面", "Lambertian surface");
     I18n::reg("ilm_mdl_ray",     "レイデータ (実測)", "Ray data (measured)");
@@ -65,14 +67,27 @@ const bool s_i18n = [] {
     I18n::reg("ilm_raydata", "レイデータ", "Ray data");
     I18n::reg("ilm_browse", "📁 参照…", "📁 Browse…");
     I18n::reg("ilm_ray_filter",
-              "レイデータ (*.ray *.dat *.txt);;すべてのファイル (*)",
-              "Ray data (*.ray *.dat *.txt);;All files (*)");
+              "レイデータ (*.dat *.sdf *.txt *.DAT *.SDF *.TXT);;すべてのファイル (*)",
+              "Ray data (*.dat *.sdf *.txt *.DAT *.SDF *.TXT);;All files (*)");
     I18n::reg("ilm_formats",
-              "▸ 対応予定形式: .ray (LightTools), .dat (ASAP), IES TM-25, .txt (Radiant) "
-              "(取込は未実装 — ファイル名の記録のみ)",
-              "▸ Planned formats: .ray (LightTools), .dat (ASAP), IES TM-25, "
-              ".txt (Radiant) (import is not implemented — only the file name is "
-              "recorded)");
+              "▸ Zemax の光源ファイル (バイナリの .DAT / .SDF とテキスト) を読みます。"
+              "IES TM-25、ASAP、LightTools の形式は読めません。光軸は +z、原点は下の"
+              "光学系の焦点・中心に置かれます。",
+              "▸ Reads Zemax source files (binary .DAT / .SDF and text). IES TM-25, ASAP and "
+              "LightTools files are not supported. The optical axis is +z and the origin is "
+              "placed at the focus / center of the optics below.");
+    I18n::reg("ilm_ray_info",
+              "%1 本。出発点は中心から半径 %2 mm 以内、z = %3〜%4 mm。",
+              "%1 rays. Starting points: within %2 mm of the axis, z = %3 to %4 mm.");
+    I18n::reg("ilm_ray_flux", "ファイルの光束 %1 lm (計算には下の「光束」を使います)。",
+              "Flux in the file: %1 lm (the calculation uses the flux below).");
+    I18n::reg("ilm_ray_thin", "追跡には %1 本に間引いて使います。",
+              "Thinned to %1 rays for tracing.");
+    I18n::reg("ilm_ray_color",
+              "波長つき: CCT %1 K (Duv %2)。下の表の CCT などは「スペクトル」の欄の値です。",
+              "With wavelengths: CCT %1 K (Duv %2). The CCT and related rows in the table "
+              "come from the spectrum below.");
+    I18n::reg("ilm_ray_err", "読めません: %1", "Cannot read: %1");
     I18n::reg("ilm_spectrum", "スペクトル", "Spectrum");
     I18n::reg("ilm_sp_white", "白色LED (青LED + 蛍光体)",
               "White LED (blue LED + phosphor)");
@@ -105,19 +120,19 @@ const bool s_i18n = [] {
     I18n::reg("ilm_slash", "/", "/");
     I18n::reg("ilm_kelvin", "K", "K");
     I18n::reg("ilm_target_sec", "設計目標", "Design targets");
-    I18n::reg("ilm_tg_cct", "CCT", "CCT");
+    I18n::reg("ilm_tg_cct", "相関色温度", "CCT");
     I18n::reg("ilm_tg_pm", "K ±", "K ±");
     I18n::reg("ilm_tg_duv", "K · |Duv| ≤", "K · |Duv| ≤");
 
     // 光学系
-    I18n::reg("ilm_opt_sec", "光学系 / Optics", "Optics");
+    I18n::reg("ilm_opt_sec", "光学系", "Optics");
     I18n::reg("ilm_o_reflector", "リフレクタ (自由曲面)", "Reflector (freeform)");
     I18n::reg("ilm_o_tir",       "TIRレンズ", "TIR lens");
     I18n::reg("ilm_o_diffuser",  "拡散板 (BSDF)", "Diffuser plate (BSDF)");
     I18n::reg("ilm_o_guide",     "導光板 + ドットパターン",
               "Light guide plate + dot pattern");
-    I18n::reg("ilm_o_phosphor",  "蛍光体散乱 (Mie/モンテカルロ)",
-              "Phosphor scattering (Mie / Monte Carlo)");
+    I18n::reg("ilm_o_phosphor",  "蛍光体層 (散乱と波長変換)",
+              "Phosphor layer (scattering and conversion)");
     I18n::reg("ilm_surface", "表面特性", "Surface property");
     I18n::reg("ilm_sf_specular", "鏡面", "Specular");
     I18n::reg("ilm_sf_lambert",  "拡散", "Diffuse");
@@ -125,7 +140,7 @@ const bool s_i18n = [] {
     I18n::reg("ilm_sf_abg",      "ABGモデル", "ABG model");
 
     // 測光・測色
-    I18n::reg("ilm_photo_sec", "測光・測色 / Photometry & color",
+    I18n::reg("ilm_photo_sec", "測光・測色",
               "Photometry & color");
     I18n::reg("ilm_c_metric", "指標", "Metric");
     I18n::reg("ilm_c_value",  "値", "Value");
@@ -183,13 +198,12 @@ const bool s_i18n = [] {
     I18n::reg("ilm_photo_note",
               "▸ 測色量は上のスペクトルモデルから計算した結果。"
               "配光量は上のレイトレース幾何を非順次モンテカルロで追跡した結果。"
-              "「—」の行は分光反射率データ・波長分解の追跡・輝度分布 (いずれも未実装) "
-              "が必要な量で、値を推定して表示することはしない。",
+              "「—」の行は分光反射率データや輝度分布 (いずれも未実装) などが必要な量で、値を推定して表示することはしない。",
               "▸ The colorimetric quantities are computed from the spectrum model "
               "above; the photometric ones come from a non-sequential Monte Carlo "
               "trace of the ray-trace geometry. Rows showing “—” need spectral "
-              "reflectance data, a wavelength-resolved trace or a luminance "
-              "distribution (none implemented); no estimated numbers are shown.");
+              "reflectance data, a luminance distribution (neither implemented) "
+              "or a setting named in the row; no estimated numbers are shown.");
     I18n::reg("ilm_btn_polar", "🗺 配光曲線 (極座標)",
               "🗺 Intensity distribution (polar)");
     I18n::reg("ilm_btn_cie",   "🎨 CIE色度図", "🎨 CIE chromaticity diagram");
@@ -259,22 +273,17 @@ const bool s_i18n = [] {
               "of item 27 are 0 because the utilisation-factor method is not "
               "implemented (DIALux and friends derive them from the "
               "distribution themselves).");
-    I18n::reg("ilm_uw_optics",
-              "TIRレンズ・導光板・蛍光体散乱の 3 要素と、面の反射モデルのうち "
-              "「BSDF実測」(いずれも追跡モデルに入っていません)",
-              "the TIR lens, light guide and phosphor scattering, and the "
-              "“measured BSDF” surface model (none of them are in the traced model)");
     I18n::reg("ilm_uw_optics_ok",
-              "面の反射モデル「鏡面 / 拡散 / ABG」と、リフレクタ・拡散板・評価面の"
-              "寸法 — 下の非順次レイトレースに入り、配光量 (全光束・光学効率・"
+              "面の反射モデル「鏡面 / 拡散 / BSDF実測 / ABG」と、リフレクタ・TIRレンズ・導光板・"
+              "拡散板・評価面の寸法、蛍光体層 — 下の非順次レイトレースに入り、配光量 (全光束・光学効率・"
               "ビーム角・均斉度) になります",
               "the “specular / diffuse / ABG” surface models and the reflector, "
-              "diffuser and target dimensions — they feed the non-sequential ray "
+              "TIR lens, light guide, diffuser and target dimensions, and the phosphor layer — they feed the non-sequential ray "
               "trace below and produce the photometric quantities (flux, "
               "efficiency, beam angle, uniformity)");
 
     // 非順次レイトレース (optics/IlluminationTrace) の入力と結果
-    I18n::reg("ilm_tr_sec", "レイトレース幾何 / Ray-trace geometry",
+    I18n::reg("ilm_tr_sec", "レイトレース幾何",
               "Ray-trace geometry");
     I18n::reg("ilm_tr_refl", "リフレクタ (回転放物面) 焦点距離 / 開口半径 / 反射率",
               "Reflector (paraboloid) focal length / rim radius / reflectance");
@@ -287,11 +296,19 @@ const bool s_i18n = [] {
     I18n::reg("ilm_tr_hint",
               "▸ 光源を焦点に置いた回転放物面。開口半径は R > 2f が要る "
               "(R ≤ 2f では縁が焦点より下に来て光線を捕まえられない)。"
-              "評価面は系より遠くに置く。BSDF(Δβ) = A/(B + Δβ^g)。",
+              "評価面は系より遠くに置く。BSDF(Δβ) = A/(B + Δβ^g)。\n"
+              "TIRレンズは、点光源の光が平行になるように外形を寸法から決めます。導光板は光源を"
+              "端面に並べ、上面が評価面を向きます。ドットの面積率は、取り出しが一様になる形 "
+              "(逆数が位置の 1 次) で光源側から反対側へ変わります。どちらも媒質の吸収は含めません。",
               "▸ A paraboloid with the source at its focus. The rim radius must "
               "satisfy R > 2f (at R ≤ 2f the rim sits below the focus and "
               "intercepts nothing). The target plane must be beyond the system. "
-              "BSDF(Δβ) = A/(B + Δβ^g).");
+              "BSDF(Δβ) = A/(B + Δβ^g).\n"
+              "The TIR lens outline is derived from the sizes so that a point source "
+              "comes out collimated. The light guide has its sources along one edge and "
+              "its top faces the target; the dot coverage varies so that its reciprocal "
+              "is linear in position, the form that gives uniform extraction. Neither "
+              "includes absorption in the material.");
     I18n::reg("ilm_m_iaxis", "軸上光度", "Axial intensity");
     I18n::reg("ilm_m_ecenter", "評価面 中心照度", "Target-plane centre illuminance");
     I18n::reg("ilm_b_ray", "非順次モンテカルロ・レイトレース (光線 %1 本)",
@@ -304,25 +321,90 @@ const bool s_i18n = [] {
               "レイトレース — 中心光度の半分へ落ちる角度が無い (視野内に半値点なし)",
               "Ray trace — the intensity never falls to half of its axial value");
     I18n::reg("ilm_b_needwl",
-              "波長分解のレイトレースが必要 (現在の追跡は波長を追わない) — 未実装",
-              "Requires a wavelength-resolved ray trace (the current tracer does "
-              "not follow wavelength) — not implemented");
+              "蛍光体層か、波長つきのレイデータを使うときに計算します。レンズの分散による色のずれは光タブの"
+              "「分散」で見られます",
+              "Computed with the phosphor layer or ray data with wavelengths. The color shift from lens "
+              "dispersion is available under “Dispersion” in the optical tab");
+    I18n::reg("ilm_b_uvspread",
+              "ビームの半値の内と外の色の差。光源から出る色の、角度と位置による違いだけによる",
+              "Color difference between inside and outside the half-intensity beam. Only "
+              "from how the color of the source varies with angle and position");
+    I18n::reg("ilm_ly_row1", "蛍光体層 屈折率 / 厚さ / 散乱係数 / 異方性 g",
+              "Phosphor layer index / thickness / scattering / anisotropy g");
+    I18n::reg("ilm_ly_row2", "蛍光体層 青の吸収係数 / 量子効率 / 下面の反射率",
+              "Phosphor layer blue absorption / quantum yield / floor reflectance");
+    I18n::reg("ilm_per_mm", "/mm", "/mm");
+    I18n::reg("ilm_ly_out",
+              "青い光の %1 % がそのまま、%2 % が変換されて上面から出ます (残りは波長変換と"
+              "量子効率の損失 %3 %、下面の吸収 %4 %)。変換光/青の強度比は %5、%6。"
+              "正面 (30° 以内) と斜め (60° 以上) の色の差は Δu'v' = %7。",
+              "%1 % of the blue light leaves unchanged and %2 % leaves converted (the rest: "
+              "%3 % lost in conversion, %4 % absorbed by the floor). Converted/blue peak "
+              "ratio %5, %6. Color difference between the front (within 30 deg) and the side "
+              "(beyond 60 deg): Δu'v' = %7.");
+    I18n::reg("ilm_ly_cct", "CCT %1 K (Duv %2)", "CCT %1 K (Duv %2)");
+    I18n::reg("ilm_ly_nocct", "CCT は定義されない色", "a color without a CCT");
+    I18n::reg("ilm_ly_copy", "この強度比を分光分布に使う",
+              "Use this ratio in the spectrum");
+    I18n::reg("ilm_ly_note",
+              "▸ 既定の係数は計算例です。実際の蛍光体の測定値か、粒径と濃度から求めた値を"
+              "入れてください。変換光の再吸収と、温度による効率の低下は入れていません。下の表の"
+              "CCT などは、分光分布の欄の強度比から計算した値です。",
+              "▸ The default coefficients are an example. Enter values measured for your "
+              "phosphor or derived from its particle size and concentration. Re-absorption "
+              "of the converted light and thermal quenching are not included. The CCT and "
+              "related rows in the table use the ratio in the spectrum section.");
     // 追跡できない理由 (絶対規則 5: 値を出さずに理由を出す)
     I18n::reg("ilm_no_raydata",
-              "光源モデル「レイデータ (実測)」— ファイル取込が未実装。"
-              "「ランバート面」か「LEDチップ」なら追跡します",
-              "Source model “ray data (measured)” — the file import is not "
-              "implemented. “Lambertian surface” or “LED chip” will trace");
+              "光源モデル「レイデータ (実測)」— ファイルを読めません (理由は光源の欄)",
+              "Source model “ray data (measured)” — the file cannot be read (see the "
+              "light source section)");
+    I18n::reg("ilm_no_raystart",
+              "レイデータの出発点が、レンズの空洞・リフレクタ・拡散板・導光板とのすき間の"
+              "いずれかに収まっていない (光源の欄の範囲と寸法を比べてください)",
+              "Some ray-data starting points lie outside the lens cavity, the reflector, the "
+              "diffuser side or the gap to the light guide (compare the range shown in the "
+              "light source section)");
+    I18n::reg("ilm_no_phosray",
+              "レイデータには蛍光体の光が含まれているので、蛍光体層とは同時に使えません "
+              "(蛍光体層のチェックを外すと追跡します)",
+              "Ray data already contains the phosphor light and cannot be combined with the "
+              "phosphor layer (clear the phosphor layer to trace)");
     I18n::reg("ilm_no_bsdf",
-              "面の反射モデル「BSDF実測」— 測定データが無い。"
-              "「鏡面 / 拡散 / ABGモデル」なら追跡します",
-              "Surface model “measured BSDF” — no measured data. "
-              "“Specular / diffuse / ABG” will trace");
+              "面の反射モデル「BSDF実測」— 表を読めません (理由は下の「BSDF の表」)",
+              "Surface model “measured BSDF” — the table cannot be read (see “BSDF table” "
+              "below)");
+    I18n::reg("ilm_bsdf_row", "BSDF の表 (CSV)", "BSDF table (CSV)");
+    I18n::reg("ilm_bsdf_filter", "BSDF の表 (*.csv *.txt);;すべてのファイル (*)",
+              "BSDF table (*.csv *.txt);;All files (*)");
+    I18n::reg("ilm_bsdf_format",
+              "1 行に「入射角 θi [°], 散乱角 θs [°], 方位 φs [°], BSDF [1/sr]」。角度は面の法線から、"
+              "φs は 0° が光の進む側 (鏡面反射・直進の側)、180° が光の来た側。測っていない角度の"
+              "値は 0 とみなします。",
+              "One line per value: incidence θi [deg], scatter angle θs [deg], azimuth φs [deg], "
+              "BSDF [1/sr]. Angles are from the surface normal; φs = 0 is the forward side "
+              "(specular / straight through) and 180 the side the light came from. Angles that "
+              "were not measured count as 0.");
+    I18n::reg("ilm_bsdf_info",
+              "入射角 %1 点 (%2〜%3°)。表を積分した反射率または透過率は %4〜%5。追跡では表の"
+              "角度分布だけを使い、全体の量は上の反射率・透過率の欄で決めます。",
+              "%1 incidence angles (%2 to %3 deg). The table integrates to a reflectance or "
+              "transmittance of %4 to %5. The trace uses only the angular shape; the totals "
+              "come from the reflectance and transmittance fields above.");
+    I18n::reg("ilm_bsdf_over",
+              " 1 を超える値があります。単位が 1/sr か、cosθs を掛けた値でないかを確認してください。",
+              " Values above 1 were found: check that the unit is 1/sr and that the data are not "
+              "already multiplied by cosθs.");
     I18n::reg("ilm_no_elem",
-              "TIRレンズ・導光板・蛍光体散乱は追跡モデルに入っていない "
+              "蛍光体層は、分光分布が白色LEDのときだけ使えます "
               "(チェックを外すと追跡します)",
-              "The TIR lens, light guide and phosphor scattering are not in the "
-              "traced model (clear them to trace)");
+              "The phosphor layer needs the white LED spectrum (clear it to trace)");
+    I18n::reg("ilm_no_layer",
+              "蛍光体層の値が範囲の外 (屈折率 1〜4、厚さ > 0、係数 0 以上で係数の和 × 厚さ ≤ 100、"
+              "|g| < 1、量子効率と反射率は 0〜1、変換光のピークは青より長い波長)",
+              "A phosphor layer value is out of range (index 1..4, thickness > 0, "
+              "coefficients ≥ 0 with sum × thickness ≤ 100, |g| < 1, yield and reflectance "
+              "in 0..1, converted peak at a longer wavelength than blue)");
     I18n::reg("ilm_no_focal", "リフレクタの焦点距離が 0 以下",
               "The reflector focal length must be positive");
     I18n::reg("ilm_no_radius",
@@ -334,6 +416,54 @@ const bool s_i18n = [] {
               "half-width must be positive)");
     I18n::reg("ilm_no_flux", "光束 (または LEDチップ寸法) が 0 以下",
               "The luminous flux (or the LED chip size) must be positive");
+    I18n::reg("ilm_no_lens",
+              "TIRレンズの寸法が成り立たない (1 < 屈折率 < 4、0 < 空洞の半径 < 底の外半径、"
+              "高さ > 0、LEDチップの対角が空洞に入ること)",
+              "The TIR lens dimensions do not work (1 < index < 4, 0 < cavity radius "
+              "< base radius, height > 0, and the LED chip must fit in the cavity)");
+    I18n::reg("ilm_no_guide",
+              "導光板の寸法が成り立たない (1 < 屈折率 < 4、寸法と間隔は正、光源は 1 個以上、"
+              "面積率は 0 より大きく 1 以下、反射率は 0〜1)",
+              "The light guide dimensions do not work (1 < index < 4, positive sizes "
+              "and gap, at least one source, dot coverage in (0, 1], reflectances in "
+              "0..1)");
+    I18n::reg("ilm_no_overlap",
+              "要素が重なっている (リフレクタは導光板と併用できず、TIRレンズを囲む大きさが要る。"
+              "拡散板はレンズや導光板より先に置く。レンズと導光板は一方だけ)",
+              "Elements overlap (the reflector cannot be combined with the light guide "
+              "and must enclose the TIR lens; the diffuser goes beyond the lens or "
+              "guide; use either the lens or the guide)");
+    I18n::reg("ilm_no_axis",
+              "導光板の配光は軸対称ではないので、1 つの角度では表せない",
+              "A light guide's distribution is not axially symmetric, so one angle "
+              "cannot describe it");
+    I18n::reg("ilm_no_axis_dlg",
+              "導光板の配光は軸対称ではないので、軸対称を前提にした配光曲線・IES・EULUMDAT は"
+              "出しません。照度分布は表示できます。",
+              "A light guide's distribution is not axially symmetric, so the polar plot, "
+              "IES and EULUMDAT outputs, which assume symmetry, are not produced. The "
+              "illuminance map is available.");
+    I18n::reg("ilm_tr_lens", "TIRレンズ 屈折率 / 空洞の半径 / 空洞の高さ / 底の外半径",
+              "TIR lens index / cavity radius / cavity height / base radius");
+    I18n::reg("ilm_tr_lens_out",
+              "開口の直径 %1 mm、高さ %2 mm。光源から %3° より内側は天井、外側は全反射面で"
+              "平行にします。",
+              "Aperture diameter %1 mm, height %2 mm. Light within %3 deg of the axis is "
+              "collimated by the cavity top, the rest by the reflecting side.");
+    I18n::reg("ilm_tr_guide", "導光板 屈折率 / 長さ / 幅 / 厚さ",
+              "Light guide index / length / width / thickness");
+    I18n::reg("ilm_tr_edge", "導光板の光源 個数 / 端面との間隔",
+              "Light guide sources: count / gap to the edge");
+    I18n::reg("ilm_tr_dots", "ドットの面積率 光源側 / 反対側、反射率 ドット / 反射シート",
+              "Dot coverage near / far, reflectance of dots / sheet");
+    I18n::reg("ilm_m_guide", "導光板 上面から出る光束", "Light guide: flux from the top");
+    I18n::reg("ilm_m_guideunif", "導光板 上面の均斉度 (最小/最大)",
+              "Light guide: top-face uniformity (min/max)");
+    I18n::reg("ilm_guide_leak",
+              "ほかに、反対側の端面から %1 lm が漏れ、ドットと反射シートで %2 lm が吸収される",
+              "Besides, %1 lm leaks from the far edge and the dots and sheet absorb %2 lm");
+    I18n::reg("ilm_guide_note", "長さ方向を %1 に分けた帯の光束発散度。最小 %2、最大 %3 lm/m²",
+              "Exitance of %1 bands along the length; min %2, max %3 lm/m2");
     I18n::reg("ilm_no_rays", "光線数が 0 以下", "The ray count must be positive");
     return true;
 }();
@@ -539,7 +669,7 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
     auto *rayRow = new QHBoxLayout();
     m_rayFile = new QLineEdit(sSrc);
     rayRow->addWidget(m_rayFile, 1);
-    // 参照: ファイル選択のみ実配線 (取込パーサは未実装 — ファイル名の記録のみ)
+    // 参照: 読み込みは io/RayFileIO (選んだときに系を組む側が読む)
     auto *rayBrowse = new QPushButton(I18n::tr("ilm_browse"), sSrc);
     connect(rayBrowse, &QPushButton::clicked, this, [this] {
         const QString f = QFileDialog::getOpenFileName(
@@ -550,6 +680,9 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
     rayRow->addWidget(rayBrowse);
     sSrc->form()->addRow(I18n::tr("ilm_raydata"), rayRow);
 
+    m_rayInfo = noteLabel(QString(), sSrc);
+    m_rayInfo->setObjectName("ilm_ray_info");
+    sSrc->form()->addRow(m_rayInfo);
     sSrc->form()->addRow(hintLabel(I18n::tr("ilm_formats"), sSrc));
 
     m_spectrum = new QComboBox(sSrc);
@@ -663,8 +796,7 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
                                 I18n::tr("ilm_sf_bsdf"),
                                 I18n::tr("ilm_sf_abg") }, sOpt);
     sOpt->form()->addRow(I18n::tr("ilm_surface"), sfRow);
-    // TIRレンズ・導光板・蛍光体・BSDF実測は追跡モデルに無い (絶対規則 5)
-    sOpt->vbox()->addWidget(tabhelp::unwiredNote(sOpt, I18n::tr("ilm_uw_optics"), I18n::tr("ilm_uw_optics_ok")));
+    sOpt->vbox()->addWidget(hintLabel(I18n::tr("ilm_uw_optics_ok"), sOpt));
     v->addWidget(sOpt);
 
     // ── レイトレース幾何 / Ray-trace geometry ──────────────────────────────
@@ -680,9 +812,57 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
     sTr->form()->addRow(I18n::tr("ilm_tr_diff"),
                         paramRow(sTr, { m_diffZ, m_diffR, m_diffTau },
                                  { mm, mm, QString() }));
+    m_lensOut = noteLabel(QString(), sTr);
+    m_lensOut->setObjectName("ilm_lens_out");
+    for (QLineEdit *&e : m_lensEd) e = numEdit(60, sTr);
+    for (QLineEdit *&e : m_guideEd) e = numEdit(60, sTr);
+    m_lensRow = paramRow(sTr, { m_lensEd[0], m_lensEd[1], m_lensEd[2], m_lensEd[3] },
+                         { QString(), mm, mm, mm });
+    sTr->form()->addRow(I18n::tr("ilm_tr_lens"), m_lensRow);
+    sTr->form()->addRow(m_lensOut);
+    m_guideRow[0] = paramRow(sTr, { m_guideEd[0], m_guideEd[1], m_guideEd[2], m_guideEd[3] },
+                             { QString(), mm, mm, mm });
+    m_guideRow[1] = paramRow(sTr, { m_guideEd[4], m_guideEd[5] }, { QString(), mm });
+    m_guideRow[2] = paramRow(sTr, { m_guideEd[6], m_guideEd[7], m_guideEd[8], m_guideEd[9] },
+                             { QString(), QString(), QString(), QString() });
+    sTr->form()->addRow(I18n::tr("ilm_tr_guide"), m_guideRow[0]);
+    sTr->form()->addRow(I18n::tr("ilm_tr_edge"), m_guideRow[1]);
+    sTr->form()->addRow(I18n::tr("ilm_tr_dots"), m_guideRow[2]);
+    for (QLineEdit *&e : m_layerEd) e = numEdit(60, sTr);
+    const QString pmm = I18n::tr("ilm_per_mm");
+    m_layerRow[0] = paramRow(sTr, { m_layerEd[0], m_layerEd[1], m_layerEd[2], m_layerEd[3] },
+                             { QString(), mm, pmm, QString() });
+    m_layerRow[1] = paramRow(sTr, { m_layerEd[4], m_layerEd[5], m_layerEd[6] },
+                             { pmm, QString(), QString() });
+    m_layerEd[4]->setObjectName("ilm_layer_absorb");
+    m_layerCopy = new QPushButton(I18n::tr("ilm_ly_copy"), sTr);
+    m_layerCopy->setObjectName("ilm_layer_copy");
+    m_layerRow[1]->layout()->addWidget(m_layerCopy);
+    m_layerOut = noteLabel(QString(), sTr);
+    m_layerOut->setObjectName("ilm_layer_out");
+    sTr->form()->addRow(I18n::tr("ilm_ly_row1"), m_layerRow[0]);
+    sTr->form()->addRow(I18n::tr("ilm_ly_row2"), m_layerRow[1]);
+    sTr->form()->addRow(m_layerOut);
     sTr->form()->addRow(I18n::tr("ilm_tr_abg"),
                         paramRow(sTr, { m_abgA, m_abgB, m_abgG },
                                  { QString(), QString(), QString() }));
+    m_bsdfRow = new QWidget(sTr);
+    auto *bl = new QHBoxLayout(m_bsdfRow);
+    bl->setContentsMargins(0, 0, 0, 0);
+    m_bsdfFile = new QLineEdit(m_bsdfRow);
+    m_bsdfFile->setObjectName("ilm_bsdf_file");
+    bl->addWidget(m_bsdfFile, 1);
+    auto *bsdfBrowse = new QPushButton(I18n::tr("ilm_browse"), m_bsdfRow);
+    connect(bsdfBrowse, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(
+            this, I18n::tr("ilm_bsdf_row"), m_bsdfFile->text(), I18n::tr("ilm_bsdf_filter"));
+        if (!f.isEmpty()) { m_bsdfFile->setText(f); onEdited(); }
+    });
+    bl->addWidget(bsdfBrowse);
+    sTr->form()->addRow(I18n::tr("ilm_bsdf_row"), m_bsdfRow);
+    m_bsdfInfo = noteLabel(QString(), sTr);
+    m_bsdfInfo->setObjectName("ilm_bsdf_info");
+    sTr->form()->addRow(m_bsdfInfo);
     sTr->form()->addRow(I18n::tr("ilm_tr_target"),
                         paramRow(sTr, { m_tgtD, m_tgtW }, { mm, mm }));
     sTr->form()->addRow(I18n::tr("ilm_tr_chip"),
@@ -739,11 +919,27 @@ IlluminationTab::IlluminationTab(Project *project, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
 
     // ── 配線 ────────────────────────────────────────────────────────────────
+    for (QLineEdit *e : m_lensEd)
+        connect(e, &QLineEdit::editingFinished, this, &IlluminationTab::onEdited);
+    for (QLineEdit *e : m_layerEd)
+        connect(e, &QLineEdit::editingFinished, this, &IlluminationTab::onEdited);
+    connect(m_layerCopy, &QPushButton::clicked, this, [this] {
+        const illum::PhosphorEmission e = illum::phosphorFromOpts(m_p->illumination());
+        if (!e.valid) return;
+        m_phosRatio->setText(fmt(e.peakRatio(), 3));
+        onEdited();
+    });
+    m_phosphor->setObjectName("ilm_phosphor");
+    for (QLineEdit *e : m_guideEd)
+        connect(e, &QLineEdit::editingFinished, this, &IlluminationTab::onEdited);
+    m_tirLens->setObjectName("ilm_tir");
+    m_lightGuide->setObjectName("ilm_guide");
+    m_photoTable->setObjectName("ilm_photo");
     for (QLineEdit *e : { m_reflF, m_reflR, m_reflRho, m_diffZ, m_diffR,
                           m_diffTau, m_abgA, m_abgB, m_abgG,
                           m_tgtD, m_tgtW, m_chip })
         connect(e, &QLineEdit::editingFinished, this, &IlluminationTab::onEdited);
-    for (QLineEdit *e : { m_rayFile, m_flux, m_rays,
+    for (QLineEdit *e : { m_rayFile, m_bsdfFile, m_flux, m_rays,
                           m_bluePeak, m_blueFwhm, m_phosPeak, m_phosFwhm,
                           m_phosRatio, m_rPeak, m_rFwhm, m_rRatio,
                           m_gPeak, m_gFwhm, m_gRatio, m_bPeak, m_bFwhm, m_bRatio,
@@ -770,6 +966,7 @@ void IlluminationTab::apply()
     o.app      = qBound(0, m_app->checkedId(), 3);
     o.srcModel = qBound(0, m_srcModel->checkedId(), 2);
     o.rayFile  = m_rayFile->text();
+    o.bsdfFile = m_bsdfFile->text().trimmed();
     o.spectrum = qBound(0, m_spectrum->currentIndex(), 3);
     o.flux_lm  = readNum(m_flux, o.flux_lm);
     o.rays     = readNum(m_rays, o.rays);
@@ -816,6 +1013,19 @@ void IlluminationTab::apply()
     o.targetHalf_mm = readNum(m_tgtW, o.targetHalf_mm);
     o.chipSize_mm   = readNum(m_chip, o.chipSize_mm);
 
+    double *const lens[4] = { &o.tirIndex, &o.tirCavityR_mm, &o.tirCavityH_mm,
+                              &o.tirBaseR_mm };
+    for (int i = 0; i < 4; ++i) *lens[i] = readNum(m_lensEd[i], *lens[i]);
+    double leds = o.lgLeds;
+    double *const guide[10] = { &o.lgIndex, &o.lgLength_mm, &o.lgWidth_mm, &o.lgThick_mm,
+                                &leds, &o.lgGap_mm, &o.lgDotStart, &o.lgDotEnd,
+                                &o.lgDotRefl, &o.lgSheetRefl };
+    for (int i = 0; i < 10; ++i) *guide[i] = readNum(m_guideEd[i], *guide[i]);
+    o.lgLeds = int(qBound(0.0, leds, 10000.0));
+    double *const layer[7] = { &o.phLayerIndex, &o.phThick_mm, &o.phScatter_mm, &o.phAniso,
+                               &o.phAbsorb_mm, &o.phYield, &o.phFloorRefl };
+    for (int i = 0; i < 7; ++i) *layer[i] = readNum(m_layerEd[i], *layer[i]);
+
     m_p->touch();
 }
 
@@ -827,6 +1037,7 @@ void IlluminationTab::refresh()
     setSeg(m_app, o.app);
     setSeg(m_srcModel, o.srcModel);
     m_rayFile->setText(o.rayFile);
+    m_bsdfFile->setText(o.bsdfFile);
     m_spectrum->setCurrentIndex(qBound(0, o.spectrum, 3));
     m_flux->setText(fmt(o.flux_lm, 1));
     m_rays->setText(QString::number(o.rays, 'g', 9));
@@ -873,6 +1084,16 @@ void IlluminationTab::refresh()
     m_tgtW->setText(fmt(o.targetHalf_mm, 1));
     m_chip->setText(fmt(o.chipSize_mm, 3));
 
+    const double lens[4] = { o.tirIndex, o.tirCavityR_mm, o.tirCavityH_mm, o.tirBaseR_mm };
+    for (int i = 0; i < 4; ++i) m_lensEd[i]->setText(QString::number(lens[i], 'g', 10));
+    const double guide[10] = { o.lgIndex, o.lgLength_mm, o.lgWidth_mm, o.lgThick_mm,
+                               double(o.lgLeds), o.lgGap_mm, o.lgDotStart, o.lgDotEnd,
+                               o.lgDotRefl, o.lgSheetRefl };
+    for (int i = 0; i < 10; ++i) m_guideEd[i]->setText(QString::number(guide[i], 'g', 10));
+    const double layer[7] = { o.phLayerIndex, o.phThick_mm, o.phScatter_mm, o.phAniso,
+                              o.phAbsorb_mm, o.phYield, o.phFloorRefl };
+    for (int i = 0; i < 7; ++i) m_layerEd[i]->setText(QString::number(layer[i], 'g', 10));
+
     m_updating = false;
     updateSpectrumPage();
     recompute();
@@ -899,23 +1120,111 @@ static const char *buildTraceScene(const IlluminationOpts &o,
     const char *b = ofd::illum::sceneFromOpts(o, sc, nRays);
     if (b == nullptr) return nullptr;
     if (std::strcmp(b, "raydata") == 0) return "ilm_no_raydata";
+    if (std::strcmp(b, "raystart") == 0) return "ilm_no_raystart";
+    if (std::strcmp(b, "phosphor_ray") == 0) return "ilm_no_phosray";
     if (std::strcmp(b, "bsdf") == 0)    return "ilm_no_bsdf";
-    if (std::strcmp(b, "elem") == 0)    return "ilm_no_elem";
+    if (std::strcmp(b, "phosphor_led") == 0) return "ilm_no_elem";
+    if (std::strcmp(b, "phosphor") == 0) return "ilm_no_layer";
     if (std::strcmp(b, "rays") == 0)    return "ilm_no_rays";
     if (std::strcmp(b, "flux") == 0)    return "ilm_no_flux";
     if (std::strcmp(b, "focal") == 0)   return "ilm_no_focal";
     if (std::strcmp(b, "radius") == 0)  return "ilm_no_radius";
+    if (std::strcmp(b, "lens") == 0)    return "ilm_no_lens";
+    if (std::strcmp(b, "guide") == 0)   return "ilm_no_guide";
+    if (std::strcmp(b, "overlap") == 0) return "ilm_no_overlap";
     return "ilm_no_target";
 }
 
 // スペクトルモデル → 測色量、レイトレース → 配光量。
-// 分光反射率データ・波長分解の追跡・輝度分布が要る量は「—」のまま (絶対規則 5)。
+// 分光反射率データ・輝度分布が要る量は「—」のまま (絶対規則 5)。
 void IlluminationTab::recompute()
 {
     const IlluminationOpts &o = m_p->illumination();
     const optics::SourceColor c = optics::evaluateSource(o);
 
+    m_lensRow->setEnabled(o.tirLens);
+    for (QWidget *w : m_guideRow) w->setEnabled(o.lightGuide);
+    const illum::TirLensShape shape({ true, o.tirIndex, o.tirCavityR_mm, o.tirCavityH_mm,
+                                      o.tirBaseR_mm });
+    m_lensOut->setVisible(o.tirLens);
+    m_lensOut->setText(!shape.valid() ? I18n::tr("ilm_no_lens")
+        : I18n::tr("ilm_tr_lens_out").arg(fmt(2.0 * shape.aperture_mm(), 2),
+              fmt(shape.height_mm(), 2), fmt(shape.edgeAngle_rad() * 180.0 / M_PI, 1)));
+
+    m_bsdfRow->setEnabled(o.surface == 2);
+    m_bsdfInfo->setVisible(o.surface == 2);
+    if (o.surface == 2) {
+        QString err, t;
+        if (const illum::MeasuredBsdfPtr b = BsdfCsv::cached(o.bsdfFile, &err)) {
+            double lo = b->integral(0), hi = lo;
+            const std::vector<double> &ti = b->incidence_deg();
+            for (size_t j = 1; j < ti.size(); ++j) {
+                lo = std::min(lo, b->integral(j));
+                hi = std::max(hi, b->integral(j));
+            }
+            t = I18n::tr("ilm_bsdf_info").arg(int(ti.size()))
+                    .arg(fmt(ti.front(), 1), fmt(ti.back(), 1), fmt(lo, 3), fmt(hi, 3));
+            if (hi > 1.02) t += I18n::tr("ilm_bsdf_over");
+        } else if (!o.bsdfFile.isEmpty()) {
+            t = I18n::tr("ilm_ray_err").arg(err);
+        }
+        if (!t.isEmpty()) t += QLatin1Char('\n');
+        m_bsdfInfo->setText(t + QStringLiteral("▸ ") + I18n::tr("ilm_bsdf_format"));
+    }
+    m_rayInfo->setVisible(o.srcModel == 1);
+    if (o.srcModel == 1) {
+        RayFileInfo fi;
+        QString err;
+        if (const illum::RaySetPtr set = RayFileIO::cached(o.rayFile, &fi, &err)) {
+            QString t = I18n::tr("ilm_ray_info").arg(fi.raysInFile)
+                .arg(fmt(set->radius, 3), fmt(set->zMin, 3), fmt(set->zMax, 3));
+            if (fi.raysInFile > RayFileIO::kMaxRays)
+                t += QLatin1Char(' ') + I18n::tr("ilm_ray_thin").arg(set->rays.size());
+            if (fi.lumens)
+                t += QLatin1Char(' ') + I18n::tr("ilm_ray_flux").arg(fmt(fi.totalFlux, 1));
+            const auto cct = colorimetry::correlatedColorTemperature(
+                colorimetry::chromaticity(set->color));
+            if (cct.valid)
+                t += QLatin1Char(' ') + I18n::tr("ilm_ray_color")
+                                            .arg(fmt(cct.cct_K, 0), fmt(cct.duv, 4));
+            if (!fi.description.isEmpty()) t += QStringLiteral("\n「%1」").arg(fi.description);
+            m_rayInfo->setText(t);
+        } else {
+            m_rayInfo->setText(I18n::tr("ilm_ray_err").arg(err));
+        }
+    }
+    for (QWidget *w : m_layerRow) w->setEnabled(o.phosphor);
+    m_layerOut->setVisible(o.phosphor);
+    m_layerCopy->setEnabled(o.phosphor && o.spectrum == 0);
+    if (o.phosphor) {
+        const illum::PhosphorEmission e = illum::phosphorFromOpts(o);
+        if (e.valid) {
+            // 正面と斜め: sin²θ が 1/4 以下と 3/4 以上
+            colorimetry::XYZ front, side;
+            const int n = illum::PhosphorEmission::kBins / 4;
+            for (int k = 0; k < n; ++k) {
+                const colorimetry::XYZ a = e.xyz(k), b = e.xyz(4 * n - 1 - k);
+                front.X += a.X; front.Y += a.Y; front.Z += a.Z;
+                side.X += b.X; side.Y += b.Y; side.Z += b.Z;
+            }
+            const auto cct = colorimetry::correlatedColorTemperature(
+                colorimetry::chromaticity(e.xyz()));
+            m_layerOut->setText(I18n::tr("ilm_ly_out")
+                .arg(fmt(100.0 * e.blue, 1), fmt(100.0 * e.converted, 1),
+                     fmt(100.0 * e.heat, 1), fmt(100.0 * (e.floorLoss + e.trapped), 1),
+                     fmt(e.peakRatio(), 3),
+                     cct.valid ? I18n::tr("ilm_ly_cct").arg(fmt(cct.cct_K, 0), fmt(cct.duv, 4))
+                               : I18n::tr("ilm_ly_nocct"),
+                     fmt(colorimetry::deltaUV(colorimetry::chromaticity(front),
+                                              colorimetry::chromaticity(side)), 4))
+                + QLatin1Char('\n') + I18n::tr("ilm_ly_note"));
+        } else {
+            m_layerOut->setText(I18n::tr(o.spectrum == 0 ? "ilm_no_layer" : "ilm_no_elem"));
+        }
+    }
+
     QVector<PhotoOut> rows;
+    PhotoOut spread = uncomputed(I18n::tr("ilm_m_uvspread"), I18n::tr("ilm_b_needwl"));
 
     // 入力値であることを明示した光源光束 (系の全光束ではない)
     rows.push_back(computed(I18n::tr("ilm_m_srcflux"),
@@ -987,6 +1296,10 @@ void IlluminationTab::recompute()
     } else {
         const illum::Result t = illum::trace(scene, nRays);
         const QString basis = I18n::tr("ilm_b_ray").arg(nRays);
+        if (!o.lightGuide && t.colorInside.valid && t.colorOutside.valid)
+            spread = computed(I18n::tr("ilm_m_uvspread"),
+                              fmt(colorimetry::deltaUV(t.colorInside, t.colorOutside), 4),
+                              I18n::tr("ilm_b_uvspread"));
         rows.push_back(computed(I18n::tr("ilm_m_flux"),
                                 fmt(t.fluxOut_lm, 1) + QString::fromUtf8(" lm"),
                                 basis));
@@ -994,7 +1307,27 @@ void IlluminationTab::recompute()
                                 fmt(100.0 * t.efficiency, 1)
                                     + QString::fromUtf8(" %"),
                                 basis));
-        if (t.beamValid)
+        if (o.lightGuide) {
+            rows.push_back(uncomputed(I18n::tr("ilm_m_beam"), I18n::tr("ilm_no_axis")));
+            rows.push_back(computed(I18n::tr("ilm_m_guide"),
+                                    fmt(t.guideFlux_lm[illum::GuideTop], 1)
+                                        + QString::fromUtf8(" lm"),
+                                    I18n::tr("ilm_guide_leak")
+                                        .arg(fmt(t.guideFlux_lm[illum::GuideFar], 1),
+                                             fmt(t.fluxAbsorbed_lm, 1))));
+            const auto e = std::minmax_element(t.guideExitance_lm_m2.begin(),
+                                               t.guideExitance_lm_m2.end());
+            // 帯あたり 400 本 (統計誤差 5 %) に満たなければ出さない
+            if (*std::min_element(t.guideRays.begin(), t.guideRays.end()) >= 400)
+                rows.push_back(computed(I18n::tr("ilm_m_guideunif"),
+                                        fmt(*e.first / *e.second, 3),
+                                        I18n::tr("ilm_guide_note")
+                                            .arg(illum::Result::kGuideBins)
+                                            .arg(fmt(*e.first, 0), fmt(*e.second, 0))));
+            else
+                rows.push_back(uncomputed(I18n::tr("ilm_m_guideunif"),
+                                          I18n::tr("ilm_b_ray_stat")));
+        } else if (t.beamValid)
             rows.push_back(computed(I18n::tr("ilm_m_beam"),
                                     fmt(t.beamAngleFwhm_deg, 1)
                                         + QString::fromUtf8(" °"),
@@ -1017,8 +1350,8 @@ void IlluminationTab::recompute()
                                     + QString::fromUtf8(" lx"),
                                 basis));
     }
-    // 色ムラは波長分解の追跡が、UGR は輝度分布が要る (どちらも未実装)
-    rows.push_back(uncomputed(I18n::tr("ilm_m_uvspread"), I18n::tr("ilm_b_needwl")));
+    // UGR は輝度分布が要る (未実装)
+    rows.push_back(spread);
     rows.push_back(uncomputed(I18n::tr("ilm_m_ugr"), I18n::tr("ilm_b_needugr")));
 
     m_photoTable->clearContents();
@@ -1052,6 +1385,10 @@ bool IlluminationTab::traceNow(illum::Result *out, long long *rays) const
 
 void IlluminationTab::showPolarPlot()
 {
+    if (m_p->illumination().lightGuide) {
+        QMessageBox::information(this, I18n::tr("ilm_dlg_polar"), I18n::tr("ilm_no_axis_dlg"));
+        return;
+    }
     illum::Result r;
     long long rays = 0;
     if (!traceNow(&r, &rays)) {
@@ -1134,6 +1471,10 @@ void IlluminationTab::showIlluminanceMap()
 
 void IlluminationTab::exportIes()
 {
+    if (m_p->illumination().lightGuide) {
+        QMessageBox::information(this, I18n::tr("ilm_ies_title"), I18n::tr("ilm_no_axis_dlg"));
+        return;
+    }
     illum::Result r;
     long long rays = 0;
     if (!traceNow(&r, &rays)) {
@@ -1166,6 +1507,10 @@ void IlluminationTab::exportIes()
 
 void IlluminationTab::exportLdt()
 {
+    if (m_p->illumination().lightGuide) {
+        QMessageBox::information(this, I18n::tr("ilm_ldt_title"), I18n::tr("ilm_no_axis_dlg"));
+        return;
+    }
     illum::Result r;
     long long rays = 0;
     if (!traceNow(&r, &rays)) {

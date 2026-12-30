@@ -1,5 +1,6 @@
 // AudioEditorTab.cpp
 #include "AudioEditorTab.h"
+#include "Worker.h"
 #include "../core/Project.h"
 #include "../acoustics/io/WavReader.h"
 #include "../acoustics/io/WavWriter.h"
@@ -35,7 +36,7 @@ using namespace ofd::tabhelp;
 // ── タブ固有語彙 (ae_) — file-local 登録 ────────────────────────────────────
 namespace {
 const bool s_i18n = [] {
-    I18n::reg("ae_title", "🎚 音響編集・解析 / Audio editor (内蔵・実動作)",
+    I18n::reg("ae_title", "🎚 音響編集・解析 (内蔵)",
               "🎚 Audio editor & analysis (built-in)");
     I18n::reg("ae_hint",
         "波形/スペクトログラム編集・信号生成・エフェクト・音響指標解析を"
@@ -109,8 +110,7 @@ const bool s_i18n = [] {
     // ── 水中音響ドメインの手順 (uwh_) ────────────────────────────────────
     // 室内音響の手順 (残響時間・ホール解析) は水中では意味を持たないので、
     // ドメインごとに別の表を出す。ここに書くのは **このタブで実際にできる
-    // こと** だけ (Bellhop の到達 (.arr) からの受信波形合成は未実装なので
-    // 「外部で用意した IR」と明記する)。
+    // こと** だけ。
     I18n::reg("ae_u1g", "🔊 送信波形をつくる", "🔊 Build a transmit waveform");
     I18n::reg("ae_u1s",
         "①「信号生成」で送信信号を選ぶ (探信音は線形/指数スイープ = LFM チャープ、"
@@ -124,15 +124,13 @@ const bool s_i18n = [] {
     I18n::reg("ae_u2g", "🌊 伝搬後の受信波形をつくる",
               "🌊 Synthesise a received waveform");
     I18n::reg("ae_u2s",
-        "①「📁 WAV読込」で送信波形 (または任意の音源) を開く → "
-        "②「エフェクト > リバーブ」で「外部で用意した水中インパルス応答 WAV」を"
-        "指定 → ③「畳み込み適用」。※ Bellhop の到達 (.arr) からの IR は、水中"
-        "音響タブの「受信波形を WAV で書き出す」で作れます",
-        "\u2460 Load the transmit waveform (or any source) \u2192 \u2461 in Effects > Reverb "
-        "point at an externally prepared underwater impulse response WAV \u2192 "
-        "\u2462 apply the convolution. Note: an IR from Bellhop arrivals (.arr) "
-        "can be made with \"Export the received waveform as WAV\" in the "
-        "Underwater tab");
+        "①「水中音響」タブの「受信波形」で受波器の到達を計算し、インパルス応答を WAV で保存 → "
+        "②「📁 WAV読込」で送信波形 (または任意の音源) を開く → "
+        "③「エフェクト > リバーブ」で保存した WAV を指定し、「畳み込み適用」。"
+        "インパルス応答は、選んだ帯域の中だけで正しいこと",
+        "\u2460 Compute the arrivals under Received waveform on the Underwater tab and save the impulse response as WAV "
+        "\u2192 \u2461 load the transmit waveform (or any source) \u2192 \u2462 point at the saved WAV in Effects > "
+        "Reverb and apply the convolution. The impulse response is only valid inside the band chosen there");
     I18n::reg("ae_u3g", "📡 ハイドロフォン録音の帯域解析",
               "📡 Band analysis of a hydrophone recording");
     I18n::reg("ae_u3s",
@@ -178,7 +176,7 @@ const bool s_i18n = [] {
     I18n::reg("ae_tab_analyze", "解析", "Analyze");
 
     // 編集
-    I18n::reg("ae_sec_edit", "基本編集 / Basic edits", "Basic edits");
+    I18n::reg("ae_sec_edit", "基本編集", "Basic edits");
     I18n::reg("ae_trim", "✂ 選択範囲を切出し", "✂ Trim to selection");
     I18n::reg("ae_delete", "🗑 選択範囲を削除", "🗑 Delete selection");
     I18n::reg("ae_silence", "無音化", "Silence");
@@ -209,7 +207,7 @@ const bool s_i18n = [] {
               "Repeated selection %1 times");
 
     // クロスフェード連結
-    I18n::reg("ae_sec_concat", "クロスフェード連結 / Crossfade append",
+    I18n::reg("ae_sec_concat", "クロスフェード連結",
               "Crossfade append");
     I18n::reg("ae_concat_overlap", "重なり", "Overlap");
     I18n::reg("ae_concat_load", "📁 WAVを読込んで末尾に連結",
@@ -231,7 +229,7 @@ const bool s_i18n = [] {
               "(44100 / 48000 Hz etc.) with another tool first");
 
     // サンプルレート変換
-    I18n::reg("ae_sec_src", "サンプルレート変換 / Sample-rate conversion",
+    I18n::reg("ae_sec_src", "サンプルレート変換",
               "Sample-rate conversion");
     I18n::reg("ae_src_rate", "変換先", "Target rate");
     I18n::reg("ae_src_custom", "任意…", "Custom…");
@@ -250,7 +248,7 @@ const bool s_i18n = [] {
               "No conversion needed (same sample rate)");
 
     // 信号生成
-    I18n::reg("ae_sec_gen", "信号生成 / Signal generator", "Signal generator");
+    I18n::reg("ae_sec_gen", "信号生成", "Signal generator");
     I18n::reg("ae_gen_kind", "種類", "Kind");
     I18n::reg("ae_gen_sweep", "指数スイープ ESS (IR測定の標準)",
               "Exponential sweep ESS (standard for IR measurement)");
@@ -278,7 +276,7 @@ const bool s_i18n = [] {
     I18n::reg("ae_gen_sweep_bad",
               "スイープには 0 < 開始周波数 < 終了周波数 が必要です",
               "Sweeps need 0 < start frequency < end frequency");
-    I18n::reg("ae_sec_hall", "ホール解析との連携 / Link to hall analysis",
+    I18n::reg("ae_sec_hall", "ホール解析との連携",
               "Link to hall analysis");
     I18n::reg("ae_hall_hint",
         "生成したスイープを書出して実測に使用 → 録音WAVを読込 → 解析タブで "
@@ -290,7 +288,7 @@ const bool s_i18n = [] {
               "🎧 Auralize with simulated IR (convolution)");
 
     // エフェクト
-    I18n::reg("ae_sec_filter", "フィルタ / Filters", "Filters");
+    I18n::reg("ae_sec_filter", "フィルタ", "Filters");
     I18n::reg("ae_fx_freq", "周波数", "Frequency");
     I18n::reg("ae_fx_gain", "ゲイン", "Gain");
     I18n::reg("ae_fx_eq", "ピーキングEQ", "Peaking EQ");
@@ -307,15 +305,15 @@ const bool s_i18n = [] {
     I18n::reg("ae_st_hs", "ハイシェルフ %1Hz %2dB", "High shelf %1 Hz %2 dB");
     I18n::reg("ae_st_notch", "ノッチ %1Hz", "Notch %1 Hz");
     I18n::reg("ae_st_bp", "バンドパス %1Hz", "Band-pass %1 Hz");
-    I18n::reg("ae_sec_dyn", "ダイナミクス / Dynamics", "Dynamics");
+    I18n::reg("ae_sec_dyn", "ダイナミクス", "Dynamics");
     I18n::reg("ae_fx_thr", "閾値", "Threshold");
     I18n::reg("ae_fx_ratio", "レシオ", "Ratio");
     I18n::reg("ae_fx_comp", "コンプレッサ適用", "Apply compressor");
     I18n::reg("ae_st_comp", "コンプレッサ %1dB %2:1", "Compressor %1 dB %2:1");
-    I18n::reg("ae_sec_time_fx", "空間系 / Time-based", "Time-based");
+    I18n::reg("ae_sec_time_fx", "空間系", "Time-based");
     I18n::reg("ae_fx_delay", "ディレイ", "Delay");
     I18n::reg("ae_fx_fb", "FB", "FB");
-    I18n::reg("ae_fx_mix", "Mix", "Mix");
+    I18n::reg("ae_fx_mix", "混ぜる割合", "Mix");
     I18n::reg("ae_fx_apply", "適用", "Apply");
     I18n::reg("ae_st_delay", "ディレイ %1ms", "Delay %1 ms");
     I18n::reg("ae_fx_reverb", "リバーブ", "Reverb");
@@ -326,7 +324,7 @@ const bool s_i18n = [] {
         "入れれば、そのホールの響きを試聴できます。",
         "▸ Synthesizes an IR and convolves it (ConvolutionEngine). Enter the "
         "RT from the hall analysis to audition that hall's reverberance.");
-    I18n::reg("ae_sec_timescale", "時間軸 / Time", "Time");
+    I18n::reg("ae_sec_timescale", "時間軸", "Time");
     I18n::reg("ae_fx_rate", "速度", "Rate");
     I18n::reg("ae_fx_rate_apply", "適用 (ピッチ連動)", "Apply (pitch follows)");
     I18n::reg("ae_st_rate", "速度 ×%1", "Rate ×%1");
@@ -345,7 +343,7 @@ const bool s_i18n = [] {
         "▸ OLA/グラニュラー方式。可聴化の再生速度調整やドップラー模擬に。",
         "▸ OLA / granular method. For playback-speed adjustment of "
         "auralizations and Doppler emulation.");
-    I18n::reg("ae_sec_nr", "ノイズリダクション / Spectral denoise",
+    I18n::reg("ae_sec_nr", "ノイズリダクション",
               "Spectral denoise");
     I18n::reg("ae_nr_learn", "🎙 選択範囲をノイズとして学習",
               "🎙 Learn noise from selection");
@@ -362,15 +360,15 @@ const bool s_i18n = [] {
         "(2048点, 75%OL)。",
         "▸ Steps: select a silent (noise-only) part → learn → apply. "
         "Spectral gate (2048 pt, 75% OL).");
-    I18n::reg("ae_sec_stereo", "ステレオ / Stereo & phase", "Stereo & phase");
+    I18n::reg("ae_sec_stereo", "ステレオ", "Stereo & phase");
     I18n::reg("ae_stereo_mono", "モノラル化", "Mono");
     I18n::reg("ae_stereo_swap", "L/R入替", "Swap L/R");
-    I18n::reg("ae_stereo_side", "Side抽出", "Extract side");
+    I18n::reg("ae_stereo_side", "サイド成分の抽出", "Extract side");
     I18n::reg("ae_stereo_widen", "ワイド化 ×1.6", "Widen ×1.6");
     I18n::reg("ae_stereo_invl", "L位相反転", "Invert L phase");
 
     // 解析
-    I18n::reg("ae_sec_win", "窓関数 / Window function", "Window function");
+    I18n::reg("ae_sec_win", "窓関数", "Window function");
     I18n::reg("ae_win", "窓", "Window");
     I18n::reg("ae_win_info", "メインローブ %1 bin · サイドローブ %2 dB · %3",
               "Main lobe %1 bin · sidelobe %2 dB · %3");
@@ -379,7 +377,7 @@ const bool s_i18n = [] {
         "Flat-top、微小信号検出は Blackman-Harris 推奨。",
         "▸ Applies to both the spectrogram and spectrum analysis. Flat-top "
         "for level metering, Blackman-Harris for low-level detection.");
-    I18n::reg("ae_sec_analyze", "解析 / Analysis", "Analysis");
+    I18n::reg("ae_sec_analyze", "解析", "Analysis");
     I18n::reg("ae_analyze_go", "📊 選択範囲を解析", "📊 Analyze selection");
     I18n::reg("ae_analyze_hint", "スペクトル + レベル + Schroeder残響指標",
               "Spectrum + levels + Schroeder reverberation metrics");
@@ -409,12 +407,12 @@ const bool s_i18n = [] {
     I18n::reg("ae_m_linear", "線形減衰", "Linear decay");
     I18n::reg("ae_m_range_short", "減衰が不足 (範囲を IR に合わせて選択)",
               "Insufficient decay (select an IR-like range)");
-    I18n::reg("ae_sec_spectrum", "スペクトル / Spectrum", "Spectrum");
+    I18n::reg("ae_sec_spectrum", "スペクトル", "Spectrum");
     I18n::reg("ae_spectrum_note", "▸ %1窓 4096点FFT。対数周波数軸。",
               "▸ %1 window, 4096-pt FFT. Log frequency axis.");
     I18n::reg("ae_freq_axis", "f [Hz]", "f [Hz]");
     I18n::reg("ae_db_axis", "dB", "dB");
-    I18n::reg("ae_sec_loud", "ラウドネス / Loudness (ITU-R BS.1770)",
+    I18n::reg("ae_sec_loud", "ラウドネス (ITU-R BS.1770)",
               "Loudness (ITU-R BS.1770)");
     I18n::reg("ae_l_target", "目安", "Guideline");
     I18n::reg("ae_l_integrated", "統合ラウドネス", "Integrated loudness");
@@ -423,10 +421,10 @@ const bool s_i18n = [] {
     I18n::reg("ae_l_range", "ラウドネスレンジ LRA", "Loudness range LRA");
     I18n::reg("ae_l_range_note", "音楽 6〜12 LU", "Music 6-12 LU");
     I18n::reg("ae_l_mom", "モーメンタリー最大", "Momentary max");
-    I18n::reg("ae_l_tp", "True Peak (簡易4x OS)", "True peak (simple 4x OS)");
+    I18n::reg("ae_l_tp", "真のピーク値 (4 倍の簡易オーバーサンプリング)", "True peak (simple 4x OS)");
     I18n::reg("ae_l_tp_over", "⚠ -1dBTP超過", "⚠ exceeds -1 dBTP");
     I18n::reg("ae_l_tp_ok", "OK (≦-1dBTP)", "OK (≤ -1 dBTP)");
-    I18n::reg("ae_sec_bands", "オクターブバンド / 1/1 octave (IEC 61260)",
+    I18n::reg("ae_sec_bands", "オクターブバンド (IEC 61260)",
               "1/1 octave bands (IEC 61260)");
     I18n::reg("ae_bands_note",
         "▸ 中心周波数 [Hz] 別相対レベル [dB]。吸音材選定・NC曲線照合に使用。",
@@ -755,7 +753,7 @@ AudioEditorTab::AudioEditorTab(Project *project, QWidget *parent)
             auto result = std::make_shared<audioedit::AudioBuffer>();
             auto err = std::make_shared<std::string>();
             const audioedit::AudioBuffer buf = m_buf;
-            QThread *th = QThread::create([buf, dst, result, err] {
+            QThread *th = createWorker([buf, dst, result, err] {
                 *result = audioedit::resampleTo(buf, dst, err.get());
             });
             connect(th, &QThread::finished, this,
@@ -1385,7 +1383,7 @@ void AudioEditorTab::runHeavy(
     updateInfo();
     auto result = std::make_shared<audioedit::AudioBuffer>();
     auto err = std::make_shared<std::string>();
-    QThread *th = QThread::create([op, result, err] {
+    QThread *th = createWorker([op, result, err] {
         *result = op(err.get());
     });
     connect(th, &QThread::finished, this,
@@ -1521,7 +1519,7 @@ void AudioEditorTab::runAnalysis()
         std::vector<OctaveBand> bands;
     };
     auto data = std::make_shared<AnalysisData>();
-    QThread *th = QThread::create([buf, a, z, win, data] {
+    QThread *th = createWorker([buf, a, z, win, data] {
         data->m = analyzeLevels(buf, a, z);
         data->spec = spectrum(buf, a, win);
         data->loud = analyzeLoudness(buf);

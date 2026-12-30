@@ -7,13 +7,16 @@
 //   photonic/mzi.*        gdsfactory が書いた MZI のレイアウトとネットリスト
 // SiEPIC の .spi だけは公開の書式に合わせた手書き (独立な書き手が無い)。
 #include "I18n.h"
+#include "core/PhotonicElements.h"
 #include "core/Project.h"
 #include "io/CircuitIO.h"
 #include "io/GdsGeometry.h"
 #include "io/GdsIO.h"
+#include "io/OfdIO.h"
 #include "io/PcbBoard.h"
 #include "io/PhotonicNetlistIO.h"
 #include "io/StrokePath.h"
+#include "io/Touchstone.h"
 #include "optics/PhotonicCircuit.h"
 #include "tabs/CircuitSolversTab.h"
 #include "tabs/LayoutGDSTab.h"
@@ -24,6 +27,7 @@
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QTableWidget>
@@ -517,6 +521,406 @@ static void testPhotonic()
               && p.photonicNetlist().size() == 18, "schematic tab: replaces the table");
     check(!tab.loadNetlistFile(data("layout/hier.gds"))
               && p.photonicNetlist().size() == 18, "schematic tab: a bad file changes nothing");
+
+    // 位相雑音の周波数ごとの分布
+    auto *phase = tab.findChild<QCheckBox *>("sch_phase");
+    auto *res = tab.findChild<QLabel *>("sch_pn_res");
+    auto *plot = tab.findChild<QWidget *>("sch_pn_plot");
+    auto *corner = tab.findChild<QLineEdit *>("sch_pn_fc");
+    auto *f1 = tab.findChild<QLineEdit *>("sch_pn_f1");
+    check(phase && res && plot && corner && f1 && !corner->isEnabled()
+              && plot->isHidden(), "schematic tab: the noise spectrum starts hidden");
+    if (phase && res && plot && corner && f1) {
+        phase->setChecked(true);
+        const QString white = res->text();
+        check(corner->isEnabled() && !plot->isHidden()
+                  && white.contains(QLatin1Char('\n')),
+              "schematic tab: ticking phase noise shows the spectrum");
+        corner->setText("1e5");
+        check(res->text() != white
+                  && res->text().section('\n', 0, 0) == white.section('\n', 0, 0),
+              "schematic tab: the 1/f corner changes the in-band value only");
+        f1->setText("0");
+        check(plot->isHidden() && res->text().contains(I18n::tr("sch_pn_band_bad")),
+              "schematic tab: a range starting at 0 is refused");
+    }
+}
+
+// ── 光回路の全体応答 (optics/PhotonicNetwork, core/PhotonicElements) ─────────
+static optics::NetPart part(optics::PartKind k, double len = 0, double ratio = 0.5,
+                            double loss = 0, double phase = 0)
+{
+    optics::NetPart p;
+    p.kind = k;
+    p.length_um = len;
+    p.ratio = ratio;
+    p.loss_dB = loss;
+    p.phase_rad = phase;
+    return p;
+}
+
+static bool near(double a, double b, double tol) { return std::fabs(a - b) < tol; }
+
+static void testNetwork()
+{
+    using namespace optics;
+    typedef PartKind K;
+    Waveguide wg;                             // neff 2.44, ng 4.2, 2 dB/cm
+    const double lams[5] = { 1540.0, 1543.7, 1550.0, 1556.2, 1560.0 };
+
+    // 結合器 + 導波路の閉路 = リングの閉形式 (全域通過)
+    {
+        const double L = 62.8;
+        PhotonicNetwork n;
+        // 0 入 1 出 2 結合器 3 周回
+        check(n.build({ part(K::Terminal), part(K::Terminal), part(K::Coupler, 0, 0.0625),
+                        part(K::Waveguide, L) },
+                      { { 0, 0, 2, 0 }, { 2, 2, 1, 0 }, { 2, 3, 3, 0 }, { 3, 1, 2, 1 } }),
+              "network: a ring from parts builds");
+        RingResonator r;
+        r.wg = wg;
+        r.radius_um = L / (2 * M_PI);
+        r.kappa1 = 0.25;
+        bool same = true;
+        for (double l : lams) {
+            const auto b = n.solve(wg, l, 0);
+            same = same && b.size() == 4 && std::abs(b[1] - r.through(l)) < 1e-12;
+        }
+        check(same, "network: coupler + loop equals the ring formula");
+        // 部品としてのリング
+        PhotonicNetwork q;
+        q.build({ part(K::Terminal), part(K::Terminal), part(K::RingAllPass, L, 0.0625) },
+                { { 0, 0, 2, 0 }, { 2, 1, 1, 0 } });
+        check(std::abs(q.solve(wg, 1543.7, 0)[1] - r.through(1543.7)) < 1e-12,
+              "network: the ring element equals the ring formula");
+    }
+    // アド・ドロップと MZI: 部品と、結合器から組んだものが 4 端子とも同じ
+    {
+        const double L = 80.0, d = 37.0, ph = 0.4;
+        const std::vector<NetPart> t(4, part(K::Terminal));
+        const std::vector<NetJoint> ends = { { 0, 0, 4, 0 }, { 1, 0, 4, 1 },
+                                             { 2, 0, 4, 2 }, { 3, 0, 4, 3 } };
+        PhotonicNetwork ring, ringP, mzi, mziP;
+        std::vector<NetPart> p = t;
+        p.push_back(part(K::RingAddDrop, L, 0.1));
+        ring.build(p, ends);
+        // 下の結合器 4 (in=0, thru=2)、上の結合器 5 (add=1, drop=3)、半周 2 本
+        p = t;
+        for (const NetPart &e : { part(K::Coupler, 0, 0.1), part(K::Coupler, 0, 0.1),
+                                  part(K::Waveguide, L / 2), part(K::Waveguide, L / 2) })
+            p.push_back(e);
+        ringP.build(p, { { 0, 0, 4, 0 }, { 2, 0, 4, 2 }, { 1, 0, 5, 0 }, { 3, 0, 5, 2 },
+                         { 4, 3, 6, 0 }, { 6, 1, 5, 1 }, { 5, 3, 7, 0 }, { 7, 1, 4, 1 } });
+        p = t;
+        p.push_back(part(K::Mzi, d, 0.5, 0, ph));
+        mzi.build(p, ends);
+        p = t;
+        for (const NetPart &e : { part(K::Coupler), part(K::Coupler),
+                                  part(K::Phase, 0, 0.5, 0, ph), part(K::Waveguide, d) })
+            p.push_back(e);
+        mziP.build(p, { { 0, 0, 4, 0 }, { 1, 0, 4, 1 }, { 2, 0, 5, 2 }, { 3, 0, 5, 3 },
+                        { 4, 2, 6, 0 }, { 6, 1, 5, 0 }, { 4, 3, 7, 0 }, { 7, 1, 5, 1 } });
+        double worst = 0;
+        for (double l : lams)
+            for (int in = 0; in < 4; ++in) {
+                const auto a = ring.solve(wg, l, in), b = ringP.solve(wg, l, in);
+                const auto c = mzi.solve(wg, l, in), e = mziP.solve(wg, l, in);
+                if (a.empty() || b.empty() || c.empty() || e.empty()) { worst = 1; continue; }
+                for (int k = 0; k < 4; ++k)
+                    worst = std::max({ worst, std::abs(a[k] - b[k]), std::abs(c[k] - e[k]) });
+            }
+        check(worst < 1e-12, "network: ring and MZI elements equal their parts");
+    }
+    // 部分反射 2 枚 = ファブリ・ペロー: T = 1/(1 + F sin²β)、R + T = 1
+    {
+        Waveguide clear = wg;
+        clear.loss_dBcm = 0;
+        const double R = 0.3, L = 50.0, F = 4 * R / ((1 - R) * (1 - R));
+        PhotonicNetwork n;
+        n.build({ part(K::Terminal), part(K::Terminal), part(K::Reflector, 0, R),
+                  part(K::Reflector, 0, R), part(K::Waveguide, L) },
+                { { 0, 0, 2, 0 }, { 2, 1, 4, 0 }, { 4, 1, 3, 0 }, { 3, 1, 1, 0 } });
+        bool ok = true;
+        for (double l : lams) {
+            const double beta = 2 * M_PI * clear.neffAt(l) * L * 1e3 / l;
+            const auto b = n.solve(clear, l, 0);
+            // 反射の位相は両面とも内側から見て同じ符号
+            const double T = 1 / (1 + F * std::pow(std::sin(beta), 2));
+            ok = ok && near(std::norm(b[1]), T, 1e-12)
+                 && near(std::norm(b[0]) + std::norm(b[1]), 1, 1e-12);
+        }
+        check(ok, "network: two reflectors make a Fabry-Perot cavity");
+        // 過剰損失は 1 回通るごとに掛かる
+        PhotonicNetwork a;
+        a.build({ part(K::Terminal), part(K::Terminal), part(K::Loss, 0, 0, 3.0),
+                  part(K::Splitter, 0, 0.8, 1.0) },
+                { { 0, 0, 2, 0 }, { 2, 1, 3, 0 }, { 3, 1, 1, 0 } });
+        check(near(10 * std::log10(std::norm(a.solve(wg, 1550, 0)[1])),
+                   10 * std::log10(0.8) - 4.0, 1e-12) && a.openPorts() == 1,
+              "network: losses add up in dB, an open port is counted");
+    }
+    // 使えない接続
+    {
+        PhotonicNetwork n;
+        std::string why;
+        NetPart x = part(K::Terminal);
+        x.name = "X";
+        check(!n.build({ x, part(K::Terminal), part(K::Terminal) },
+                       { { 0, 0, 1, 0 }, { 0, 0, 2, 0 } }, &why) && why == "X",
+              "network: two links on one port are refused");
+        check(!n.build({ part(K::Coupler, 0, 1.5) }, {})
+                  && !n.build({ part(K::RingAllPass, 0) }, {})
+                  && !n.build({ part(K::Terminal) }, { { 0, 0, 3, 0 } }),
+              "network: impossible values are refused");
+        n.build({ part(K::Coupler), part(K::Terminal) }, { { 0, 0, 1, 0 } });
+        check(n.solve(wg, 1550, 0).empty() && !n.solve(wg, 1550, 1).empty(),
+              "network: light can only enter through a terminal");
+    }
+    // 端子名
+    {
+        check(assignPorts(K::Coupler, { "o1", "o2", "o3", "o4" })
+                      == std::vector<int>({ 0, 1, 3, 2 })
+                  && assignPorts(K::Coupler, { "4", "3", "opt_a2", "x" })
+                         == std::vector<int>({ 3, 2, 1, -1 })
+                  && assignPorts(K::Splitter, { "o3", "in", "opt_b1" })
+                         == std::vector<int>({ 2, 0, 1 })
+                  && assignPorts(K::RingAddDrop, { "drop", "thru", "o2", "3" })
+                         == std::vector<int>({ 3, 2, 3, -1 })
+                  && assignPorts(K::Waveguide, { "out", "left" }) == std::vector<int>({ 1, 0 }),
+              "network: port names");
+    }
+
+    // SAX (独立した回路シミュレータ) との比較。値は tests/data/photonic/sax_reference.py
+    {
+        const double mzi[5] = { 0.931667955718, 0.797477920892, 0.473024670017,
+                                0.166367114138, 0.045100252932 };
+        Project p;
+        PhotonicNetlist f;
+        PhotonicNetlistIO::load(data("photonic/mzi.yml"), f);
+        p.photonicNetlist() = f.rows;
+        p.photonicElements() = f.elements;
+        const pelem::Circuit c = pelem::circuit(p);
+        check(c.problems.isEmpty() && c.terminals == QStringList({ "o1", "o2" })
+                  && c.parts.size() == 18,
+              "network: mzi.yml is ready to compute: " + c.problems.join("; "));
+        PhotonicNetwork n;
+        n.build(c.parts, c.joints);
+        int in = 0, out = 0;
+        for (size_t i = 0; i < c.parts.size(); ++i) {
+            if (c.parts[i].name == "o1") in = int(i);
+            if (c.parts[i].name == "o2") out = int(i);
+        }
+        double worst = 0;
+        for (int i = 0; i < 5; ++i) {
+            const auto b = n.solve(wg, lams[i], in);
+            worst = std::max(worst, b.empty() ? 1.0
+                                              : std::fabs(std::norm(b[size_t(out)]) - mzi[i]));
+        }
+        check(worst < 1e-10, QStringLiteral("network: mzi.yml agrees with SAX (%1)").arg(worst));
+
+        // 結合した 2 つのリングと分岐を、表から
+        const double thru[5] = { 0.986404842779, 0.987451964475, 0.999347992217,
+                                 0.993011323531, 0.99412756749 };
+        const double o2[5] = { 0.00288787445048, 0.00410306467238, 0.000117050018328,
+                               0.00309244884981, 0.00266089647835 };
+        const char *const nets[][2] = {
+            { "in", "c1.in1" }, { "c1.out1", "out" }, { "c1.out2", "wa1.in" },
+            { "wa1.out", "c2.in1" }, { "c2.out1", "wa2" }, { "wa2", "c1.in2" },
+            { "c2.out2", "wb1.in" }, { "wb1.out", "c3.in1" }, { "c3.out1", "wb2.in" },
+            { "wb2.out", "c2.in2" }, { "c3.out2", "wd.in" }, { "wd.out", "y.in" },
+            { "y.out1", "PD1" }, { "y.out2", "PD2" } };
+        p.photonicNetlist().clear();
+        p.photonicElements().clear();
+        for (const auto &w : nets) {
+            PhotonicNetRow r;
+            r.from = w[0];
+            r.to = w[1];
+            p.photonicNetlist() << r;
+        }
+        const auto set = [&](const char *name, const char *type, double len, double ratio) {
+            PhotonicElementRow r;
+            r.name = name;
+            r.type = type;
+            r.length_um = len;
+            r.ratio = ratio;
+            p.photonicElements() << r;
+        };
+        check(pelem::circuit(p).problems.size() >= 8, "network: missing values are listed");
+        set("c1", "coupler", 0, 0.2);
+        set("c2", "coupler", 0, 0.05);
+        set("c3", "coupler", 0, 0.2);
+        set("wa1", "waveguide", 60, 0);
+        set("wa2", "waveguide", 70, 0);
+        set("wb1", "waveguide", 61, 0);
+        set("wb2", "waveguide", 72, 0);
+        set("wd", "waveguide", 33, 0);
+        const pelem::Circuit d = pelem::circuit(p);
+        check(d.problems.isEmpty(), "network: hand-typed circuit: " + d.problems.join("; "));
+        n.build(d.parts, d.joints);
+        worst = 0;
+        for (int i = 0; i < 5; ++i) {
+            const auto b = n.solve(wg, lams[i], 0);
+            for (size_t k = 0; k < d.parts.size() && k < b.size(); ++k) {
+                if (d.parts[k].name == "out")
+                    worst = std::max(worst, std::fabs(std::norm(b[k]) - thru[i]));
+                if (d.parts[k].name == "PD1")
+                    worst = std::max(worst, std::fabs(std::norm(b[k]) - o2[i]));
+            }
+            if (b.empty()) worst = 1;
+        }
+        check(worst < 1e-10, QStringLiteral("network: coupled rings agree with SAX (%1)").arg(worst));
+    }
+
+    // S パラメータの表: 部品から作った表を当てると、部品のときと同じ
+    {
+        const NetPart coupler = part(K::Coupler, 0, 0.3), arm = part(K::Waveguide, 40);
+        const auto table = [&](const NetPart &from, int points, bool flip) {
+            auto t = std::make_shared<SParamTable>();
+            t->ports = from.ports();
+            for (int i = 0; i < points; ++i) {
+                const double f = 299792458e9 * (1 / 1565.0
+                                 + (1 / 1535.0 - 1 / 1565.0) * i / (points - 1));
+                t->freq_Hz.push_back(f);
+                t->s.push_back(partMatrix(from, wg, 299792458e9 / f));
+                if (flip) for (cplx &v : t->s.back()) v = std::conj(v);
+            }
+            return t;
+        };
+        NetPart d1 = part(K::Data), d2 = part(K::Data);
+        d1.data = table(coupler, 5, false);
+        d2.data = table(arm, 301, false);
+        const std::vector<NetJoint> j = { { 0, 0, 2, 0 }, { 2, 2, 1, 0 }, { 2, 3, 3, 0 },
+                                          { 3, 1, 2, 1 } };
+        PhotonicNetwork a, b;
+        a.build({ part(K::Terminal), part(K::Terminal), coupler, arm }, j);
+        check(b.build({ part(K::Terminal), part(K::Terminal), d1, d2 }, j),
+              "network: S-parameter tables build");
+        double worst = 0;
+        for (double l : lams) {
+            const auto x = a.solve(wg, l, 0), y = b.solve(wg, l, 0);
+            worst = std::max(worst, y.empty() ? 1.0 : std::abs(x[1] - y[1]));
+        }
+        check(worst < 1e-5, QStringLiteral("network: tables equal the parts (%1)").arg(worst));
+        check(b.solve(wg, 1534.9, 0).empty() && b.solve(wg, 1565.1, 0).empty()
+                  && !b.solve(wg, 1535.0, 0).empty() && !b.solve(wg, 1565.0, 0).empty()
+                  && near(d2.data->lambdaMin_nm(), 1535, 1e-9),
+              "network: no extrapolation beyond the table");
+        double mean = 0, big = 0;
+        d2.data->phaseStep(&mean, &big);
+        const bool forward = mean < 0 && big < 0.2;
+        table(arm, 301, true)->phaseStep(&mean, &big);
+        check(forward && mean > 0, "network: the sign convention can be told apart");
+        SParamTable bad = *d2.data;
+        std::swap(bad.freq_Hz[0], bad.freq_Hz[1]);
+        check(!bad.valid(), "network: a table must be ascending");
+
+        // ファイルから: 向きのある 2 端子 (1 → 2 だけ通す) と番号の割り当て
+        QTemporaryDir dir;
+        TouchstoneData t;
+        t.ports = 2;
+        for (double l : { 1570.0, 1550.0, 1530.0 }) {
+            t.freqHz << 299792458e9 / l;
+            t.s << QVector<cplx>{ 0.1, 0.0, 0.8, 0.2 };      // S21 = 0.8
+        }
+        const QString file = dir.filePath("iso.s2p");
+        check(Touchstone::writeSnp(file, t), "network: writes the table");
+        Project p;
+        p.photonicNetlist().clear();
+        for (const auto &w : { qMakePair(QString("LASER"), QString("X.in")),
+                               qMakePair(QString("X.out"), QString("PD")) }) {
+            PhotonicNetRow r;
+            r.from = w.first;
+            r.to = w.second;
+            p.photonicNetlist() << r;
+        }
+        SchematicTab tab(&p);
+        tab.assignSParameters("X", file);
+        auto *run = tab.findChild<QPushButton *>("sch_nw_run");
+        auto *result = tab.findChild<QLabel *>("sch_nw_result");
+        check(run->isEnabled(), "schematic tab: an S-parameter file fills an element");
+        run->click();
+        check(result->text().contains("PD -1.94 dB") && result->text().contains("-20.00 dB"),
+              "schematic tab: S21 and S11 are used: " + result->text());
+        p.photonicElements()[0].ports = "1=out, 2=in";       // 逆向きに置く
+        const pelem::Circuit c = pelem::circuit(p);
+        PhotonicNetwork n;
+        n.build(c.parts, c.joints);
+        const auto back = n.solve(wg, 1550, 0);
+        check(back.size() == 3 && std::abs(back[2]) == 0 && near(std::abs(back[0]), 0.2, 1e-12),
+              "schematic tab: the file ports can be swapped");
+        const QString saved = dir.filePath("a.ofdx");
+        Project q;
+        check(OfdxIO::save(saved, p) && OfdxIO::load(saved, q)
+                  && q.photonicElements().value(0).file == file, "schematic tab: the file is saved");
+        QFile f(dir.filePath("col.s2p"));
+        f.open(QIODevice::WriteOnly);
+        f.write("# Hz S MA R 50\n1.9e14 0.1 0 0.8 0\n1.95e14 0.1 0 0.8 0\n");
+        f.close();
+        QString why;
+        check(!pelem::sparam(f.fileName(), &why) && !why.isEmpty()
+                  && !pelem::sparam(dir.filePath("none.s2p"), &why),
+              "network: a file with one column is refused");
+    }
+
+    // 名前からの推測と、ファイルの寸法
+    check(pelem::guess("LASER1").type == "terminal" && pelem::guess("PD2").type == "terminal"
+              && pelem::guess("RING1").type == "ring_adddrop"
+              && pelem::guess("a", "grating_coupler_te").type == "loss"
+              && std::isnan(pelem::guess("a", "grating_coupler_te").loss_dB)
+              && pelem::guess("a", "mmi1x2").type == "splitter"
+              && pelem::guess("a", "bend_euler").type == "waveguide"
+              && pelem::guess("a", "coupler").type == "coupler"
+              && std::isnan(pelem::guess("a", "coupler").ratio)
+              && pelem::guess("X9").type.isEmpty(),
+          "network: element types from names");
+    {
+        PhotonicNetlist f;
+        PhotonicNetlistIO::parse(".subckt M a b\n w1 a n1 ebeam_wg wg_length=67.5u\n"
+                                 " w2 n1 b ebeam_wg wg_length=1e-4 points=\"[1,2]\"\n.ends\n", f);
+        check(f.elements.size() == 2 && near(f.elements[0].length_um, 67.5, 1e-9)
+                  && near(f.elements[1].length_um, 100, 1e-9), "network: lengths from .spi");
+    }
+
+    // 画面: 既定の回路は寸法が足りないので計算できない → 入れると計算できる
+    Project p;
+    SchematicTab tab(&p);
+    auto *run = tab.findChild<QPushButton *>("sch_nw_run");
+    auto *todo = tab.findChild<QLabel *>("sch_nw_problems");
+    auto *elems = tab.findChild<QTableWidget *>("sch_nw_elems");
+    auto *result = tab.findChild<QLabel *>("sch_nw_result");
+    check(run && todo && elems && result && !run->isEnabled()
+              && todo->text().contains("MZI1") && elems->rowCount() == 6
+              && p.photonicElements().isEmpty(), "schematic tab: missing values block the run");
+    if (!run || !todo || !elems || !result) return;
+    const auto type = [&](const char *name, int col, const char *text) {
+        for (int i = 0; i < elems->rowCount(); ++i)
+            if (elems->item(i, 0)->text() == QLatin1String(name)) elems->item(i, col)->setText(text);
+        QApplication::processEvents();
+    };
+    type("MZI1", 2, "50");
+    type("RING1", 2, "60");
+    type("RING1", 3, "0.1");
+    check(run->isEnabled() && p.photonicElements().size() == 2, "schematic tab: values are stored");
+    run->click();
+    check(result->text().contains("PD1") && result->text().contains("PD2")
+              && !tab.findChild<QWidget *>("sch_nw_plot")->isHidden(),
+          "schematic tab: the circuit is computed");
+    // 保存して読み直す (未入力の値も)
+    QTemporaryDir dir;
+    p.photonicElements()[1].ports = "drop=thru, thru=drop";
+    const QString file = dir.filePath("a.ofdx");
+    Project q;
+    check(OfdxIO::save(file, p) && OfdxIO::load(file, q) && q.photonicElements().size() == 2
+              && q.photonicElements()[0].length_um == 50 && std::isnan(q.photonicElements()[0].ratio)
+              && q.photonicElements()[1].ports == p.photonicElements()[1].ports
+              && q.photonicNetlist().size() == 5, "schematic tab: elements round-trip");
+    check(pelem::portText(q, q.photonicElements()[1]) == "in=in, thru=drop, drop=thru",
+          "schematic tab: ports can be reassigned: "
+              + pelem::portText(q, q.photonicElements()[1]));
+    q.photonicElements()[1].ports = "drop=thru";     // 元の drop は宙に浮く
+    check(pelem::portText(q, q.photonicElements()[1]) == "in=in, drop=thru, ?=drop"
+              && !pelem::circuit(q).problems.isEmpty(),
+          "schematic tab: one port cannot be assigned twice");
 }
 
 // 引数があるとき: 1 枚の基板のレイヤーごとの面積を出す (KiCad との突き合わせ用)
@@ -544,6 +948,7 @@ int main(int argc, char **argv)
     testGds();
     testBoards();
     testPhotonic();
+    testNetwork();
     std::printf("circuit_files: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

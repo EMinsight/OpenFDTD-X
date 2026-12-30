@@ -46,6 +46,10 @@ struct SolveOptions {
     int    modes = 4;                  // 求めるモード数
     int    maxSteps = 4000;            // 1 モードあたりの上限反復
     double tol = 1e-9;                 // neff の相対収束判定
+    // 左端を対称面にする (面はセルの境界)。+1 = 偶 (左右で同じ符号) / -1 = 奇。
+    // 左右対称な 2 本の導波路は 2 つの超モードの neff が近く、一緒に解くと収束しにくい。
+    // 半分だけを偶・奇で解くと、どちらもその断面の基本モードになる。0 = 従来の Dirichlet
+    int    leftMirror = 0;
 };
 
 // λ [um] で解く。neff 降順に最大 opt.modes 個。

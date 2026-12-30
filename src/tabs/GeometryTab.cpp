@@ -62,31 +62,31 @@ struct Tr { const char *key; const char *ja; const char *en; };
 
 const Tr kTr[] = {
     // ── 3Dモデル取込 / Import 3D CAD model ─────────────────────────────────
-    { "geoc_import_section", "3Dモデル取込 / Import 3D CAD model",
+    { "geoc_import_section", "3Dモデル取込",
       "Import 3D CAD model" },
     { "geoc_file", "ファイル", "File" },
     { "geoc_browse", "📁 参照…", "📁 Browse…" },
     { "geoc_fmt_class", "形式分類", "Format class" },
     { "geoc_fmt_cad", "CAD (B-rep):", "CAD (B-rep):" },
     { "geoc_fmt_mesh", "メッシュ:", "Mesh:" },
-    { "geoc_fmt_eda", "2D/EDA:", "2D/EDA:" },
+    { "geoc_fmt_eda", "基板・2D:", "2D/EDA:" },
     { "geoc_cad_hint_ok",
       "▸ STEP / IGES / BREP は変換ツール ofdx_step2mesh で三角形にしてから"
       "取り込みます。部品名とアセンブリの経路を残し、長さはファイルの単位から"
-      "m へ換算します。Parasolid / SAT / 3MF は未対応です。",
+      "m へ換算します。Parasolid / SAT は未対応です。",
       "▸ STEP / IGES / BREP files are turned into triangles by the "
       "ofdx_step2mesh converter first. Part names and the assembly path are "
       "kept, and lengths are converted from the file's unit to metres. "
-      "Parasolid, SAT and 3MF are not supported." },
+      "Parasolid and SAT are not supported." },
     { "geoc_cad_hint_none",
       "▸ STEP / IGES / BREP の取込には変換ツール ofdx_step2mesh が要りますが、"
       "見つかりません。cmake に -DBUILD_STEP2MESH=ON を付けてビルドするか "
       "(OpenCASCADE が必要)、環境変数 OFDX_STEP2MESH に実行ファイルのパスを"
-      "設定してください。STL / OBJ / PLY はそのまま取り込めます。",
+      "設定してください。STL / OBJ / PLY / 3MF はそのまま取り込めます。",
       "▸ Importing STEP / IGES / BREP needs the ofdx_step2mesh converter, "
       "which was not found. Build with -DBUILD_STEP2MESH=ON (OpenCASCADE "
       "required) or point the OFDX_STEP2MESH environment variable at the "
-      "executable. STL / OBJ / PLY can be imported as they are." },
+      "executable. STL / OBJ / PLY / 3MF can be imported as they are." },
     { "geoc_cad_running", "%1 を変換中…", "Converting %1…" },
     { "geoc_cad_cancel", "中止", "Cancel" },
     { "geoc_cad_cancelled", "変換を中止しました (取込済みのモデルは変えていません)。",
@@ -121,13 +121,13 @@ const Tr kTr[] = {
       "wavelength at the highest frequency. With curvature-adaptive "
       "refinement off, the angular deflection is ignored and only the linear "
       "deflection is used." },
-    { "geoc_file_ph", "例: antenna.step (STEP / IGES / STL / OBJ / PLY)",
-      "e.g. antenna.step (STEP / IGES / STL / OBJ / PLY)" },
+    { "geoc_file_ph", "例: antenna.step (STEP / IGES / STL / OBJ / PLY / 3MF)",
+      "e.g. antenna.step (STEP / IGES / STL / OBJ / PLY / 3MF)" },
 
     // ── マウス操作 / Mouse shortcuts ────────────────────────────────────────
     // 実装済みの操作のみ掲載する (Viewport3D::mouse*Event / wheelEvent 準拠)。
     // モック由来の選択/ギズモ/スナップ等は未実装のため表から除外し注記に集約。
-    { "geoc_mouse_section", "マウス操作 / Mouse shortcuts", "Mouse shortcuts" },
+    { "geoc_mouse_section", "マウス操作", "Mouse shortcuts" },
     { "geoc_col_op", "操作", "Action" },
     { "geoc_col_key", "キー / マウス", "Key / mouse" },
     { "geoc_col_effect", "動作", "Effect" },
@@ -150,7 +150,7 @@ const Tr kTr[] = {
       "Use the Unit transform section above to edit units." },
 
     // ── STEP テセレーション / Tessellation (OCCT) ───────────────────────────
-    { "geoc_tess_section", "STEP テセレーション / Tessellation (OCCT)",
+    { "geoc_tess_section", "STEP テセレーション (OCCT)",
       "Tessellation (OCCT)" },
     { "geoc_tess_hint",
       "B-rep の滑らかな曲面を三角形メッシュに変換。FDTDのボクセル化に必要。",
@@ -170,7 +170,7 @@ const Tr kTr[] = {
 
     // ── アセンブリツリー / Assembly tree ────────────────────────────────────
     // 取込済みモデルの実測値と部品の階層
-    { "geoc_asm_section", "アセンブリツリー / Assembly tree", "Assembly tree" },
+    { "geoc_asm_section", "アセンブリツリー", "Assembly tree" },
     { "geoc_asm_hint",
       "取込済みメッシュの構成を表示します (実測値)。",
       "Shows the structure of the imported mesh (measured values)." },
@@ -186,7 +186,7 @@ const Tr kTr[] = {
       "▸ STEP / IGES files show their part names and assembly hierarchy. OBJ "
       "groups (g / o / usemtl) count as parts; STL / PLY are single meshes, "
       "so they show as one part." },
-    { "geoc_asm_root_fmt", "1 mesh · %1 三角形 · 単位=m",
+    { "geoc_asm_root_fmt", "1 メッシュ · %1 三角形 · 単位=m",
       "1 mesh · %1 triangles · unit=m" },
     { "geoc_asm_tri", "三角形数", "Triangles" },
     { "geoc_asm_vert", "頂点数 (溶接後)", "Vertices (welded)" },
@@ -248,12 +248,12 @@ const Tr kTr[] = {
       "number in the parts table." },
 
     // ── 配置・変換 / Placement ──────────────────────────────────────────────
-    { "geoc_place_section", "配置・変換 / Placement", "Placement" },
+    { "geoc_place_section", "配置・変換", "Placement" },
     { "geoc_place_unit", "単位", "Unit" },
     { "geoc_place_scale", "× スケール", "× scale" },
     { "geoc_place_offset", "オフセット (x,y,z)", "Offset (x,y,z)" },
     { "geoc_place_rot", "回転 (XYZ)", "Rotation (XYZ)" },
-    { "geoc_place_center", "モデル bbox 中心を原点に整列",
+    { "geoc_place_center", "モデルの外接箱の中心を原点に整列",
       "Align the model bbox centre with the origin" },
     { "geoc_place_autoaxis", "主軸を自動検出", "Auto-detect principal axes" },
     { "geoc_place_hint",
@@ -267,7 +267,7 @@ const Tr kTr[] = {
     // ── ジオメトリ修復 / Healing ────────────────────────────────────────────
     // 「検出」は io/MeshDiagnostics が取込メッシュから実計算した値。
     // 「修復」(縫合・法線統一・デシメーション) は未実装 — 検出のみ。
-    { "geoc_heal_section", "ジオメトリ検査 / Mesh check",
+    { "geoc_heal_section", "ジオメトリ検査",
       "Mesh check" },
     { "geoc_heal_hint",
       "取込メッシュの位相・幾何を実際に検査します。ボクセル化 (内外判定) は"
@@ -315,24 +315,28 @@ const Tr kTr[] = {
       "▸ Vertex weld tolerance: %1 m (bbox diagonal × 1e-6)" },
     { "geoc_vox_inout_hint",
       "レイの偶奇は閉じたメッシュでは厳密で速い。巻き数は穴があっても崩れ"
-      "ませんが、法線の向きが揃っていることが前提です (揃っていなければ"
+      "ませんが、三角形が多いと遅くなります。SDF は最も近い面の法線で決めるので"
+      "速く、穴の近くだけが不確かになります。巻き数と SDF は、法線の向きが揃って"
+      "いることが前提です (揃っていなければ"
       "「ジオメトリ修復」を先に実行してください)。",
       "Ray parity is exact and fast on a closed mesh. The winding number "
-      "survives holes, but it requires consistently oriented normals — run "
-      "\"Repair geometry\" first if they are not." },
+      "survives holes but is slow with many triangles. SDF uses the normal of "
+      "the nearest face, so it is fast and only uncertain near a hole. Winding "
+      "and SDF require consistently oriented normals — run \"Repair geometry\" "
+      "first if they are not." },
     { "geoc_vox_wind_needs_normals",
-      "法線の向きが揃っていません (不一致な辺が %1 本)。一般化巻き数は"
-      "向きが揃っていることが前提で、このままでは全セルが「外」と判定されます。"
+      "法線の向きが揃っていません (不一致な辺が %1 本)。巻き数と SDF は"
+      "向きが揃っていることが前提で、このままでは内外を誤ります。"
       "「ジオメトリ修復」で法線を統一してから実行してください "
       "(またはレイの偶奇を選んでください)。",
       "The normals are not consistently oriented (%1 inconsistent edges). The "
-      "generalized winding number requires a consistent orientation; as it is, "
-      "every cell would be classified as outside. Run \"Repair geometry\" to "
+      "winding number and SDF require a consistent orientation; as it is, cells "
+      "would be misclassified. Run \"Repair geometry\" to "
       "unify the normals first (or choose ray parity)." },
     { "geoc_vox_engine_note",
-      "▸ 内外判定 (レイ/巻き数)・部分体積率・「連続セルをまとめる」・空間索引は"
+      "▸ 内外判定・部分体積率・「連続セルをまとめる」・空間索引は"
       "実際に効きます。表面処理の共形・サブセル、GPU はエンジン未実装です。",
-      "▸ The inside test (ray / winding), the partial volume fraction, "
+      "▸ The inside test, the partial volume fraction, "
       "\"merge runs\" and the spatial index really take effect. Conformal and "
       "sub-cell surface handling and the GPU are not implemented in the "
       "engine." },
@@ -387,7 +391,7 @@ const Tr kTr[] = {
     { "geoc_heal_next", "後処理: ボクセル化へ", "Next: voxelization" },
 
     // ── 物性値割当 / Material mapping ───────────────────────────────────────
-    { "geoc_map_section", "物性値割当 / Material mapping",
+    { "geoc_map_section", "物性値割当",
       "Material mapping" },
     { "geoc_map_method", "割当方法", "Method" },
     { "geoc_map_single", "単一材質", "Single material" },
@@ -409,7 +413,7 @@ const Tr kTr[] = {
 
     // ── 取込プレビュー / Preview ────────────────────────────────────────────
     // 取込前は実測値が無いので「—」を出す (固定サンプル値は出さない)。
-    { "geoc_prev_section", "取込プレビュー / Preview", "Import preview" },
+    { "geoc_prev_section", "取込プレビュー", "Import preview" },
     { "geoc_prev_dash", "—", "—" },
     { "geoc_prev_tri_fmt", "%1 三角形", "%1 triangles" },
     { "geoc_prev_solid_fmt", "1 ソリッド · 表面積 %1 m²",
@@ -447,7 +451,7 @@ const Tr kTr[] = {
       "not implemented)." },
 
     // ── 取込済みモデル / Imported models ────────────────────────────────────
-    { "geoc_models_section", "取込済みモデル / Imported models",
+    { "geoc_models_section", "取込済みモデル",
       "Imported models" },
     { "geoc_col_name", "名前", "Name" },
     { "geoc_col_format", "形式", "Format" },
@@ -465,7 +469,7 @@ const Tr kTr[] = {
       "(only one model is held at a time)." },
 
     // ── ボクセル化 / Voxelization ───────────────────────────────────────────
-    { "geoc_vox_section", "ボクセル化 / Voxelization", "Voxelization" },
+    { "geoc_vox_section", "ボクセル化", "Voxelization" },
     { "geoc_vox_hint",
       "取込3Dモデルを Yee グリッドに分解します。FDTDで扱える形状 "
       "(直方体ボクセル列) に変換。",
@@ -479,7 +483,7 @@ const Tr kTr[] = {
     { "geoc_vox_delta_hint_uw",  "→ λ/22 @ 3.5 kHz", "→ λ/22 @ 3.5 kHz" },
     { "geoc_vox_inout", "内外判定", "Inside/outside test" },
     { "geoc_vox_ray", "レイキャスト", "Ray cast" },
-    { "geoc_vox_winding", "巻数 (Winding)", "Winding number" },
+    { "geoc_vox_winding", "巻き数", "Winding number" },
     { "geoc_vox_sdf", "SDF (符号付距離)", "SDF (signed distance)" },
     { "geoc_vox_surface", "表面処理", "Surface treatment" },
     { "geoc_vox_stair", "階段近似", "Staircase" },
@@ -499,7 +503,7 @@ const Tr kTr[] = {
       "boundary, more accurate (recommended)　▸ Sub-cell: best for zero-"
       "thickness rigid plates and thin partitions" },
     { "geoc_vox_pvf_label", "部分容積判定", "Partial volume" },
-    { "geoc_vox_pvf", "PVF (Partial Volume Fraction)",
+    { "geoc_vox_pvf", "PVF (部分体積率)",
       "PVF (partial volume fraction)" },
     // 実装は「材質の内挿」ではなく「占有判定を体積率で行う」。
     // .ofd の geometry は直方体単位なので、セルを部分的に埋める表現は持てない。
@@ -573,8 +577,9 @@ const Tr kTr[] = {
       "%2 of %1 cells occupied" },
 
     // ── ボクセル統計 / Voxel statistics ─────────────────────────────────────
-    { "geoc_stat_section", "ボクセル統計 / Voxel statistics",
+    { "geoc_stat_section", "ボクセル統計",
       "Voxel statistics" },
+    { "geoc_unit_cells", "セル", "cells" },
     { "geoc_stat_occ", "占有セル数", "Occupied cells" },
     { "geoc_stat_occ_val", "4,221 / 27,900 (15.1%)", "4,221 / 27,900 (15.1%)" },
     { "geoc_stat_occ_fmt", "%1 / %2 (%3%)", "%1 / %2 (%3%)" },
@@ -596,7 +601,7 @@ const Tr kTr[] = {
     { "geoc_stat_notrun", "— (未実行)", "— (not run yet)" },
 
     // ── メッシュ細分化 / Mesh refinement ────────────────────────────────────
-    { "geoc_ref_section", "メッシュ細分化 / Mesh refinement",
+    { "geoc_ref_section", "メッシュ細分化",
       "Mesh refinement" },
     { "geoc_ref_hint",
       "障害物・微細構造の周辺で局所的にメッシュを細かくします。"
@@ -624,25 +629,29 @@ const Tr kTr[] = {
     { "geoc_ref_lambda", "λ/N 規則", "λ/N rule" },
     { "geoc_ref_lambda_unit", "cells/λ_最小", "cells/λ_min" },
     { "geoc_ref_autocheck", "自動チェック", "Auto check" },
-    { "geoc_ref_showviol", "違反箇所を赤表示", "Highlight violations in red" },
+    { "geoc_ref_showviol", "違反を赤で表示", "Show violations in red" },
     { "geoc_ref_run", "▶ 自動細分化", "▶ Auto-refine" },
     { "geoc_ref_run_tip",
-      "細分化領域の表にある有効な領域を、実際の格子 (xmesh/ymesh/zmesh) へ"
-      "適用します。領域の端が節点になり、内側の分割数が比率倍になります。"
-      "本家の xmesh は元から非均一を表せるので、これはそのまま .ofd に載ります。",
-      "Applies the enabled rows of the refined-region table to the actual mesh "
-      "(xmesh / ymesh / zmesh): the region edges become mesh nodes and the "
-      "divisions inside are multiplied by the ratio. The upstream xmesh key is "
-      "non-uniform already, so this goes straight into the .ofd." },
+      "チェックした対象を物体の形状と材料から探し、下の表の有効な領域と合わせて、"
+      "実際の格子 (xmesh/ymesh/zmesh) を細かくします。範囲の端が節点になり、"
+      "内側の分割数が比率倍になります。格子は直交なので、物体の近くだけでなく、"
+      "その範囲を通る面全体が細かくなります。",
+      "Finds the checked targets from the shapes and materials, adds the enabled "
+      "rows of the table below, and refines the actual mesh (xmesh / ymesh / "
+      "zmesh): the range edges become mesh nodes and the divisions inside are "
+      "multiplied by the ratio. The mesh is a tensor product, so the whole slab "
+      "through each range is refined, not only the part near the object." },
     { "geoc_ref_confirm_title", "自動細分化", "Auto-refine" },
     { "geoc_ref_confirm",
       "格子を細分化します。\n\n"
+      "  対象     %7\n"
       "  セル数   %1 → %2  (%3 倍)\n"
       "  最小セル %4 → %5 mm\n"
       "  隣接セル比 (最大) %6\n\n"
       "元の格子には戻せません (保存前ならファイルを開き直せます)。"
       "続けますか?",
       "The mesh will be refined.\n\n"
+      "  targets    %7\n"
       "  cells      %1 -> %2  (x%3)\n"
       "  smallest   %4 -> %5 mm\n"
       "  neighbour ratio (max) %6\n\n"
@@ -658,8 +667,30 @@ const Tr kTr[] = {
       "細分化しました: セル数 %1 → %2 (%3 倍)、最小セル %4 mm、隣接セル比 %5",
       "Refined: %1 -> %2 cells (x%3), smallest cell %4 mm, neighbour ratio %5" },
     { "geoc_ref_noregion",
-      "有効な細分化領域がありません (下の表で追加してください)。",
-      "There is no enabled refined region - add one in the table below." },
+      "細分化する所がありません。チェックした対象に当たる物体が無く、下の表にも"
+      "有効な領域がありません。",
+      "There is nothing to refine: no object matches the checked targets and the "
+      "table below has no enabled region." },
+    { "geoc_ref_n_edge", "エッジ %1 物体", "edges of %1 object(s)" },
+    { "geoc_ref_n_curve", "湾曲面 %1 物体", "curved surfaces of %1 object(s)" },
+    { "geoc_ref_n_thin", "薄膜 %1 物体", "thin films in %1 object(s)" },
+    { "geoc_ref_n_high", "λ/%2 に足りない材料 %1 物体",
+      "%1 object(s) coarser than λ/%2" },
+    { "geoc_ref_n_region", "領域 %1 行", "%1 region row(s)" },
+    { "geoc_ref_line_warn",
+      "\n\n※ 格子の行が最長 %1 文字になります。Windows 版のカーネルは 1 行 511 "
+      "文字までしか読めないので、遷移幅か比率を下げてください。",
+      "\n\n* The longest mesh line would have %1 characters. The Windows kernel "
+      "reads at most 511 per line - lower the transition width or the ratio." },
+    { "geoc_ref_viol_none", "λ/%1 規則: 足りない所はありません (%2)",
+      "λ/%1 rule: satisfied everywhere (%2)" },
+    { "geoc_ref_viol", "λ/%1 規則に足りない所 (%2): %3",
+      "Coarser than λ/%1 at %2: %3" },
+    { "geoc_ref_viol_bg", "背景 λ/%1", "background λ/%1" },
+    { "geoc_ref_viol_unit", "#%1 %2 λ/%3", "#%1 %2 λ/%3" },
+    { "geoc_ref_viol_more", "ほか %1 件", "%1 more" },
+    { "geoc_ref_viol_nofreq", "λ/N 規則: 周波数が未設定です",
+      "λ/N rule: no frequency is set" },
     { "geoc_ref_nochange",
       "格子は変わりませんでした (領域が範囲外か、比率が 1 です)。",
       "The mesh did not change (the regions are outside the domain, or the "
@@ -675,7 +706,7 @@ const Tr kTr[] = {
       "AMR changes the mesh while the solution evolves, which needs kernel "
       "support - unavailable here." },
     // セル増加は「細分化領域」表の定義と現在の基本格子から数えた実際の値。
-    // 格子そのものは変わらない (細分化エンジン未実装) ので机上値と明記する。
+    // 「自動細分化」を押すまで格子は変わらないので机上値と明記する。
     { "geoc_ref_growth_fmt",
       "セル増加見積り: %1 セル (基本 %2 セル比 %3%) — 領域定義からの机上値",
       "Estimated cell growth: %1 cells (%3% of the %2 base cells) — computed "
@@ -688,7 +719,7 @@ const Tr kTr[] = {
       "Estimated cell growth: — (no mesh defined)" },
 
     // ── 細分化領域 / Refined regions ────────────────────────────────────────
-    { "geoc_regions_section", "細分化領域 / Refined regions",
+    { "geoc_regions_section", "細分化領域",
       "Refined regions" },
     { "geoc_col_region", "領域", "Region" },
     { "geoc_col_ratio", "比率 r", "Ratio r" },
@@ -698,16 +729,16 @@ const Tr kTr[] = {
     { "geoc_rr_new_name", "領域%1", "region%1" },
     { "geoc_rr_nomesh", "— (格子未定義)", "— (no mesh)" },
     { "geoc_rr_note",
-      "▸ 領域の定義は .ofdx に保存されます。格子は「自動細分化」を押したとき"
-      "だけ変わります — 「セル増」は現在の基本格子から数えた見積り "
+      "▸ 領域の定義は .ofdx に保存されます。上の「自動細分化」を押すまで格子は"
+      "変わりません。「セル増」は現在の基本格子から数えた見積り "
       "(領域内セル数 × (r³−1)) で、r > 1 で細かく・r < 1 で粗くなります。",
-      "▸ The region definitions are saved to .ofdx. The grid changes only when "
-      "you press \"Auto-refine\" — \"ΔCells\" is an estimate counted on the "
-      "current base grid (cells inside × (r³−1)); r > 1 refines, r < 1 "
-      "coarsens." },
+      "▸ The region definitions are saved to .ofdx. The mesh changes only when "
+      "you press “Auto-refine” above. \"ΔCells\" is an estimate "
+      "counted on the current base grid (cells inside × (r³−1)); r > 1 "
+      "refines, r < 1 coarsens." },
 
     // ── ユニット編集 / Unit transform (tabs.jsx:409-494) ────────────────────
-    { "geoc_rs_section", "室の形 (音響) / Room shape", "Room shape (acoustics)" },
+    { "geoc_rs_section", "室の形 (音響)", "Room shape (acoustics)" },
     { "geoc_rs_hint",
       "直方体でない室を作る。ソルバ領域 (直方体) の余りを三角柱で埋め、「室の"
       "一部」に指定する (ADR-0017)。作った geometry は普通の行なので後から直せる。"
@@ -749,7 +780,7 @@ const Tr kTr[] = {
       "mesh room” under Room from a model below, then try again. Nothing was changed" },
     { "geoc_rs_cleared", "✓ ここで作った室の一部を %1 個消しました",
       "✓ Removed %1 room part(s) made here" },
-    { "geoc_xf_section", "ユニット編集 / Unit transform", "Unit transform" },
+    { "geoc_xf_section", "ユニット編集", "Unit transform" },
     { "geoc_xf_hint",
       "スライダーはドラッグ中の増分を選択ユニットへ適用し、離すと 0 に戻る "
       "(変更は確定)。回転: 6パラメータ形状は AABB 近似 (90°倍数で厳密)、"
@@ -790,9 +821,9 @@ const Tr kTr[] = {
       "voxelized with the material number in this table (0 leaves it out); with “single "
       "material” the number in the voxelize row is used for everything." },
     { "geoc_map_bycolor_why",
-      "色の付いた部品が 2 つ以上ある STEP / IGES を取り込むと選べます "
+      "色の付いた部品が 2 つ以上ある STEP / IGES / 3MF を取り込むと選べます "
       "(STL / OBJ / PLY の色は読みません)。",
-      "Available after importing a STEP / IGES model with two or more coloured "
+      "Available after importing a STEP / IGES / 3MF model with two or more coloured "
       "parts (colours in STL / OBJ / PLY are not read)." },
     { "geoc_map_bycolor_tip",
       "材料番号を 1 つ変えると、同じ色の部品がまとめて変わります。"
@@ -812,10 +843,6 @@ const Tr kTr[] = {
     { "geoc_vox_bygroup",
       "%1: 部品ごとにボクセル化しました — %2 (合計 %L3 セル / %L4 ブロック)",
       "%1: voxelized per part - %2 (%L3 cells / %L4 bricks in total)" },
-    { "geoc_uw_refine",
-      "この節の細分化の設定 (自動細分化は下の「細分化領域」の表の比率だけを使います)",
-      "the refinement settings in this section (auto-refine uses only the "
-      "ratios in the refined-region table)" },
 };
 
 const bool s_i18n = [] {
@@ -828,6 +855,7 @@ const char kAcc[]   = "#0078D4";
 const char kOk[]    = "#2E8B57";
 const char kWarn[]  = "#B45309";
 const char kMuted[] = "#888888";
+const char kErrColor[] = "#B91C1C";
 
 QLabel *makeHint(const QString &text, QWidget *parent)
 {
@@ -1693,7 +1721,7 @@ static QString modelFilter()
     QStringList globs;
     for (const QString &e : MeshImporter::supportedExtensions() + CadConverter::extensions())
         globs << QStringLiteral("*.") + e;
-    return QStringLiteral("CAD/mesh (%1);;All files (*)").arg(globs.join(QLatin1Char(' ')));
+    return I18n::tr("flt_cad_mesh").arg(globs.join(QLatin1Char(' '))) + ";;" + I18n::tr("flt_all");
 }
 
 // ── 3Dモデル取込: ファイル行 + 対応形式バッジ + 解説 ────────────────────────
@@ -1732,11 +1760,9 @@ void GeometryTab::addCadImportRows(SectionBox *s)
     auto *meshRow = new QHBoxLayout();
     meshRow->setSpacing(6);
     meshRow->addWidget(makeHint(I18n::tr("geoc_fmt_mesh"), s));
-    // 対応済み (アクセント色) は自前パーサのある STL / OBJ / PLY。
-    // 3MF は ZIP (deflate) の展開が要るので未対応のまま (依存を増やさない)
-    for (const char *f : { "STL", "OBJ", "PLY" })
+    // 対応済み (アクセント色) は自前パーサのある形式
+    for (const char *f : { "STL", "OBJ", "PLY", "3MF" })
         meshRow->addWidget(makeBadge(QString::fromLatin1(f), kAcc, s));
-    meshRow->addWidget(makeBadge("3MF", kMuted, s));
     meshRow->addSpacing(8);
     meshRow->addWidget(makeHint(I18n::tr("geoc_fmt_eda"), s));
     for (const char *f : { "GDSII", "DXF", "OASIS" })
@@ -2097,15 +2123,12 @@ QWidget *GeometryTab::buildVoxelSection()
                                I18n::tr("geoc_vox_delta_hint"),
                                &m_voxDeltaHint));
     // 既定はレイの偶奇 (閉じたメッシュでは厳密で速い)。巻き数は穴に強いが
-    // 法線の向きが揃っていることが前提。SDF は未実装。
+    // 法線の向きが揃っていることが前提 (SDF も同じ)。
     s->form()->addRow(I18n::tr("geoc_vox_inout"),
                       segRow(s, &m_voxInside,
                              { I18n::tr("geoc_vox_ray"),
                                I18n::tr("geoc_vox_winding"),
                                I18n::tr("geoc_vox_sdf") }, 0));
-    if (m_voxInside)
-        for (QAbstractButton *b : m_voxInside->buttons())
-            if (m_voxInside->id(b) == 2) tabhelp::markNotImplemented(b, I18n::tr(tabhelp::notimpl::kEngine));
     s->form()->addRow(makeHint(I18n::tr("geoc_vox_inout_hint"), s));
     // 実装済みの表面処理は階段近似のみ (io/Voxelizer) なので既定もそれに合わせる
     s->form()->addRow(I18n::tr("geoc_vox_surface"),
@@ -2192,6 +2215,7 @@ QWidget *GeometryTab::buildVoxelStatsSection()
 }
 
 // ── メッシュ細分化 / Mesh refinement ───────────────────────────────────────
+// 対象の検出は core/MeshTargets、格子の作り直しは core/MeshRefine。
 QWidget *GeometryTab::buildRefineSection()
 {
     auto *s = new SectionBox(I18n::tr("geoc_ref_section"));
@@ -2222,9 +2246,9 @@ QWidget *GeometryTab::buildRefineSection()
     s->form()->addRow(I18n::tr("geoc_ref_ratio"),
                       valueRow(s, m_refRatio, QString(),
                                I18n::tr("geoc_ref_ratio_hint")));
-    m_refTransition = makeIntSpin(s, 1, 50, 5);
+    m_refTransition = makeIntSpin(s, 0, 50, 5);
     s->form()->addRow(I18n::tr("geoc_ref_trans"),
-                      valueRow(s, m_refTransition, "cells",
+                      valueRow(s, m_refTransition, I18n::tr("geoc_unit_cells"),
                                I18n::tr("geoc_ref_trans_hint")));
     m_refLambdaN = makeIntSpin(s, 5, 200, 20);
     s->form()->addRow(I18n::tr("geoc_ref_lambda"),
@@ -2239,8 +2263,17 @@ QWidget *GeometryTab::buildRefineSection()
     cr->addStretch(1);
     s->vbox()->addLayout(cr);
 
-    // 自動細分化は領域表の比率だけを使う — この節の設定はどこにも反映されない
-    s->vbox()->addWidget(tabhelp::unwiredNote(s, I18n::tr("geoc_uw_refine")));
+    // λ/N 規則の判定 (格子・周波数・材料から)
+    m_refViol = new QLabel(s);
+    m_refViol->setObjectName(QStringLiteral("geo_ref_violations"));
+    m_refViol->setWordWrap(true);
+    s->vbox()->addWidget(m_refViol);
+    connect(m_refAutoCheck, &QCheckBox::toggled,
+            this, &GeometryTab::updateMeshViolations);
+    connect(m_refShowViol, &QCheckBox::toggled,
+            this, &GeometryTab::updateMeshViolations);
+    connect(m_refLambdaN, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &GeometryTab::updateMeshViolations);
 
     // サブグリッド / AMR はカーネル側の対応が要る — 理由を添えて無効化する
     if (m_refMethod) {
@@ -2255,6 +2288,7 @@ QWidget *GeometryTab::buildRefineSection()
 
     auto *rr = new QHBoxLayout();
     auto *refineBtn = new QPushButton(I18n::tr("geoc_ref_run"), s);
+    refineBtn->setObjectName(QStringLiteral("geo_ref_run"));
     refineBtn->setToolTip(I18n::tr("geoc_ref_run_tip"));
     connect(refineBtn, &QPushButton::clicked, this, &GeometryTab::runRefine);
     rr->addWidget(refineBtn);
@@ -2268,16 +2302,93 @@ QWidget *GeometryTab::buildRefineSection()
 // ── 細分化領域 / Refined regions ───────────────────────────────────────────
 // Project::refineRegions() (.ofdx へ永続化) を編集する表。領域の定義自体は
 // 利用者の入力データなので実データとして持ち、「セル増」は現在の基本格子
-// (xmesh/ymesh/zmesh) から数えた見積りを表示する。格子が変わるのは
-// 「自動細分化」(runRefine) を押したときだけ。
-// ── 自動細分化: 細分化領域の表 → 実際の格子 ──────────────────────────────
+// (xmesh/ymesh/zmesh) から数えた見積りを表示する。格子は「自動細分化」を
+// 押したときだけ変わる。
+
+// 対象チェックと λ/N の設定を core/MeshTargets の形にする
+MeshTargetOptions GeometryTab::meshTargetOptions() const
+{
+    MeshTargetOptions o;
+    o.edges     = m_refEdge->isChecked();
+    o.curves    = m_refCurve->isChecked();
+    o.thin      = m_refThin->isChecked();
+    o.highIndex = m_refHighEps->isChecked();
+    o.ratio     = m_refRatio->value();
+    o.lambdaDiv = m_refLambdaN->value();
+    const GeneralOpts &g = m_p->general();
+    if (g.hasF1) o.freqHz = std::max(g.f1min, g.f1max);
+    if (g.hasF2) o.freqHz = std::max(o.freqHz, std::max(g.f2min, g.f2max));
+    // メッシュタブの λ/n と同じ速さ
+    if (m_p->activeDomain() == Domain::Acoustic) {
+        o.acoustic = true;
+        o.speed = 343.0;
+    } else if (m_p->activeDomain() == Domain::Underwater) {
+        o.acoustic = true;
+        o.speed = 1500.0;
+    }
+    return o;
+}
+
+void GeometryTab::updateMeshViolations()
+{
+    if (!m_refViol) return;
+    const bool on = m_refAutoCheck->isChecked();
+    m_refViol->setVisible(on);
+    m_refShowViol->setEnabled(on);
+    m_refViol->setStyleSheet(QString());
+    if (!on) return;
+    const MeshTargetOptions o = meshTargetOptions();
+    if (!(o.freqHz > 0.0)) {
+        m_refViol->setText(I18n::tr("geoc_ref_viol_nofreq"));
+        return;
+    }
+    const MeshAxis mesh[3] = { m_p->mesh(0), m_p->mesh(1), m_p->mesh(2) };
+    if (!mesh[0].isValid() || !mesh[1].isValid() || !mesh[2].isValid()) {
+        m_refViol->setText(I18n::tr("geoc_rr_nomesh"));
+        return;
+    }
+    const QString f = QStringLiteral("%1 MHz").arg(o.freqHz * 1e-6, 0, 'g', 6);
+    const QVector<MeshViolation> v =
+        meshViolations(m_p->geometries(), m_p->materials(), mesh, o);
+    if (v.isEmpty()) {
+        m_refViol->setText(I18n::tr("geoc_ref_viol_none").arg(o.lambdaDiv).arg(f));
+        return;
+    }
+    QStringList items;
+    for (const MeshViolation &x : v) {
+        if (items.size() == 6) {
+            items << I18n::tr("geoc_ref_viol_more").arg(v.size() - 6);
+            break;
+        }
+        const QString n = QString::number(x.cellsPerLambda, 'f', 1);
+        items << (x.unit < 0
+                      ? I18n::tr("geoc_ref_viol_bg").arg(n)
+                      : I18n::tr("geoc_ref_viol_unit")
+                            .arg(QString::number(x.unit + 1),
+                                 m_p->geometries()[x.unit].name, n).simplified());
+    }
+    m_refViol->setText(I18n::tr("geoc_ref_viol")
+                           .arg(QString::number(o.lambdaDiv), f,
+                                items.join(QStringLiteral(" / "))));
+    if (m_refShowViol->isChecked())
+        m_refViol->setStyleSheet(QStringLiteral("color:%1;")
+                                     .arg(QLatin1String(kErrColor)));
+}
+
+// ── 自動細分化: 対象チェック + 細分化領域の表 → 実際の格子 ────────────────
 void GeometryTab::runRefine()
 {
-    // 有効な領域を軸ごとの区間へばらす
-    QVector<RefineSpan> spans[3];
+    const MeshAxis mesh[3] = { m_p->mesh(0), m_p->mesh(1), m_p->mesh(2) };
+    const MeshTargetOptions opt = meshTargetOptions();
+    MeshTargets found = detectMeshTargets(m_p->geometries(), m_p->materials(),
+                                          mesh, opt);
+    // 有効な領域を軸ごとの区間へばらして足す
+    QVector<RefineSpan> (&spans)[3] = found.spans;
+    int regions = 0;
     for (const RefineRegion &g : m_p->refineRegions()) {
         if (!g.enabled) continue;
         if (!(g.ratio > 0.0)) continue;
+        ++regions;
         for (int a = 0; a < 3; ++a) {
             RefineSpan sp;
             sp.lo = std::min(g.min_m[a], g.max_m[a]);
@@ -2298,7 +2409,7 @@ void GeometryTab::runRefine()
     qint64 before = 1, after = 1;
     double step = 1.0, minBefore = 1e308, minAfter = 1e308;
     for (int a = 0; a < 3; ++a) {
-        res[a] = refineAxis(m_p->mesh(a), spans[a]);
+        res[a] = refineAxis(m_p->mesh(a), spans[a], m_refTransition->value());
         if (!res[a].valid) {
             QMessageBox::warning(this, I18n::tr("geoc_ref_confirm_title"),
                                  I18n::tr("geoc_ref_nochange"));
@@ -2316,6 +2427,14 @@ void GeometryTab::runRefine()
         return;
     }
 
+    QStringList what;
+    if (found.edges)  what << I18n::tr("geoc_ref_n_edge").arg(found.edges);
+    if (found.curves) what << I18n::tr("geoc_ref_n_curve").arg(found.curves);
+    if (found.thin)   what << I18n::tr("geoc_ref_n_thin").arg(found.thin);
+    if (found.highIndex)
+        what << I18n::tr("geoc_ref_n_high").arg(found.highIndex).arg(opt.lambdaDiv);
+    if (regions)      what << I18n::tr("geoc_ref_n_region").arg(regions);
+
     // 3 軸に掛かるとセル数は比率の 3 乗で効く。押す前に実数で見せる
     QString msg = I18n::tr("geoc_ref_confirm")
                       .arg(groupNum(before), groupNum(after),
@@ -2323,9 +2442,14 @@ void GeometryTab::runRefine()
                                            'f', 1),
                            QString::number(minBefore * 1e3, 'g', 4),
                            QString::number(minAfter * 1e3, 'g', 4),
-                           QString::number(step, 'f', 2));
+                           QString::number(step, 'f', 2),
+                           what.join(QStringLiteral(" / ")));
     if (step > 2.0)
         msg += I18n::tr("geoc_ref_step_warn").arg(QString::number(step, 'f', 2));
+    int line = 0;
+    for (const MeshRefineResult &r : res)
+        line = std::max(line, meshLineLength(r.axis));
+    if (line > 511) msg += I18n::tr("geoc_ref_line_warn").arg(line);
     if (QMessageBox::question(this, I18n::tr("geoc_ref_confirm_title"), msg,
                               QMessageBox::Ok | QMessageBox::Cancel,
                               QMessageBox::Cancel) != QMessageBox::Ok)
@@ -2507,6 +2631,7 @@ void GeometryTab::applyRegionTable()
 void GeometryTab::updateRefineBadge()
 {
     if (!m_refBadge) return;
+    updateMeshViolations();
     const auto &regs = m_p->refineRegions();
     bool any = false;
     double delta = 0.0;
@@ -2586,10 +2711,7 @@ void GeometryTab::startCadImport(const QString &path)
         else if (!error.isEmpty())  m_importInfo->setText(error);
         else if (!rep.valid)        m_importInfo->setText(I18n::tr("geoc_cad_badreport"));
         else {
-            // ツールの出力は必ず m。前のモデルの単位や倍率を持ち越さない
-            if (m_placeUnit && m_placeUnit->button(1)) m_placeUnit->button(1)->setChecked(true);
-            if (m_placeScale) m_placeScale->setValue(1.0);
-            ok = loadMeshFile(obj, path, rep.colors);
+            ok = loadMeshFile(obj, path, rep.colors, true);
             if (ok) m_importInfo->setText(m_importInfo->text() + QLatin1Char('\n')
                                           + cadSummary(rep));
         }
@@ -2631,12 +2753,12 @@ QString GeometryTab::cadSummary(const CadReport &rep) const
 
 // file を読む。source は画面に出す元のファイル (CAD では file が一時 OBJ になる)
 bool GeometryTab::loadMeshFile(const QString &file, const QString &source,
-                               const QHash<QString, QRgb> &colors)
+                               const QHash<QString, QRgb> &colors, bool inMetres)
 {
     ImportedMesh mesh;
     QString err;
     if (!MeshImporter::load(file, mesh, &err)) {
-        m_importInfo->setText("error: " + err);
+        m_importInfo->setText(I18n::tr("err_prefix").arg(err));
         return false;
     }
     if (file != source) {
@@ -2646,6 +2768,12 @@ bool GeometryTab::loadMeshFile(const QString &file, const QString &source,
     if (mesh.hasGroups() && !colors.isEmpty())
         for (const QString &n : mesh.groupNames)
             mesh.groupColors << colors.value(n, 0);
+
+    // 長さが m と分かっているとき、前のモデルの単位や倍率を持ち越さない
+    if (inMetres || mesh.inMetres) {
+        if (m_placeUnit && m_placeUnit->button(1)) m_placeUnit->button(1)->setChecked(true);
+        if (m_placeScale) m_placeScale->setValue(1.0);
+    }
 
     // 変換前の生メッシュを保持し、配置・変換 (placement) を適用したものを
     // プレビュー・計測・ボクセル化に使う (恒等変換なら取込そのまま)。
@@ -2669,6 +2797,9 @@ bool GeometryTab::loadMeshFile(const QString &file, const QString &source,
              QString::number(shown.bbox[1], 'g', 4), QString::number(shown.bbox[4], 'g', 4),
              QString::number(shown.bbox[2], 'g', 4), QString::number(shown.bbox[5], 'g', 4))
         .arg(I18n::tr("ge_voxelize_hint")));
+    if (!mesh.notes.isEmpty())
+        m_importInfo->setText(m_importInfo->text() + QLatin1Char('\n')
+                              + mesh.notes.join(QLatin1Char('\n')));
 
     refreshImportBadges();
     refreshAssemblyTree();
@@ -3275,10 +3406,10 @@ void GeometryTab::preview3dMesh()
 VoxelOptions GeometryTab::currentVoxelOptions() const
 {
     VoxelOptions opt;
-    // 内外判定: 0 = レイの偶奇 / 1 = 一般化巻き数 (2 = SDF は未実装)
+    // 内外判定: 0 = レイの偶奇 / 1 = 一般化巻き数 / 2 = 符号付き距離
     const int inTest = m_voxInside ? m_voxInside->checkedId() : 0;
-    opt.inside = (inTest == 1) ? InsideTest::WindingNumber
-                               : InsideTest::RayParity;
+    opt.inside = inTest == 1 ? InsideTest::WindingNumber
+               : inTest == 2 ? InsideTest::SignedDistance : InsideTest::RayParity;
     opt.mergeRuns = !m_voxMerge || m_voxMerge->isChecked();
     // 部分体積率: 境界セルだけを 4³ = 64 点で再標本化し、体積率 50% 以上を
     // 占有とする (切ると従来どおりセル中心 1 点の判定)
@@ -3295,9 +3426,9 @@ void GeometryTab::voxelizeImported()
 
     const VoxelOptions opt = currentVoxelOptions();
 
-    // 巻き数は法線の向きが揃っていることが前提。揃っていないと + と − が
-    // 打ち消し合って全セルが「外」になるので、黙って走らせず修復へ誘導する。
-    if (opt.inside == InsideTest::WindingNumber && m_diag.valid
+    // 巻き数と符号付き距離は法線の向きが揃っていることが前提。揃っていないと内外を
+    // 誤るので、黙って走らせず修復へ誘導する。
+    if (opt.inside != InsideTest::RayParity && m_diag.valid
         && m_diag.inconsistentEdges > 0) {
         QMessageBox::warning(this, I18n::tr("ge_voxelize_btn"),
                              I18n::tr("geoc_vox_wind_needs_normals")

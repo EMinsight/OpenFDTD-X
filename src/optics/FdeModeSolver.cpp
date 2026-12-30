@@ -412,6 +412,11 @@ std::vector<ModeResult> solveModes(const CrossSection &cs, double lambda_um,
     const bool semiY = (opt.pol == Polarization::SemiVecTM);
     buildDirCoeff(g, eps, 0, semiX, c.xw, c.xc, c.xe);
     buildDirCoeff(g, eps, 1, semiY, c.ys, c.yc, c.yn);
+    if (opt.leftMirror != 0) {
+        // 面の向こうの値 = ± 端のセルの値。面の両側は同じ媒質なので係数は 1/dx²
+        const double add = (opt.leftMirror > 0 ? 1.0 : -1.0) / (g.dx * g.dx);
+        for (int iy = 0; iy < g.ny; ++iy) c.xc[iy * g.nx] += add;
+    }
     c.v.resize(N);
     for (int i = 0; i < N; ++i) c.v[i] = k02 * eps[i];
 

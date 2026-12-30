@@ -33,6 +33,7 @@
 #ifndef OFD_EM_RADIOPROPAGATION_H
 #define OFD_EM_RADIOPROPAGATION_H
 
+#include <string>
 #include <vector>
 
 namespace ofd {
@@ -213,6 +214,29 @@ struct AccessPoint {
 // count <= 0 なら空。
 std::vector<AccessPoint> apRing(int count, double radius_m, double h_m,
                                 double eirpDbm);
+
+// 受信点 1 つでの受信。最も強い局に繋ぎ、残りは同一チャネル干渉とする
+struct PointReception {
+    int    server = -1;         // 繋いだ局の番号 (局が無ければ -1)
+    double bestDbm = 0.0;       // その局からの受信電力 [dBm]
+    double sinrDb = 0.0;
+};
+PointReception receptionAt(const std::vector<AccessPoint> &aps,
+                           double x_m, double y_m, double hRx_m,
+                           double freq_hz, double rxGainDbi, double noiseDbm,
+                           double reflection = 1.0, double minDistance_m = 1.0);
+
+// 折れ線の経路を頂点から等間隔に区切った点。各点に始点からの道のり s_m を付ける。
+// 頂点は必ず含む (曲がり角を飛ばさない)。intervals は全長をおよそ何等分するか。
+struct RoutePoint { double x_m = 0.0, y_m = 0.0, s_m = 0.0; };
+std::vector<RoutePoint> sampleRoute(const std::vector<RoutePoint> &vertices,
+                                    int intervals);
+
+// 「x, y [, 高さ [, EIRP]]」を 1 行に 1 点ずつ書いた文字列を読む。区切りはカンマ・
+// 空白・タブ。空行と # 以降は無視する。数値でない・列数が minCols〜maxCols に
+// 収まらない・有限でない行があれば false にし、その行番号 (1 始まり) を badLine へ。
+bool parsePointRows(const std::string &text, int minCols, int maxCols,
+                    std::vector<std::vector<double>> &rows, int *badLine);
 
 struct MultiCoverage {
     int n = 0;

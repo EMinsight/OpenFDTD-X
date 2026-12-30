@@ -56,46 +56,101 @@ bool distanceToSphere(const raytrace::RayResult &r, double zImage,
 
 } // namespace
 
+Reference reference(const raytrace::System &sys, double epd, double field_deg)
+{
+    Reference ref;
+    if (!sys.isValid()) return ref;
+    bool ok = false;
+    const double zXP = exitPupilZ(sys, &ok);
+    if (!ok) return ref;
+    const double zImage = sys.imageDistance;
+
+    const raytrace::RayResult chief = raytrace::traceRay(sys, epd, field_deg, 0.0, 0.0);
+    if (!chief.ok()) return ref;
+    const double R = std::sqrt(chief.x * chief.x + chief.y * chief.y
+                               + (zImage - zXP) * (zImage - zXP));
+    if (!(R > 1e-9)) return ref;                 // 射出瞳が像面上 (半径 0)
+    double sChief = 0.0;
+    if (!distanceToSphere(chief, zImage, chief.x, chief.y, zXP, R, &sChief))
+        return ref;
+    ref.chiefPath = chief.oplWave - chief.nImage * sChief;
+    ref.exitPupilZ = zXP;
+    ref.radius = R;
+    ref.chiefX = chief.x;
+    ref.chiefY = chief.y;
+    ref.valid = true;
+    return ref;
+}
+
+bool opdAt(const raytrace::System &sys, double epd, double field_deg,
+           const Reference &ref, double px, double py, double *w_mm)
+{
+    const raytrace::RayResult r = raytrace::traceRay(sys, epd, field_deg, px, py);
+    double s = 0.0;
+    if (!r.ok() || !distanceToSphere(r, sys.imageDistance, ref.chiefX, ref.chiefY,
+                                     ref.exitPupilZ, ref.radius, &s))
+        return false;
+    const double path = r.oplWave - r.nImage * s;
+    *w_mm = ref.chiefPath - path;
+    return true;
+}
+
+bool imageNa(const raytrace::System &sys, double epd, double field_deg,
+             const Reference &ref, double *naX, double *naY)
+{
+    if (!ref.valid) return false;
+    // 瞳の点 (px, py) の光線が参照球面を切る点の x / y 座標
+    auto onSphere = [&](double px, double py, double *x, double *y, double *n) {
+        const raytrace::RayResult r = raytrace::traceRay(sys, epd, field_deg, px, py);
+        double s = 0.0;
+        if (!r.ok() || !distanceToSphere(r, sys.imageDistance, ref.chiefX, ref.chiefY,
+                                         ref.exitPupilZ, ref.radius, &s))
+            return false;
+        *x = r.x - s * r.L;
+        *y = r.y - s * r.M;
+        *n = r.nImage;
+        return true;
+    };
+    // 瞳の端がけられる系では、通る所まで内側の光線で測って端まで延ばす
+    for (int k = 10; k >= 1; --k) {
+        const double p = 0.1 * k;
+        double x1, x0, y1, y0, u, n;
+        if (!onSphere(p, 0.0, &x1, &u, &n) || !onSphere(-p, 0.0, &x0, &u, &n)
+            || !onSphere(0.0, p, &u, &y1, &n) || !onSphere(0.0, -p, &u, &y0, &n))
+            continue;
+        *naX = 0.5 * n * std::fabs(x1 - x0) / (p * ref.radius);
+        *naY = 0.5 * n * std::fabs(y1 - y0) / (p * ref.radius);
+        return *naX > 0.0 && *naY > 0.0;
+    }
+    return false;
+}
+
 Map wavefrontMap(const raytrace::System &sys, double epd, double field_deg,
                  int n)
 {
     Map out;
-    if (n < 3 || !sys.isValid()) return out;
-    bool ok = false;
-    const double zXP = exitPupilZ(sys, &ok);
-    if (!ok) return out;
-    const double zImage = sys.imageDistance;
-
-    const raytrace::RayResult chief = raytrace::traceRay(sys, epd, field_deg, 0.0, 0.0);
-    if (!chief.ok()) return out;
-    const double R = std::sqrt(chief.x * chief.x + chief.y * chief.y
-                               + (zImage - zXP) * (zImage - zXP));
-    if (!(R > 1e-9)) return out;                 // 射出瞳が像面上 (半径 0)
-    double sChief = 0.0;
-    if (!distanceToSphere(chief, zImage, chief.x, chief.y, zXP, R, &sChief))
-        return out;
-    const double refChief = chief.oplWave - chief.nImage * sChief;
+    if (n < 3) return out;
+    const Reference ref = reference(sys, epd, field_deg);
+    if (!ref.valid) return out;
 
     out.n = n;
-    out.exitPupilZ = zXP;
-    out.refRadius = R;
-    out.chiefX = chief.x;
-    out.chiefY = chief.y;
+    out.exitPupilZ = ref.exitPupilZ;
+    out.refRadius = ref.radius;
+    out.chiefX = ref.chiefX;
+    out.chiefY = ref.chiefY;
     for (int iy = 0; iy < n; ++iy) {
         for (int ix = 0; ix < n; ++ix) {
             const double px = -1.0 + 2.0 * ix / (n - 1);
             const double py = -1.0 + 2.0 * iy / (n - 1);
             if (px * px + py * py > 1.0 + 1e-12) continue;
-            const raytrace::RayResult r = raytrace::traceRay(sys, epd, field_deg, px, py);
-            double s = 0.0;
-            if (!r.ok() || !distanceToSphere(r, zImage, chief.x, chief.y, zXP, R, &s)) {
+            double w = 0.0;
+            if (!opdAt(sys, epd, field_deg, ref, px, py, &w)) {
                 ++out.failed;
                 continue;
             }
-            const double ref = r.oplWave - r.nImage * s;
             out.px.push_back(px);
             out.py.push_back(py);
-            out.w_mm.push_back(refChief - ref);
+            out.w_mm.push_back(w);
             ++out.traced;
         }
     }

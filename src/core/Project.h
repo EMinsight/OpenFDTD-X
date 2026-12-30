@@ -6,7 +6,9 @@
 // extension-domain settings, then hand both to Runner.
 #pragma once
 
+#include <optional>
 #include <cmath>
+#include <QMap>
 #include <QObject>
 #include <QPair>
 #include <QString>
@@ -15,12 +17,14 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <limits>
 #include "Domain.h"
 #include "Material.h"
 #include "Geometry.h"
 #include "Source.h"
 #include "MeshAxis.h"
 #include "PostOpts.h"
+#include "../acoustics/core/SpeakerPolar.h"
 
 namespace ofd {
 
@@ -162,6 +166,9 @@ struct OpticalOpts {
     // θ = 90°) で意味が違う。既定 0 / 0 = 法線入射 (行を書かない)。
     double rcwaTheta_deg = 0.0;
     double rcwaPhi_deg = 0.0;
+    // 結果を見るときの直線偏光の角度 [deg] (0 = TM (p)、90 = TE (s))。orcwa は TE / TM の
+    // 両方を解くので .ofd には書かない (tabs/GratingPolarizationPanel)
+    double rcwaPsi_deg = 0.0;
     // 層の断面の円・楕円・矩形 (rcwashape 行)。既定は空 = 出力しない。形状が
     // あれば 2D 格子で書き出す (rcwaNeeds2D)。
     QVector<RcwaShape> rcwaShapes;
@@ -175,10 +182,18 @@ struct OpticalOpts {
     QVector<LensSurfaceRow> lensSurfaces;
 
     // BPM
-    int     bpmAlgorithm = 0;     // 0=FFT, 1=FDM, 2=Wide-Angle Padé
+    int     bpmAlgorithm = 0;     // 0=FFT, 1=FDM, 2=Wide-Angle Padé, 3=同 (x, y を分離しない)
     double  bpmDz = 50.0;         // nm
     double  bpmRefIndex = 1.45;
     int     bpmInputMode = 0;     // 0=TE0, 1=TE1, 2=TM0, 3=Gaussian
+    // 上の設定を obpm のキー (wideangle / polarization / refindex / launch / evdamp) として
+    // .ofd に書くか。既定は書かない = 従来と同じ .ofd。書くときは、読み込んだファイルにあった
+    // 同じキーの行 (extraLines) を置き換える
+    bool    bpmToKernel = false;
+    bool    bpmAutoIndex = true;        // 参照屈折率を obpm に決めさせる (refindex を書かない)
+    int     bpmPolarization = 0;        // 0=スカラー, 1=半ベクトル x, 2=同 y, 3=完全ベクトル
+    double  bpmPolAngle_deg = 0.0;      // 完全ベクトルの入射の偏波角 (0=x, 90=y)
+    double  bpmEvdamp = 0.0;            // エバネッセント成分の減衰 0〜1 (広角 = 2 とは併用不可)
 
     // FMM
     int     fmmHarmonics = 15;
@@ -203,6 +218,9 @@ struct OpticalOpts {
     bool    wgTE0 = true, wgTE1 = false;   // TE モード
     bool    wgTM0 = false, wgTM1 = false;  // TM モード
     double  wgLoss_dBcm = 0.3;             // 損失 [dB/cm]
+    // 矩形の導波路の断面 (導波路・リング・MZI の計算で共通。.ofdx には既定から変えたときだけ書く)
+    double  wgWidth_nm = 450.0, wgHeight_nm = 220.0;
+    QString wgCore = QStringLiteral("Si"), wgClad = QStringLiteral("SiO2");
     // MZI 干渉計
     double  mziDeltaL_um = 50.0;     // アーム長差 ΔL [μm]
     bool    mziThermo = true;        // 位相シフタ: 熱光学
@@ -389,17 +407,17 @@ struct DisplayOpticsOpts {
 struct IlluminationOpts {
     int     app = 0;            // 0=LED照明 1=車載 2=バックライト 3=太陽光集光
     int     srcModel = 1;       // 0=ランバート 1=レイデータ 2=LEDチップ
-    QString rayFile = QStringLiteral("CREE_XPG3_5000K.ray");
+    QString rayFile = QStringLiteral("CREE_XPG3_5000K.ray");  // 例の名前 (実ファイルは無い)
     // スペクトルモデル: 0=白色LED(青+蛍光体) 1=RGB3チップ
     //                   2=フルスペクトル(黒体) 3=単色
     int     spectrum = 0;
     double  flux_lm = 1200.0;
     double  rays = 5.0e6;
 
-    // 光学系 (レイトレース未実装 — 記録のみ)
+    // 光学系
     bool    reflector = true, tirLens = false, diffuser = true;
     bool    lightGuide = false, phosphor = true;
-    int     surface = 2;        // 0=鏡面 1=拡散 2=BSDF実測 3=ABGモデル
+    int     surface = 2;        // 0=鏡面 1=拡散 2=BSDF実測 (bsdfFile) 3=ABGモデル
 
     // 白色 LED = 青 LED ピーク + 蛍光体の broad band (ガウシアン 2 ローブ)。
     // ratio はピーク強度比 (放射束比は ratio × FWHM に比例)。
@@ -432,9 +450,25 @@ struct IlluminationOpts {
     double  diffTrans     = 0.85;   // 透過率 τ
     // Harvey–Shack ABG: BSDF(Δβ) = A/(B + Δβ^g)
     double  abgA = 0.02, abgB = 1.0e-4, abgG = 2.0;
+    // 「BSDF実測」の表 (io/BsdfCsv)
+    QString bsdfFile;
     double  targetDist_mm = 1000.0; // 評価面の距離 D
     double  targetHalf_mm = 500.0;  // 評価面の半幅 W
     double  chipSize_mm   = 1.0;    // LED チップの一辺 (srcModel = 2)
+
+    // TIR レンズと導光板 (optics/LightBody)
+    double  tirIndex = 1.49, tirCavityR_mm = 3.0, tirCavityH_mm = 4.0, tirBaseR_mm = 3.5;
+    double  lgIndex = 1.49, lgLength_mm = 100.0, lgWidth_mm = 60.0, lgThick_mm = 3.0;
+    double  lgGap_mm = 0.2;
+    int     lgLeds = 6;
+    double  lgDotStart = 0.15, lgDotEnd = 0.6;      // ドットの面積率 (光源側 / 反対側)
+    double  lgDotRefl = 0.95, lgSheetRefl = 0.95;   // 反射率 (ドット / 反射シート)
+
+    // 蛍光体層 (optics/PhosphorLayer)。係数は青い光に対する値で、粒径と濃度からは
+    // 求めない。既定値は計算例で、特定の製品の値ではない
+    double  phLayerIndex = 1.5, phThick_mm = 0.2;
+    double  phScatter_mm = 25.0, phAniso = 0.8, phAbsorb_mm = 2.5;   // 係数は [1/mm]
+    double  phYield = 0.9, phFloorRefl = 0.9;       // 量子効率 / 下面の反射率
 };
 
 // ── 室内音響ドメイン拡張 (.ofdx) ────────────────────────────────────────────
@@ -760,6 +794,112 @@ struct AcousticOpts {
     };
     GaParams ga;
 
+    // ── 鏡像法による多チャネルの RIR (.ofdx "acoustic.image_source" — 追加キー。
+    //    既定のままならキー自体を書かない) ──
+    // GUI が計算する (外部ソルバーは読まない)。室・音源・受音点はソルバーと同じ
+    // (メッシュ範囲、feeds()、probes())。
+    struct ImageSource {
+        int    format = 1;          // acoustics::SpatialFormat の並び
+        int    maxOrder = 0;        // 0 = 回数で切らない
+        double duration_s = 0.0;    // 0 = 残響時間の見込みから決める
+        bool   faceSource = true;   // 受音点の正面を 1 番目の音源へ向ける
+        double facing_deg = 0.0;    // faceSource = false のときの方位 (+x から反時計回り)
+        int    probe = 0;           // probes() の 0 起点
+        QString hrtf;               // 測定した頭 (SOFA ファイル)。空なら剛な球。空でないときだけ書く
+        bool operator==(const ImageSource &o) const {
+            return hrtf == o.hrtf && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
+                && faceSource == o.faceSource && facing_deg == o.facing_deg && probe == o.probe;
+        }
+    };
+    ImageSource imageSource;
+
+    // ── 拡声用スピーカー (.ofdx "acoustic.pa" — 追加キー。既定のままならキー自体を書かない) ──
+    // GUI が計算する (core/PaSystem)。speakers のキーはスピーカーの記号 (L / R / C / F / T)
+    struct PaSettings {
+        struct Speaker {
+            int    on = -1;                             // −1 = 既定 (T は奥行 25 m 以上だけ)
+            double gainDb = 0.0;
+            double coverageH = 0.0, coverageV = 0.0;    // 公称の指向角 [°]。0 = 無指向
+            QString model;                              // models のキー。空なら指向角を使う
+            bool   aimed = false;                       // false = 設計受音点を向く
+            double az = 0.0, el = 0.0;
+            bool operator==(const Speaker &o) const {
+                return on == o.on && gainDb == o.gainDb && coverageH == o.coverageH && coverageV == o.coverageV
+                    && model == o.model && aimed == o.aimed && az == o.az && el == o.el;
+            }
+        };
+        QMap<QString, Speaker> speakers;
+        QMap<QString, acoustics::SpeakerPolar> models;  // 読み込んだ測定値 (プロジェクトに含める)
+        bool operator==(const PaSettings &o) const { return speakers == o.speakers && models == o.models; }
+    };
+    PaSettings pa;
+
+    // ── 音源モデリングの指向性 (.ofdx "acoustic.source_directivity" — 追加キー。既定のままならキー自体を書かない) ──
+    // 音源リストの種類「指向性」の音源が持つ形。同時駆動の見積りに使う (外部ソルバーは読まない)
+    struct SourceDirectivity {
+        enum Kind { FirstOrder = 0, Piston, Coverage, LineElement, Measured };
+        int     kind = FirstOrder;
+        int     pattern = 1;                            // 一次指向性: 0〜4 = 無指向・カーディオイド・スーパー・ハイパー・双指向
+        double  diameter_m = 0.25;                      // 円形ピストン
+        double  coverageH = 90.0, coverageV = 60.0;     // 公称の指向角 [°]。ラインアレイの要素は水平だけ使う
+        double  height_m = 0.35;                        // ラインアレイの要素の高さ
+        QString model;                                  // 測定値: pa.models のキー
+        int     band = 3;                               // 図と見積りの帯域: 0〜7 = 125〜16k Hz
+        bool operator==(const SourceDirectivity &o) const {
+            return kind == o.kind && pattern == o.pattern && diameter_m == o.diameter_m && coverageH == o.coverageH
+                && coverageV == o.coverageV && height_m == o.height_m && model == o.model && band == o.band;
+        }
+    };
+    SourceDirectivity sourceDirectivity;
+
+    // ── ラインアレイのページ (.ofdx "acoustic.line_array" — 追加キー。既定のままならキー自体を書かない) ──
+    // GUI が計算する (acoustics/core/ArrayDirectivity・ArrayCoverage)。外部ソルバーは読まない
+    struct LineArray {
+        int    elements = 12;
+        double spacing_m = 0.35;
+        int    curve = 1;                               // 0〜3 = 直線・J カーブ・バナナ・カスタム
+        QVector<double> splay_deg{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14 };     // 先頭は最上段の箱の向き
+        bool   steerAuto = true;                        // 向きを受聴範囲から求める
+        double steer_deg = 0.0;                         // steerAuto = false のときの角度 (下向き正)
+        double near_m = 5.0, far_m = 30.0;              // 受聴範囲
+        double uniform_dB = 3.0;                        // 均一性の目標 ±
+        bool   gratingWarn = true, airCompensation = false;
+        double top_m = 8.0, earNear_m = 1.2, earFar_m = 1.2;
+        double temperature_C = 20.0, humidity_pct = 50.0;
+        int    band = 3;                                // 0〜6 = 125〜8k Hz
+        int    subLayout = 2;                           // 0〜3 = 単発・エンドファイア・カーディオイド・勾配
+        bool   subReverse = true;
+        double subDelay_ms = 3.5;
+        bool operator==(const LineArray &o) const {
+            return elements == o.elements && spacing_m == o.spacing_m && curve == o.curve && splay_deg == o.splay_deg
+                && steerAuto == o.steerAuto && steer_deg == o.steer_deg && near_m == o.near_m && far_m == o.far_m
+                && uniform_dB == o.uniform_dB && gratingWarn == o.gratingWarn && airCompensation == o.airCompensation
+                && top_m == o.top_m && earNear_m == o.earNear_m && earFar_m == o.earFar_m
+                && temperature_C == o.temperature_C && humidity_pct == o.humidity_pct && band == o.band
+                && subLayout == o.subLayout && subReverse == o.subReverse && subDelay_ms == o.subDelay_ms;
+        }
+    };
+    LineArray lineArray;
+
+    // ── 屋外騒音の道路交通 (.ofdx "acoustic.road_traffic" — 追加キー。既定のままならキー自体を書かない) ──
+    // 係数 a・b は同梱しない。利用者が入れるまで空 (std::nullopt) のまま
+    struct RoadTraffic {
+        bool   use = false;                             // 交通量から基準レベルを求める
+        double perDay = 24000.0, heavyPct = 15.0, speed_kmh = 60.0;
+        double dayPct = 66.7;                           // 昼間 (6〜22 時) に通る割合。66.7 = 1 日を通して一定
+        std::optional<double> lightA, lightB, heavyA, heavyB;
+        double correction_dB = 0.0;                     // 路面などの補正 C
+        double left_m = 0.0, right_m = 0.0;             // 左右に見通せる長さ (0 = 無限)
+        QString source;                                 // 係数の出典 (メモ)
+        bool operator==(const RoadTraffic &o) const {
+            return use == o.use && perDay == o.perDay && heavyPct == o.heavyPct && speed_kmh == o.speed_kmh
+                && dayPct == o.dayPct && lightA == o.lightA && lightB == o.lightB && heavyA == o.heavyA
+                && heavyB == o.heavyB && correction_dB == o.correction_dB && left_m == o.left_m
+                && right_m == o.right_m && source == o.source;
+        }
+    };
+    RoadTraffic roadTraffic;
+
     // geometries() の 0 起点 at に行を挿入した / at の行を削除した
     void geometryInserted(int at) {
         for (ObstacleMaterial &m : obstacleMaterials)
@@ -979,6 +1119,12 @@ struct OperaAcousticSettings {
 // ── 水中音響ドメイン拡張 (.ofdx) ────────────────────────────────────────────
 struct SSPPoint { double depth_m; double c_mps; };
 
+// 音源から離れた位置で測った音速の断面 (range_km > 0)。音源の位置の断面は UnderwaterOpts::ssp
+struct SspSection {
+    double range_km = 0.0;
+    QVector<SSPPoint> points;
+};
+
 // 伝搬経路に沿った海底地形の 1 点 (BELLHOP の .bty 1 行に対応)。
 // range_km は音源からの水平距離 [km]、depth_m は海面からの水深 [m]。
 struct BathyPoint { double range_km; double depth_m; };
@@ -994,6 +1140,9 @@ struct UnderwaterOpts {
     double  waterTemp_C = 15.0;
     double  salinity_psu = 34.5;
     QVector<SSPPoint> ssp;
+    // 距離ごとの音速 (.ofdx "underwater.ssp_sections" — 追加キー)。空なら ssp を全部の
+    // 距離で使う (従来動作)。断面の間は距離で直線的に補い、最後の断面より先はその値
+    QVector<SspSection> sspSections;
     bool    sofar = false;
     QString bottomType = "sand";
     double  bottomC_mps = 1650.0;
@@ -1040,12 +1189,19 @@ struct UnderwaterOpts {
     int     numRcvRange = 501;        // NR
 
     // ── 海面 (.ofdx "underwater.surface" — 追加キー) ────────────────────────
-    // BELLHOP の海面粗さ σ [m] は SSP 行の SIGMA。有義波高 Hs との関係は
-    // レイリー海面で σ = Hs/4。**既定は鏡面 (σ = 0) = 従来の .env と一致**で、
-    // 「Bragg 散乱」を明示的に選んだときだけ粗さが入る。
+    // 海面の粗さ σ [m] = Hs/4 (Hs は有義波高)。**既定は鏡面 (σ = 0) = 従来の .env と
+    // 一致**で、「粗さによる損失」を選んだときだけ、反射係数の表 (.trc) として入る
+    // (.env の SIGMA は bellhopcxx が読み捨てる)。
     double  waveHeight_m = 1.5;       // 有義波高 Hs
     bool    surfSpecular = true;      // 鏡面として扱う (σ = 0)
-    bool    surfBragg = false;        // 粗さによる散乱を含む (σ = Hs/4)
+    bool    surfBragg = false;        // 粗さによる損失を入れる (σ = Hs/4)
+    // 波の形 (ある瞬間の 1 通り) を反射面として入れる。BELLHOP へは .ati、PE へは動く境界。
+    // 形にするのは境の波長より長い波で、短い波は上の「粗さによる損失」に残る。
+    // 鉛直面 1 枚の計算だけ。既定は入れない (.env も .ofdx も従来とバイト一致)
+    bool    surfShape = false;
+    double  swellLength_m = 0.0;      // うねりの波長。0 = 風浪 (有義波高で決まるスペクトル)
+    double  waveShortest_m = 0.0;     // 形にする最短の波長。0 = 自動
+    int     waveSeed = 1;             // 波の並びの番号
 
     // ── 伝搬損失の項と距離範囲 (.ofdx "underwater.tl" — 追加キー) ───────────
     // 幾何拡散は BELLHOP の解に内在するので切り替えられない。体積吸収
@@ -1073,11 +1229,57 @@ struct UnderwaterOpts {
     // なるよう平行移動済み — 定数オフセットは音源レベルを変えてしまうため)。
     QVector<BeamPatternPoint> sbpMeasured;
     QString sbpSource;                // 取り込み元のファイル名 (由来の記録)
+
+    // ── 方位方向の広がり (.ofdx "underwater.bearing" — 追加キー) ────────────
+    // 0=鉛直面 1 枚 (従来どおり) 1=方位ごとに独立な 2D (Nx2D) 2=3D。
+    // TL を計算するモードだけで効く (io/BellhopIO の propagation)。
+    int     propagation = 0;
+    double  bearingHalf_deg = 60.0;   // 受波する方位の範囲 (伝搬方位の左右)
+    int     numBearings = 37;         // 奇数に丸める (中央が伝搬方位)
+    int     numBearingRays = 0;       // 3D の方位方向の射線 (0 = 自動)
+    // ── 受信波形 (.ofdx "underwater.reception" — 追加キー) ──────────────────
+    // 0 は「自動」: 深度は音源と同じ、距離は最大距離、帯域は周波数の 0.75〜1.25 倍、
+    // 計算する周波数の数と標本化周波数は設定から決める (tabs/ReceptionPanel)
+    double  rxDepth_m = 0.0, rxRange_km = 0.0;
+    double  rxLow_kHz = 0.0, rxHigh_kHz = 0.0;
+    int     rxPulse = 0;              // 0=インパルス応答だけ 1=単一周波数のバースト 2=周波数掃引
+    double  rxPulse_ms = 20.0;
+    int     rxRuns = 0;
+    int     rxSampleRate = 0;         // [Hz]
+    // ── PE (.ofdx "underwater.pe" — 追加キー) ───────────────────────────────
+    double  peAngle_deg = 30.0;       // 水平から何度までの波を計算するか
+    bool    peFine = false;           // 刻みを半分にする
+    // まわりの地形 (.ofdx "underwater.bathymetry_plan")。空なら上の断面を横へ
+    // 延ばす。x = 伝搬方位、y = その右向き。−half〜+half の等間隔 n × n 点で、
+    // depth_m[iy * n + ix]
+    struct BathyPlan {
+        int     n = 0;
+        double  half_km = 0.0;
+        QVector<double> depth_m;
+        QString source;
+        bool isValid() const
+        { return n >= 2 && half_km > 0.0 && depth_m.size() == qsizetype(n) * n; }
+    } bathyPlan;
 };
 
 // ── 伝送線路タブ (.ofdx "transmission_line") ────────────────────────────────
 // 断面形状と材料から準 TEM の閉形式で Z₀ / ε_eff / γ / S を出す
 // (`core/TransmissionLine`)。既定値は FR-4 上の 50 Ω 級マイクロストリップ。
+// 任意の断面の多導体線路 (.ofdx "transmission_line.cross_section")。寸法は mm。
+// 既定は、厚い導体の差動マイクロストリップ (計算はしない)
+struct CrossSectionOpts {
+    struct Layer { double h_mm, epsr, tanD; };              // 下から順
+    struct Conductor {
+        bool   round;
+        double x_mm, y_mm, w_mm, top_mm, t_mm;              // top_mm 0 = 下底と同じ幅
+        int    net;                                         // 0 = 地導体
+    };
+    bool show = false, bottomPlane = true, topPlane = false;
+    QVector<Layer> layers{ { 0.2, 4.3, 0.02 } };
+    QVector<Conductor> conductors{ { false, -0.2, 0.2, 0.2, 0.0, 0.035, 1 },
+                                   { false, 0.2, 0.2, 0.2, 0.0, 0.035, 2 } };
+};
+
 struct TransmissionLineOpts {
     // 0=マイクロストリップ 1=ストリップライン 2=同軸 3=平行2線 4=コプレーナ
     int     kind = 0;
@@ -1095,6 +1297,12 @@ struct TransmissionLineOpts {
     double  freq_GHz = 1.0;
     double  z0Ref_ohm = 50.0;
     int     ports = 2;
+    // ── 1 点でつないだ線路 (.ofdx "transmission_line.junction" — 追加キー) ──
+    // ports ≥ 3 のとき、この線路 (端子 1) の先で分かれる線路 (端子 2 から順に)。
+    // 行が足りない端子はこの線路と同じ寸法 (core/LineJunction)
+    struct Arm { double w_mm = 0.0, length_mm = 0.0; };
+    QVector<Arm> arms;
+    double  isolation_ohm = 0.0;      // 端子 2 以降から共通点への抵抗 (0 = 無し)
     // ── アイダイアグラム (.ofdx "transmission_line.eye" — 追加キー) ───────
     // 線路の S21(f) を掛けた受信波形を 1 UI ごとに折り返した図 (core/EyeDiagram)。
     // 既定は従来どおり計算しない (出力もバイト一致のまま)。
@@ -1127,6 +1335,7 @@ struct TransmissionLineOpts {
     // クロス (この線路と幅 discCrossW2_mm の線路が交差) — 追加キー cross / cross_w2_mm
     bool    discCross = false;
     double  discCrossW2_mm = 1.0;
+    CrossSectionOpts section;
     // 表示の取捨 (既定はモックのチェック状態そのまま)
     bool    showBeta = true, showVp = false, showVg = false;
     bool    showAlpha = true, showEpsEff = true;
@@ -1134,6 +1343,54 @@ struct TransmissionLineOpts {
     bool    showDelay = false, showTouchstone = true;
     bool    z0FreqDep = true;  // Z₀(f) を 3 点で出す
     bool    z0ReIm = false;    // 複素 Z₀ を出す
+};
+
+// ── 電波伝搬タブ (.ofdx "channel") ──────────────────────────────────────────
+// 間取り (壁の線) の中の反射と透過 (em/FloorPlan)。材料は em/FloorPlan の材料表の key
+struct FloorPlanOpts {
+    struct Wall {
+        double  x1, y1, x2, y2;                  // 中心線の両端 [m] (図の中心が原点)
+        QString material;
+        double  thickness_mm, height_m;          // 高さ 0 = 天井まで
+    };
+    bool    use = false;
+    QVector<Wall> walls;
+    bool    materials = true;                    // false = 壁 1 枚ごとに決まった損失
+    double  wallLoss_dB = 10.0;
+    QString floor = QStringLiteral("concrete"), ceiling = QStringLiteral("ceiling");   // 空 = 無し
+    double  ceiling_m = 2.7;
+    int     order = 2;                           // 反射の回数の上限
+    bool    coherent = false;                    // 位相も入れて足す
+    double  linkX_m = 3.0, linkY_m = 2.0;        // 遅延と角度の分布を調べる受信点
+};
+struct ChannelOpts {
+    int     env = 0, band = 1;
+    double  indoorN = 30.0;
+    bool    largeCity = false;
+    int     apCount = 4, apLayout = 0;           // 配置 0 = 円周 / 1 = 座標
+    double  apRadius_m = 50.0;
+    QString apCoords = QStringLiteral("-50, 0\n50, 0");
+    bool    mimo = true, beamforming = true;
+    int     quantity = 0;                        // 図の量 0 = 受信電力 / 1 = SINR
+    double  threshold_dBm = -90.0;
+    int     rxKind = 0;                          // 0 = 格子 / 1 = 経路 / 2 = 指定点
+    QString rxCoords = QStringLiteral("-80, -40\n0, 20\n80, -40");
+    double  freq_GHz = 3.5, dist_m = 100.0, hTx_m = 10.0, hRx_m = 1.5;
+    double  eirp_dBm = 30.0, gRx_dBi = 0.0, bw_MHz = 100.0, nf_dB = 7.0, reflection = 1.0;
+    FloorPlanOpts plan;
+};
+
+// ── 発熱・SAR・温度の計算 (.ofdx "thermal") ─────────────────────────────────
+// 結果の HDF5 から kernel/FieldHeating が計算する。材料ごとの値は Material::thermal。
+// 既定のままなら .ofdx に書かない。
+struct ThermalOpts {
+    double power_W = 1.0;                        // 給電の合計の電力
+    bool   available = false;                    // true = 供給電力 (反射して戻る分を含む)
+    double density_Wm2 = 10.0;                   // 平面波の入射電力密度
+    double film_Wm2K = 10.0;                     // 空気に触れる面の熱伝達率
+    int    edge = 0;                             // 計算領域の端 0 = 空気へ / 1 = 断熱 / 2 = 温度固定
+    double time_min = 30.0;                      // 加熱時間
+    MaterialThermal conductor;                   // 完全導体 (材料番号 1)
 };
 
 // ── 公差タブのばらつき要因の上書き (.ofdx "tolerance.sources") ──────────────
@@ -1274,13 +1531,25 @@ struct ScatteringOpts {
 
 // ── フォトニック回路のネットリスト (.ofdx "schematic.netlist") ──────────────
 // SchematicTab「ネットリスト」表の 1 行。要素間の接続 (from/to) と、その
-// 接続で想定する波長範囲の自由記述。回路シミュレータは未実装なので、
-// この表は接続の *記録* であり計算には渡されない (タブに注記あり)。
+// 接続で想定する波長範囲の自由記述 (計算には使わない)。
 struct PhotonicNetRow {
     bool    enabled = true;
     QString from;         // 例 "LASER1.out"
     QString to;           // 例 "MZI1.in1"
     QString wavelength;   // 例 "1530~1570nm" / "—"
+};
+
+// 光回路の素子 1 個の種類と寸法 (.ofdx "schematic.elements")。利用者が入力するか
+// ファイルから読んだものだけを持つ (意味は core/PhotonicElements)。NaN = 未入力
+struct PhotonicElementRow {
+    QString name;                 // ネットリストの素子名 "MZI1"
+    QString type;                 // "waveguide" など。空 = 不明
+    double  length_um = std::numeric_limits<double>::quiet_NaN();
+    double  ratio = std::numeric_limits<double>::quiet_NaN();    // パワーの割合
+    double  loss_dB = 0.0;
+    double  phase_rad = 0.0;
+    QString ports;                // 端子の割り当て "in=o1, out1=o2" (空 = 自動)
+    QString file;                 // S パラメータのファイル (type "sparam")
 };
 
 // 新規プロジェクト / .ofdx 欠落時の既定 5 行 (初期値)。
@@ -1474,6 +1743,8 @@ public:
     OperaAcousticSettings &operaAcoustic() { return m_operaAcoustic; }
     UnderwaterOpts     &underwater()  { return m_underwater; }
     TransmissionLineOpts &tline()    { return m_tline; }
+    ChannelOpts          &channel()  { return m_channel; }
+    ThermalOpts          &thermal()  { return m_thermal; }
     Tidy3dOpts         &tidy3d()      { return m_tidy3d; }
     QVector<RefineRegion> &refineRegions() { return m_refineRegions; }
     QVector<ToleranceSource> &toleranceSources() { return m_toleranceSources; }
@@ -1483,6 +1754,7 @@ public:
     CircuitSpice &circuitSpice() { return m_circuitSpice; }
     ScatteringOpts &scattering() { return m_scattering; }
     QVector<PhotonicNetRow> &photonicNetlist() { return m_photonicNet; }
+    QVector<PhotonicElementRow> &photonicElements() { return m_photonicElems; }
     QVector<MonitorRow>     &monitors()       { return m_monitors; }
     QVector<AnalysisGroupRow> &analysisGroups() { return m_analysisGroups; }
 
@@ -1502,6 +1774,8 @@ public:
     const OperaAcousticSettings &operaAcoustic() const { return m_operaAcoustic; }
     const UnderwaterOpts    &underwater() const { return m_underwater; }
     const TransmissionLineOpts &tline() const { return m_tline; }
+    const ChannelOpts          &channel() const { return m_channel; }
+    const ThermalOpts          &thermal() const { return m_thermal; }
     const Tidy3dOpts        &tidy3d()     const { return m_tidy3d; }
     const QVector<RefineRegion> &refineRegions() const { return m_refineRegions; }
     const QVector<ToleranceSource> &toleranceSources() const { return m_toleranceSources; }
@@ -1511,6 +1785,7 @@ public:
     const CircuitSpice &circuitSpice() const { return m_circuitSpice; }
     const ScatteringOpts &scattering() const { return m_scattering; }
     const QVector<PhotonicNetRow> &photonicNetlist() const { return m_photonicNet; }
+    const QVector<PhotonicElementRow> &photonicElements() const { return m_photonicElems; }
     const QVector<MonitorRow>     &monitors()       const { return m_monitors; }
     const QVector<AnalysisGroupRow> &analysisGroups() const { return m_analysisGroups; }
 
@@ -1585,6 +1860,8 @@ private:
     OperaAcousticSettings m_operaAcoustic;
     UnderwaterOpts     m_underwater;
     TransmissionLineOpts m_tline;
+    ChannelOpts          m_channel;
+    ThermalOpts          m_thermal;
     Tidy3dOpts         m_tidy3d;
     QVector<RefineRegion> m_refineRegions;   // 既定は空 (.ofdx へ書かない)
     QVector<ToleranceSource> m_toleranceSources;   // 既定は空 (.ofdx へ書かない)
@@ -1595,6 +1872,7 @@ private:
     CircuitSpice m_circuitSpice;
     ScatteringOpts m_scattering;
     QVector<PhotonicNetRow> m_photonicNet = defaultPhotonicNetlist();
+    QVector<PhotonicElementRow> m_photonicElems;
     // モニター定義 / 解析グループも既定のままなら .ofdx へキーを書かない。
     // 既定は「新規プロジェクトのドメイン (EM)」のもので、ドメイン切替時に
     // 既定のままなら各タブが新ドメインの既定へ差し替える。

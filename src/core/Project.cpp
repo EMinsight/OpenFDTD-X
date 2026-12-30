@@ -396,6 +396,8 @@ void Project::clear()
     m_operaAcoustic = OperaAcousticSettings{};
     m_underwater = UnderwaterOpts{};
     m_tline = TransmissionLineOpts{};
+    m_channel = ChannelOpts{};
+    m_thermal = ThermalOpts{};
     m_underwater.ssp = { {0, 1525}, {100, 1510}, {500, 1490}, {1000, 1485},
                          {1500, 1488}, {3000, 1510}, {5000, 1540} };
     m_tidy3d = Tidy3dOpts{};
@@ -406,6 +408,7 @@ void Project::clear()
     // ポート定義 / フォトニックネットリストは既定行に戻す
     m_circuitPorts = defaultCircuitPorts();
     m_photonicNet = defaultPhotonicNetlist();
+    m_photonicElems.clear();
     // 抽出設定・基板・散乱スイープ・モニター一覧も持ち越さない
     m_circuit = CircuitOpts{};
     m_circuitBoard = CircuitBoard{};
@@ -508,6 +511,13 @@ bool Project::load(const QString &path, QString *err)
                              QFileInfo(path).completeBaseName() + ".ofdx";
         if (QFileInfo::exists(ofdx))
             OfdxIO::load(ofdx, *this, nullptr);   // sidecar is optional
+        else if (m_optical.solver != OpticalSolver::FDTD && m_domain != Domain::Optical) {
+            // RCWA / BPM の入力だけを開いたとき。カーネルは光ドメインでしか選ばれないので、
+            // 切り替えないと ofd (FDTD) を起動して失敗する
+            setActiveDomain(Domain::Optical);
+            m_monitors = defaultMonitors(m_domain);
+            m_analysisGroups = defaultAnalysisGroups(m_domain);
+        }
     }
 
     m_filePath = path;

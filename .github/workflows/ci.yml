@@ -75,8 +75,8 @@ jobs:
       # 水中音響 (bellhopcxx) の統合スモーク。GUI の io/BellhopIO が書いた .env を
       # 実カーネルで走らせ、.shd (TL 音場) ができるところまで selftest が見る。
       # これを入れないと水中ドメインの end-to-end 検証は CI で一度も走らない。
-      # GUI は 2D の RunType (R=レイ / E=固有線 / C=コヒーレント TL) しか
-      # 出さないので 3D / Nx2D は無効にしてビルド時間を詰める (実測 36 秒 -j4)。
+      # GUI は「伝搬の次元」で 3D / Nx2D も使うので、次元はすべて有効にする
+      # (selftest の bellhop3d が 3 通りを実行して 2D と比べる)。
       # bellhopcuda は GPL-3 だが、ここでも GUI と同じく subprocess として
       # 起動するだけで、リンクはしない (docs/underwater-fdtd-solver-spec.md)。
       - name: Build bellhopcxx (underwater integration smoke)
@@ -85,8 +85,7 @@ jobs:
             https://github.com/Sirokujira/bellhopcuda.git /tmp/bellhopcuda
           cmake -S /tmp/bellhopcuda -B /tmp/bellhopcuda/build \
             -DCMAKE_BUILD_TYPE=Release -DBHC_ENABLE_CUDA=OFF \
-            -DBHC_BUILD_EXAMPLES=OFF \
-            -DBHC_DIM_ENABLE_3D=OFF -DBHC_DIM_ENABLE_NX2D=OFF
+            -DBHC_BUILD_EXAMPLES=OFF
           cmake --build /tmp/bellhopcuda/build -j"$(nproc)" --target bellhopcxx
           test -x /tmp/bellhopcuda/bin/bellhopcxx
 
@@ -211,8 +210,13 @@ jobs:
           "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake"
           -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
 
+      # 並列を指定しないと MSBuild は 1 ファイルずつコンパイルし、ビルドだけで 20〜29 分かかる
+      # (2026-12-28 に、遅いランナーでジョブの制限 40 分に達した)。
+      # 後ろの 2 つは、1 つのプロジェクトの中のファイルも並列にし、cl の総数をコア数までに抑える
       - name: Build (Release)
-        run: cmake --build build --config Release
+        run: >
+          cmake --build build --config Release --parallel $env:NUMBER_OF_PROCESSORS
+          -- /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true
 
       # ── MPI 経路の統合テスト (Windows) ─────────────────────────────────────
       # ctest の kernel.runner_mpi (GUI の Runner が mpiexec を起動して完走し、

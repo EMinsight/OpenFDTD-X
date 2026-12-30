@@ -7,6 +7,8 @@
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
 #include "TabHelpers.h"
+#include "Worker.h"
+#include "../acoustics/core/CalibratorTone.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -30,6 +32,36 @@ using namespace ofd::acoustics;
 using namespace ofd::tabhelp;
 
 namespace {
+
+const bool s_i18n = [] {
+    I18n::reg("rir_cal_row", "校正器の録音から求める", "From a calibrator recording");
+    I18n::reg("rir_cal_row_tip",
+              "音響校正器をマイクに付けて録音した WAV を選ぶと、校正オフセットを計算して上の欄に入れます。"
+              "測定と同じマイク・同じ録音の利得・同じチャンネルで録ってください。利得を変えたら録り直しが必要です。",
+              "Choose a WAV recorded with a sound calibrator on the microphone; the offset is computed and entered above. Record it "
+              "with the same microphone, gain and channel as the measurement, and again whenever the gain changes.");
+    I18n::reg("rir_cal_pick", "録音を選ぶ…", "Choose recording…");
+    I18n::reg("rir_cal_file", "校正器の録音", "Calibrator recording");
+    I18n::reg("rir_cal_ok",
+              "%1: %2 Hz、%3 dBFS (%4〜%5 秒を使用、ばらつき %6 dB)。校正オフセットを %7 dB にしました。",
+              "%1: %2 Hz, %3 dBFS (used %4-%5 s, spread %6 dB). The calibration offset is now %7 dB.");
+    I18n::reg("rir_cal_far", "▸ 周波数が校正器の値から %1 % ずれています。校正器の電池と、録音の標本化周波数を確かめてください。",
+              "▸ The frequency is %1 % off the calibrator's. Check its battery and the sampling rate of the recording.");
+    I18n::reg("rir_cal_noisy", "▸ 雑音とひずみが音の %1 % あります。静かな場所で、マイクをしっかり差し込んで録り直すと確かになります。",
+              "▸ Noise and distortion are %1 % of the tone. Record again in a quiet place with the microphone fully inserted.");
+    I18n::reg("rir_cal_keep", " 校正の設定は変えていません。", " The calibration settings were not changed.");
+    I18n::reg("rir_cal_read", "%1 を読めません。", "Cannot read %1.");
+    I18n::reg("rir_cal_input", "この標本化周波数の録音では計算できません。", "This sampling rate cannot be used.");
+    I18n::reg("rir_cal_short", "大きさが揃った音が 1 秒以上続く区間がありません。5 秒以上録音してください。",
+              "There is no steady tone of 1 s or longer. Record for 5 s or more.");
+    I18n::reg("rir_cal_none", "%1 Hz の音が見つかりません。校正器の周波数の選択と、録音・チャンネルを確かめてください。",
+              "No %1 Hz tone was found. Check the selected frequency, the recording and the channel.");
+    I18n::reg("rir_cal_full", "録音が 0 dBFS に達していて、音の大きさを測れません。録音の利得を下げてください "
+              "(測定も同じ利得で録り直します)。",
+              "The recording reaches 0 dBFS, so the level cannot be measured. Lower the recording gain (and record the measurement "
+              "again with the same gain).");
+    return true;
+}();
 
 // 実測 STI の等級 (IEC 60268-16 の区分 0.30 / 0.45 / 0.60 / 0.75)
 QString stiGradeText(double sti)
@@ -97,6 +129,35 @@ RirAnalysisTab::RirAnalysisTab(Project *project, QWidget *parent)
     m_calibOffsetLabel = new QLabel(I18n::tr("rir_calib_offset"), sIn);
     m_calibOffsetLabel->setToolTip(I18n::tr("rir_calib_offset_tip"));
     sIn->form()->addRow(m_calibOffsetLabel, m_calibOffset);
+    m_calibration->setObjectName(QStringLiteral("rir_calibration"));
+    m_calibOffset->setObjectName(QStringLiteral("rir_calib_offset"));
+    m_channel->setObjectName(QStringLiteral("rir_channel"));
+
+    // 校正器の録音から求める
+    auto *calRow = new QHBoxLayout;
+    m_calLevel = new QDoubleSpinBox(sIn);
+    m_calLevel->setObjectName(QStringLiteral("rir_cal_level"));
+    m_calLevel->setRange(60.0, 150.0);
+    m_calLevel->setDecimals(2);
+    m_calLevel->setValue(94.0);
+    m_calLevel->setSuffix(QStringLiteral(" dB"));
+    m_calFreq = new QComboBox(sIn);
+    m_calFreq->setObjectName(QStringLiteral("rir_cal_freq"));
+    m_calFreq->addItem(QStringLiteral("1000 Hz"), 1000.0);
+    m_calFreq->addItem(QStringLiteral("250 Hz"), 250.0);
+    auto *calPick = new QPushButton(I18n::tr("rir_cal_pick"), sIn);
+    for (QWidget *w : { static_cast<QWidget *>(m_calLevel), static_cast<QWidget *>(m_calFreq), static_cast<QWidget *>(calPick) }) {
+        w->setToolTip(I18n::tr("rir_cal_row_tip"));
+        calRow->addWidget(w);
+    }
+    calRow->addStretch(1);
+    sIn->form()->addRow(I18n::tr("rir_cal_row"), calRow);
+    m_calResult = new QLabel(sIn);
+    m_calResult->setObjectName(QStringLiteral("rir_cal_result"));
+    m_calResult->setWordWrap(true);
+    m_calResult->setVisible(false);
+    sIn->form()->addRow(QString(), m_calResult);
+    connect(calPick, &QPushButton::clicked, this, &RirAnalysisTab::browseCalibration);
 
     m_directMethod = new QComboBox(sIn);
     m_directMethod->addItems({ I18n::tr("rir_dm_peak"),
@@ -418,6 +479,45 @@ void RirAnalysisTab::browseRir()
 }
 
 // ── analysis ────────────────────────────────────────────────────────────────
+void RirAnalysisTab::browseCalibration()
+{
+    const QString path = QFileDialog::getOpenFileName(this, I18n::tr("rir_cal_file"), QString(), I18n::tr("rir_wav_filter"));
+    if (!path.isEmpty()) calibrateFrom(path);
+}
+
+void RirAnalysisTab::calibrateFrom(const QString &path)
+{
+    const QString name = QFileInfo(path).fileName();
+    const auto say = [this](const QString &text) {
+        m_calResult->setText(text);
+        m_calResult->setVisible(true);
+    };
+    const AcousticResult<AudioBuffer> wav = QtAcousticAdapter::readWav(path);
+    if (!wav.success()) return say(I18n::tr("rir_cal_read").arg(name) + I18n::tr("rir_cal_keep"));
+    const double nominal = m_calFreq->currentData().toDouble();
+    const std::vector<double> x = QtAcousticAdapter::selectChannel(wav.value(), m_channel->currentIndex());
+    clearVectorState();
+    const calibrator::Result r = calibrator::measure(x, wav.value().sampleRateHz, m_calLevel->value(), nominal);
+    switch (r.problem) {
+    case calibrator::Problem::None: break;
+    case calibrator::Problem::Input: return say(I18n::tr("rir_cal_input") + I18n::tr("rir_cal_keep"));
+    case calibrator::Problem::TooShort: return say(I18n::tr("rir_cal_short") + I18n::tr("rir_cal_keep"));
+    case calibrator::Problem::NoTone: return say(I18n::tr("rir_cal_none").arg(nominal, 0, 'f', 0) + I18n::tr("rir_cal_keep"));
+    case calibrator::Problem::FullScale: return say(I18n::tr("rir_cal_full") + I18n::tr("rir_cal_keep"));
+    }
+    m_calibration->setCurrentIndex(0);
+    m_calibOffset->setValue(r.offsetDb);
+    apply();
+    QStringList text{ I18n::tr("rir_cal_ok")
+                          .arg(name, QString::number(r.frequency_Hz, 'f', 1), QString::number(r.levelDbfs, 'f', 2),
+                               QString::number(r.from_s, 'f', 1), QString::number(r.to_s, 'f', 1),
+                               QString::number(r.spreadDb, 'f', 2), QString::number(m_calibOffset->value(), 'f', 1)) };
+    const double off = 100.0 * (r.frequency_Hz / nominal - 1.0);
+    if (std::fabs(off) > 2.0) text << I18n::tr("rir_cal_far").arg(off, 0, 'f', 1);
+    if (r.residualDb > -26.0) text << I18n::tr("rir_cal_noisy").arg(100.0 * std::pow(10.0, r.residualDb / 20.0), 0, 'f', 0);
+    say(text.join(QLatin1Char('\n')));
+}
+
 void RirAnalysisTab::runAnalysis()
 {
     apply();

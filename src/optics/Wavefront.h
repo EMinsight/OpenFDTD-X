@@ -35,6 +35,28 @@ namespace wavefront {
 // 結像する。射出瞳が無限遠なら *ok = false。
 double exitPupilZ(const raytrace::System &sys, bool *ok);
 
+// 参照球面と主光線 (1 つの視野に 1 つ)。1 点ずつ W を出すときに使う。
+struct Reference {
+    bool   valid = false;
+    double exitPupilZ = 0.0;         // [mm] (最終面頂点から)
+    double radius = 0.0;             // 参照球面の半径 [mm]
+    double chiefX = 0.0, chiefY = 0.0;
+    double chiefPath = 0.0;          // 主光線の、参照球面までの光路長 [mm]
+};
+Reference reference(const raytrace::System &sys, double epd, double field_deg);
+
+// 正規化瞳座標 (px, py) の W [mm]。光線が通らなければ false。
+bool opdAt(const raytrace::System &sys, double epd, double field_deg,
+           const Reference &ref, double px, double py, double *w_mm);
+
+// 像側の開口数 (x / y の向き)。瞳の両端の光線が参照球面を切る点の間隔の
+// 半分 ÷ 参照球面の半径 × 屈折率。斜めの視野では x と y で違う。光線の方向
+// 余弦そのものではない (像面が焦点からずれていると両者は食い違い、MTF の
+// 周波数の目盛りになるのは参照球面の方)。端がけられる系では通る所の光線から
+// 延ばす。瞳の中心付近しか通らなければ false。
+bool imageNa(const raytrace::System &sys, double epd, double field_deg,
+             const Reference &ref, double *naX, double *naY);
+
 struct Map {
     bool   valid = false;
     int    n = 0;                    // 瞳の格子 n × n (正規化瞳座標 −1 … +1)

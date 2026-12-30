@@ -176,64 +176,22 @@ bool ArrReader::readArrivals(const QString &path, int iz, int ir,
     return true;
 }
 
-QVector<double> ofd::synthesizeIr(const QVector<ArrArrival> &arrivals,
-                                  double fsHz, double tailS, IrSynthInfo *info)
+acoustics::ChannelRun ArrReader::channelRun(const ArrHeader &header, const QVector<ArrArrival> &arrivals)
 {
-    IrSynthInfo nfo;
-    QVector<double> ir;
-    if (arrivals.isEmpty() || !(fsHz > 0.0)) {
-        if (info) *info = nfo;
-        return ir;
-    }
-    double tMin = arrivals.first().delayS, tMax = tMin;
+    acoustics::ChannelRun run;
+    run.freq_Hz = header.freqHz;
+    run.paths.reserve(std::size_t(arrivals.size()));
     for (const ArrArrival &a : arrivals) {
-        if (!std::isfinite(a.delayS) || !std::isfinite(a.amp)) continue;
-        tMin = std::min(tMin, a.delayS);
-        tMax = std::max(tMax, a.delayS);
+        acoustics::ChannelPath p;
+        p.amplitude = a.amp;
+        p.phase_rad = a.phaseDeg * 3.14159265358979323846 / 180.0;
+        p.delay_s = a.delayS;
+        p.loss_np = 2.0 * 3.14159265358979323846 * header.freqHz * std::fabs(a.delayImagS);
+        p.launch_deg = a.srcAngleDeg;
+        p.arrival_deg = a.rcvAngleDeg;
+        p.surface = a.nTop;
+        p.bottom = a.nBot;
+        run.paths.push_back(p);
     }
-    nfo.firstDelayS = tMin;
-    nfo.lastDelayS = tMax;
-
-    // t = 0 を最初の到達 (直接波) に置く — ISO 3382-1 の RIR と同じ規約で、
-    // 可聴化したときに元の音より前に音が出る事故を防ぐ。
-    const double span = tMax - tMin + std::max(0.0, tailS);
-    const int kHalf = 8;   // 分数遅延 sinc の片側タップ数
-    const int n = int(std::ceil(span * fsHz)) + 2 * kHalf + 1;
-    if (n <= 0 || n > 200 * 1000 * 1000) {   // 200 M サンプル = 常識的な上限
-        if (info) *info = nfo;
-        return ir;
-    }
-    ir.resize(n);
-    ir.fill(0.0);
-
-    for (const ArrArrival &a : arrivals) {
-        if (!std::isfinite(a.delayS) || !std::isfinite(a.amp)) { ++nfo.dropped; continue; }
-        // 複素振幅 A = a·e^{iφ} の実部を置く
-        const double w = a.amp * std::cos(a.phaseDeg * M_PI / 180.0);
-        if (!std::isfinite(w) || w == 0.0) { ++nfo.dropped; continue; }
-        const double x = (a.delayS - tMin) * fsHz + kHalf;   // サンプル位置
-        const int i0 = int(std::floor(x));
-        const double frac = x - i0;
-        // Hann 窓付き sinc の分数遅延 (整数へ丸めると櫛形の位置がずれる)
-        for (int k = -kHalf + 1; k <= kHalf; ++k) {
-            const int idx = i0 + k;
-            if (idx < 0 || idx >= n) continue;
-            const double d = frac - k;
-            double s;
-            if (std::fabs(d) < 1e-9) {
-                s = 1.0;
-            } else {
-                const double pd = M_PI * d;
-                s = std::sin(pd) / pd;
-                // Hann 窓 (幅 2·kHalf)
-                s *= 0.5 * (1.0 + std::cos(M_PI * d / kHalf));
-            }
-            ir[idx] += w * s;
-        }
-        ++nfo.arrivals;
-    }
-    for (const double v : ir) nfo.peak = std::max(nfo.peak, std::fabs(v));
-    nfo.length = int(ir.size());
-    if (info) *info = nfo;
-    return ir;
+    return run;
 }

@@ -13,7 +13,8 @@ namespace {
 void setErr(QString *err, const QString &m) { if (err) *err = m; }
 }
 
-bool ShdReader::read(const QString &path, ShdField &out, QString *err)
+// depth < 0 なら中央の方位の深度 × 距離、そうでなければその深度の方位 × 距離
+static bool readTl(const QString &path, int depth, ShdField &out, QString *err)
 {
     out = ShdField();
     QFile f(path);
@@ -64,13 +65,22 @@ bool ShdReader::read(const QString &path, ShdField &out, QString *err)
         return false;
     }
 
-    // 音源 #0 (isx=isy=isz=0)・方位 #0 の深度断面 = rec 10 + irz
+    // 音源 #0 (isx=isy=isz=0) の rec 10 + itheta * NSz * NRz + irz
+    const int nz = out.nrz, ntheta = qMax(1, out.ntheta);
+    if (depth >= nz) {
+        setErr(err, QStringLiteral("%1: no receiver depth %2")
+                        .arg(QFileInfo(path).fileName()).arg(depth));
+        return false;
+    }
+    if (depth >= 0) out.nrz = ntheta;
     out.tl_dB.fill(ShdField::kNoField, qsizetype(out.nrz) * out.nrr);
     double lo = std::numeric_limits<double>::max();
     double hi = -std::numeric_limits<double>::max();
     QVector<float> row(qsizetype(out.nrr) * 2);
     for (int irz = 0; irz < out.nrz; ++irz) {
-        const qint64 off = (10LL + irz) * recl;
+        const qint64 rec = depth >= 0 ? qint64(irz) * out.nsz * nz + depth
+                                      : qint64(ntheta / 2) * out.nsz * nz + irz;
+        const qint64 off = (10LL + rec) * recl;
         if (!f.seek(off)) {
             setErr(err, QStringLiteral("%1: truncated at depth row %2")
                             .arg(QFileInfo(path).fileName()).arg(irz));
@@ -101,4 +111,14 @@ bool ShdReader::read(const QString &path, ShdField &out, QString *err)
     out.minTL = lo;
     out.maxTL = hi;
     return true;
+}
+
+bool ShdReader::read(const QString &path, ShdField &out, QString *err)
+{
+    return readTl(path, -1, out, err);
+}
+
+bool ShdReader::readPlan(const QString &path, int depthIndex, ShdField &out, QString *err)
+{
+    return readTl(path, qMax(0, depthIndex), out, err);
 }
