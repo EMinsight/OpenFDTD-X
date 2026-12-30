@@ -87,6 +87,12 @@ AcousticResult<AudioBuffer> QtAcousticAdapter::readWav(const QString &path)
     return readWavFromSource(src);
 }
 
+AcousticResult<bool> QtAcousticAdapter::writeWav(const QString &path, const AudioBuffer &buffer,
+                                                 WavSampleFormat format)
+{
+    return writeWavFile(std::string(QFile::encodeName(path).constData()), buffer, format);
+}
+
 std::vector<double> QtAcousticAdapter::selectChannel(const AudioBuffer &buffer,
                                                      int channelMode)
 {

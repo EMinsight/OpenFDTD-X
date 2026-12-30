@@ -1437,6 +1437,11 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             oaObj["st_condition_declared"] = true;
             ac["opera_analysis"] = oaObj;
         }
+        if (oa.phaseWindowMs != OperaAcousticSettings().phaseWindowMs) {
+            QJsonObject oaObj = ac["opera_analysis"].toObject();
+            oaObj["phase_window_ms"] = oa.phaseWindowMs;
+            ac["opera_analysis"] = oaObj;
+        }
         {   // G (音の強さ) の基準 — 既定のままならキー自体を書かない
             const OperaAcousticSettings d;
             if (oa.strengthRefMode != d.strengthRefMode
@@ -2826,6 +2831,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             }
             s.stConditionDeclared =
                 oa.value("st_condition_declared").toBool(s.stConditionDeclared);
+            s.phaseWindowMs = qBound(1.0, oa.value("phase_window_ms").toDouble(s.phaseWindowMs), 100.0);
             if (oa.contains("strength")) {   // G の基準 — 追加キー
                 const QJsonObject st = oa["strength"].toObject();
                 // 壊れたファイルの範囲外値で不正モードを作らない (0..2)

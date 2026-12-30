@@ -8,6 +8,7 @@
 #include "../core/LevelSum.h"
 #include "../acoustics/qt/QtAcousticAdapter.h"
 #include "AuralRender.h"
+#include "RirPhase.h"
 #include "SpatialRirPanel.h"
 #include "SpeakerSystemPanel.h"
 #include "../audio/AudioEditEngine.h"
@@ -758,20 +759,51 @@ const bool s_i18n = [] {
               "▸ この表は「RIR 分析」タブで指定した実測 RIR (WAV) から算出"
               "します — 未算出です。LF (側方音エネルギー) は ISO 3382-1 の "
               "2ch 測定 (無指向性 + 双指向性マイク) が必要で、モノ RIR からは"
-              "算出できません。位相応答の最小位相補正は未実装です。",
+              "算出できません。",
               "▸ This table is computed from the measured RIR (WAV) selected "
               "in the RIR analysis tab — not computed yet. LF (lateral energy) "
               "requires the ISO 3382-1 two-channel measurement (omni + "
-              "figure-of-eight) and cannot be derived from a mono RIR. "
-              "Minimum-phase correction of the phase response is not "
-              "implemented.");
+              "figure-of-eight) and cannot be derived from a mono RIR.");
     I18n::reg("asrc_q_done",
-              "▸ 実測 RIR %1 の分析結果 (IRF長 / 初期反射密度 / ITDG は実計算)。"
-              "LF は 2ch 測定が必要、位相応答補正は未実装のため「—」です。",
-              "▸ Computed from the measured RIR %1 (IRF length / early "
-              "reflection density / ITDG are real results). LF needs a "
-              "two-channel measurement and phase correction is not "
-              "implemented, hence “—”.");
+              "▸ 実測 RIR %1 の分析結果です。LF は 2ch 測定が必要なので「—」です。",
+              "▸ Computed from the measured RIR %1. LF needs a two-channel measurement, hence “—”.");
+    I18n::reg("asrc_q_phase_value", "%1 ms (%2 Hz 帯)", "%1 ms (%2 Hz band)");
+    I18n::reg("asrc_q_phase_ok", "目安の %1 ms 以下", "within the %1 ms guide");
+    I18n::reg("asrc_q_phase_over", "目安の %1 ms を超過", "above the %1 ms guide");
+    I18n::reg("asrc_q_phase_short", "直接音の区間が短く、評価できません", "direct-sound window too short");
+    I18n::reg("asrc_q_phase_note",
+              "▸ 位相応答は、直接音 (後ろ %1 ms) の帯域ごとの遅れから、振幅だけで決まる最小位相の分を"
+              "引いた値です。最も早い帯域を 0 とし、目安に対して最も大きい帯域を示します。\n"
+              "　帯域ごと: %2\n"
+              "　目安は Blauert & Laws (1978) の可聴しきい値です。試聴の条件によっては 0.6 ms ほどでも"
+              "聞き分けられたという報告があるので、目安以下でも「聞こえない」とは言い切れません。",
+              "▸ Phase response is the per-band delay of the direct sound (%1 ms after it) minus the "
+              "minimum-phase part implied by the magnitude. The earliest band is 0; the band "
+              "largest relative to its guide value is shown.\n"
+              "  Per band: %2\n"
+              "  The guide values are the audibility thresholds of Blauert & Laws (1978). Listeners "
+              "have been reported to detect about 0.6 ms under some conditions, so staying within "
+              "the guide does not prove inaudibility.");
+    I18n::reg("asrc_q_phase_peak",
+              "⚠ この区間には、反射らしいピークが直接音の %1 ms 後にあります。床などの反射なら、それより"
+              "短い長さにしてください。スピーカー自身の遅れなら、このままで構いません。",
+              "⚠ This window contains a reflection-like peak %1 ms after the direct sound. If it is a "
+              "real reflection (e.g. the floor), use a shorter window. If it is the loudspeaker's own "
+              "delay, leave it as is.");
+    I18n::reg("asrc_ph_window", "直接音とみなす長さ", "Direct-sound length");
+    I18n::reg("asrc_ph_window_unit", "ms (位相応答用、1〜100)", "ms (for the phase response, 1–100)");
+    I18n::reg("asrc_ph_btn", "位相を補正した RIR を保存…", "Save phase-corrected RIR…");
+    I18n::reg("asrc_ph_tip",
+              "直接音が最小位相になるように、振幅を変えない補正を RIR 全体に掛けて WAV に書きます。"
+              "元のファイルは変えません。",
+              "Applies a magnitude-preserving correction to the whole RIR so that the direct sound "
+              "becomes minimum phase, and writes a WAV. The original file is not changed.");
+    I18n::reg("asrc_ph_same", "元の RIR と同じファイルには書けません。", "Cannot overwrite the original RIR.");
+    I18n::reg("asrc_ph_busy", "位相を補正しています…", "Correcting the phase…");
+    I18n::reg("asrc_ph_done",
+              "%1 に保存しました (%2 ch)。可聴化に使うには「RIR 分析」タブでこのファイルを選んでください。",
+              "Saved to %1 (%2 ch). Select it in the RIR analysis tab to use it for auralization.");
+    I18n::reg("asrc_ph_fail", "位相の補正に失敗しました: %1", "Phase correction failed: %1");
     I18n::reg("asrc_q_norir",
               "実測 RIR が未設定です。「RIR 分析」タブで RIR ファイル (WAV) を"
               "指定してください。",
@@ -1812,13 +1844,12 @@ void AcousticSourceTab::loadWavPreview(const QString &path)
         bool prepEmpty = false;            // 前処理で空になった (トリム範囲が外)
     };
     auto d = std::make_shared<PreviewData>();
-    const std::string p = path.toStdString();
     // プレビューは前処理 (トリム/HPF/ゲイン) を適用した後の信号を出す —
     // 設定を変えたら波形と RMS/Peak/Crest がその場で追従する。
     const audioedit::SourcePrep prep = wavPrep();
-    QThread *th = createWorker([p, d, prep] {
+    QThread *th = createWorker([path, d, prep] {
         const acoustics::AcousticResult<acoustics::AudioBuffer> res =
-            acoustics::readWavFile(p);
+            QtAcousticAdapter::readWav(path);
         if (!res.success()) {
             d->err = QString::fromStdString(res.message());
             return;
@@ -2962,10 +2993,35 @@ QWidget *AcousticSourceTab::buildAuralPage()
     sq->vbox()->addWidget(m_qualTable);
     auto *qBtnRow = new QHBoxLayout();
     auto *qBtn = new QPushButton(I18n::tr("asrc_q_btn"), sq);
+    qBtn->setObjectName(QStringLiteral("asrc_q_btn"));
     qBtnRow->addWidget(qBtn);
+    qBtnRow->addWidget(new QLabel(I18n::tr("asrc_ph_window"), sq));
+    m_phaseWindow = new QLineEdit(QString::number(m_p->operaAcoustic().phaseWindowMs), sq);
+    m_phaseWindow->setObjectName(QStringLiteral("asrc_ph_window"));
+    m_phaseWindow->setMaximumWidth(60);
+    qBtnRow->addWidget(m_phaseWindow);
+    qBtnRow->addWidget(new QLabel(I18n::tr("asrc_ph_window_unit"), sq));
+    connect(m_phaseWindow, &QLineEdit::editingFinished, this, [this] {
+        bool ok = false;
+        const double ms = m_phaseWindow->text().toDouble(&ok);
+        double &v = m_p->operaAcoustic().phaseWindowMs;
+        if (ok && ms >= 1.0 && ms <= 100.0 && ms != v) {
+            v = ms;
+            m_p->operaAcoustic().enabled = true;   // 無効のままだと保存されない
+            if (!m_qualBusy) clearAuralQuality();   // 前の長さでの結果を残さない
+            m_p->touch();
+        }
+        m_phaseWindow->setText(QString::number(v));   // 範囲外は元に戻す
+    });
+    m_phaseBtn = new QPushButton(I18n::tr("asrc_ph_btn"), sq);
+    m_phaseBtn->setObjectName(QStringLiteral("asrc_ph_btn"));
+    m_phaseBtn->setToolTip(I18n::tr("asrc_ph_tip"));
+    qBtnRow->addWidget(m_phaseBtn);
     qBtnRow->addStretch(1);
     sq->vbox()->addLayout(qBtnRow);
     m_qualNote = new QLabel(I18n::tr("asrc_q_idle"), sq);
+    m_qualNote->setObjectName(QStringLiteral("asrc_q_note"));
+    m_qualTable->setObjectName(QStringLiteral("asrc_q_table"));
     m_qualNote->setWordWrap(true);
     m_qualNote->setStyleSheet("font-size:11px; color:palette(mid);");
     sq->vbox()->addWidget(m_qualNote);
@@ -2975,6 +3031,7 @@ QWidget *AcousticSourceTab::buildAuralPage()
 
     connect(qBtn, &QPushButton::clicked, this,
             [this] { computeAuralQuality(); });
+    connect(m_phaseBtn, &QPushButton::clicked, this, &AcousticSourceTab::saveCorrectedRir);
 
     // 入力WAV の参照ボタン (隣の QLineEdit にパスを反映)
     connect(inBtn, &QPushButton::clicked, this, [this, inWav] {
@@ -3118,7 +3175,7 @@ void AcousticSourceTab::renderAuralWav()
     th->start();
 }
 
-// 可聴化品質指標を「未算出」状態にする。値は出さず ("—")、LF と位相応答は
+// 可聴化品質指標を「未算出」状態にする。値は出さず ("—")、LF は
 // 算出できない理由を判定欄に書く (絶対規則 5・6: 偽の値を出さない)。
 void AcousticSourceTab::clearAuralQuality()
 {
@@ -3130,7 +3187,7 @@ void AcousticSourceTab::clearAuralQuality()
     const QString verdicts[5] = {
         kDash, kDash, kDash,
         I18n::tr("asrc_q_lf_need"),   // ISO 3382-1 の 2ch 測定が必要
-        I18n::tr("th_notimpl"),       // 最小位相補正は未実装
+        kDash,
     };
     for (int r = 0; r < 5; ++r) {
         m_qualTable->setItem(r, 0, new QTableWidgetItem(items[r]));
@@ -3169,14 +3226,18 @@ void AcousticSourceTab::computeAuralQuality()
         int    early = 0;           // 直接音後 0–50 ms の反射数
         bool   haveItdg = false;
         double itdgSec = 0.0;       // 直接音→初反射 [s]
+        acoustics::ExcessPhaseResult phase;   // 直接音の位相のずれ
+        double peakMs = 0.0;        // 区間の中の反射らしいピーク [ms]
     };
     auto d = std::make_shared<QualData>();
     m_qualBusy = true;
     m_qualNote->setText(I18n::tr("asrc_q_busy"));
 
     QThread *th = createWorker([settings, d] {
+        std::vector<double> x;
+        double fs = 0.0;
         const acoustics::AcousticResult<acoustics::RirAnalysisResult> res =
-            QtAcousticAdapter::analyzeFile(settings);
+            QtAcousticAdapter::analyzeFile(settings, &x, &fs);
         if (!res.success()) {
             d->err = QString::fromStdString(res.message());
             return;
@@ -3200,9 +3261,13 @@ void AcousticSourceTab::computeAuralQuality()
             }
             if (e.delayFromDirect <= 0.05) ++d->early;
         }
+        d->peakMs = 1000.0 * peakInsideWindow(r, settings);
+        const auto phase = acoustics::analyzeExcessPhase(
+            acoustics::ArrayView<const double>(x.data(), x.size()), fs, r.directSound.sampleIndex, directWindow(settings));
+        if (phase.success()) d->phase = phase.value();
         d->ok = true;
     });
-    connect(th, &QThread::finished, this, [this, th, d, path] {
+    connect(th, &QThread::finished, this, [this, th, d, path, settings] {
         th->deleteLater();
         m_qualBusy = false;
         if (!d->ok) {
@@ -3235,8 +3300,67 @@ void AcousticSourceTab::computeAuralQuality()
             setCell(2, QStringLiteral("%1 ms").arg(QString::number(ms, 'f', 1)),
                     ms <= 20.0 ? I18n::tr("asrc_q_good") : kDash, ms <= 20.0);
         }
-        m_qualNote->setText(
-            I18n::tr("asrc_q_done").arg(QFileInfo(path).fileName()));
+        QString note = I18n::tr("asrc_q_done").arg(QFileInfo(path).fileName());
+        if (d->phase.worst >= 0) {
+            QStringList each;
+            for (const acoustics::ExcessPhaseBand &b : d->phase.bands)
+                if (b.valid)
+                    each << QStringLiteral("%1 Hz %2 ms").arg(b.centerHz).arg(1000 * b.delaySeconds, 0, 'f', 2);
+            const acoustics::ExcessPhaseBand &w = d->phase.bands[size_t(d->phase.worst)];
+            setCell(4, I18n::tr("asrc_q_phase_value").arg(1000 * w.delaySeconds, 0, 'f', 2).arg(w.centerHz),
+                    I18n::tr(d->phase.belowThreshold ? "asrc_q_phase_ok" : "asrc_q_phase_over")
+                        .arg(1000 * w.thresholdSeconds, 0, 'f', 1), d->phase.belowThreshold);
+            note += QLatin1Char('\n') + I18n::tr("asrc_q_phase_note")
+                .arg(QString::number(settings.phaseWindowMs), each.join(QStringLiteral(" / ")));
+            if (d->peakMs > 0.0)
+                note += QLatin1Char('\n') + I18n::tr("asrc_q_phase_peak").arg(d->peakMs, 0, 'f', 1);
+        } else {
+            setCell(4, kDash, I18n::tr("asrc_q_phase_short"), false);
+        }
+        m_qualNote->setText(note);
+    });
+    th->start();
+}
+
+// 位相を補正した RIR を別の WAV に書く (元のファイルと設定は変えない)
+void AcousticSourceTab::saveCorrectedRir()
+{
+    if (m_qualBusy) return;
+    const OperaAcousticSettings settings = m_p->operaAcoustic();
+    const QString path = settings.rirPath.trimmed();
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        m_qualNote->setText(path.isEmpty() ? I18n::tr("asrc_q_norir") : I18n::tr("asrc_q_nofile").arg(path));
+        return;
+    }
+    const QFileInfo in(path);
+    QString out = QFileDialog::getSaveFileName(this, I18n::tr("asrc_ph_btn"),
+        in.absoluteDir().filePath(in.completeBaseName() + QStringLiteral("_minphase.wav")), QStringLiteral("WAV (*.wav)"));
+    if (out.isEmpty()) return;
+    if (QFileInfo(out).suffix().isEmpty()) {   // 補った名前は上書きの確認を通っていない
+        out += QStringLiteral(".wav");
+        if (QFileInfo::exists(out)
+            && QMessageBox::question(this, I18n::tr("asrc_ph_btn"), I18n::tr("asrc_r_overwrite").arg(out)) != QMessageBox::Yes)
+            return;
+    }
+    if (QFileInfo(out) == in) {
+        m_qualNote->setText(I18n::tr("asrc_ph_same"));
+        return;
+    }
+    struct Data { bool ok = false; int channels = 0; QString error; };
+    auto d = std::make_shared<Data>();
+    m_qualBusy = true;
+    m_phaseBtn->setEnabled(false);
+    m_qualNote->setText(I18n::tr("asrc_ph_busy"));
+    QThread *th = createWorker([settings, out, d] {
+        try { d->ok = writeCorrectedRir(settings, out, &d->channels, &d->error); }
+        catch (const std::exception &e) { d->error = QString::fromUtf8(e.what()); }
+    });
+    connect(th, &QThread::finished, th, &QObject::deleteLater);
+    connect(th, &QThread::finished, this, [this, d, out] {
+        m_qualBusy = false;
+        m_phaseBtn->setEnabled(true);
+        m_qualNote->setText(d->ok ? I18n::tr("asrc_ph_done").arg(out).arg(d->channels)
+                                  : I18n::tr("asrc_ph_fail").arg(d->error));
     });
     th->start();
 }
@@ -3336,6 +3460,7 @@ void AcousticSourceTab::refresh()
     refreshSourceTable();
     refreshDirectivity();
     refreshArray();
+    if (m_phaseWindow) m_phaseWindow->setText(QString::number(m_p->operaAcoustic().phaseWindowMs));
     // 別プロジェクトが読み込まれたら、前の RIR の分析結果は無効 — 未算出へ
     if (!m_qualBusy) clearAuralQuality();
     m_updating = false;

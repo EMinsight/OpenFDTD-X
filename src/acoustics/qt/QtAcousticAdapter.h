@@ -27,6 +27,11 @@ public:
     static acoustics::AcousticResult<acoustics::AudioBuffer>
     readWav(const QString &path);
 
+    // WAV 書き出し。日本語などのパスも、その OS のファイル名の符号で渡す
+    static acoustics::AcousticResult<bool>
+    writeWav(const QString &path, const acoustics::AudioBuffer &buffer,
+             acoustics::WavSampleFormat format = acoustics::WavSampleFormat::Float32);
+
     // チャンネル選択: channelMode 0=L 1=R 2=平均モノ。
     // 指定チャンネルが無い場合は先頭チャンネルにフォールバックする。
     static std::vector<double>
