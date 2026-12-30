@@ -492,6 +492,8 @@ set(CORE_SOURCES
     src/optics/PhaseNoise.cpp
     src/optics/PhotonicCircuit.cpp
     src/optics/PhotonicCircuit.h
+    src/optics/PhotonicBands.cpp
+    src/optics/PhotonicBands.h
     src/optics/WaveguideDevice.cpp
     src/optics/WaveguideDevice.h
     src/optics/PhotonicNetwork.cpp
@@ -695,6 +697,8 @@ set(GUI_SOURCES
     src/tabs/PhotonicsSolversTab.cpp
     src/tabs/GratingPolarizationPanel.cpp
     src/tabs/GratingPolarizationPanel.h
+    src/tabs/PhcBandPanel.cpp
+    src/tabs/PhcBandPanel.h
     src/tabs/WaveguideDevicePanel.cpp
     src/tabs/WaveguideDevicePanel.h
     src/tabs/PhotonicsSolversTab.h
@@ -1260,6 +1264,19 @@ if(BUILD_TESTS)
     add_test(NAME optics.waveguide_device COMMAND ofdx_test_waveguide_device)
     if(UNIX)
         set_tests_properties(optics.waveguide_device PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+    # フォトニック結晶のバンド構造
+    qt_add_executable(ofdx_test_photonic_bands tests/test_photonic_bands.cpp)
+    target_include_directories(ofdx_test_photonic_bands PRIVATE src)
+    target_link_libraries(ofdx_test_photonic_bands PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_photonic_bands PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME optics.photonic_bands COMMAND ofdx_test_photonic_bands)
+    if(UNIX)
+        set_tests_properties(optics.photonic_bands PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
     # 音響タブの音源・受音点・指標が、計算と同じデータにつながる

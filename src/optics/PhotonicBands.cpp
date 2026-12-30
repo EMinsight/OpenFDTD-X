@@ -1,0 +1,376 @@
+// PhotonicBands.cpp
+#include "PhotonicBands.h"
+
+#include "../core/Bessel.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
+#include <map>
+#include <thread>
+#include <utility>
+
+namespace ofd {
+namespace optics {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+const double kRoot3 = std::sqrt(3.0);
+
+struct Vec { double x, y; };
+
+// 逆格子の基本ベクトル [1/a]
+void reciprocal(int lattice, Vec *b1, Vec *b2)
+{
+    if (lattice == 1) { *b1 = { 2.0 * kPi, 0.0 }; *b2 = { 0.0, 2.0 * kPi }; return; }
+    *b1 = { 2.0 * kPi, -2.0 * kPi / kRoot3 };
+    *b2 = { 0.0, 4.0 * kPi / kRoot3 };
+}
+
+struct Wave { int i, j; Vec g; };
+
+std::vector<Wave> waves(int lattice, double cutoff)
+{
+    Vec b1, b2;
+    reciprocal(lattice, &b1, &b2);
+    const double limit = cutoff * std::hypot(b2.x, b2.y) * (1.0 + 1e-9);
+    const int n = int(std::ceil(cutoff * 1.2)) + 1;      // 斜めの格子でも取りこぼさない
+    std::vector<Wave> out;
+    for (int i = -n; i <= n; ++i)
+        for (int j = -n; j <= n; ++j) {
+            const Vec g{ i * b1.x + j * b2.x, i * b1.y + j * b2.y };
+            if (std::hypot(g.x, g.y) <= limit) out.push_back({ i, j, g });
+        }
+    return out;
+}
+
+// 円の並びのフーリエ係数。原点は反転の中心 (ハニカムは隣り合う 2 つの円の中点)
+struct Circles {
+    double r, touching, area, dy;
+    int    count;
+    explicit Circles(const PhotonicCrystal &c)
+        : r(c.rOverA), touching(std::max(phcTouchingRadius(c.lattice), c.rOverA)),
+          area(c.lattice == 1 ? 1.0 : 0.5 * kRoot3), dy(0.5 / kRoot3), count(c.lattice == 2 ? 2 : 1) {}
+    // 円 1 つの係数 → 並び全体の係数
+    double sum(const Vec &g) const { return count == 2 ? 2.0 * std::cos(g.y * dy) / area : 1.0 / area; }
+    // 円の内側が in、外側が out の関数
+    double step(const Vec &g, double in, double out) const
+    {
+        const double q = std::hypot(g.x, g.y) * r;
+        const double disk = kPi * r * r * (q < 1e-9 ? 1.0 : 2.0 * bessel::j1(q) / q);
+        return (q < 1e-9 ? out : 0.0) + (in - out) * disk * sum(g);
+    }
+    // 円の境界の法線 n の n·nᵀ に、境界で 1、中心と隣の円との中間で 0 になる重みを掛けたもの。
+    // 積分は g の長さだけで決まるので、長さごとに 1 回だけ計算する
+    std::map<long long, std::pair<double, double>> radial;
+    std::pair<double, double> integrals(double q) const
+    {
+        double s0 = 0.0, s2 = 0.0;
+        const auto add = [&](double from, double to, bool inside) {
+            if (!(to > from)) return;
+            const int n = 2 * (16 + int(q * (to - from)));          // シンプソン則
+            const double h = (to - from) / n;
+            for (int i = 0; i <= n; ++i) {
+                const double rho = from + i * h, t = double(i) / n, w = t * t * (3.0 - 2.0 * t);
+                const double c = (i == 0 || i == n ? 1.0 : i % 2 ? 4.0 : 2.0) * h / 3.0 * rho * (inside ? w : 1.0 - w);
+                s0 += c * bessel::jn(0, q * rho);
+                s2 += c * bessel::jn(2, q * rho);
+            }
+        };
+        add(0.0, r, true);
+        add(r, touching, false);
+        return { s0, s2 };
+    }
+    void normal(const Vec &g, double *xx, double *yy, double *xy)
+    {
+        const double q = std::hypot(g.x, g.y);
+        const auto at = radial.try_emplace(std::llround(q * q * 1000.0));
+        if (at.second) at.first->second = integrals(q);
+        const auto [s0, s2] = at.first->second;
+        const double cos2 = q > 0.0 ? (g.x * g.x - g.y * g.y) / (q * q) : 0.0;
+        const double sin2 = q > 0.0 ? 2.0 * g.x * g.y / (q * q) : 0.0;
+        const double f = kPi * sum(g);
+        *xx = f * (s0 - cos2 * s2);
+        *yy = f * (s0 + cos2 * s2);
+        *xy = -f * sin2 * s2;
+    }
+};
+
+// 正定値の対称行列の逆行列 (コレスキー分解)
+bool invert(std::vector<double> &a, int n)
+{
+    for (int j = 0; j < n; ++j) {
+        double *rj = &a[size_t(j) * n];
+        for (int k = 0; k < j; ++k) rj[j] -= rj[k] * rj[k];
+        if (!(rj[j] > 0.0)) return false;
+        rj[j] = std::sqrt(rj[j]);
+        for (int i = j + 1; i < n; ++i) {
+            double *ri = &a[size_t(i) * n];
+            double s = ri[j];
+            for (int k = 0; k < j; ++k) s -= ri[k] * rj[k];
+            ri[j] = s / rj[j];
+        }
+    }
+    // L の逆 (下三角、列ごとでなく行で持つ)
+    std::vector<double> inv(size_t(n) * n, 0.0);
+    for (int i = 0; i < n; ++i) {
+        const double *li = &a[size_t(i) * n];
+        double *vi = &inv[size_t(i) * n];
+        for (int k = 0; k < i; ++k) {
+            const double *vk = &inv[size_t(k) * n];
+            for (int j = 0; j <= k; ++j) vi[j] -= li[k] * vk[j];
+        }
+        for (int j = 0; j < i; ++j) vi[j] /= li[i];
+        vi[i] = 1.0 / li[i];
+    }
+    std::fill(a.begin(), a.end(), 0.0);
+    for (int k = 0; k < n; ++k) {
+        const double *vk = &inv[size_t(k) * n];
+        for (int i = 0; i <= k; ++i)
+            for (int j = 0; j <= i; ++j) a[size_t(i) * n + j] += vk[i] * vk[j];
+    }
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < i; ++j) a[size_t(j) * n + i] = a[size_t(i) * n + j];
+    return true;
+}
+
+} // namespace
+
+double phcTouchingRadius(int lattice) { return lattice == 2 ? 0.5 / kRoot3 : 0.5; }
+
+bool isValidCrystal(const PhotonicCrystal &c)
+{
+    return c.lattice >= 0 && c.lattice <= 2 && std::isfinite(c.epsCircle) && std::isfinite(c.epsBack)
+        && c.epsCircle > 0.0 && c.epsBack > 0.0
+        && c.rOverA > 0.0 && c.rOverA <= phcTouchingRadius(c.lattice) * (1.0 + 1e-9);
+}
+
+int phcPlaneWaves(int lattice, double cutoff) { return int(waves(lattice, cutoff).size()); }
+
+PhcPath phcPath(int lattice, int perSegment)
+{
+    Vec p[4] = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    PhcPath out;
+    if (lattice == 1) {
+        p[1] = { kPi, 0.0 };
+        p[2] = { kPi, kPi };
+        out.name = { "Γ", "X", "M", "Γ" };
+    } else {
+        p[1] = { 0.0, 2.0 * kPi / kRoot3 };
+        p[2] = { 2.0 * kPi / 3.0, 2.0 * kPi / kRoot3 };
+        out.name = { "Γ", "M", "K", "Γ" };
+    }
+    // 点の間隔をほぼそろえる (最長の辺が perSegment 等分)
+    double longest = 0.0;
+    for (int s = 0; s < 3; ++s) longest = std::max(longest, std::hypot(p[s + 1].x - p[s].x, p[s + 1].y - p[s].y));
+    double at = 0.0;
+    for (int s = 0; s < 3; ++s) {
+        const double len = std::hypot(p[s + 1].x - p[s].x, p[s + 1].y - p[s].y);
+        const int n = std::max(1, int(std::ceil(perSegment * len / longest - 1e-9)));
+        out.corner.push_back(int(out.x.size()));
+        for (int i = 0; i < n; ++i) {
+            const double t = double(i) / n;
+            out.x.push_back(at + t * len);
+            out.kx.push_back(p[s].x + t * (p[s + 1].x - p[s].x));
+            out.ky.push_back(p[s].y + t * (p[s + 1].y - p[s].y));
+        }
+        at += len;
+    }
+    out.corner.push_back(int(out.x.size()));
+    out.x.push_back(at);
+    out.kx.push_back(0.0);
+    out.ky.push_back(0.0);
+    return out;
+}
+
+std::vector<double> symmetricEigenvalues(std::vector<double> &a, int n)
+{
+    // ハウスホルダー変換で 3 重対角にし (下三角だけを使う)、陰的 QL 法で固有値を求める
+    std::vector<double> d(n, 0.0), e(n, 0.0), p(n, 0.0);
+    for (int i = n - 1; i >= 1; --i) {
+        double *v = &a[size_t(i) * n];
+        double scale = 0.0;
+        for (int k = 0; k < i; ++k) scale = std::max(scale, std::fabs(v[k]));
+        d[i] = v[i];
+        if (i == 1 || scale == 0.0) { e[i] = v[i - 1]; continue; }
+        double h = 0.0;
+        for (int k = 0; k < i; ++k) { v[k] /= scale; h += v[k] * v[k]; }
+        const double f = v[i - 1], g = f >= 0.0 ? -std::sqrt(h) : std::sqrt(h);
+        e[i] = scale * g;
+        h -= f * g;
+        v[i - 1] = f - g;
+        std::fill(p.begin(), p.begin() + i, 0.0);
+        for (int r = 0; r < i; ++r) {                  // p = A v (下三角から)
+            const double *row = &a[size_t(r) * n];
+            const double vr = v[r];
+            double s = row[r] * vr;
+            for (int k = 0; k < r; ++k) { s += row[k] * v[k]; p[k] += row[k] * vr; }
+            p[r] += s;
+        }
+        double vp = 0.0;
+        for (int k = 0; k < i; ++k) { p[k] /= h; vp += v[k] * p[k]; }
+        const double half = 0.5 * vp / h;
+        for (int k = 0; k < i; ++k) p[k] -= half * v[k];
+        for (int r = 0; r < i; ++r) {
+            double *row = &a[size_t(r) * n];
+            const double vr = v[r], pr = p[r];
+            for (int k = 0; k <= r; ++k) row[k] -= vr * p[k] + pr * v[k];
+        }
+    }
+    if (n > 0) d[0] = a[0];
+    for (int i = 1; i < n; ++i) e[i - 1] = e[i];
+    if (n > 0) e[n - 1] = 0.0;
+    for (int l = 0; l < n; ++l) {
+        for (int iter = 0; iter < 60; ++iter) {
+            int m = l;
+            for (; m < n - 1; ++m) {
+                const double dd = std::fabs(d[m]) + std::fabs(d[m + 1]);
+                if (std::fabs(e[m]) <= 1e-16 * dd) break;
+            }
+            if (m == l) break;
+            double g = (d[l + 1] - d[l]) / (2.0 * e[l]);
+            double r = std::hypot(g, 1.0);
+            g = d[m] - d[l] + e[l] / (g + std::copysign(r, g));
+            double s = 1.0, c = 1.0, q = 0.0;
+            int i = m - 1;
+            for (; i >= l; --i) {
+                double f = s * e[i];
+                const double b = c * e[i];
+                r = std::hypot(f, g);
+                e[i + 1] = r;
+                if (r == 0.0) { d[i + 1] -= q; e[m] = 0.0; break; }
+                s = f / r;
+                c = g / r;
+                g = d[i + 1] - q;
+                r = (d[i] - g) * s + 2.0 * c * b;
+                q = s * r;
+                d[i + 1] = g + q;
+                g = c * r - b;
+            }
+            if (r == 0.0 && i >= l) continue;
+            d[l] -= q;
+            e[l] = g;
+            e[m] = 0.0;
+        }
+    }
+    std::sort(d.begin(), d.end());
+    return d;
+}
+
+PhcBandSet phcBands(const PhotonicCrystal &c, const PhcPath &path, int bands, double cutoff, int threads)
+{
+    PhcBandSet out;
+    const std::vector<Wave> g = waves(c.lattice, cutoff);
+    const int n = int(g.size());
+    if (!isValidCrystal(c) || bands < 1 || bands > n) return out;
+    // 係数は逆格子点の差だけで決まるので、差ごとに 1 回だけ計算する
+    int span = 0;
+    for (const Wave &w : g) span = std::max({ span, std::abs(w.i), std::abs(w.j) });
+    const int side = 4 * span + 1;
+    struct Coefficient { bool known = false; double eps, inv, xx, yy, xy; };
+    std::vector<Coefficient> table(size_t(side) * side);
+    Circles circles(c);
+    const size_t size = size_t(n) * n;
+    std::vector<double> eta(size), diff(size), nxx(size), nyy(size), nxy(size);
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j) {
+            Coefficient &f = table[size_t(g[i].i - g[j].i + 2 * span) * side + (g[i].j - g[j].j + 2 * span)];
+            if (!f.known) {
+                const Vec d{ g[i].g.x - g[j].g.x, g[i].g.y - g[j].g.y };
+                f.known = true;
+                f.eps = circles.step(d, c.epsCircle, c.epsBack);
+                f.inv = circles.step(d, 1.0 / c.epsCircle, 1.0 / c.epsBack);
+                circles.normal(d, &f.xx, &f.yy, &f.xy);
+            }
+            const size_t at = size_t(i) * n + j;
+            eta[at] = f.eps;
+            diff[at] = f.inv;
+            nxx[at] = f.xx;
+            nyy[at] = f.yy;
+            nxy[at] = f.xy;
+        }
+    if (!invert(eta, n)) return out;
+    // H 偏光の電場は、境界に沿う成分と、垂直な成分とで連続する量が違う (E と D)。沿う成分には
+    // ε の行列の逆、垂直な成分には 1/ε の行列を使うと、少ない平面波で収束する (Li の規則)
+    for (size_t i = 0; i < size; ++i) diff[i] -= eta[i];
+    for (std::vector<double> *m : { &nxx, &nyy, &nxy }) {
+        std::vector<double> t(size, 0.0);
+        for (int i = 0; i < n; ++i)
+            for (int k = 0; k < n; ++k) {
+                const double v = 0.5 * diff[size_t(i) * n + k];
+                const double *row = &(*m)[size_t(k) * n];
+                for (int j = 0; j < n; ++j) t[size_t(i) * n + j] += v * row[j];
+            }
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) (*m)[size_t(i) * n + j] = t[size_t(i) * n + j] + t[size_t(j) * n + i];
+    }
+
+    const int points = int(path.x.size());
+    out.e.resize(points);
+    out.h.resize(points);
+    std::atomic<int> next{ 0 };
+    const auto work = [&] {
+        std::vector<double> m(size_t(n) * n);
+        std::vector<Vec> k(n);
+        std::vector<double> len(n);
+        for (int job = next++; job < 2 * points; job = next++) {
+            const int p = job / 2;
+            const bool ePol = job % 2 == 0;
+            for (int i = 0; i < n; ++i) {
+                k[i] = { path.kx[p] + g[i].g.x, path.ky[p] + g[i].g.y };
+                len[i] = std::hypot(k[i].x, k[i].y);
+            }
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j <= i; ++j) {
+                    const size_t at = size_t(i) * n + j;
+                    if (ePol) { m[at] = len[i] * eta[at] * len[j]; continue; }
+                    m[at] = eta[at] * (k[i].x * k[j].x + k[i].y * k[j].y)      // 電束は (ky, −kx) の向き
+                          + nxx[at] * k[i].y * k[j].y + nyy[at] * k[i].x * k[j].x
+                          - nxy[at] * (k[i].y * k[j].x + k[i].x * k[j].y);
+                }
+            std::vector<double> w = symmetricEigenvalues(m, n);
+            w.resize(size_t(bands));
+            for (double &v : w) v = std::sqrt(std::max(v, 0.0)) / (2.0 * kPi);
+            (ePol ? out.e : out.h)[size_t(p)] = std::move(w);
+        }
+    };
+    const int count = std::max(1, std::min(threads, 2 * points));
+    std::vector<std::thread> pool;
+    for (int t = 1; t < count; ++t) pool.emplace_back(work);
+    work();
+    for (std::thread &t : pool) t.join();
+    return out;
+}
+
+std::vector<PhcGap> phcGaps(const std::vector<std::vector<double>> &bands, double minRatio)
+{
+    std::vector<PhcGap> out;
+    if (bands.empty()) return out;
+    for (size_t b = 0; b + 1 < bands.front().size(); ++b) {
+        PhcGap g;
+        g.below = int(b) + 1;
+        g.hi = 1e300;
+        for (const std::vector<double> &k : bands) {
+            g.lo = std::max(g.lo, k[b]);
+            g.hi = std::min(g.hi, k[b + 1]);
+        }
+        if (g.hi > g.lo && g.ratio() > minRatio) out.push_back(g);
+    }
+    return out;
+}
+
+std::vector<PhcGap> phcCommonGaps(const std::vector<PhcGap> &e, const std::vector<PhcGap> &h, double minRatio)
+{
+    std::vector<PhcGap> out;
+    for (const PhcGap &a : e)
+        for (const PhcGap &b : h) {
+            const PhcGap g{ a.below, std::max(a.lo, b.lo), std::min(a.hi, b.hi) };
+            if (g.hi > g.lo && g.ratio() > minRatio) out.push_back(g);
+        }
+    return out;
+}
+
+} // namespace optics
+} // namespace ofd

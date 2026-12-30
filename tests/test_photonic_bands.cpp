@@ -1,0 +1,200 @@
+// test_photonic_bands.cpp — フォトニック結晶のバンド構造 (平面波展開) と、光解析タブの表示。
+#include "I18n.h"
+#include "core/Project.h"
+#include "io/OfdIO.h"
+#include "optics/PhotonicBands.h"
+#include "tabs/OpticalTab.h"
+#include "tabs/PhcBandPanel.h"
+#include "tabs/Worker.h"
+
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTemporaryDir>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+using namespace ofd;
+using namespace ofd::optics;
+
+namespace {
+int g_failures = 0;
+void check(bool ok, const char *what)
+{
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+bool near(double a, double b, double rel) { return std::fabs(a - b) <= rel * std::fabs(b); }
+
+double worst(const std::vector<double> &got, std::initializer_list<double> want)
+{
+    double w = got.size() >= want.size() ? 0.0 : 1.0;
+    size_t i = 0;
+    for (double x : want) if (i < got.size()) { w = std::max(w, std::fabs(got[i] / x - 1.0)); ++i; }
+    return w;
+}
+
+QString run(PhcBandPanel &w)
+{
+    w.compute();
+    QElapsedTimer t;
+    t.start();
+    while (w.running() && t.elapsed() < 120000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+    return w.findChild<QLabel *>("phbStatus")->text();
+}
+
+QByteArray saved(const Project &p, const QString &dir)
+{
+    const QString path = dir + "/p.ofdx";
+    if (!OfdxIO::save(path, p)) return QByteArray();
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    I18n::instance().setLanguage("ja");
+    const double pi = std::acos(-1.0);
+    clearVectorState();                  // Worker.h の説明を参照 (残っていると計算が遅い)
+
+    {   // 固有値: 両端を固定した弦 (2, −1) の解析解と、回した対角行列
+        const int n = 40;
+        std::vector<double> a(size_t(n) * n, 0.0);
+        for (int i = 0; i < n; ++i) {
+            a[size_t(i) * n + i] = 2.0;
+            if (i) a[size_t(i) * n + i - 1] = a[size_t(i - 1) * n + i] = -1.0;
+        }
+        const std::vector<double> w = symmetricEigenvalues(a, n);
+        double off = 0.0;
+        for (int i = 0; i < n; ++i) off = std::max(off, std::fabs(w[size_t(i)] - 2.0 + 2.0 * std::cos(pi * (i + 1) / (n + 1))));
+        check(off < 1e-13, "eigenvalues of the discrete string");
+        std::vector<double> u(size_t(n) * n), b(size_t(n) * n);     // I − 2vvᵀ/|v|² で回す
+        double vv = 0.0;
+        for (int i = 0; i < n; ++i) vv += (i + 1.0) * (i + 1.0);
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) u[size_t(i) * n + j] = (i == j) - 2.0 * (i + 1.0) * (j + 1.0) / vv;
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j)
+                for (int k = 0; k < n; ++k) b[size_t(i) * n + j] += u[size_t(i) * n + k] * double(k / 2) * u[size_t(j) * n + k];
+        const std::vector<double> d = symmetricEigenvalues(b, n);
+        off = 0.0;
+        for (int i = 0; i < n; ++i) off = std::max(off, std::fabs(d[size_t(i)] - i / 2));
+        check(off < 1e-12, "a full matrix with pairs of equal eigenvalues");
+    }
+
+    {   // 一様な媒質: 折り返した光の直線 |k+G|/(2πn)
+        double off = 0.0;
+        for (int lattice : { 0, 1, 2 }) {
+            const PhcPath p = phcPath(lattice, 4);
+            const PhcBandSet s = phcBands({ lattice, 0.2, 4.0, 4.0 }, p, 6, 5.0);
+            for (size_t k = 0; k < p.x.size(); ++k) {
+                std::vector<double> want;
+                for (int i = -4; i <= 4; ++i)
+                    for (int j = -4; j <= 4; ++j) {
+                        const double gx = 2 * pi * i, gy = lattice == 1 ? 2 * pi * j : 2 * pi * (2 * j - i) / std::sqrt(3.0);
+                        want.push_back(std::hypot(p.kx[k] + gx, p.ky[k] + gy) / (4 * pi));
+                    }
+                std::sort(want.begin(), want.end());
+                for (size_t b = 0; b < 6; ++b)
+                    off = std::max({ off, std::fabs(s.e[k][b] - want[b]), std::fabs(s.h[k][b] - want[b]) });
+            }
+        }
+        check(off < 1e-7, "a uniform medium gives the folded light line for every lattice");
+    }
+
+    {   // 別の方法 (実空間の格子 128² の擬スペクトル、160² の有限差分) で解いた値
+        const PhcPath t = phcPath(0, 2);
+        const PhcBandSet rods = phcBands({ 0, 0.2, 12.0, 1.0 }, t, 4, 8.0, 2);
+        check(worst(rods.e[size_t(t.corner[1])], { 0.26181, 0.44525, 0.54865, 0.74969 }) < 5e-4
+              && worst(rods.e[size_t(t.corner[2])], { 0.27444, 0.48984, 0.48991, 0.79004 }) < 5e-4,
+              "triangular rods, E polarisation: agrees with a real-space solution");
+        const PhcPath q = phcPath(1, 2);
+        const PhcBandSet holes = phcBands({ 1, 0.4, 1.0, 12.0 }, q, 6, 8.0, 2);
+        check(worst(holes.h[size_t(q.corner[1])], { 0.17996, 0.28588, 0.46821, 0.50825, 0.52098, 0.59277 }) < 4e-3
+              && worst(holes.h[size_t(q.corner[2])], { 0.26003, 0.30041, 0.41696, 0.41696, 0.57587, 0.61199 }) < 4e-3
+              && worst(holes.h[size_t(q.corner[1])], { 0.17996, 0.28588 }) < 1e-3 && worst(holes.h[size_t(q.corner[2])], { 0.26003, 0.30041 }) < 1e-3,
+              "square holes, H polarisation: agrees with a finite-difference solution");
+        // K 点で 2 本が重なる (6 回対称)。k = 0 の最低のバンドは 0
+        const std::vector<double> &k = rods.e[size_t(t.corner[2])];
+        check(std::fabs(k[1] - k[2]) < 1e-5 && std::fabs(rods.e[0][0]) < 1e-6, "the symmetry of the lattice is kept");
+    }
+
+    {   // ギャップ。文献: 正方格子の円柱 (ε 8.9、r 0.2) の E 偏光は 0.32〜0.44、
+        // 三角格子の空気孔 (ε 13、r 0.48) は両方の偏光に共通のギャップ (約 18 %) を持つ
+        const PhcPath q = phcPath(1, 10), t = phcPath(0, 10);
+        const PhcBandSet s = phcBands({ 1, 0.2, 8.9, 1.0 }, q, 4, 7.0, 2);
+        const auto e = phcGaps(s.e, 0.005), h = phcGaps(s.h, 0.005);
+        check(e.size() == 1 && e[0].below == 1 && near(e[0].lo, 0.322, 0.005) && near(e[0].hi, 0.443, 0.005) && h.empty(),
+              "square rods: the known gap for one polarisation only");
+        const PhcBandSet a = phcBands({ 0, 0.48, 1.0, 13.0 }, t, 6, 7.0, 2);
+        const auto both = phcCommonGaps(phcGaps(a.e, 0.005), phcGaps(a.h, 0.005), 0.005);
+        check(!both.empty() && near(both[0].lo, 0.430, 0.01) && near(both[0].hi, 0.520, 0.01), "triangular holes: the known complete gap");
+        // 縮尺の法則: ε を 4 倍にすると周波数は半分
+        const PhcBandSet x = phcBands({ 2, 0.2, 12.0, 2.0 }, phcPath(2, 2), 5, 5.0), y = phcBands({ 2, 0.2, 48.0, 8.0 }, phcPath(2, 2), 5, 5.0, 3);
+        double off = 0.0;
+        for (size_t k = 1; k + 1 < x.e.size(); ++k)
+            for (size_t b = 0; b < 5; ++b) off = std::max({ off, std::fabs(2 * y.e[k][b] / x.e[k][b] - 1), std::fabs(2 * y.h[k][b] / x.h[k][b] - 1) });
+        check(off < 1e-9, "four times the permittivity halves every frequency");
+        check(phcBands({ 2, 0.3, 1.0, 12.0 }, t, 4, 5.0).e.empty() && phcBands({ 0, 0.3, -2.0, 12.0 }, t, 4, 5.0).e.empty()
+              && !isValidCrystal({ 0, std::nan(""), 1.0, 12.0 }), "overlapping circles and metals are refused");
+    }
+
+    {   // 画面
+        QTemporaryDir dir;
+        Project p;
+        const QByteArray before = saved(p, dir.path());
+        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back"), "default project file is unchanged");
+        PhcBandPanel w(&p);
+        auto *status = w.findChild<QLabel *>("phbStatus");
+        const QString text = run(w);
+        // 三角格子・r/a 0.30・屈折率 3.4 の空気孔: H 偏光に大きなギャップ、E 偏光には無い
+        clearVectorState();
+        const PhcBandSet s = phcBands({ 0, 0.3, 1.0, 3.4 * 3.4 }, phcPath(0, 20), 8, 8.0, 4);
+        const auto h = phcGaps(s.h, 0.005);
+        check(!h.empty() && h[0].below == 1 && text.contains(QString::number(h[0].lo, 'f', 4)) && text.contains(QString::number(430.0 / h[0].lo, 'f', 1)),
+              "panel: the gap is shown in a/lambda and nm");
+        check(text.contains(QString::fromUtf8("ギャップなし")) && text.contains(QString::fromUtf8("共通のギャップはありません")), "panel: says which polarisation has no gap");
+        p.optical().phcA_nm = 860.0;
+        p.touch();
+        check(status->text().contains(QString::number(860.0 / h[0].lo, 'f', 1)), "panel: a new lattice constant only rescales");
+        QString err;
+        check(w.exportCsv(dir.path() + "/b.csv", &err), "panel: CSV is written");
+        QFile csv(dir.path() + "/b.csv");
+        const int lines = csv.open(QIODevice::ReadOnly) ? int(csv.readAll().count('\n')) : 0;
+        check(lines == 1 + 2 * int(phcPath(0, 20).x.size()), "panel: CSV has one line for each k point and polarisation");
+        p.optical().phcRoverA = 0.25;
+        p.touch();
+        check(!status->text().contains("a/λ =") && !w.exportCsv(dir.path() + "/c.csv", &err), "panel: a changed structure drops the old result");
+
+        p.optical().phcLattice = 2;
+        p.optical().phcRoverA = 0.30;
+        p.touch();
+        check(run(w).contains("0.2886"), "panel: overlapping circles are explained");
+
+        w.takeLayer();
+        check(status->text().contains(QString::fromUtf8("3 層以上")), "panel: no layer table");
+        p.optical().rcwaLayerList = { RcwaLayer{ 1, 1, 1.0, 0 }, RcwaLayer{ 2.25, 9.0, 0.5, 200 }, RcwaLayer{ 2.25, 2.25, 1.0, 0 } };
+        w.takeLayer();
+        check(p.optical().phcNCircle == 1.5 && p.optical().phcNBack == 3.0 && w.findChild<QLineEdit *>("phbCircle")->text() == "1.5",
+              "panel: indices are taken from the RCWA layer");
+        p.optical().rcwaLayerList[1].eps2i = 0.1;
+        p.optical().phcNBack = 3.4;
+        w.takeLayer();
+        check(p.optical().phcNBack == 3.4 && status->text().contains(QString::fromUtf8("損失")), "panel: a lossy layer is refused");
+
+        p.optical().phcNBack = 2.9;
+        saved(p, dir.path());
+        Project r;
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9, "indices survive save and load");
+        OpticalTab tab(&p);
+        check(tab.findChild<PhcBandPanel *>() != nullptr, "the panel is on the optical tab");
+    }
+    std::printf("%d failures\n", g_failures);
+    return g_failures;
+}
