@@ -148,12 +148,14 @@ const bool s_i18n = [] {
               "▸ 受音点は .ofdx に保存され、行数が「受音点数」と連動します。"
               "位置は「x, y, z」[m] で編集してください "
               "(数値以外を入力した行は保存値に戻ります)。"
-              "「計算の受音点にする」で .ofd の観測点 (point) に写すと、Image-Source と音響ソルバーが使います。"
+              "外部音響ソルバー (FDTD / 幾何音響) は .ofdx の受音点をそのまま読み、受音点ごとの RIR を書き出します。"
+              "「計算の受音点にする」で .ofd の観測点 (point) に写すと、Image-Source も使います。"
               "タイプは記録だけで、計算には使いません。",
               "▸ Receivers are stored in the .ofdx sidecar and the row count "
               "tracks \"# receivers\". Edit a position as \"x, y, z\" [m] "
               "(a row that fails to parse reverts to the stored value). "
-              "\"Use as receivers in the calculation\" copies them to the points of the .ofd, which Image-Source and the acoustic solver read. "
+              "The external acoustic solvers (FDTD / geometric) read these receivers from the .ofdx and write one RIR per receiver. "
+              "\"Use as receivers in the calculation\" copies them to the points of the .ofd, which Image-Source reads. "
               "The type is only a record.");
     // 周波数帯域 / Band
     I18n::reg("ac2_band_section", "周波数帯域", "Band");

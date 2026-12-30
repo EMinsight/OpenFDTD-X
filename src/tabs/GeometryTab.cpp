@@ -299,11 +299,13 @@ const Tr kTr[] = {
       "▸ No model imported — once a mesh is loaded this table is filled with "
       "counts computed from the actual mesh." },
     { "geoc_heal_note",
-      "▸ 検出数はこの表で実計算した値です。自動修復 (縫合・法線統一・"
-      "デシメーション) は未実装のため、修正はモデリング側で行ってください。",
-      "▸ The counts above are computed here from the mesh. Auto-repair "
-      "(sewing, normal unification, decimation) is not implemented — fix the "
-      "model in your CAD/mesh tool." },
+      "▸ 検出数はこの表で実計算した値です。下の「自動修復実行」は頂点の溶接・"
+      "縮退三角形の除去・法線の統一を行います。穴埋めとデシメーションは"
+      "未実装なので、それはモデリング側で直してください。",
+      "▸ The counts above are computed here from the mesh. \"Run auto-heal\" "
+      "below welds vertices, removes degenerate triangles and unifies normals. "
+      "Hole filling and decimation are not implemented — fix those in your "
+      "CAD/mesh tool." },
     { "geoc_heal_skip",
       "▸ 三角形数が %1 を超えるため検査を省略しました "
       "(GUI の応答性確保のため)。",

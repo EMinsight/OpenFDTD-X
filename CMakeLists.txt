@@ -199,6 +199,8 @@ set(CORE_SOURCES
     # 改善案の効果の計算実体で、selftest から合成則の恒等式と照合する
     src/core/FlankingTransmission.cpp
     src/core/FlankingTransmission.h
+    src/core/ImpactSound.cpp
+    src/core/ImpactSound.h
 
     # 伝送線路の準 TEM 解析 (閉形式の Z0 / eps_eff / γ / S パラメータ) —
     # Qt 非依存。TransmissionLineTab の計算実体で、selftest から厳密解
@@ -1585,6 +1587,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 遮音タブ「床衝撃音」の素床 Ln,w の予測 (core/ImpactSound — EN 12354-2 附属書 B)
+    qt_add_executable(ofdx_test_impact_sound tests/test_impact_sound.cpp)
+    target_include_directories(ofdx_test_impact_sound PRIVATE src)
+    target_link_libraries(ofdx_test_impact_sound PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_impact_sound PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.impact_sound COMMAND ofdx_test_impact_sound)
+    if(UNIX)
+        set_tests_properties(acoustics.impact_sound PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # SPICE の実行 (等価回路の挿入。PATH に ngspice があれば実行まで)
     qt_add_executable(ofdx_test_spice_deck tests/test_spice_deck.cpp)
     target_include_directories(ofdx_test_spice_deck PRIVATE src)
@@ -1599,6 +1615,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # ソルバー設定タブの「この精度でメッシュを細かくする」(core/MeshRefine の refineToMaxSpacing)
+    qt_add_executable(ofdx_test_solver_mesh_accuracy tests/test_solver_mesh_accuracy.cpp)
+    target_include_directories(ofdx_test_solver_mesh_accuracy PRIVATE src)
+    target_link_libraries(ofdx_test_solver_mesh_accuracy PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_solver_mesh_accuracy PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.solver_mesh_accuracy COMMAND ofdx_test_solver_mesh_accuracy)
+    if(UNIX)
+        set_tests_properties(gui.solver_mesh_accuracy PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 結合線路のクロストーク (core/CoupledLines)
     qt_add_executable(ofdx_test_coupled_lines tests/test_coupled_lines.cpp)
     target_include_directories(ofdx_test_coupled_lines PRIVATE src)
@@ -1610,6 +1640,20 @@ if(BUILD_TESTS)
     add_test(NAME circuit.coupled_lines COMMAND ofdx_test_coupled_lines)
     if(UNIX)
         set_tests_properties(circuit.coupled_lines PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 公差タブの要因表の編集を .ofdx に保存する (Project::toleranceSources)
+    qt_add_executable(ofdx_test_tolerance_save tests/test_tolerance_save.cpp)
+    target_include_directories(ofdx_test_tolerance_save PRIVATE src)
+    target_link_libraries(ofdx_test_tolerance_save PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_tolerance_save PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.tolerance_save COMMAND ofdx_test_tolerance_save)
+    if(UNIX)
+        set_tests_properties(gui.tolerance_save PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

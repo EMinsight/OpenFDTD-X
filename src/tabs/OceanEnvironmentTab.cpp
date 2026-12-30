@@ -321,12 +321,12 @@ const bool s_i18n = [] {
     I18n::reg("oe_dl_s2", "② 公式配布ページ (ブラウザで開く)",
               "② Official distribution pages (opens in a browser)");
     I18n::reg("oe_dl_s2_hint",
-              "アプリ内での直接ダウンロードは未実装です。ボタンを押したとき"
-              "だけ既定ブラウザで公式配布ページを開きます (それ以外の通信は"
-              "行いません)。取得したファイルは ① で取込んでください。",
-              "In-app direct download is not implemented. Pressing a button "
-              "opens the official page in your default browser (no other "
-              "network traffic). Import the fetched files via ①.");
+              "ボタンを押したときだけ既定ブラウザで公式配布ページを開きます "
+              "(ここでは通信しません)。取得したファイルは ① で取込んでください。"
+              "URL が分かっていれば ③ でアプリ内から直接ダウンロードもできます。",
+              "Pressing a button opens the official page in your default browser "
+              "(nothing is sent from here). Import the fetched files via ①. If "
+              "you know the URL, ③ downloads it directly in the app.");
     I18n::reg("oe_dl_open_page", "🌐 配布ページを開く", "🌐 Open page");
     I18n::reg("oe_col_src", "取得元", "Source");
     I18n::reg("oe_col_size", "サイズ", "Size");
