@@ -1224,6 +1224,19 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             if (!s.model.isEmpty()) o["model"] = s.model;
             ac["source_directivity"] = o;
         }
+        if (!(a.lineArray == AcousticOpts::LineArray())) {
+            const AcousticOpts::LineArray &s = a.lineArray;
+            QJsonArray splay;
+            for (double v : s.splay_deg) splay.append(v);
+            ac["line_array"] = QJsonObject{
+                { "elements", s.elements }, { "spacing_m", s.spacing_m }, { "curve", s.curve }, { "splay_deg", splay },
+                { "steer_auto", s.steerAuto }, { "steer_deg", s.steer_deg }, { "range_m", QJsonArray{ s.near_m, s.far_m } },
+                { "uniformity_db", s.uniform_dB }, { "grating_warning", s.gratingWarn },
+                { "air_compensation", s.airCompensation }, { "top_m", s.top_m },
+                { "ear_m", QJsonArray{ s.earNear_m, s.earFar_m } }, { "temperature_c", s.temperature_C },
+                { "humidity_pct", s.humidity_pct }, { "band", s.band }, { "sub_layout", s.subLayout },
+                { "sub_reverse", s.subReverse }, { "sub_delay_ms", s.subDelay_ms } };
+        }
         if (!(a.pa == AcousticOpts::PaSettings())) {              // 拡声用スピーカー
             QJsonObject speakers, models;
             for (auto it = a.pa.speakers.constBegin(); it != a.pa.speakers.constEnd(); ++it) {
@@ -2374,6 +2387,42 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.height_m = qBound(0.001, o.value("height_m").toDouble(s.height_m), 10.0);
             s.model = o.value("model").toString();
             s.band = qBound(0, o.value("band").toInt(s.band), 7);
+        }
+        if (ac.value("line_array").isObject()) {
+            const QJsonObject o = ac["line_array"].toObject();
+            AcousticOpts::LineArray &s = a.lineArray;
+            const auto num = [&o](const char *key, double was, double lo, double hi) {
+                return qBound(lo, o.value(QLatin1String(key)).toDouble(was), hi);
+            };
+            s.elements = qBound(1, o.value("elements").toInt(s.elements), 128);
+            s.spacing_m = num("spacing_m", s.spacing_m, 0.01, 10.0);
+            s.curve = qBound(0, o.value("curve").toInt(s.curve), 3);
+            if (o.value("splay_deg").isArray()) {
+                s.splay_deg.clear();
+                for (const QJsonValue &v : o["splay_deg"].toArray())
+                    if (s.splay_deg.size() < 128) s.splay_deg.push_back(qBound(-180.0, v.toDouble(), 180.0));
+            }
+            s.steerAuto = o.value("steer_auto").toBool(s.steerAuto);
+            s.steer_deg = num("steer_deg", s.steer_deg, -90.0, 90.0);
+            const QJsonArray r = o.value("range_m").toArray(), e = o.value("ear_m").toArray();
+            if (r.size() == 2) {
+                s.near_m = qBound(0.5, r[0].toDouble(), 1000.0);
+                s.far_m = qBound(0.5, r[1].toDouble(), 1000.0);
+            }
+            if (e.size() == 2) {
+                s.earNear_m = qBound(-100.0, e[0].toDouble(), 100.0);
+                s.earFar_m = qBound(-100.0, e[1].toDouble(), 100.0);
+            }
+            s.uniform_dB = num("uniformity_db", s.uniform_dB, 0.1, 30.0);
+            s.gratingWarn = o.value("grating_warning").toBool(s.gratingWarn);
+            s.airCompensation = o.value("air_compensation").toBool(s.airCompensation);
+            s.top_m = num("top_m", s.top_m, 0.0, 100.0);
+            s.temperature_C = num("temperature_c", s.temperature_C, -20.0, 50.0);
+            s.humidity_pct = num("humidity_pct", s.humidity_pct, 10.0, 100.0);
+            s.band = qBound(0, o.value("band").toInt(s.band), 6);
+            s.subLayout = qBound(0, o.value("sub_layout").toInt(s.subLayout), 3);
+            s.subReverse = o.value("sub_reverse").toBool(s.subReverse);
+            s.subDelay_ms = num("sub_delay_ms", s.subDelay_ms, 0.0, 1000.0);
         }
         if (ac.value("pa").isObject()) {
             const QJsonObject po = ac["pa"].toObject(), speakers = po.value("speakers").toObject(),

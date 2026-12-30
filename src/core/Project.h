@@ -851,6 +851,35 @@ struct AcousticOpts {
     };
     SourceDirectivity sourceDirectivity;
 
+    // ── ラインアレイのページ (.ofdx "acoustic.line_array" — 追加キー。既定のままならキー自体を書かない) ──
+    // GUI が計算する (acoustics/core/ArrayDirectivity・ArrayCoverage)。外部ソルバーは読まない
+    struct LineArray {
+        int    elements = 12;
+        double spacing_m = 0.35;
+        int    curve = 1;                               // 0〜3 = 直線・J カーブ・バナナ・カスタム
+        QVector<double> splay_deg{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14 };     // 先頭は最上段の箱の向き
+        bool   steerAuto = true;                        // 向きを受聴範囲から求める
+        double steer_deg = 0.0;                         // steerAuto = false のときの角度 (下向き正)
+        double near_m = 5.0, far_m = 30.0;              // 受聴範囲
+        double uniform_dB = 3.0;                        // 均一性の目標 ±
+        bool   gratingWarn = true, airCompensation = false;
+        double top_m = 8.0, earNear_m = 1.2, earFar_m = 1.2;
+        double temperature_C = 20.0, humidity_pct = 50.0;
+        int    band = 3;                                // 0〜6 = 125〜8k Hz
+        int    subLayout = 2;                           // 0〜3 = 単発・エンドファイア・カーディオイド・勾配
+        bool   subReverse = true;
+        double subDelay_ms = 3.5;
+        bool operator==(const LineArray &o) const {
+            return elements == o.elements && spacing_m == o.spacing_m && curve == o.curve && splay_deg == o.splay_deg
+                && steerAuto == o.steerAuto && steer_deg == o.steer_deg && near_m == o.near_m && far_m == o.far_m
+                && uniform_dB == o.uniform_dB && gratingWarn == o.gratingWarn && airCompensation == o.airCompensation
+                && top_m == o.top_m && earNear_m == o.earNear_m && earFar_m == o.earFar_m
+                && temperature_C == o.temperature_C && humidity_pct == o.humidity_pct && band == o.band
+                && subLayout == o.subLayout && subReverse == o.subReverse && subDelay_ms == o.subDelay_ms;
+        }
+    };
+    LineArray lineArray;
+
     // geometries() の 0 起点 at に行を挿入した / at の行を削除した
     void geometryInserted(int at) {
         for (ObstacleMaterial &m : obstacleMaterials)

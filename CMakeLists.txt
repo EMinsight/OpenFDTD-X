@@ -917,6 +917,8 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/AcousticMetrics.cpp
     # ラインアレイ / サブアレイの遠方界指向性合成 (音源タブのアレイページ)
     src/acoustics/core/ArrayDirectivity.cpp
+    # ラインアレイが客席の並びへ届けるレベル (同上)
+    src/acoustics/core/ArrayCoverage.cpp
     src/acoustics/core/BandFilter.cpp
     src/acoustics/core/SpeechTransmissionIndex.cpp
     src/acoustics/core/SoundStrength.cpp
@@ -1060,6 +1062,7 @@ if(BUILD_TESTS)
     # C++ 単体テスト (各 tests/acoustics/test_*.cpp → 個別実行ファイル)
     set(OFDX_ACOUSTIC_TESTS
         array
+        array_coverage
         bandfilter
         clarity
         clipping
@@ -1324,6 +1327,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.source_directivity COMMAND ofdx_test_source_directivity)
     if(UNIX)
         set_tests_properties(acoustics.source_directivity PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # ラインアレイのページ: 客席に沿ったレベル、傾きの設計、保存
+    qt_add_executable(ofdx_test_array_page tests/test_array_page.cpp)
+    target_include_directories(ofdx_test_array_page PRIVATE src)
+    target_link_libraries(ofdx_test_array_page PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_array_page PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.array_page COMMAND ofdx_test_array_page)
+    if(UNIX)
+        set_tests_properties(acoustics.array_page PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

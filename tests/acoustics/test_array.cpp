@@ -113,6 +113,13 @@ int main()
         const double spanS = ms.coverageMaxDeg - ms.coverageMinDeg;
         const double spanJ = mj.coverageMaxDeg - mj.coverageMinDeg;
         CHECK(spanJ > 3.0 * spanS);
+        // 0° では遅延を入れない (入れると曲がりが打ち消される)。傾きは直線と同じ遅延になる
+        const std::vector<ArrayElement> j0 = buildLineArray(12, d, splay, 0.0, kC);
+        const std::vector<ArrayElement> j9 = buildLineArray(12, d, splay, 9.0, kC);
+        for (int k = 0; k < 12; ++k) {
+            CHECK_NEAR(j0[std::size_t(k)].delay_s, 0.0, 0.0);
+            CHECK_NEAR(j9[std::size_t(k)].delay_s, k * d * std::sin(9.0 * kPi / 180.0) / kC, 1e-15);
+        }
         // splay は下向きなので、カバーは下 (正の角度) へ伸びる
         CHECK(mj.coverageMaxDeg > ms.coverageMaxDeg + 10.0);
     }

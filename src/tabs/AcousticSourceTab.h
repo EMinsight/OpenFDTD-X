@@ -150,7 +150,10 @@ private:
     void refreshDirectivity();
     void updateDirectivity();
     // アレイページ: 素子配置 + 遅延 → 遠方界パターン (acoustics/ArrayDirectivity)
+    void storeArray();                      // widgets → model
+    void refreshArray();                    // model → widgets
     void updateArray();
+    void fitArrayCurve();                   // 箱の傾きを受聴範囲から求める
     // 共通設定: 音源リストの位置と受音点から、距離・遅延・受音レベルを出す
     void updateDrive();
     // 畳み込み設定の受音点・入力WAV をモデルの実データで埋める
@@ -226,6 +229,14 @@ private:
     MiniPlot     *m_arrPlot = nullptr;
     QTableWidget *m_arrTable = nullptr;
     QLabel       *m_arrNote = nullptr;      // グレーティングローブの警告
+    // 客席に沿ったレベル (acoustics/ArrayCoverage)
+    QDoubleSpinBox *m_arrNear, *m_arrFar, *m_arrUniform, *m_arrTop, *m_arrEar0, *m_arrEar1, *m_arrTemp, *m_arrHum;
+    QCheckBox    *m_arrAir = nullptr;
+    QPushButton  *m_arrFit = nullptr;
+    QLabel       *m_arrFitNote = nullptr, *m_arrCovNote = nullptr, *m_arrSteerNote = nullptr;
+    MiniPlot     *m_arrCovPlot = nullptr;
+    AcousticOpts::LineArray m_arrShown;     // 表示中の設定
+    QTableWidget *m_arrCovTable = nullptr;
     QComboBox    *m_subLayout = nullptr;
     QCheckBox    *m_subRev = nullptr;
     QLineEdit    *m_subDelay = nullptr;
