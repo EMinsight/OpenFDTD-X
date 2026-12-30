@@ -488,7 +488,7 @@ void Viewport3D::setAzimuth(double deg)
 
 void Viewport3D::setElevation(double deg)
 {
-    const double v = qBound(-89.0, deg, 89.0);
+    const double v = qBound(-90.0, deg, 90.0);
     if (qFuzzyCompare(m_elevationDeg, v)) return;
     m_elevationDeg = v;
     update();
@@ -499,10 +499,9 @@ void Viewport3D::setDomain(Domain d)
 {
     const bool entering = (d == Domain::Underwater && m_domain != d);
     m_domain = d;
-    // 画面 y に z が乗る向き (projectPoint: el = 90° で y2 = −dz) にする。
-    // az = 0 / el = 0 は x-y が画面に乗る向きなので、y ≡ 0 の海は**線に
-    // しか見えない**。ツールバーの視点ボタン 0 と同じ角度を使う。
-    if (entering) setViewPlane(0);
+    // x が右、z が上に来る向き (ツールバーの ZX ボタンと同じ) にする。
+    // y ≡ 0 の海は、上から見ると**線にしか見えない**。
+    if (entering) setViewPlane(2);
     update();
 }
 
@@ -517,9 +516,9 @@ void Viewport3D::setVerticalExaggeration(double k)
 void Viewport3D::setViewPlane(int plane)
 {
     switch (plane) {
-    case 0: m_azimuthDeg =   0; m_elevationDeg =  89; break;  // XY (上から)
-    case 1: m_azimuthDeg =  90; m_elevationDeg =   0; break;  // YZ (X軸方向)
-    case 2: m_azimuthDeg =   0; m_elevationDeg =   0; break;  // ZX (Y軸方向)
+    case 0: m_azimuthDeg = -90; m_elevationDeg =  90; break;  // XY (上から。右 x・上 y)
+    case 1: m_azimuthDeg =   0; m_elevationDeg =   0; break;  // YZ (+x 側から。右 y・上 z)
+    case 2: m_azimuthDeg = -90; m_elevationDeg =   0; break;  // ZX (−y 側から。右 x・上 z)
     default: return;
     }
     update();
@@ -675,50 +674,46 @@ double Viewport3D::defaultSize() const
     return s * 0.1;
 }
 
-QPointF Viewport3D::projectPoint(double x, double y, double z) const
-{
-    // center + rotate (azimuth around Z, then elevation around screen-X)
-    const double az = m_azimuthDeg  * M_PI / 180.0;
-    const double el = m_elevationDeg * M_PI / 180.0;
-    const double dx = (x - m_cx) * m_scale;
-    const double dy = (y - m_cy) * m_scale;
-    const double dz = (z - m_cz) * m_scale;
-
-    const double x1 =  dx * std::cos(az) + dy * std::sin(az);
-    const double y1 = -dx * std::sin(az) + dy * std::cos(az);
-    const double y2 =  y1 * std::cos(el) - dz * std::sin(el);
-    // screen: x right, y down
-    return QPointF(width()  / 2.0 + m_panPx.x() + x1,
-                   height() / 2.0 + m_panPx.y() + y2);
-}
-
-// projectPoint と同じ基底の第 3 軸 e3 = (−sinA·sinE, cosA·sinE, cosE)。
-// 正射影なので画面座標からは決まらない奥行きをここで出す。**大きいほど
-// 手前** — el = 0 (真上から) では e3 = (0,0,1) で、z が大きいほど視点に
-// 近いことから向きが決まる。
-double Viewport3D::sceneDepth(double x, double y, double z) const
+// 視点の基底。方位 az・仰角 el は**視点のある向き** (az は x 軸から y 軸へ、el は
+// 水平面から上へ測る) で、式は io/MeshProjection と同じ :
+//   right = (−sinA,       cosA,       0   )   画面右
+//   up    = (−cosA·sinE, −sinA·sinE,  cosE)   画面上
+//   toward= ( cosA·cosE,  sinA·cosE,  sinE)   手前
+// right × up = toward の右手系。1 つでも符号が変わると鏡像になる。
+Viewport3D::ViewBasis Viewport3D::viewBasis() const
 {
     const double az = m_azimuthDeg   * M_PI / 180.0;
     const double el = m_elevationDeg * M_PI / 180.0;
-    const double dx = (x - m_cx) * m_scale;
-    const double dy = (y - m_cy) * m_scale;
-    const double dz = (z - m_cz) * m_scale;
-    return -dx * std::sin(az) * std::sin(el)
-         +  dy * std::cos(az) * std::sin(el)
-         +  dz * std::cos(el);
+    const double ca = std::cos(az), sa = std::sin(az);
+    const double ce = std::cos(el), se = std::sin(el);
+    return { { -sa, ca, 0.0 }, { -ca * se, -sa * se, ce }, { ca * ce, sa * ce, se } };
+}
+
+QPointF Viewport3D::projectPoint(double x, double y, double z) const
+{
+    const ViewBasis b = viewBasis();
+    const double q[3] = { (x - m_cx) * m_scale, (y - m_cy) * m_scale, (z - m_cz) * m_scale };
+    const double u = q[0] * b.right[0] + q[1] * b.right[1] + q[2] * b.right[2];
+    const double v = q[0] * b.up[0]    + q[1] * b.up[1]    + q[2] * b.up[2];
+    // screen: x right, y down
+    return QPointF(width()  / 2.0 + m_panPx.x() + u,
+                   height() / 2.0 + m_panPx.y() - v);
+}
+
+// 正射影なので画面座標からは決まらない奥行き。**大きいほど手前**。
+double Viewport3D::sceneDepth(double x, double y, double z) const
+{
+    const ViewBasis b = viewBasis();
+    return ((x - m_cx) * b.toward[0] + (y - m_cy) * b.toward[1]
+            + (z - m_cz) * b.toward[2]) * m_scale;
 }
 
 // 画面座標 → シーン座標 (projectPoint の逆変換)。
 //
-// projectPoint の回転は正規直交基底で書ける。縮尺後の相対座標
-// (u, v, w) = ((x-cx), (y-cy), (z-cz)) * scale に対して
-//   x1 (画面右)   = e1・(u,v,w),  e1 = ( cosA,          sinA,         0     )
-//   y2 (画面下)   = e2・(u,v,w),  e2 = (-sinA·cosE,  cosA·cosE,  -sinE)
-//   d  (奥行き)   = e3・(u,v,w),  e3 = (-sinA·sinE,  cosA·sinE,   cosE)
-// 逆に (u,v,w) = x1·e1 + y2·e2 + d·e3。正射影なので奥行き d は画面からは
-// 決まらない → 床面 (メッシュ領域の z 最小面) との交点で d を決める。
-// 視線が床面と平行に近い (|cosE| が小さい) か、交点がメッシュ領域の外に
-// なるときは d = 0、すなわちシーン中心を通る視線垂直面へ落とす。
+// viewBasis は正規直交なので、縮尺後の相対座標は u·right + v·up + d·toward。
+// 正射影なので奥行き d は画面からは決まらない → 床面 (メッシュ領域の z 最小面)
+// との交点で d を決める。視線が床面と平行に近い (|sinE| が小さい) か、交点が
+// メッシュ領域の外になるときは d = 0、すなわちシーン中心を通る視線垂直面へ落とす。
 bool Viewport3D::unprojectToScene(const QPointF &screen, double out[3],
                                   bool *onFloor) const
 {
@@ -730,28 +725,21 @@ bool Viewport3D::unprojectToScene(const QPointF &screen, double out[3],
     double lo[3], hi[3];
     sceneBounds(lo, hi);
 
-    const double az = m_azimuthDeg   * M_PI / 180.0;
-    const double el = m_elevationDeg * M_PI / 180.0;
-    const double ca = std::cos(az), sa = std::sin(az);
-    const double ce = std::cos(el), se = std::sin(el);
-    const double e1[3] = {  ca,       sa,      0.0 };
-    const double e2[3] = { -sa * ce,  ca * ce, -se };
-    const double e3[3] = { -sa * se,  ca * se,  ce };
-
-    const double x1 = screen.x() - width()  / 2.0 - m_panPx.x();
-    const double y2 = screen.y() - height() / 2.0 - m_panPx.y();
+    const ViewBasis b = viewBasis();
+    const double u = screen.x() - width()  / 2.0 - m_panPx.x();
+    const double v = height() / 2.0 + m_panPx.y() - screen.y();
 
     const double c[3] = { m_cx, m_cy, m_cz };
     const auto scenePoint = [&](double d, double p[3]) {
         for (int a = 0; a < 3; ++a)
-            p[a] = c[a] + (x1 * e1[a] + y2 * e2[a] + d * e3[a]) / m_scale;
+            p[a] = c[a] + (u * b.right[a] + v * b.up[a] + d * b.toward[a]) / m_scale;
     };
 
     // ① 床面 (z = lo[2]) との交点。w = (lo[2]-cz)*scale を満たす d を解く。
-    //    e3[2] = cosE が 0 に近いと視線が床面と平行で交点が定まらない。
-    if (std::fabs(e3[2]) > 0.10) {
+    //    toward[2] = sinE が 0 に近いと視線が床面と平行で交点が定まらない。
+    if (std::fabs(b.toward[2]) > 0.10) {
         const double w = (lo[2] - m_cz) * m_scale;
-        const double d = (w - x1 * e1[2] - y2 * e2[2]) / e3[2];
+        const double d = (w - u * b.right[2] - v * b.up[2]) / b.toward[2];
         double p[3];
         scenePoint(d, p);
         p[2] = lo[2];                       // 丸め誤差を残さず床面に載せる
@@ -1422,8 +1410,10 @@ void Viewport3D::mouseMoveEvent(QMouseEvent *e)
     const QPointF d = e->position() - m_lastPos;
     m_lastPos = e->position();
     if (m_dragButton == Qt::LeftButton) {
-        m_azimuthDeg  += d.x() * 0.5;
-        m_elevationDeg = qBound(-89.0, m_elevationDeg + d.y() * 0.5, 89.0);
+        // 手前の点がマウスと同じ向きへ動くように回す。方位はスライダーの範囲
+        // (−180〜180 度) に収める
+        m_azimuthDeg   = std::remainder(m_azimuthDeg - d.x() * 0.5, 360.0);
+        m_elevationDeg = qBound(-90.0, m_elevationDeg + d.y() * 0.5, 90.0);
         update();
         emit viewChanged(m_azimuthDeg, m_elevationDeg);   // ツールバー同期
     } else if (m_dragButton == Qt::MiddleButton) {

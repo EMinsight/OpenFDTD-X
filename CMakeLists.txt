@@ -1099,6 +1099,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 3D 表示の視点 (鏡像にならない・視点ボタンの平面・ドロップとドラッグの向き)
+    qt_add_executable(ofdx_test_viewport_camera tests/test_viewport_camera.cpp)
+    target_include_directories(ofdx_test_viewport_camera PRIVATE src)
+    target_link_libraries(ofdx_test_viewport_camera PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_viewport_camera PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.viewport_camera COMMAND ofdx_test_viewport_camera)
+    if(UNIX)
+        set_tests_properties(gui.viewport_camera PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # プロジェクトを開いたときの、配色の当て直しと読み込みの通知の回数
     qt_add_executable(ofdx_test_project_open tests/test_project_open.cpp)
     target_include_directories(ofdx_test_project_open PRIVATE src)

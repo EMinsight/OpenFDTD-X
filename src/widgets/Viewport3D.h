@@ -138,7 +138,8 @@ public slots:
     void fitView();
     void setAzimuth(double deg);
     void setElevation(double deg);
-    // 0 = XY (上から), 1 = YZ (X軸方向から), 2 = ZX (Y軸方向から)
+    // 0 = XY (上から。右 x・上 y), 1 = YZ (+x 側から。右 y・上 z),
+    // 2 = ZX (−y 側から。右 x・上 z)
     void setViewPlane(int plane);
     // 三角形メッシュの室 (ADR-0019) で目立たせる部位 (-1 = 無し)
     void setRoomPart(int part);
@@ -160,9 +161,11 @@ protected:
     void dropEvent(QDropEvent *) override;
 
 private:
+    // 視点の基底 (画面右・画面上・手前)。projectPoint と逆変換・奥行きで共用する
+    struct ViewBasis { double right[3], up[3], toward[3]; };
+    ViewBasis viewBasis() const;
     QPointF projectPoint(double x, double y, double z) const;
-    // 正射影の奥行き (**大きいほど手前**)。projectPoint と同じ基底の第 3 軸
-    // e3 = (−sinA·sinE, cosA·sinE, cosE) との内積。画家のアルゴリズムで
+    // 正射影の奥行き (**大きいほど手前**) = toward との内積。画家のアルゴリズムで
     // 断面片を並べ替えるのに使う (io/MeshProjection と同じ向きの規約)。
     double sceneDepth(double x, double y, double z) const;
 
