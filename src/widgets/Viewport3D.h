@@ -7,6 +7,7 @@
 //         その位置にジオメトリ / 給電点 / 観測点を追加する。
 #pragma once
 #include <QByteArray>
+#include <QColor>
 #include <QImage>
 #include <QString>
 #include <QVector>
@@ -24,6 +25,7 @@ class QDropEvent;
 namespace ofd {
 
 class Project;
+struct Geometry;
 
 // ── コンポーネントのドラッグ&ドロップ契約 (ComponentsTab → Viewport3D) ─────
 // アプリ内専用の独自 MIME タイプでカテゴリと名前を運ぶ。ドロップ側の
@@ -191,6 +193,10 @@ private:
 
     void drawWireBox(QPainter &p, const double a[3], const double b[3],
                      const QPen &pen) const;
+    // 三角柱・角錐台・円錐台 (8 パラメータの形状)。fill が無効な色なら塗らない。
+    // 名前を置く画面位置を返す
+    QPointF drawLoft(QPainter &p, const Geometry &g, const QPen &pen,
+                     const QColor &fill) const;
     void drawDropPreview(QPainter &p);   // ドラッグ中の配置プレビュー
     void drawDropMessage(QPainter &p);   // ドロップ結果 / 拒否理由の一時表示
     // ドラッグ位置 → プレビュー状態を更新。配置可能なら true。
