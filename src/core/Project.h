@@ -1121,6 +1121,10 @@ struct OperaAcousticSettings {
     // 3 値表示規則に従い、この自己申告が無い限り値を表示しない。
     bool    stConditionDeclared = false;
 
+    // 位相応答の評価で「直接音」とみなす、直接音の後の長さ [ms]
+    // (.ofdx "opera_analysis.phase_window_ms" — 追加キー。既定なら書かない)
+    double  phaseWindowMs = 5.0;
+
     // 可聴化 (AuralizationTab, .ofdx "opera_analysis/auralization")
     QString auralizationDryFile;      // ドライ (無響/近接) 歌唱 WAV
     QString auralizationOutputFile;   // ウェット出力 WAV

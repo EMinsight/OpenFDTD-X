@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace ofd {
@@ -38,9 +39,8 @@ int quantize(double x, double full) {
 }
 } // namespace
 
-AcousticResult<bool> writeWavFile(const std::string &path,
-                                  const AudioBuffer &buffer,
-                                  WavSampleFormat format) {
+AcousticResult<std::vector<unsigned char>> encodeWav(const AudioBuffer &buffer, WavSampleFormat format) {
+    typedef AcousticResult<std::vector<unsigned char>> Result;
     if (buffer.channelCount() == 0)
         return Result::error(AcousticErrorCode::EmptyInput, "no channels");
     if (buffer.sampleRateHz <= 0.0)
@@ -102,6 +102,15 @@ AcousticResult<bool> writeWavFile(const std::string &path,
     }
     if ((dataSize & 1) != 0) out.push_back(0); // odd チャンクのパディング
 
+    return Result::ok(std::move(out));
+}
+
+AcousticResult<bool> writeWavFile(const std::string &path,
+                                  const AudioBuffer &buffer,
+                                  WavSampleFormat format) {
+    const AcousticResult<std::vector<unsigned char>> wav = encodeWav(buffer, format);
+    if (!wav.success()) return Result::error(wav.errorCode(), wav.message());
+    const std::vector<unsigned char> &out = wav.value();
     std::FILE *fp = std::fopen(path.c_str(), "wb");
     if (fp == nullptr)
         return Result::error(AcousticErrorCode::FileWriteError,

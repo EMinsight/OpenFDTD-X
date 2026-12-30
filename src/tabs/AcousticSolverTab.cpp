@@ -2081,7 +2081,7 @@ void AcousticSolverTab::finishHybrid(
     };
     if (!mix.success()) return fail(mix.message());
     const acoustics::AcousticResult<bool> w =
-        acoustics::writeWavFile(outPath.toStdString(), mix.value());
+        QtAcousticAdapter::writeWav(outPath, mix.value());
     if (!w.success()) return fail(w.message());
 
     QStringList lines;

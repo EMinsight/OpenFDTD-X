@@ -2,8 +2,7 @@
 #include "AudioEditorTab.h"
 #include "Worker.h"
 #include "../core/Project.h"
-#include "../acoustics/io/WavReader.h"
-#include "../acoustics/io/WavWriter.h"
+#include "../acoustics/qt/QtAcousticAdapter.h"
 #include "../widgets/AudioWaveformView.h"
 #include "../widgets/MiniPlot.h"
 #include "../widgets/SectionBox.h"
@@ -709,7 +708,7 @@ AudioEditorTab::AudioEditorTab(Project *project, QWidget *parent)
                 QStringLiteral("WAV (*.wav)"));
             if (path.isEmpty()) return;
             const acoustics::AcousticResult<acoustics::AudioBuffer> res =
-                acoustics::readWavFile(path.toStdString());
+                QtAcousticAdapter::readWav(path);
             if (!res.success()) {
                 setStatus(I18n::tr("ae_status_load_fail")
                               .arg(QString::fromStdString(res.message())));
@@ -1415,7 +1414,7 @@ void AudioEditorTab::openWavFile(const QString &path)
 {
     if (path.isEmpty()) return;
     const acoustics::AcousticResult<acoustics::AudioBuffer> res =
-        acoustics::readWavFile(path.toStdString());
+        QtAcousticAdapter::readWav(path);
     if (!res.success()) {
         setStatus(I18n::tr("ae_status_load_fail")
                       .arg(QString::fromStdString(res.message())));
@@ -1433,8 +1432,8 @@ void AudioEditorTab::exportWav()
         I18n::tr("ae_export"), QStringLiteral("openfdtd_audio.wav"),
         QStringLiteral("WAV (*.wav)"));
     if (path.isEmpty()) return;
-    const acoustics::AcousticResult<bool> res = acoustics::writeWavFile(
-        path.toStdString(), m_buf, acoustics::WavSampleFormat::Pcm16);
+    const acoustics::AcousticResult<bool> res = QtAcousticAdapter::writeWav(
+        path, m_buf, acoustics::WavSampleFormat::Pcm16);
     if (!res.success()) {
         setStatus(I18n::tr("ae_status_export_fail")
                       .arg(QString::fromStdString(res.message())));
@@ -1453,8 +1452,8 @@ void AudioEditorTab::playViaSystemPlayer()
         m_view->hasSelection() ? trimToRange(m_buf, a, z) : m_buf;
     const QString path =
         QDir::temp().filePath(QStringLiteral("ofdx_audioedit_play.wav"));
-    const acoustics::AcousticResult<bool> res = acoustics::writeWavFile(
-        path.toStdString(), part, acoustics::WavSampleFormat::Pcm16);
+    const acoustics::AcousticResult<bool> res = QtAcousticAdapter::writeWav(
+        path, part, acoustics::WavSampleFormat::Pcm16);
     if (!res.success()) {
         setStatus(I18n::tr("ae_status_export_fail")
                       .arg(QString::fromStdString(res.message())));

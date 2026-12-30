@@ -400,7 +400,7 @@ void CabinResponsePanel::render(const QString &in, const QString &out)
             case CabinAudio::Silent: job->error = "cfr_a_silent"; return;
             case CabinAudio::Failed: return;
             }
-            job->error = acoustics::writeWavFile(std::string(QFile::encodeName(out).constData()), job->audio.audio,
+            job->error = QtAcousticAdapter::writeWav(out, job->audio.audio,
                                                  acoustics::WavSampleFormat::Pcm24).success() ? nullptr : "cfr_a_write";
         } catch (...) {}
     });

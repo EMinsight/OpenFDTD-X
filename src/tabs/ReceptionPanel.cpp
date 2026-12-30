@@ -2,7 +2,7 @@
 #include "ReceptionPanel.h"
 
 #include "../I18n.h"
-#include "../acoustics/io/WavWriter.h"
+#include "../acoustics/qt/QtAcousticAdapter.h"
 #include "../core/Project.h"
 #include "../kernel/BellhopSweep.h"
 #include "../widgets/MiniPlot.h"
@@ -629,7 +629,7 @@ bool ReceptionPanel::exportWav(const QString &path, bool received)
     for (double x : buf.channels[0]) peak = std::max(peak, std::fabs(x));
     if (peak > 0.0)
         for (double &x : buf.channels[0]) x /= peak;
-    const auto res = acoustics::writeWavFile(path.toStdString(), buf, acoustics::WavSampleFormat::Float32);
+    const auto res = QtAcousticAdapter::writeWav(path, buf, acoustics::WavSampleFormat::Float32);
     m_saved->show();
     if (!res.success()) {
         m_saved->setText(I18n::tr("uwr_save_ng").arg(QString::fromStdString(res.message())));
