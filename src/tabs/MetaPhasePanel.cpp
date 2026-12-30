@@ -278,20 +278,38 @@ void MetaPhasePanel::refresh()
 
 namespace {
 
-// 1 点 (寸法 1 つ) の計算時間の目安 [s]
-double pointSeconds(const Project &p)
+bool kernelMirrors(RunConfig rc)
 {
-    const GeneralOpts &g = p.general();
-    return kMetaCheckRate * std::pow(double(rcwaMetaCellMatrix(p.optical(), 1)), 3.0)
-         * (std::max(g.f1div, 0) + 1);
+    rc.kernel = Kernel::RCWA;
+    rc.engine = Engine::CPU;
+    return rcwa::solvesByMirror(Runner::resolvedSolverPath(rc));
+}
+
+// 掃引する層。ここで決まるのは目安だけなので、画面の値を取り込まずに今の構造から見る
+// (違っていれば鏡像対称を数えず、長めの目安になる)
+int shapedLayer(const OpticalOpts &o)
+{
+    return o.rcwaShapes.isEmpty() ? 2 : o.rcwaShapes.first().layer;
 }
 
 } // namespace
 
+int MetaPhasePanel::mirrorAxes(bool supercell) const
+{
+    const OpticalOpts &o = m_p->optical();
+    return kernelMirrors(m_runCfg) ? metaMirrorAxes(o, shapedLayer(o), supercell) : 0;
+}
+
+double MetaPhasePanel::pointSeconds() const
+{
+    const double n = metaMirrorSize(rcwaMetaCellMatrix(m_p->optical(), 1), mirrorAxes(false));
+    return kMetaCheckRate * std::pow(n, 3.0) * (std::max(m_p->general().f1div, 0) + 1);
+}
+
 int MetaPhasePanel::parallelRuns() const
 {
-    return metaParallelRuns(rcwaMetaCellMatrix(m_p->optical(), 1), m_runCfg.threads,
-                            QThread::idealThreadCount());
+    const double n = metaMirrorMemorySize(rcwaMetaCellMatrix(m_p->optical(), 1), mirrorAxes(false));
+    return metaParallelRuns(int(n), m_runCfg.threads, QThread::idealThreadCount());
 }
 
 void MetaPhasePanel::updateEstimate()
@@ -302,7 +320,7 @@ void MetaPhasePanel::updateEstimate()
     m_estimate->setVisible(show);
     if (!show) return;
     const int k = std::min(parallelRuns(), n);
-    const double total = std::ceil(double(n) / k) * pointSeconds(*m_p)
+    const double total = std::ceil(double(n) / k) * pointSeconds()
                        * (k > 1 ? kMetaParallelLoss : 1.0);
     QStringList s;
     s << I18n::tr("mpl_estimate").arg(timeSpanText(total, true)).arg(n)
@@ -310,9 +328,10 @@ void MetaPhasePanel::updateEstimate()
     if (k > 1) s << I18n::tr("mpl_parallel").arg(k);
     if (total > 1800.0) s << I18n::tr("mpl_estimate_cut");
     // 検証の 1 周期は少なくとも構造 3 個
-    const bool noCheck = rcwaMetaMaxCells(o, kMetaMaxCellMatrix) < 3;
+    const int limit = metaMirrorLimit(kMetaMaxCellMatrix, mirrorAxes(true));
+    const bool noCheck = rcwaMetaMaxCells(o, limit) < 3;
     if (noCheck)
-        s << I18n::tr("mpl_no_check").arg(rcwaMetaMaxHarmonics(3, kMetaMaxCellMatrix));
+        s << I18n::tr("mpl_no_check").arg(rcwaMetaMaxHarmonics(3, limit));
     m_estimate->setStyleSheet(total > 1800.0 || noCheck ? QStringLiteral("color: #C42B1C;")
                                                         : QString());
     m_estimate->setText(s.join(QLatin1Char('\n')));
@@ -406,7 +425,7 @@ void MetaPhasePanel::startOrStop()
     m_note = rcwaMetaContrastOk(o, layer) ? QString() : I18n::tr("mpl_contrast");
     m_runs.clear();
     m_stopped = false;
-    m_guess = pointSeconds(*m_p) * (cfg.parallel > 1 ? kMetaParallelLoss : 1.0);
+    m_guess = pointSeconds() * (cfg.parallel > 1 ? kMetaParallelLoss : 1.0);
     m_spent = 0.0;
     m_done = m_count = 0;
     m_active.clear();

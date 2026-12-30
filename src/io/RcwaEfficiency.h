@@ -89,5 +89,9 @@ struct Amplitudes {
 Amplitudes readAmplitudes(const QString &csvPath);
 Amplitudes parseAmplitudes(const QString &text);
 
+// path の orcwa が鏡像対称を使って解く版か (OpenRCWA PR #31 以降)。実行ファイルに
+// ログの文言 "mirror symmetry" があるかで見る (版番号には表れない)。結果は覚えておく
+bool solvesByMirror(const QString &path);
+
 } // namespace rcwa
 } // namespace ofd

@@ -9534,6 +9534,33 @@ static void testMetaDesign()
                   && rcwaMetaMaxHarmonics(3, kMetaMaxCellMatrix) == 11
                   && rcwaMetaMaxHarmonics(3, 10) == 0,
               "meta-design: the largest number of harmonics that can still be checked");
+        {   // 鏡像対称で軽くなる分の換算
+            OpticalOpts q;
+            q.rcwaLayerList = { RcwaLayer{1, 1, 1.0, 0}, RcwaLayer{6, 1, 0.5, 600},
+                                RcwaLayer{4, 1, 1.0, 100}, RcwaLayer{2.25, 2.25, 1.0, 0} };
+            q.rcwaTheta_deg = 0.0;
+            q.rcwaPhi_deg = 30.0;
+            const bool normal = metaMirrorAxes(q, 2, false) == 2 && metaMirrorAxes(q, 2, true) == 1;
+            q.rcwaTheta_deg = 20.0;
+            const bool conical = metaMirrorAxes(q, 2, false) == 0 && metaMirrorAxes(q, 2, true) == 0;
+            q.rcwaPhi_deg = 180.0;
+            const bool xz = metaMirrorAxes(q, 2, false) == 1 && metaMirrorAxes(q, 2, true) == 1;
+            q.rcwaPhi_deg = 90.0;
+            const bool yz = metaMirrorAxes(q, 2, false) == 1 && metaMirrorAxes(q, 2, true) == 0;
+            q.rcwaTheta_deg = 0.0;
+            q.rcwaLayerList[2].fill = 0.5;
+            const bool other = metaMirrorAxes(q, 2, false) == 0;
+            check(normal && conical && xz && yz && other,
+                  "meta-design: mirror axes follow the incidence, the supercell and other layers");
+            check(metaMirrorLimit(3100, 0) == 3100 && metaMirrorSize(1000, 0) == 1000
+                      && metaMirrorMemorySize(1000, 0) == 1000
+                      && metaMirrorSize(metaMirrorLimit(3100, 1), 1) <= 3100
+                      && rcwaMetaMaxHarmonics(3, metaMirrorLimit(kMetaMaxCellMatrix, 1)) == 14,
+                  "meta-design: a mirrored period may be larger for the same time");
+            check(!rcwa::solvesByMirror(QString())
+                      && !rcwa::solvesByMirror(QStringLiteral("/no/such/orcwa")),
+                  "meta-design: a missing orcwa does not count as splitting by mirrors");
+        }
         check(metaParallelRuns(300, 4, 8) == 4 && metaParallelRuns(300, 8, 2) == 2
                   && metaParallelRuns(300, 64, 64) == 16 && metaParallelRuns(1922, 8, 8) == 2
                   && metaParallelRuns(6000, 8, 8) == 1 && metaParallelRuns(300, 0, 0) == 1,
@@ -15666,6 +15693,8 @@ static void testOrcwaIntegration()
         const QString d = runCase(p, QStringLiteral("circle"), &log);
         check(log.contains("shaped layers : 1") && log.contains("raster 32x32"),
               "orcwa: circular pillars reach the kernel");
+        check(log.contains("mirror symmetry : used") == rcwa::solvesByMirror(bin),
+              "orcwa: the GUI knows whether this orcwa splits by mirror symmetry");
         const rcwa::Efficiency e = rcwa::read(d + QStringLiteral("/rcwa_efficiency.csv"));
         double sym = e.valid() ? 0.0 : 1.0;
         for (const rcwa::EfficiencyPoint &q : e.points)
