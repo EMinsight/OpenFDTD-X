@@ -1183,6 +1183,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 屋外騒音タブの伝搬項 A_atm / A_gr / C_met (acoustics/core/EnvironmentalNoise — ISO 9613-2)
+    qt_add_executable(ofdx_test_outdoor_noise tests/test_outdoor_noise.cpp)
+    target_include_directories(ofdx_test_outdoor_noise PRIVATE src)
+    target_link_libraries(ofdx_test_outdoor_noise PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_outdoor_noise PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.outdoor_noise COMMAND ofdx_test_outdoor_noise)
+    if(UNIX)
+        set_tests_properties(acoustics.outdoor_noise PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 形状タブの部品ごとの材料割当と小部品の除外 (タブを実際に動かす)
     qt_add_executable(ofdx_test_part_assignment tests/test_part_assignment.cpp)
     target_include_directories(ofdx_test_part_assignment PRIVATE src)
