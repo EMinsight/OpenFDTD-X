@@ -627,6 +627,8 @@ set(GUI_SOURCES
     src/widgets/Viewport3D.h
     src/widgets/PlotPanel.cpp
     src/widgets/PlotPanel.h
+    src/widgets/PageRestyler.cpp
+    src/widgets/PageRestyler.h
     src/widgets/LogConsole.cpp
     src/widgets/LogConsole.h
     src/widgets/EvCanvas.cpp

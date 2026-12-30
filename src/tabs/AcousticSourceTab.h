@@ -237,6 +237,7 @@ private:
     QLabel       *m_arrFitNote = nullptr, *m_arrCovNote = nullptr, *m_arrSteerNote = nullptr;
     MiniPlot     *m_arrCovPlot = nullptr;
     AcousticOpts::LineArray m_arrShown;     // 表示中の設定
+    bool m_arrFromModel = false;            // 表示が m_arrShown どおり (打ちかけの欄が無い)
     QTableWidget *m_arrCovTable = nullptr;
     QComboBox    *m_subLayout = nullptr;
     QCheckBox    *m_subRev = nullptr;
