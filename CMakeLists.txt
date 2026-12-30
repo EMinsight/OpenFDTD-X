@@ -777,8 +777,10 @@ set(GUI_SOURCES
     src/tabs/SpatialRirPanel.h
     src/tabs/AuralRender.cpp
     src/tabs/RirPhase.cpp
+    src/tabs/AbxPanel.cpp
     src/tabs/AuralRender.h
     src/tabs/RirPhase.h
+    src/tabs/AbxPanel.h
     src/tabs/ThinFilmTab.cpp
     src/tabs/ThinFilmTab.h
     src/tabs/IlluminationTab.cpp
@@ -963,6 +965,8 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/NoiseEvents.cpp
     # 直接音の過剰群遅延と最小位相への補正 (音源モデリングタブの品質指標)
     src/acoustics/core/ExcessPhase.cpp
+    # ABX 聴取テストの準備と判定
+    src/acoustics/core/AbxTest.cpp
     # 集束超音波の軸上音場 (O'Neil 1949 の閉形式) と MI / Gol'dberg 数 —
     # UltrasoundTab の焦点音圧計算の実体
     src/acoustics/core/FocusedField.cpp
@@ -1774,6 +1778,22 @@ if(BUILD_TESTS)
     set_tests_properties(acoustics.excess_phase PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.excess_phase PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # ABX 聴取テスト (acoustics/core/AbxTest・tabs/AbxPanel)
+    qt_add_executable(ofdx_test_abx tests/test_abx.cpp)
+    target_include_directories(ofdx_test_abx PRIVATE src)
+    target_link_libraries(ofdx_test_abx PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_abx PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.abx COMMAND ofdx_test_abx)
+    # 止まったときに CI のジョブ全体 (40 分) を使い切らないように
+    set_tests_properties(acoustics.abx PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.abx PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

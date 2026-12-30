@@ -7,6 +7,7 @@
 #include "../acoustics/core/ArrayDirectivity.h"
 #include "../core/LevelSum.h"
 #include "../acoustics/qt/QtAcousticAdapter.h"
+#include "AbxPanel.h"
 #include "AuralRender.h"
 #include "RirPhase.h"
 #include "SpatialRirPanel.h"
@@ -33,11 +34,9 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
-#include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QThread>
@@ -725,20 +724,7 @@ const bool s_i18n = [] {
               "A/B comparison (dry / wet rendering and waveform comparison) "
               "runs in the Auralization tab. Point the input WAV to an "
               "existing file to hand it over as the dry file.");
-    I18n::reg("asrc_ab_section", "A/B 試聴", "Listening test");
-    I18n::reg("asrc_ab_target", "比較対象", "Compare");
-    I18n::reg("asrc_ab_dry", "無響原音 (dry)", "Anechoic original (dry)");
-    I18n::reg("asrc_ab_wet", "畳み込み済み (wet)", "Convolved (wet)");
-    I18n::reg("asrc_ab_revonly", "シミュレーション残響のみ",
-              "Simulated reverberation only");
-    I18n::reg("asrc_seat", "座席切替", "Seat select");
-    I18n::reg("asrc_seat1", "P1 — 中央前列", "P1 — front centre");
-    I18n::reg("asrc_seat2", "P2 — サイド席", "P2 — side seat");
-    I18n::reg("asrc_seat3", "P3 — 後方", "P3 — rear");
-    I18n::reg("asrc_seat4", "P4 — バルコニー", "P4 — balcony");
-    I18n::reg("asrc_play", "▶ 再生", "▶ Play");
-    I18n::reg("asrc_abx", "ABXテスト", "ABX test");
-    I18n::reg("asrc_abx_chk", "二重盲検モード", "Double-blind mode");
+    I18n::reg("asrc_ab_section", "聞き比べ (ABX テスト)", "Listening test (ABX)");
     I18n::reg("asrc_quality_section", "可聴化品質指標",
               "Auralization quality metrics");
     I18n::reg("asrc_col_item", "項目", "Item");
@@ -973,10 +959,7 @@ QString beamText(double deg)
     return deg < 360.0 ? QStringLiteral("%1°").arg(deg, 0, 'f', deg < 10.0 ? 1 : 0) : kDash;
 }
 
-// WAV を外部 CLI プレイヤで再生する (QtMultimedia は依存に追加しない —
-// H5ViewerTab の ffmpeg 探索と同じ流儀で PATH から実行ファイルを探す)。
-// ffplay → aplay → afplay の順で最初に見つかったものを非同期起動し、
-// どれも無ければ導入方法を案内する。
+// WAV を外部プレイヤーで再生する (QtMultimedia は依存に追加しない)
 void playWavExternal(QWidget *parent, const QString &path)
 {
     if (!QFileInfo::exists(path)) {
@@ -984,29 +967,9 @@ void playWavExternal(QWidget *parent, const QString &path)
                              ofd::I18n::tr("asrc_play_nofile").arg(path));
         return;
     }
-    const QString ffplay =
-        QStandardPaths::findExecutable(QStringLiteral("ffplay"));
-    if (!ffplay.isEmpty()) {
-        // ウィンドウを開かず末尾で自動終了
-        QProcess::startDetached(ffplay,
-            { QStringLiteral("-nodisp"), QStringLiteral("-autoexit"),
-              QStringLiteral("-loglevel"), QStringLiteral("quiet"), path });
-        return;
-    }
-    const QString aplay =
-        QStandardPaths::findExecutable(QStringLiteral("aplay"));
-    if (!aplay.isEmpty()) {
-        QProcess::startDetached(aplay, { QStringLiteral("-q"), path });
-        return;
-    }
-    const QString afplay =
-        QStandardPaths::findExecutable(QStringLiteral("afplay"));
-    if (!afplay.isEmpty()) {
-        QProcess::startDetached(afplay, { path });
-        return;
-    }
-    QMessageBox::information(parent, ofd::I18n::tr("asrc_listen_title"),
-                             ofd::I18n::tr("asrc_play_noplayer"));
+    if (!ofd::playWav(path))
+        QMessageBox::information(parent, ofd::I18n::tr("asrc_listen_title"),
+                                 ofd::I18n::tr("asrc_play_noplayer"));
 }
 } // namespace
 
@@ -2957,30 +2920,7 @@ QWidget *AcousticSourceTab::buildAuralPage()
     v->addWidget(sr);
 
     auto *sa = new SectionBox(I18n::tr("asrc_ab_section"), page);
-    auto *abRow = new QHBoxLayout();
-    auto *dry = new QCheckBox(I18n::tr("asrc_ab_dry"), sa);
-    dry->setChecked(true);
-    auto *wet = new QCheckBox(I18n::tr("asrc_ab_wet"), sa);
-    wet->setChecked(true);
-    auto *revOnly = new QCheckBox(I18n::tr("asrc_ab_revonly"), sa);
-    abRow->addWidget(dry);
-    abRow->addWidget(wet);
-    abRow->addWidget(revOnly);
-    abRow->addStretch(1);
-    sa->form()->addRow(I18n::tr("asrc_ab_target"), abRow);
-    auto *seatRow = new QHBoxLayout();
-    auto *seat = new QComboBox(sa);
-    seat->addItem(I18n::tr("asrc_seat1"));
-    seat->addItem(I18n::tr("asrc_seat2"));
-    seat->addItem(I18n::tr("asrc_seat3"));
-    seat->addItem(I18n::tr("asrc_seat4"));
-    seatRow->addWidget(seat, 1);
-    auto *playBtn = new QPushButton(I18n::tr("asrc_play"), sa);
-    tabhelp::markNotImplemented(playBtn, I18n::tr(tabhelp::notimpl::kAudio));
-    seatRow->addWidget(playBtn);
-    sa->form()->addRow(I18n::tr("asrc_seat"), seatRow);
-    auto *abx = new QCheckBox(I18n::tr("asrc_abx_chk"), sa);
-    sa->form()->addRow(I18n::tr("asrc_abx"), abx);
+    sa->vbox()->addWidget(new AbxPanel(m_p, sa));
     v->addWidget(sa);
 
     // ── 可聴化品質指標 — 実測 RIR (RIR 分析タブで設定) からの実計算 ──
