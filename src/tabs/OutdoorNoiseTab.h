@@ -2,14 +2,14 @@
 // ISO 9613-2 / CNOSSOS-EU による環境騒音予測 (SoundPLAN / CadnaA 相当):
 //   音源モデル   — 道路交通 / 鉄道 / 工場・設備 / 風力発電 / 航空機 を切替
 //   伝搬経路     — A_div (幾何拡散) / A_atm / A_gr / A_bar / A_misc / C_met
-//                  (どれも計算に入る。道路交通は交通量と係数から計算できる)
+//                  (どれも計算に入る。音源の強さは測定値・カタログ値・係数から求める)
 //   防音壁設計   — 高さ・位置・音源高さ・受音点から回折減衰 ΔL を実計算
 //                  (前川チャート。オクターブ帯域別の表も出す)
 //   騒音予測     — 基準距離のレベルから幾何拡散 + 回折減衰で受音点レベルを求め、
 //                  騒音に係る環境基準 (平成10年環境庁告示第64号) と比較判定する
 //                  断面図つき
 // 音響ドメイン向けタブ。設定はローカル state (メンバ既定値) で、
-// Project (.ofdx) に保存するのは道路交通のページ (AcousticOpts::roadTraffic) だけ。
+// Project (.ofdx) に保存するのは音源モデルの節 (AcousticOpts::roadTraffic・outdoorSources) だけ。
 //
 // 計算実体は Qt 非依存の src/acoustics/core/EnvironmentalNoise に置き、
 // selftest から解析解・規格値と直接突き合わせる (GUI に式を書かない)。
@@ -82,6 +82,9 @@ private slots:
     void recompute();
     void refreshRoad();
     void storeRoad();
+    void refreshSources();
+    void storeSources();
+    void showSourcePage(int kind);
 
 private:
     QWidget *buildRoadPage();
@@ -106,21 +109,19 @@ private:
     bool       m_rtInputOk = true;         // 数でない・範囲外の欄が無い
     bool       m_refDerived = false;       // 基準レベルを計算で決めている
     QString    m_userRefLevel, m_userRefDist;
-    // 鉄道 / rail
-    QComboBox *m_trainType;
-    QLineEdit *m_trainCount;
-    QCheckBox *m_rolling, *m_structure, *m_aero;
-    // 工場・設備 / industry
-    QLineEdit *m_plantPwl;
-    QComboBox *m_operation;
-    QCheckBox *m_buildingIns, *m_directivity;
-    // 風力発電 / wind
-    QComboBox *m_turbine;
-    QLineEdit *m_turbineCount;
-    QCheckBox *m_swish, *m_lowFreq;
-    // 航空機 / aircraft
-    QComboBox *m_acType, *m_acMetric;
-    QLineEdit *m_flights;
+    // 道路以外の音源 (AcousticOpts::outdoorSources)
+    using NumField = double AcousticOpts::OutdoorSources::*;
+    using OptField = std::optional<double> AcousticOpts::OutdoorSources::*;
+    struct NumberInput { QLineEdit *edit; int kind; NumField field; double lo, hi; };
+    struct OptionalInput { QLineEdit *edit; OptField field; };
+    QLineEdit *numberField(const char *name, int kind, NumField field, double lo, double hi, QWidget *page);
+    QLineEdit *optionalField(const char *name, OptField field, QWidget *page);
+    QVector<NumberInput>   m_osNumber;
+    QVector<OptionalInput> m_osOptional;
+    bool       m_osInputOk[5] = { true, true, true, true, true };   // 音源の種別ごと
+    AcousticOpts::OutdoorSources m_osShown;   // いま画面に出ている値
+    QCheckBox *m_railUse, *m_windUse;
+    QLabel    *m_railResult, *m_windResult, *m_airResult;
 
     // 伝搬経路 / propagation effects
     QCheckBox *m_aDiv, *m_aAtm, *m_aGr, *m_aBar, *m_aMisc, *m_cMet;

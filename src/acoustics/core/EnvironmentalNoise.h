@@ -204,6 +204,9 @@ struct SiteModel {
     // A 特性レベルが refLevelDb になるように全体を上下にずらす
     bool   spectrumEnabled;
     double bandDb[kGroundBandCount];
+    // 幾何拡散と空気吸収を、高さの差を含む斜距離で求める (風車のように高い音源)。
+    // 既定は水平距離。refDistM は音源から測った距離のまま
+    bool   slantDistance;
     // まっすぐな道路を点音源に分けて足し合わせる。refLevelDb は無限に長い道路から
     // 1 m のレベル (road::Source::levelAt1mDb) で、refDistM・lineSource・
     // divergenceEnabled・refFreeField は使わない。壁は道路と平行とみなす
@@ -220,6 +223,7 @@ struct SiteModel {
           refFreeField(false), metEnabled(false), c0Db(0.0),
           miscEnabled(false), foliageM(0.0), housingDensity(0.0),
           housingM(0.0), spectrumEnabled(false), bandDb(),
+          slantDistance(false),
           roadEnabled(false), roadLeftM(0.0), roadRightM(0.0) {}
 };
 

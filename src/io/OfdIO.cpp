@@ -1241,6 +1241,23 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             if (!s.source.isEmpty()) o["coefficient_source"] = s.source;
             ac["road_traffic"] = o;
         }
+        if (!(a.outdoorSources == AcousticOpts::OutdoorSources())) {   // 屋外騒音の道路以外の音源
+            static const char *const kKind[5] = { "road", "rail", "industry", "wind", "aircraft" };
+            const AcousticOpts::OutdoorSources &s = a.outdoorSources;
+            QJsonObject rail{ { "enabled", s.railUse }, { "distance_m", s.railDist_m },
+                              { "trains_per_day", s.trainsPerDay }, { "daytime_pct", s.railDayPct } };
+            QJsonObject wind{ { "enabled", s.windUse }, { "count", s.turbines }, { "hub_m", s.hub_m } };
+            QJsonObject air{ { "flights", QJsonArray{ s.flightsDay, s.flightsEvening, s.flightsNight } } };
+            // 未入力の値はキーを書かない
+            if (s.railLae) rail["lae_db"] = *s.railLae;
+            if (s.windLwa) wind["lwa_db"] = *s.windLwa;
+            if (s.flightLae) air["lae_db"] = *s.flightLae;
+            ac["outdoor_sources"] = QJsonObject{
+                { "kind", kKind[qBound(0, s.kind, 4)] }, { "rail", rail },
+                { "industry", QJsonObject{ { "pwl_db", s.plantPwl_dB }, { "hours", QJsonArray{ s.plantDay_h, s.plantNight_h } },
+                                           { "building_loss_db", s.plantLoss_dB }, { "directivity_db", s.plantDi_dB } } },
+                { "wind", wind }, { "aircraft", air } };
+        }
         if (!(a.lineArray == AcousticOpts::LineArray())) {
             const AcousticOpts::LineArray &s = a.lineArray;
             QJsonArray splay;
@@ -2442,6 +2459,47 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.heavyA = coef("heavy_a");
             s.heavyB = coef("heavy_b");
             s.source = o.value("coefficient_source").toString();
+        }
+        if (ac.value("outdoor_sources").isObject()) {
+            static const char *const kKind[5] = { "road", "rail", "industry", "wind", "aircraft" };
+            const QJsonObject root = ac["outdoor_sources"].toObject();
+            AcousticOpts::OutdoorSources &s = a.outdoorSources;
+            for (int k = 0; k < 5; ++k) if (root.value("kind").toString() == QLatin1String(kKind[k])) s.kind = k;
+            const auto num = [](const QJsonObject &o, const char *key, double was, double lo, double hi) {
+                return qBound(lo, o.value(QLatin1String(key)).toDouble(was), hi);
+            };
+            const auto level = [](const QJsonObject &o, const char *key) {
+                const QJsonValue v = o.value(QLatin1String(key));
+                return v.isDouble() ? std::optional<double>(qBound(-300.0, v.toDouble(), 300.0)) : std::nullopt;
+            };
+            QJsonObject o = root.value("rail").toObject();
+            s.railUse = o.value("enabled").toBool(s.railUse);
+            s.railLae = level(o, "lae_db");
+            s.railDist_m = num(o, "distance_m", s.railDist_m, 0.1, 1e4);
+            s.trainsPerDay = num(o, "trains_per_day", s.trainsPerDay, 0.0, 1e6);
+            s.railDayPct = num(o, "daytime_pct", s.railDayPct, 0.0, 100.0);
+            o = root.value("industry").toObject();
+            s.plantPwl_dB = num(o, "pwl_db", s.plantPwl_dB, -300.0, 300.0);
+            const QJsonArray hours = o.value("hours").toArray();
+            if (hours.size() == 2) {
+                s.plantDay_h = qBound(0.0, hours[0].toDouble(), 16.0);
+                s.plantNight_h = qBound(0.0, hours[1].toDouble(), 8.0);
+            }
+            s.plantLoss_dB = num(o, "building_loss_db", s.plantLoss_dB, 0.0, 100.0);
+            s.plantDi_dB = num(o, "directivity_db", s.plantDi_dB, -50.0, 50.0);
+            o = root.value("wind").toObject();
+            s.windUse = o.value("enabled").toBool(s.windUse);
+            s.windLwa = level(o, "lwa_db");
+            s.turbines = num(o, "count", s.turbines, 1.0, 1e4);
+            s.hub_m = num(o, "hub_m", s.hub_m, 0.1, 1000.0);
+            o = root.value("aircraft").toObject();
+            s.flightLae = level(o, "lae_db");
+            const QJsonArray n = o.value("flights").toArray();
+            if (n.size() == 3) {
+                s.flightsDay = qBound(0.0, n[0].toDouble(), 1e6);
+                s.flightsEvening = qBound(0.0, n[1].toDouble(), 1e6);
+                s.flightsNight = qBound(0.0, n[2].toDouble(), 1e6);
+            }
         }
         if (ac.value("line_array").isObject()) {
             const QJsonObject o = ac["line_array"].toObject();

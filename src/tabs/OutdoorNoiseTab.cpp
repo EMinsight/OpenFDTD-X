@@ -6,6 +6,7 @@
 #include "../widgets/TabReport.h"
 #include "../I18n.h"
 #include "../acoustics/core/EnvironmentalNoise.h"
+#include "../acoustics/core/NoiseEvents.h"
 #include "../acoustics/core/RoadTraffic.h"
 
 #include <QCheckBox>
@@ -46,8 +47,8 @@ const bool s_i18n = [] {
               "SoundPLAN / CadnaA 相当の機能。\n"
               "(実装済みは幾何拡散 A_div・空気吸収 A_atm・地面効果 A_gr・"
               "障壁回折 A_bar・植栽と住宅群 A_misc・気象補正 C_met。道路交通は、"
-              "車種ごとの係数を入れると交通量から計算します。鉄道・風車・航空機の"
-              "発生源モデルは未実装)",
+              "車種ごとの係数を入れると交通量から計算します。鉄道・風車・航空機は、"
+              "測定値やカタログの値と回数・台数から計算します)",
               "Predicts environmental noise from roads, railways, plants and wind "
               "turbines with divergence + ground + barrier + meteorology.\n"
               "Equivalent to SoundPLAN / CadnaA.\n"
@@ -55,8 +56,9 @@ const bool s_i18n = [] {
               "ground effect A_gr, barrier diffraction A_bar, "
               "foliage and housing A_misc and the meteorological correction "
               "C_met. Road traffic is computed from the traffic volume once you enter "
-              "the coefficients of each vehicle class. The emission models for "
-              "railways, wind turbines and aircraft are not implemented.)");
+              "the coefficients of each vehicle class. Railways, wind turbines "
+              "and aircraft are computed from measured or catalogue values and the "
+              "number of events or units.)");
     I18n::reg("onz_src_type", "騒音源種別", "Source type");
     I18n::reg("onz_sc_road", "道路交通", "Road traffic");
     I18n::reg("onz_sc_rail", "鉄道", "Railway");
@@ -66,14 +68,11 @@ const bool s_i18n = [] {
     // 音源モデル
     I18n::reg("onz_src_section", "音源モデル", "Source model");
     I18n::reg("onz_src_note",
-              "▸ 計算に使われるのは「道路交通」の「交通量から基準レベルを求める」と、"
-              "「工場・設備」の音源PWL です。列車本数・機種・便数から音響パワーを"
-              "求める発生源モデルは未実装で、これらの入力は計算に反映されません。",
-              "▸ The inputs that enter the computation are “Derive the reference "
-              "level from the traffic” (Road traffic) and the plant PWL "
-              "(Industry). The emission models that derive sound power from train "
-              "counts, aircraft type or movements are not implemented, so those "
-              "inputs do not affect the result.");
+              "▸ 車種・列車・機種ごとの標準値は同梱していません。測定値、カタログ、"
+              "使うモデルの原典の値を入れてください。",
+              "▸ No standard values per vehicle, train or aircraft type are "
+              "bundled. Enter measured values, catalogue values or those of the "
+              "model you use.");
     // road
     I18n::reg("onz_traffic", "交通量", "Traffic volume");
     I18n::reg("onz_traffic_u", "台/日", "veh/day");
@@ -151,42 +150,105 @@ const bool s_i18n = [] {
     I18n::reg("onz_src_road", "道路に沿って足し合わせ (交通量から計算)",
               "Summed along the road (from the traffic)");
     // rail
-    I18n::reg("onz_train_type", "列車種別", "Train type");
-    I18n::reg("onz_train_shinkansen", "新幹線 (270km/h)", "Shinkansen (270 km/h)");
-    I18n::reg("onz_train_express", "在来線特急", "Conventional express");
-    I18n::reg("onz_train_commuter", "通勤電車", "Commuter train");
-    I18n::reg("onz_train_freight", "貨物", "Freight");
+    I18n::reg("onz_rail_use", "1 本の測定値から基準レベルを求める",
+              "Derive the reference level from one measured passage");
+    I18n::reg("onz_rail_lae", "1 本の単発騒音暴露レベル L_AE",
+              "Sound exposure level of one train, L_AE");
+    I18n::reg("onz_rail_dist", "L_AE を測った距離", "Distance where L_AE was measured");
+    I18n::reg("onz_rail_dist_u", "m  (線路から)", "m  (from the track)");
     I18n::reg("onz_train_count", "本数", "Trains");
     I18n::reg("onz_train_count_u", "本/日", "trains/day");
-    I18n::reg("onz_rolling", "転動音", "Rolling noise");
-    I18n::reg("onz_structure", "構造物音 (高架)", "Structure-borne (viaduct)");
-    I18n::reg("onz_aero", "空力音 (>200km/h)", "Aerodynamic (>200 km/h)");
+    I18n::reg("onz_rail_result",
+              "%1 に %2 本。測った距離での L_Aeq = %3 dB",
+              "%1: %2 trains. L_Aeq at the measured distance = %3 dB");
+    I18n::reg("onz_rail_note",
+              "▸ L_Aeq = L_AE + 10·log₁₀(本数 / 秒数) で求めます。L_AE には種別・速度・"
+              "高架の構造物音・空力音がすべて含まれるので、対象の線路で測った値を"
+              "入れてください。種別が混ざるときは、エネルギーで平均した L_AE を使います。\n"
+              "▸ 線路は限りなく続く線音源とみなします。",
+              "▸ L_Aeq = L_AE + 10·log₁₀(trains / seconds). L_AE already contains "
+              "the train type, speed, structure-borne and aerodynamic noise, so use a "
+              "value measured at the line in question. For mixed types use the "
+              "energy-averaged L_AE.\n"
+              "▸ The track is treated as an endless line source.");
     // industry
     I18n::reg("onz_pwl", "音源PWL", "Source PWL");
-    I18n::reg("onz_operation", "稼働", "Operation");
-    I18n::reg("onz_op_day", "昼のみ", "Daytime only");
-    I18n::reg("onz_op_24h", "24時間", "24 hours");
-    I18n::reg("onz_building_ins", "建屋遮音を考慮",
-              "Include building insulation");
-    I18n::reg("onz_directivity", "指向性 (開口部)", "Directivity (openings)");
+    I18n::reg("onz_pwl_corr",
+              "稼働時間・建屋・指向性の補正 %1 dB を加えて %2 dB(A) とします",
+              "With %1 dB for operating time, building and directivity: %2 dB(A)");
+    I18n::reg("onz_op_hours", "稼働時間  昼間 / 夜間", "Operating hours  day / night");
+    I18n::reg("onz_op_hours_u", "時間  (昼間 16 時間・夜間 8 時間のうち)",
+              "h  (out of 16 h in daytime and 8 h at night)");
+    I18n::reg("onz_building_loss", "建屋による減音量", "Reduction by the building");
+    I18n::reg("onz_building_loss_u", "dB  (屋外の音源は 0)", "dB  (0 for an outdoor source)");
+    I18n::reg("onz_di", "受音点方向の指向性", "Directivity towards the receiver");
+    I18n::reg("onz_di_u", "dB  (無指向性は 0、開口が向くと正)",
+              "dB  (0 = omnidirectional, positive if an opening faces it)");
     // wind
-    I18n::reg("onz_turbine", "機種", "Turbine");
-    I18n::reg("onz_turb_3mw", "3MW級 (ハブ高100m)", "3 MW class (hub 100 m)");
-    I18n::reg("onz_turb_2mw", "2MW級", "2 MW class");
-    I18n::reg("onz_turb_off5", "洋上5MW級", "Offshore 5 MW class");
+    I18n::reg("onz_wind_use", "カタログの音響パワーレベルから求める",
+              "Derive from the catalogue sound power level");
+    I18n::reg("onz_wind_lwa", "1 基の音響パワーレベル L_WA",
+              "Sound power level of one turbine, L_WA");
     I18n::reg("onz_turb_count", "基数", "Number of units");
-    I18n::reg("onz_swish", "スウィッシュ音 (振幅変調)",
-              "Swish (amplitude modulation)");
-    I18n::reg("onz_lowfreq", "低周波音 (20-100Hz)", "Low frequency (20-100 Hz)");
+    I18n::reg("onz_hub", "ハブの高さ", "Hub height");
+    I18n::reg("onz_wind_result",
+              "%1 基の合計 L_WA = %2 dB。ハブの高さ %3 m から斜めの距離で計算します",
+              "%1 units, total L_WA = %2 dB, computed over the slant distance from "
+              "the %3 m hub");
+    I18n::reg("onz_wind_note",
+              "▸ すべての風車が受音点から同じ距離にあるとして足します。離れて並ぶ"
+              "ときは、いちばん近い距離を入れると大きめの値になります。\n"
+              "▸ 「防音壁設計」の音源高さの代わりに、ハブの高さを使います。\n"
+              "▸ ISO 9613-2 が精度を示しているのは、音源と受音点の平均の高さが 30 m "
+              "まで、距離が 1000 m までです。スウィッシュ音 (振幅変調) と低周波音の"
+              "評価は未実装です。",
+              "▸ All turbines are added as if they were at the same distance. For a "
+              "row of turbines the nearest distance gives a value on the high side.\n"
+              "▸ The hub height replaces the source height of “Noise wall design”.\n"
+              "▸ ISO 9613-2 states its accuracy for a mean height of source and "
+              "receiver up to 30 m and distances up to 1000 m. Swish (amplitude "
+              "modulation) and low-frequency ratings are not implemented.");
     // aircraft
-    I18n::reg("onz_ac_type", "機種", "Aircraft");
-    I18n::reg("onz_ac_b787", "B787 (離陸)", "B787 (takeoff)");
-    I18n::reg("onz_ac_a320", "A320 (着陸)", "A320 (landing)");
-    I18n::reg("onz_ac_heli", "ヘリコプター", "Helicopter");
-    I18n::reg("onz_ac_drone", "ドローン (UAM)", "Drone (UAM)");
-    I18n::reg("onz_flights", "便数", "Flights");
-    I18n::reg("onz_flights_u", "便/日", "flights/day");
-    I18n::reg("onz_ac_metric", "評価量", "Rating quantity");
+    I18n::reg("onz_air_lae", "1 機の単発騒音暴露レベル L_AE",
+              "Sound exposure level of one flight, L_AE");
+    I18n::reg("onz_air_lae_u", "dB  (評価する場所で測った値)",
+              "dB  (measured at the place being rated)");
+    I18n::reg("onz_flights", "便数  昼 / 夕 / 夜", "Flights  day / evening / night");
+    I18n::reg("onz_flights_u", "便/日  (7〜19 時 / 19〜22 時 / 22〜翌 7 時)",
+              "per day  (07-19 / 19-22 / 22-07)");
+    I18n::reg("onz_air_result",
+              "L_den = %1 dB。環境基準: 地域類型 I (専ら住居) 57 dB %2、"
+              "類型 II (それ以外) 62 dB %3",
+              "L_den = %1 dB. Japanese standard: area type I (residential) 57 dB %2, "
+              "type II (other) 62 dB %3");
+    I18n::reg("onz_air_ok", "以下", "met");
+    I18n::reg("onz_air_ng", "を超過", "exceeded");
+    I18n::reg("onz_air_note",
+              "▸ L_den は、夕方の便に 5 dB、夜の便に 10 dB を加えて 1 日で平均した"
+              "レベルです。機種が混ざるときは、エネルギーで平均した L_AE を使います。\n"
+              "▸ 飛行経路からの伝搬は計算しません。下の断面の予測は、地上の点音源と"
+              "して入力した基準レベルから求めたもので、L_den とは別です。",
+              "▸ L_den averages the day with 5 dB added to evening and 10 dB to night "
+              "flights. For mixed types use the energy-averaged L_AE.\n"
+              "▸ Propagation from the flight path is not computed. The cross-section "
+              "below starts from the entered reference level of a point source on the "
+              "ground and is separate from L_den.");
+    // 共通
+    I18n::reg("onz_os_need", "未計算 — %1 を入力してください",
+              "Not computed — enter: %1");
+    I18n::reg("onz_os_bad",
+              "未計算 — 数でない欄か、範囲の外の値があります (本数・便数・高さは正の数、"
+              "割合は 0〜100 %、稼働時間は昼間 16・夜間 8 時間まで。選んだ時間帯に"
+              "動いていることも必要です)",
+              "Not computed — a field is not a number or out of range (counts and "
+              "heights positive, shares 0 to 100 %, at most 16 h in daytime and 8 h at "
+              "night; the source must also run in the chosen period)");
+    I18n::reg("onz_std_na",
+              "騒音に係る環境基準 (環境庁告示第64号) は、鉄道騒音と航空機騒音には"
+              "適用されないため、適合の判定をしません。",
+              "The environmental quality standard for noise (Notification No. 64) does "
+              "not apply to railway and aircraft noise, so no judgement is made.");
+    I18n::reg("onz_judge_na", "判定なし", "Not judged");
     // 伝搬経路
     I18n::reg("onz_prop_section", "伝搬経路 (ISO 9613-2)",
               "Propagation effects (ISO 9613-2)");
@@ -688,6 +750,7 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     m_srcType = makeSeg({ I18n::tr("onz_sc_road"), I18n::tr("onz_sc_rail"),
                           I18n::tr("onz_sc_industry"), I18n::tr("onz_sc_wind"),
                           I18n::tr("onz_sc_aircraft") }, 0, sm);
+    m_srcType->setObjectName(QStringLiteral("onz_src_type"));
     sm->form()->addRow(I18n::tr("onz_src_type"), m_srcType);
     v->addWidget(sm);
 
@@ -700,7 +763,6 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     m_srcStack->addWidget(buildWindPage());       // 3 wind
     m_srcStack->addWidget(buildAircraftPage());   // 4 aircraft
     ss->vbox()->addWidget(m_srcStack);
-    // 計算に使われるのは工場・設備の PWL だけ (発生源モデルは未実装 — 規則 5)
     ss->vbox()->addWidget(makeHint(I18n::tr("onz_src_note"), ss));
     v->addWidget(ss);
 
@@ -839,6 +901,7 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     sc->form()->addRow(I18n::tr("onz_area"), m_areaType);
     m_period = makeSeg({ I18n::tr("onz_day"), I18n::tr("onz_night") }, 0, sc);
     sc->form()->addRow(I18n::tr("onz_period"), m_period);
+    m_period->setObjectName(QStringLiteral("onz_period_sel"));
     m_profile = new NoiseProfileView(sc);
     sc->vbox()->addWidget(m_profile);
     m_predResult = makeHint(QString(), sc);
@@ -846,6 +909,7 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     sc->vbox()->addWidget(m_predResult);
     auto *hm = new QHBoxLayout();
     m_judge = makeBadge(QString(), kOk, sc);
+    m_judge->setObjectName(QStringLiteral("onz_judge"));
     hm->addWidget(m_judge);
     auto *assessBtn = new QPushButton(I18n::tr("onz_assess_btn"), sc);
     assessBtn->setToolTip(I18n::tr("onz_rep_tip"));
@@ -857,6 +921,7 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     hm->addStretch(1);
     sc->vbox()->addLayout(hm);
     m_stdSource = makeHint(QString(), sc);
+    m_stdSource->setObjectName(QStringLiteral("onz_std_note"));
     sc->vbox()->addWidget(m_stdSource);
     sc->vbox()->addWidget(makeHint(I18n::tr("onz_pred_note"), sc));
     sc->vbox()->addWidget(makeHint(I18n::tr("onz_pred_line_note"), sc));
@@ -868,17 +933,16 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
 
     connect(m_srcType, &QComboBox::currentIndexChanged, this, [this](int i) {
-        // ローカル state のみ (Project に対応フィールド無し → 永続化しない)
         if (m_updating) return;
         m_scenario = i;
-        m_srcStack->setCurrentIndex(i);
-        recompute();
+        showSourcePage(i);
+        storeSources();
     });
 
     // 計算に効く入力はすべて再計算へ配線する (閉形式なので同期実行でよい)
     for (QLineEdit *e : { m_recvHeight, m_recvDist, m_srcHeight, m_barHeight,
                           m_barPos, m_barFreq, m_refLevel, m_refDist,
-                          m_plantPwl, m_c0, m_folLen, m_housB, m_housLen,
+                          m_c0, m_folLen, m_housB, m_housLen,
                           m_airTemp, m_airRh, m_groundG, m_bandLevels })
         connect(e, &QLineEdit::textChanged, this, &OutdoorNoiseTab::recompute);
     for (QCheckBox *c : { m_aDiv, m_aBar, m_aAtm, m_aGr, m_cMet, m_aMisc,
@@ -894,9 +958,14 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     });
     // ほかの所でモデルが変わったときだけ書き戻す (入力中の欄を上書きしない)
     connect(project, &Project::changed, this, [this] {
-        if (m_rtShown == m_p->acoustic().roadTraffic) return;
-        m_rtInputOk = true;
-        refreshRoad();
+        const bool road = !(m_rtShown == m_p->acoustic().roadTraffic);
+        const bool other = !(m_osShown == m_p->acoustic().outdoorSources);
+        if (!road && !other) return;
+        if (road) {
+            m_rtInputOk = true;
+            refreshRoad();
+        }
+        if (other) refreshSources();
         recompute();
     });
     refresh();
@@ -904,10 +973,7 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
 
 void OutdoorNoiseTab::refresh()
 {
-    m_updating = true;
-    m_srcType->setCurrentIndex(m_scenario);
-    m_srcStack->setCurrentIndex(m_scenario);
-    m_updating = false;
+    refreshSources();
     refreshRoad();
     recompute();
 }
@@ -984,11 +1050,15 @@ void OutdoorNoiseTab::recompute()
     const bool industry   = (m_scenario == 2);
     const AcousticOpts::RoadTraffic &rt = m_p->acoustic().roadTraffic;
     const bool traffic    = (m_scenario == 0 && rt.use);
+    const AcousticOpts::OutdoorSources &os = m_p->acoustic().outdoorSources;
+    const bool rail       = (m_scenario == 1 && os.railUse);
+    const bool wind       = (m_scenario == 3 && os.windUse);
+    const bool nightTime  = (m_period->currentIndex() == 1);
     m_srcKind->setText(I18n::tr(traffic      ? "onz_src_road"
                                 : lineSource ? "onz_src_line"
                                              : "onz_src_point"));
     // 基準レベルを計算で決める間は、利用者が入れた値を覚えておいて後で戻す
-    const bool derived = industry || traffic;
+    const bool derived = industry || traffic || rail || wind;
     if (derived && !m_refDerived) {
         m_userRefLevel = m_refLevel->text();
         m_userRefDist  = m_refDist->text();
@@ -1003,43 +1073,107 @@ void OutdoorNoiseTab::recompute()
          okBf = false, okRl = false, okRr = false;
     const double recvH = m_recvHeight->text().toDouble(&okRh);
     const double recvD = m_recvDist->text().toDouble(&okRd);
-    const double srcH  = m_srcHeight->text().toDouble(&okSh);
+    double srcH        = m_srcHeight->text().toDouble(&okSh);
+    m_srcHeight->setEnabled(!wind);
+    if (wind) {                          // 風車はハブの高さから
+        srcH = os.hub_m;
+        okSh = true;
+    }
     const double barH  = m_barHeight->text().toDouble(&okBh);
     const double barD  = m_barPos->text().toDouble(&okBp);
     const double barF  = m_barFreq->text().toDouble(&okBf);
     double refL        = m_refLevel->text().toDouble(&okRl);
     const double refD  = m_refDist->text().toDouble(&okRr);
 
-    // 工場・設備は音源PWL から基準レベルを導ける (ISO 9613-2 §7.1)
-    bool okPwl = false;
-    const double pwl = m_plantPwl->text().toDouble(&okPwl);
+    // 工場・鉄道・風車: 測定値・カタログ値から基準レベルを求める
+    namespace ev = acoustics::events;
     m_refLevel->setEnabled(!derived);
     m_refDist->setEnabled(!derived);
-    if (industry && okPwl) {
-        refL = env::pointSourceLevelAt1m(pwl);
-        okRl = true;
-        m_pwlNote->setText(I18n::tr("onz_pwl_derived")
-                               .arg(QString::number(pwl, 'f', 1))
-                               .arg(QString::number(refL, 'f', 1)));
-        m_pwlNote->setVisible(true);
+    m_pwlNote->setVisible(false);
+    const double periodH = nightTime ? 8.0 : 16.0;
+    const QString periodName = I18n::tr(nightTime ? "onz_night" : "onz_day");
+    double derivedDist = 1.0;
+    QString sourceError;                 // 音源の値が決まらない理由
+    if (industry || rail || wind) {
+        ev::Level level;                 // derivedDist での L_Aeq
+        QString missing;
+        if (industry) {
+            const ev::Level t = ev::operatingTime(nightTime ? os.plantNight_h : os.plantDay_h, periodH);
+            if (t.valid)
+                level = ev::Level(env::pointSourceLevelAt1m(os.plantPwl_dB) + t.db
+                                  - os.plantLoss_dB + os.plantDi_dB);
+        } else if (rail) {
+            derivedDist = os.railDist_m;
+            const double n = os.trainsPerDay * (nightTime ? 100.0 - os.railDayPct : os.railDayPct) / 100.0;
+            if (!os.railLae) missing = I18n::tr("onz_rail_lae");
+            else level = ev::equivalentLevel(*os.railLae, n, periodH * 3600.0);
+            if (level.valid)
+                m_railResult->setText(I18n::tr("onz_rail_result")
+                    .arg(periodName, QString::number(n, 'f', 0), QString::number(level.db, 'f', 1)));
+        } else {
+            const ev::Level n = ev::multipleSources(os.turbines);
+            if (!os.windLwa) missing = I18n::tr("onz_wind_lwa");
+            else if (n.valid) level = ev::Level(env::pointSourceLevelAt1m(*os.windLwa) + n.db);
+            if (level.valid)
+                m_windResult->setText(I18n::tr("onz_wind_result")
+                    .arg(QString::number(os.turbines, 'g', 6), QString::number(*os.windLwa + n.db, 'f', 1),
+                         QString::number(os.hub_m, 'g', 6)));
+        }
+        okRl = level.valid && m_osInputOk[m_scenario];
         QSignalBlocker b1(m_refLevel), b2(m_refDist);
-        m_refLevel->setText(QString::number(refL, 'f', 1));
-        m_refDist->setText("1.0");
-    } else {
-        m_pwlNote->setVisible(false);
+        m_refDist->setText(derivedDist == 1.0 ? QStringLiteral("1.0") : QString::number(derivedDist, 'g', 6));
+        if (okRl) {
+            refL = level.db;
+            m_refLevel->setText(QString::number(refL, 'f', 1));
+            if (industry) {
+                const double free = env::pointSourceLevelAt1m(os.plantPwl_dB);
+                QString text = I18n::tr("onz_pwl_derived")
+                                   .arg(QString::number(os.plantPwl_dB, 'f', 1))
+                                   .arg(QString::number(free, 'f', 1));
+                if (refL != free)
+                    text += QLatin1Char('\n') + I18n::tr("onz_pwl_corr")
+                        .arg(QString::number(refL - free, 'f', 1), QString::number(refL, 'f', 1));
+                m_pwlNote->setText(text);
+                m_pwlNote->setVisible(true);
+            }
+        } else {
+            m_refLevel->clear();
+            sourceError = missing.isEmpty() || !m_osInputOk[m_scenario]
+                              ? I18n::tr("onz_os_bad") : I18n::tr("onz_os_need").arg(missing);
+            (rail ? m_railResult : m_windResult)->setText(sourceError);
+        }
     }
-    if (industry && !okPwl) okRl = false;
+    m_railResult->setVisible(rail);
+    m_windResult->setVisible(wind);
+    for (const auto &f : m_osNumber)
+        if (f.kind == 1 || f.kind == 3) f.edit->setEnabled(f.kind == 1 ? os.railUse : os.windUse);
+    for (const auto &f : m_osOptional) {
+        if (f.field == &AcousticOpts::OutdoorSources::railLae) f.edit->setEnabled(os.railUse);
+        if (f.field == &AcousticOpts::OutdoorSources::windLwa) f.edit->setEnabled(os.windUse);
+    }
+    if (m_scenario == 4) {               // 航空機: 測った場所の L_den
+        const ev::Level lden = os.flightLae
+            ? ev::dayEveningNight(*os.flightLae, os.flightsDay, os.flightsEvening, os.flightsNight)
+            : ev::Level();
+        if (!m_osInputOk[4] || (os.flightLae && !lden.valid))
+            m_airResult->setText(I18n::tr("onz_os_bad"));
+        else if (!os.flightLae)
+            m_airResult->setText(I18n::tr("onz_os_need").arg(I18n::tr("onz_air_lae")));
+        else
+            m_airResult->setText(I18n::tr("onz_air_result")
+                .arg(QString::number(lden.db, 'f', 1),
+                     I18n::tr(lden.db <= 57.0 ? "onz_air_ok" : "onz_air_ng"),
+                     I18n::tr(lden.db <= 62.0 ? "onz_air_ok" : "onz_air_ng")));
+    }
 
     // 道路交通: 交通量と係数から、道路から 1 m のレベルを求める
     for (QLineEdit *e : { m_traffic, m_rtDay, m_heavyRatio, m_speed, m_rtLightA, m_rtLightB,
                           m_rtHeavyA, m_rtHeavyB, m_rtCorr, m_rtLeft, m_rtRight, m_rtSource })
         e->setEnabled(rt.use);
-    QString roadError;
     m_rtResult->setVisible(traffic);
     if (traffic) {
-        const bool atNight = (m_period->currentIndex() == 1);
         acoustics::road::Traffic q;
-        q.perHour      = acoustics::road::perHour(rt.perDay, rt.dayPct, atNight);
+        q.perHour      = acoustics::road::perHour(rt.perDay, rt.dayPct, nightTime);
         q.heavyPct     = rt.heavyPct;
         q.speedKmh     = rt.speed_kmh;
         q.correctionDb = rt.correction_dB;
@@ -1063,7 +1197,7 @@ void OutdoorNoiseTab::recompute()
                 odd = odd || src.heavyDb < 60.0 || src.heavyDb > 130.0;
             }
             QString text = I18n::tr("onz_rt_result")
-                .arg(I18n::tr(atNight ? "onz_night" : "onz_day"),
+                .arg(I18n::tr(nightTime ? "onz_night" : "onz_day"),
                      QString::number(q.perHour, 'f', 0),
                      QString::number(q.perHour * q.heavyPct / 100.0, 'f', 0),
                      lw.join(QStringLiteral(" / ")), QString::number(refL, 'f', 1));
@@ -1073,11 +1207,11 @@ void OutdoorNoiseTab::recompute()
             m_refLevel->clear();
             const bool needCoef = (rt.heavyPct < 100.0 && !q.light.has)
                                || (rt.heavyPct > 0.0 && !q.heavy.has);
-            roadError = I18n::tr(m_rtInputOk && needCoef ? "onz_rt_need" : "onz_rt_bad");
-            m_rtResult->setText(roadError);
+            sourceError = I18n::tr(m_rtInputOk && needCoef ? "onz_rt_need" : "onz_rt_bad");
+            m_rtResult->setText(sourceError);
         }
     }
-    const double refDist = derived ? 1.0 : refD;
+    const double refDist = derived ? derivedDist : refD;
     const bool okRefDist = derived || (okRr && refD > 0);
 
     // ── 防音壁 (前川チャート) ───────────────────────────────────────────
@@ -1148,7 +1282,8 @@ void OutdoorNoiseTab::recompute()
     model.groundEnabled  = m_aGr->isChecked();
     model.groundGeneral  = m_grMethod->currentIndex() == 1;
     model.groundFactor   = m_groundG->text().toDouble(&okG);
-    model.refFreeField   = industry;     // L_p(1 m) = PWL − 11 dB は自由空間の値
+    model.refFreeField   = industry || wind;   // L_p(1 m) = PWL − 11 dB は自由空間の値
+    model.slantDistance  = wind;               // ハブは高いので斜めの距離で
     m_grMethod->setEnabled(model.groundEnabled);
     m_groundG->setEnabled(model.groundEnabled && model.groundGeneral);
     bool okC0 = false;
@@ -1228,13 +1363,18 @@ void OutdoorNoiseTab::recompute()
         env::environmentalStandardJp(m_areaType->currentIndex());
     const bool night = (m_period->currentIndex() == 1);
     const double limit = night ? std_.nightDb : std_.dayDb;
+    // 告示第64号は鉄道騒音・航空機騒音には適用されない
+    const bool applies = std_.valid && m_scenario != 1 && m_scenario != 4;
+    m_areaType->setEnabled(m_scenario != 1 && m_scenario != 4);
     m_stdSource->setText(
-        I18n::tr("onz_std_src")
-            .arg(m_areaType->currentText())
-            .arg(I18n::tr(night ? "onz_night" : "onz_day")));
+        m_scenario == 1 || m_scenario == 4
+            ? I18n::tr("onz_std_na")
+            : I18n::tr("onz_std_src")
+                  .arg(m_areaType->currentText())
+                  .arg(I18n::tr(night ? "onz_night" : "onz_day")));
 
     if (!pred.valid) {
-        m_predResult->setText(!roadError.isEmpty() ? roadError
+        m_predResult->setText(!sourceError.isEmpty() ? sourceError
                               : I18n::tr(okBands ? "onz_pred_bad" : "onz_spec_bad"));
         m_judge->setText(I18n::tr("onz_cv_none"));
         setBadgeColor(m_judge, nullptr);
@@ -1258,15 +1398,15 @@ void OutdoorNoiseTab::recompute()
                           + (traffic ? QLatin1Char('\n') + I18n::tr("onz_rt_on")
                                      : QString()));
 
-    const bool pass = std_.valid && (pred.levelDb <= limit);
-    if (std_.valid) {
+    const bool pass = applies && (pred.levelDb <= limit);
+    if (applies) {
         m_judge->setText(
             I18n::tr(pass ? "onz_judge_ok" : "onz_judge_ng")
                 .arg(QString::number(limit, 'f', 0))
                 .arg(QString::number(std::fabs(limit - pred.levelDb), 'f', 1)));
         setBadgeColor(m_judge, pass ? kOk : kNg);
     } else {
-        m_judge->setText(I18n::tr("onz_cv_none"));
+        m_judge->setText(I18n::tr("onz_judge_na"));
         setBadgeColor(m_judge, nullptr);
     }
 
@@ -1283,7 +1423,7 @@ void OutdoorNoiseTab::recompute()
     data.recvDistM   = recvD;
     data.recvHeightM = recvH;
     data.recvLevelDb = pred.levelDb;
-    data.limitValid  = std_.valid;
+    data.limitValid  = applies;
     data.limitDb     = limit;
     data.pass        = pass;
     for (int i = 0; i < 5; ++i) {
@@ -1361,79 +1501,193 @@ QWidget *OutdoorNoiseTab::buildRoadPage()
     return page;
 }
 
-// ── 鉄道 / rail ─────────────────────────────────────────────────────────────
+// ── 道路以外の音源 ───────────────────────────────────────────────────────────
+// 測定値・カタログ値の欄。空なら未入力
+QLineEdit *OutdoorNoiseTab::optionalField(const char *name, OptField field, QWidget *page)
+{
+    auto *e = numEdit(QString(), page);
+    e->setObjectName(QString::fromLatin1(name));
+    e->setPlaceholderText(I18n::tr("onz_rt_empty"));
+    m_osOptional.push_back({ e, field });
+    connect(e, &QLineEdit::textChanged, this, &OutdoorNoiseTab::storeSources);
+    return e;
+}
+
+QLineEdit *OutdoorNoiseTab::numberField(const char *name, int kind, NumField field,
+                                        double lo, double hi, QWidget *page)
+{
+    auto *e = numEdit(QString(), page);
+    e->setObjectName(QString::fromLatin1(name));
+    m_osNumber.push_back({ e, kind, field, lo, hi });
+    connect(e, &QLineEdit::textChanged, this, &OutdoorNoiseTab::storeSources);
+    return e;
+}
+
+namespace {
+// 「a / b / c 単位」の行
+QHBoxLayout *slashRow(const QVector<QLineEdit *> &edits, const QString &unit, QWidget *page)
+{
+    auto *h = new QHBoxLayout();
+    for (int i = 0; i < edits.size(); ++i) {
+        if (i) h->addWidget(new QLabel(QStringLiteral("/"), page));
+        h->addWidget(edits[i]);
+    }
+    h->addWidget(new QLabel(unit, page));
+    h->addStretch(1);
+    return h;
+}
+QLabel *resultLabel(const char *name, QWidget *page)
+{
+    auto *l = new QLabel(page);
+    l->setWordWrap(true);
+    l->setObjectName(QString::fromLatin1(name));
+    return l;
+}
+} // namespace
+
 QWidget *OutdoorNoiseTab::buildRailPage()
 {
+    using S = AcousticOpts::OutdoorSources;
     auto *page = new QWidget;
     auto *fl = new QFormLayout(page);
     fl->setContentsMargins(0, 0, 0, 0);
-
-    m_trainType = makeSeg({ I18n::tr("onz_train_shinkansen"),
-                            I18n::tr("onz_train_express"),
-                            I18n::tr("onz_train_commuter"),
-                            I18n::tr("onz_train_freight") }, 0, page);
-    fl->addRow(I18n::tr("onz_train_type"), m_trainType);
-    m_trainCount = numEdit("220", page);
+    m_railUse = makeCheck(I18n::tr("onz_rail_use"), false, page);
+    m_railUse->setObjectName(QStringLiteral("onz_rail_use"));
+    connect(m_railUse, &QCheckBox::toggled, this, &OutdoorNoiseTab::storeSources);
+    fl->addRow(m_railUse);
+    fl->addRow(I18n::tr("onz_rail_lae"),
+               unitRow(optionalField("onz_rail_lae", &S::railLae, page), "dB", page));
+    fl->addRow(I18n::tr("onz_rail_dist"),
+               unitRow(numberField("onz_rail_dist", 1, &S::railDist_m, 0.1, 1e4, page),
+                       I18n::tr("onz_rail_dist_u"), page));
     fl->addRow(I18n::tr("onz_train_count"),
-               unitRow(m_trainCount, I18n::tr("onz_train_count_u"), page));
-    m_rolling   = makeCheck(I18n::tr("onz_rolling"),   true, page);
-    m_structure = makeCheck(I18n::tr("onz_structure"), true, page);
-    m_aero      = makeCheck(I18n::tr("onz_aero"),      true, page);
-    fl->addRow(checkRow({ m_rolling, m_structure, m_aero }));
+               unitRow(numberField("onz_rail_count", 1, &S::trainsPerDay, 0.0, 1e6, page),
+                       I18n::tr("onz_train_count_u"), page));
+    fl->addRow(I18n::tr("onz_rt_day"),
+               unitRow(numberField("onz_rail_day", 1, &S::railDayPct, 0.0, 100.0, page),
+                       I18n::tr("onz_rt_day_u"), page));
+    m_railResult = resultLabel("onz_rail_result", page);
+    fl->addRow(m_railResult);
+    fl->addRow(makeHint(I18n::tr("onz_rail_note"), page));
     return page;
 }
 
-// ── 工場・設備 / industry ───────────────────────────────────────────────────
 QWidget *OutdoorNoiseTab::buildIndustryPage()
 {
+    using S = AcousticOpts::OutdoorSources;
     auto *page = new QWidget;
     auto *fl = new QFormLayout(page);
     fl->setContentsMargins(0, 0, 0, 0);
-
-    m_plantPwl = numEdit("105", page);
-    fl->addRow(I18n::tr("onz_pwl"), unitRow(m_plantPwl, "dB(A)", page));
-    m_operation = makeSeg({ I18n::tr("onz_op_day"), I18n::tr("onz_op_24h") },
-                          0, page);
-    fl->addRow(I18n::tr("onz_operation"), m_operation);
-    m_buildingIns = makeCheck(I18n::tr("onz_building_ins"), true,  page);
-    m_directivity = makeCheck(I18n::tr("onz_directivity"), false, page);
-    fl->addRow(checkRow({ m_buildingIns, m_directivity }));
+    fl->addRow(I18n::tr("onz_pwl"),
+               unitRow(numberField("onz_plant_pwl", 2, &S::plantPwl_dB, -300.0, 300.0, page),
+                       "dB(A)", page));
+    auto *day = numberField("onz_plant_day", 2, &S::plantDay_h, 0.0, 16.0, page);
+    auto *night = numberField("onz_plant_night", 2, &S::plantNight_h, 0.0, 8.0, page);
+    fl->addRow(I18n::tr("onz_op_hours"), slashRow({ day, night }, I18n::tr("onz_op_hours_u"), page));
+    fl->addRow(I18n::tr("onz_building_loss"),
+               unitRow(numberField("onz_plant_loss", 2, &S::plantLoss_dB, 0.0, 100.0, page),
+                       I18n::tr("onz_building_loss_u"), page));
+    fl->addRow(I18n::tr("onz_di"),
+               unitRow(numberField("onz_plant_di", 2, &S::plantDi_dB, -50.0, 50.0, page),
+                       I18n::tr("onz_di_u"), page));
     return page;
 }
 
-// ── 風力発電 / wind ─────────────────────────────────────────────────────────
 QWidget *OutdoorNoiseTab::buildWindPage()
 {
+    using S = AcousticOpts::OutdoorSources;
     auto *page = new QWidget;
     auto *fl = new QFormLayout(page);
     fl->setContentsMargins(0, 0, 0, 0);
-
-    m_turbine = makeSeg({ I18n::tr("onz_turb_3mw"), I18n::tr("onz_turb_2mw"),
-                          I18n::tr("onz_turb_off5") }, 0, page);
-    fl->addRow(I18n::tr("onz_turbine"), m_turbine);
-    m_turbineCount = numEdit("8", page);
-    fl->addRow(I18n::tr("onz_turb_count"), m_turbineCount);
-    m_swish    = makeCheck(I18n::tr("onz_swish"),   true, page);
-    m_lowFreq  = makeCheck(I18n::tr("onz_lowfreq"), true, page);
-    fl->addRow(checkRow({ m_swish, m_lowFreq }));
+    m_windUse = makeCheck(I18n::tr("onz_wind_use"), false, page);
+    m_windUse->setObjectName(QStringLiteral("onz_wind_use"));
+    connect(m_windUse, &QCheckBox::toggled, this, &OutdoorNoiseTab::storeSources);
+    fl->addRow(m_windUse);
+    fl->addRow(I18n::tr("onz_wind_lwa"),
+               unitRow(optionalField("onz_wind_lwa", &S::windLwa, page), "dB(A)", page));
+    fl->addRow(I18n::tr("onz_turb_count"),
+               numberField("onz_wind_count", 3, &S::turbines, 1.0, 1e4, page));
+    fl->addRow(I18n::tr("onz_hub"),
+               unitRow(numberField("onz_wind_hub", 3, &S::hub_m, 0.1, 1000.0, page), "m", page));
+    m_windResult = resultLabel("onz_wind_result", page);
+    fl->addRow(m_windResult);
+    fl->addRow(makeHint(I18n::tr("onz_wind_note"), page));
     return page;
 }
 
-// ── 航空機 / aircraft ───────────────────────────────────────────────────────
 QWidget *OutdoorNoiseTab::buildAircraftPage()
 {
+    using S = AcousticOpts::OutdoorSources;
     auto *page = new QWidget;
     auto *fl = new QFormLayout(page);
     fl->setContentsMargins(0, 0, 0, 0);
-
-    m_acType = makeSeg({ I18n::tr("onz_ac_b787"), I18n::tr("onz_ac_a320"),
-                         I18n::tr("onz_ac_heli"), I18n::tr("onz_ac_drone") },
-                       0, page);
-    fl->addRow(I18n::tr("onz_ac_type"), m_acType);
-    m_flights = numEdit("180", page);
-    fl->addRow(I18n::tr("onz_flights"),
-               unitRow(m_flights, I18n::tr("onz_flights_u"), page));
-    m_acMetric = makeSeg({ "Lden", "WECPNL" }, 0, page);
-    fl->addRow(I18n::tr("onz_ac_metric"), m_acMetric);
+    fl->addRow(I18n::tr("onz_air_lae"),
+               unitRow(optionalField("onz_air_lae", &S::flightLae, page),
+                       I18n::tr("onz_air_lae_u"), page));
+    auto *day = numberField("onz_air_day", 4, &S::flightsDay, 0.0, 1e6, page);
+    auto *eve = numberField("onz_air_eve", 4, &S::flightsEvening, 0.0, 1e6, page);
+    auto *night = numberField("onz_air_night", 4, &S::flightsNight, 0.0, 1e6, page);
+    fl->addRow(I18n::tr("onz_flights"), slashRow({ day, eve, night }, I18n::tr("onz_flights_u"), page));
+    m_airResult = resultLabel("onz_air_result", page);
+    fl->addRow(m_airResult);
+    fl->addRow(makeHint(I18n::tr("onz_air_note"), page));
     return page;
+}
+
+// 隠れているページの高さで空きが出ないように、表示中のページだけを大きさの計算に入れる
+void OutdoorNoiseTab::showSourcePage(int kind)
+{
+    for (int i = 0; i < m_srcStack->count(); ++i) {
+        const QSizePolicy::Policy v = (i == kind) ? QSizePolicy::Preferred : QSizePolicy::Ignored;
+        m_srcStack->widget(i)->setSizePolicy(QSizePolicy::Preferred, v);
+    }
+    m_srcStack->setCurrentIndex(kind);
+}
+
+void OutdoorNoiseTab::refreshSources()
+{
+    const AcousticOpts::OutdoorSources &s = m_p->acoustic().outdoorSources;
+    m_updating = true;
+    m_scenario = s.kind;
+    m_srcType->setCurrentIndex(s.kind);
+    showSourcePage(s.kind);
+    m_railUse->setChecked(s.railUse);
+    m_windUse->setChecked(s.windUse);
+    for (const auto &f : m_osNumber) f.edit->setText(QString::number(s.*f.field, 'g', 10));
+    for (const auto &f : m_osOptional) {
+        const std::optional<double> &v = s.*f.field;
+        f.edit->setText(v ? QString::number(*v, 'g', 10) : QString());
+    }
+    for (bool &ok : m_osInputOk) ok = true;
+    m_osShown = s;
+    m_updating = false;
+}
+
+// 画面 → モデル。数でない・範囲外の欄は前の値を残し、その音源の計算を「未計算」にする
+void OutdoorNoiseTab::storeSources()
+{
+    if (m_updating) return;
+    AcousticOpts::OutdoorSources s = m_p->acoustic().outdoorSources;
+    for (bool &ok : m_osInputOk) ok = true;
+    s.kind = m_scenario;
+    s.railUse = m_railUse->isChecked();
+    s.windUse = m_windUse->isChecked();
+    for (const auto &f : m_osNumber) {
+        bool ok = false;
+        const double x = f.edit->text().toDouble(&ok);
+        if (ok && x >= f.lo && x <= f.hi) s.*f.field = x;
+        else m_osInputOk[f.kind] = false;
+    }
+    for (const auto &f : m_osOptional) {
+        bool ok = false;
+        const double x = f.edit->text().toDouble(&ok);
+        if (ok && std::fabs(x) <= 300.0) s.*f.field = x;
+        else (s.*f.field).reset();
+    }
+    m_osShown = s;
+    if (!(s == m_p->acoustic().outdoorSources)) {
+        m_p->acoustic().outdoorSources = s;
+        m_p->touch();
+    }
+    recompute();
 }

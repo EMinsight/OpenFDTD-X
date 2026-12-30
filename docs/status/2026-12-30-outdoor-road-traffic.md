@@ -13,5 +13,5 @@
 - 入力は .ofdx の追加キー `acoustic.road_traffic` に保存する。既定のままなら書かない。
 - 工場・道路交通で基準レベルを自動で決めたあと元に戻すと、入力してあった値に戻る。
 - 未実装: 信号などの加減速、車線ごとの位置、指向性、車種 3 分類、係数の同梱、
-  CNOSSOS-EU / FHWA TNM、鉄道・風車・航空機の発生源モデル。
+  CNOSSOS-EU / FHWA TNM。
 - 検証: ctest `acoustics.road_traffic` (validation §36)。
