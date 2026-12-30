@@ -104,4 +104,7 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure   # 音響�
 
 設計判断は `docs/adr/`、既知の負債・未実装は
 `docs/opera-acoustics-development-status.md` §3 が正。実装状態を変えたら
-status 文書も更新する。計画文書だけ作って実装を終了しない。
+`docs/status/` に記録を 1 件 1 ファイルで足す (既存文書の末尾に追記しない —
+並行ブランチと衝突する。書き方は `docs/status/README.md`)。
+計画文書だけ作って実装を終了しない。
+push の前に `tools/check-branch-conflicts.sh` で他のブランチとの衝突を確かめる。

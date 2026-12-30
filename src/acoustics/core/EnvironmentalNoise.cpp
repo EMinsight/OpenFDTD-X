@@ -147,8 +147,11 @@ PredictionResult predictPoint(const SiteModel &m, double recvDistM,
     if (!isPositive(recvDistM) || !isPositive(m.refDistM)) return r;
 
     r.valid = true;
+    const double dh = recvHeightM - m.srcHeightM;
+    const double pathM = m.slantDistance ? std::sqrt(recvDistM * recvDistM + dh * dh)
+                                         : recvDistM;
     if (m.divergenceEnabled)
-        r.aDivDb = divergenceRelative(recvDistM, m.refDistM, m.lineSource);
+        r.aDivDb = divergenceRelative(pathM, m.refDistM, m.lineSource);
 
     if (m.barrierEnabled) {
         BarrierGeometry g;
@@ -165,7 +168,7 @@ PredictionResult predictPoint(const SiteModel &m, double recvDistM,
     // 既に含まれている)
     if (m.atmEnabled) {
         const double a = airAbsorptionDbPerM(m.evalFreqHz, m.tempC, m.humidityPct);
-        r.aAtmDb = a * (recvDistM - m.refDistM);
+        r.aAtmDb = a * (pathM - m.refDistM);
     }
     if (m.groundEnabled) {
         double grD = 0.0, grRef = 0.0;
@@ -243,7 +246,7 @@ PredictionResult predictRoad(const SiteModel &m, double recvDistM, double recvHe
     const double hi = m.roadRightM > 0.0 ? std::atan(m.roadRightM / a) : 0.5 * pi;
 
     SiteModel p = m;                       // 道路 1 m 分の点音源
-    p.roadEnabled = p.lineSource = false;
+    p.roadEnabled = p.lineSource = p.slantDistance = false;
     p.divergenceEnabled = p.refFreeField = true;
     p.refDistM = 1.0;
     // L_W' = 1 m のレベル + 10 lg 2。半空間 (2π) か全空間 (4π) への放射にする

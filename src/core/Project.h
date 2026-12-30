@@ -900,6 +900,31 @@ struct AcousticOpts {
     };
     RoadTraffic roadTraffic;
 
+    // ── 屋外騒音の、道路以外の音源 (.ofdx "acoustic.outdoor_sources" — 追加キー。既定のままなら書かない) ──
+    // 測定値・カタログ値の欄 (std::optional) は、利用者が入れるまで空のまま
+    struct OutdoorSources {
+        int    kind = 0;                                // 0〜4 = 道路・鉄道・工場・風車・航空機
+        bool   railUse = false;                         // 鉄道: 1 本の L_AE から求める
+        std::optional<double> railLae;
+        double railDist_m = 12.5, trainsPerDay = 220.0, railDayPct = 66.7;
+        double plantPwl_dB = 105.0, plantDay_h = 16.0, plantNight_h = 8.0;   // 工場
+        double plantLoss_dB = 0.0, plantDi_dB = 0.0;    // 建屋の減音量・指向性
+        bool   windUse = false;                         // 風車: カタログの L_WA から求める
+        std::optional<double> windLwa;
+        double turbines = 8.0, hub_m = 100.0;
+        std::optional<double> flightLae;                // 航空機: 1 機の L_AE
+        double flightsDay = 150.0, flightsEvening = 20.0, flightsNight = 10.0;
+        bool operator==(const OutdoorSources &o) const {
+            return kind == o.kind && railUse == o.railUse && railLae == o.railLae && railDist_m == o.railDist_m
+                && trainsPerDay == o.trainsPerDay && railDayPct == o.railDayPct && plantPwl_dB == o.plantPwl_dB
+                && plantDay_h == o.plantDay_h && plantNight_h == o.plantNight_h && plantLoss_dB == o.plantLoss_dB
+                && plantDi_dB == o.plantDi_dB && windUse == o.windUse && windLwa == o.windLwa
+                && turbines == o.turbines && hub_m == o.hub_m && flightLae == o.flightLae
+                && flightsDay == o.flightsDay && flightsEvening == o.flightsEvening && flightsNight == o.flightsNight;
+        }
+    };
+    OutdoorSources outdoorSources;
+
     // geometries() の 0 起点 at に行を挿入した / at の行を削除した
     void geometryInserted(int at) {
         for (ObstacleMaterial &m : obstacleMaterials)
