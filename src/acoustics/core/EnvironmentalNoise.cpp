@@ -1,7 +1,9 @@
 // EnvironmentalNoise.cpp — 屋外騒音伝搬の初等計算 (実装)。
 // 式の出典はヘッダのコメントを参照。
 #include "EnvironmentalNoise.h"
+#include "AirAbsorption.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ofd {
@@ -128,9 +130,72 @@ EnvStandard environmentalStandardJp(int areaType)
 }
 
 // ── 断面予測 ────────────────────────────────────────────────────────────────
+double aWeightingDb(int band)
+{
+    static const double kA[kGroundBandCount] =
+        { -26.2, -16.1, -8.6, -3.2, 0.0, 1.2, 1.0, -1.1 };
+    return (band >= 0 && band < kGroundBandCount) ? kA[band] : 0.0;
+}
+
+namespace {
+
+// 帯域ごとに計算して A 特性で合計する。項ごとの内訳は出さない
+PredictionResult predictSpectrumTotal(const SiteModel &m, double recvDistM,
+                                      double recvHeightM)
+{
+    PredictionResult out;
+    double refSum = 0.0;                      // 基準距離での A 特性の合計 (真値)
+    for (int i = 0; i < kGroundBandCount; ++i) {
+        if (!std::isfinite(m.bandDb[i])) return out;
+        refSum += std::pow(10.0, (m.bandDb[i] + aWeightingDb(i)) / 10.0);
+    }
+    if (!isPositive(refSum)) return out;
+    const double shift = m.refLevelDb - 10.0 * std::log10(refSum);
+    double sum = 0.0;
+    SiteModel one = m;
+    one.spectrumEnabled = false;
+    for (int i = 0; i < kGroundBandCount; ++i) {
+        one.evalFreqHz = groundBandHz(i);
+        one.refLevelDb = m.bandDb[i] + aWeightingDb(i) + shift;
+        const PredictionResult r = predictLevel(one, recvDistM, recvHeightM);
+        if (!r.valid) return PredictionResult();
+        out.bandLevelDb[i] = r.levelDb;
+        sum += std::pow(10.0, r.levelDb / 10.0);
+        out.aDivDb  = r.aDivDb;               // 周波数に依らない
+        out.cMetDb  = r.cMetDb;
+        out.barrier = r.barrier;              // 影に入るかどうかも周波数に依らない
+    }
+    out.valid = isPositive(sum);
+    out.levelDb = out.valid ? 10.0 * std::log10(sum) : 0.0;
+    return out;
+}
+
+PredictionResult predictSpectrum(const SiteModel &m, double recvDistM,
+                                 double recvHeightM)
+{
+    PredictionResult out = predictSpectrumTotal(m, recvDistM, recvHeightM);
+    if (!out.valid) return out;
+    // ある項の効き目 = その項だけを外したときの合計との差
+    const auto effect = [&](bool SiteModel::*term) {
+        if (!(m.*term)) return 0.0;
+        SiteModel without = m;
+        without.*term = false;
+        return predictSpectrumTotal(without, recvDistM, recvHeightM).levelDb
+               - out.levelDb;
+    };
+    out.aBarDb  = effect(&SiteModel::barrierEnabled);
+    out.aAtmDb  = effect(&SiteModel::atmEnabled);
+    out.aGrDb   = effect(&SiteModel::groundEnabled);
+    out.aMiscDb = effect(&SiteModel::miscEnabled);
+    return out;
+}
+
+} // namespace
+
 PredictionResult predictLevel(const SiteModel &m, double recvDistM,
                               double recvHeightM)
 {
+    if (m.spectrumEnabled) return predictSpectrum(m, recvDistM, recvHeightM);
     PredictionResult r;
     if (!isPositive(recvDistM) || !isPositive(m.refDistM)) return r;
 
@@ -149,8 +214,157 @@ PredictionResult predictLevel(const SiteModel &m, double recvDistM,
         r.aBarDb  = r.barrier.attenDb;
     }
 
-    r.levelDb = m.refLevelDb - r.aDivDb - r.aBarDb;
+    // 空気吸収・地面効果・気象補正は基準距離との差 (L_ref に基準距離での値が
+    // 既に含まれている)
+    if (m.atmEnabled) {
+        const double a = airAbsorptionDbPerM(m.evalFreqHz, m.tempC, m.humidityPct);
+        r.aAtmDb = a * (recvDistM - m.refDistM);
+    }
+    if (m.groundEnabled) {
+        double grD = 0.0, grRef = 0.0;
+        if (m.groundGeneral) {
+            const int band = nearestGroundBand(m.evalFreqHz);
+            const GroundResult d = groundEffect(band, m.srcHeightM, recvHeightM,
+                                                recvDistM, m.groundFactor);
+            const GroundResult ref = groundEffect(band, m.srcHeightM, recvHeightM,
+                                                  m.refDistM, m.groundFactor);
+            if (!d.valid || !ref.valid) return PredictionResult();
+            grD = d.totalDb;
+            grRef = m.refFreeField ? 0.0 : ref.totalDb;
+        } else {
+            grD = groundAttenuationSimple(recvDistM, m.srcHeightM, recvHeightM);
+            grRef = groundAttenuationSimple(m.refDistM, m.srcHeightM, recvHeightM);
+        }
+        r.aGrDb = grD - grRef;
+        // ISO 9613-2 §7.4: 障壁の陰では A_bar = D_z − A_gr (負なら 0)
+        if (m.barrierEnabled && r.aBarDb > 0.0)
+            r.aBarDb = std::max(0.0, r.aBarDb - std::max(0.0, grD));
+    }
+    if (m.metEnabled) {
+        r.cMetDb = meteorologicalCorrection(recvDistM, m.srcHeightM, recvHeightM, m.c0Db)
+                 - meteorologicalCorrection(m.refDistM, m.srcHeightM, recvHeightM, m.c0Db);
+    }
+
+    if (m.miscEnabled)
+        r.aMiscDb = foliageAttenuation(m.foliageM, m.evalFreqHz)
+                  + housingAttenuation(m.housingDensity, m.housingM);
+
+    r.levelDb = m.refLevelDb - r.aDivDb - r.aAtmDb - r.aGrDb - r.aBarDb
+              - r.aMiscDb - r.cMetDb;
     return r;
+}
+
+// ── 空気吸収 (式は AirAbsorption に 1 本化) ─────────────────────────────────
+double airAbsorptionDbPerM(double freqHz, double tempC, double rhPct,
+                           double pressureKPa)
+{
+    return isPositive(rhPct)
+        ? air::absorptionDbPerM(freqHz, tempC, rhPct, pressureKPa) : 0.0;
+}
+
+// ── 地面効果の簡易法 (ISO 9613-2 §7.3.2 式 (10)) ───────────────────────────
+double groundAttenuationSimple(double distM, double srcHeightM, double recvHeightM)
+{
+    if (!isPositive(distM)) return 0.0;
+    const double hm = 0.5 * (std::max(0.0, srcHeightM) + std::max(0.0, recvHeightM));
+    const double a = 4.8 - (2.0 * hm / distM) * (17.0 + 300.0 / distM);
+    return a > 0.0 ? a : 0.0;
+}
+
+// ── 地面効果の一般法 (ISO 9613-2:1996 表 3) ─────────────────────────────────────────
+double groundBandHz(int band)
+{
+    static const double hz[kGroundBandCount] =
+        { 63, 125, 250, 500, 1000, 2000, 4000, 8000 };
+    return (band >= 0 && band < kGroundBandCount) ? hz[band] : 0.0;
+}
+
+int nearestGroundBand(double freqHz)
+{
+    if (!isPositive(freqHz)) return -1;
+    int best = 0;
+    double bestD = 1e300;
+    for (int i = 0; i < kGroundBandCount; ++i) {
+        const double d = std::fabs(std::log(freqHz / groundBandHz(i)));
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+}
+
+namespace {
+
+// 音源側・受音側の項 (同じ式に、それぞれの高さを入れる)
+double groundEndDb(int band, double h, double d, double G)
+{
+    const double e = 1.0 - std::exp(-d / 50.0);
+    switch (band) {
+    case 0: return -1.5;
+    case 1: return -1.5 + G * (1.5
+                + 3.0 * std::exp(-0.12 * (h - 5.0) * (h - 5.0)) * e
+                + 5.7 * std::exp(-0.09 * h * h)
+                      * (1.0 - std::exp(-2.8e-6 * d * d)));
+    case 2: return -1.5 + G * (1.5 + 8.6 * std::exp(-0.09 * h * h) * e);
+    case 3: return -1.5 + G * (1.5 + 14.0 * std::exp(-0.46 * h * h) * e);
+    case 4: return -1.5 + G * (1.5 + 5.0 * std::exp(-0.9 * h * h) * e);
+    default: return -1.5 * (1.0 - G);
+    }
+}
+
+bool isHeight(double v) { return v >= 0.0 && v < 1e300; }
+
+} // namespace
+
+GroundResult groundEffect(int band, double srcHeightM, double recvHeightM,
+                          double distM, double groundFactor)
+{
+    GroundResult r;
+    if (band < 0 || band >= kGroundBandCount || !isPositive(distM)
+        || !isHeight(srcHeightM) || !isHeight(recvHeightM)
+        || !(groundFactor >= 0.0) || !(groundFactor <= 1.0))
+        return r;
+
+    r.valid = true;
+    r.aSourceDb   = groundEndDb(band, srcHeightM, distM, groundFactor);
+    r.aReceiverDb = groundEndDb(band, recvHeightM, distM, groundFactor);
+    // 音源側 30·hs と受音側 30·hr の領域が重なるうちは中間の領域が無い
+    const double ends = 30.0 * (srcHeightM + recvHeightM);
+    const double q = distM > ends ? 1.0 - ends / distM : 0.0;
+    r.aMiddleDb = band == 0 ? -3.0 * q : -3.0 * q * (1.0 - groundFactor);
+    r.totalDb = r.aSourceDb + r.aReceiverDb + r.aMiddleDb;
+    return r;
+}
+
+// ── 植栽・住宅群 (ISO 9613-2 附属書 A) ──────────────────────────────────────
+double foliageAttenuation(double foliageM, double freqHz)
+{
+    if (!isPositive(foliageM) || !isPositive(freqHz)) return 0.0;
+    // 表 A.1 (63 Hz〜8 kHz のオクターブ帯)
+    static const double kShort_dB[8]  = { 0, 0, 1, 1, 1, 1, 2, 3 };       // 10 ≤ d_f ≤ 20 m
+    static const double kPerM_dB[8]   = { 0.02, 0.03, 0.04, 0.05,
+                                          0.06, 0.08, 0.09, 0.12 };       // 20 ≤ d_f ≤ 200 m
+    // 最も近いオクターブ帯 (対数で丸める)
+    int band = int(std::floor(std::log2(freqHz / 63.0) + 0.5));
+    band = std::max(0, std::min(7, band));
+    if (foliageM < 10.0) return 0.0;
+    if (foliageM <= 20.0) return kShort_dB[band];
+    return kPerM_dB[band] * std::min(foliageM, 200.0);
+}
+
+double housingAttenuation(double density, double pathM)
+{
+    if (!isPositive(density) || !isPositive(pathM)) return 0.0;
+    const double a = 0.1 * std::min(density, 1.0) * pathM;
+    return std::min(a, 10.0);
+}
+
+// ── 気象補正 (ISO 9613-2 §8 式 (21)(22)) ───────────────────────────────────
+double meteorologicalCorrection(double distM, double srcHeightM,
+                                double recvHeightM, double c0Db)
+{
+    if (!isPositive(distM)) return 0.0;
+    const double hsr = std::max(0.0, srcHeightM) + std::max(0.0, recvHeightM);
+    if (distM <= 10.0 * hsr) return 0.0;
+    return c0Db * (1.0 - 10.0 * hsr / distM);
 }
 
 double distanceForLevel(const SiteModel &m, double targetDb,
@@ -162,7 +376,7 @@ double distanceForLevel(const SiteModel &m, double targetDb,
     const PredictionResult lo = predictLevel(m, dMinM, recvHeightM);
     const PredictionResult hi = predictLevel(m, dMaxM, recvHeightM);
     if (!lo.valid || !hi.valid) return 0.0;
-    // L は距離に対し単調非増加。target が区間外なら挟めない
+    // 両端で target を挟めなければ解を作らない
     if (lo.levelDb < targetDb || hi.levelDb > targetDb) return 0.0;
 
     double a = dMinM, b = dMaxM;

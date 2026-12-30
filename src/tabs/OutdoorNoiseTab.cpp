@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -42,14 +43,16 @@ const bool s_i18n = [] {
     I18n::reg("onz_main_hint",
               "道路・鉄道・工場・風車の環境騒音を距離減衰+地面効果+障壁+気象で予測。\n"
               "SoundPLAN / CadnaA 相当の機能。\n"
-              "(実装済みは幾何拡散 A_div と障壁回折 A_bar のみ。地面効果・空気吸収・"
-              "気象補正と、交通量から音響パワーを求める発生源モデルは未実装)",
+              "(実装済みは幾何拡散 A_div・空気吸収 A_atm・地面効果 A_gr・"
+              "障壁回折 A_bar・植栽と住宅群 A_misc・気象補正 C_met。交通量から"
+              "音響パワーを求める発生源モデルは未実装)",
               "Predicts environmental noise from roads, railways, plants and wind "
               "turbines with divergence + ground + barrier + meteorology.\n"
               "Equivalent to SoundPLAN / CadnaA.\n"
-              "(Only geometrical divergence A_div and barrier diffraction A_bar "
-              "are implemented; ground effect, air absorption, meteorology and "
-              "the traffic-based emission models are not.)");
+              "(Implemented: geometrical divergence A_div, air absorption A_atm, "
+              "ground effect A_gr, barrier diffraction A_bar, "
+              "foliage and housing A_misc and the meteorological correction "
+              "C_met. The traffic-based emission models are not implemented.)");
     I18n::reg("onz_src_type", "騒音源種別", "Source type");
     I18n::reg("onz_sc_road", "道路交通", "Road traffic");
     I18n::reg("onz_sc_rail", "鉄道", "Railway");
@@ -121,30 +124,79 @@ const bool s_i18n = [] {
               "Propagation effects (ISO 9613-2)");
     I18n::reg("onz_a_div", "幾何拡散 A_div (20log r)",
               "Geometrical divergence A_div (20 log r)");
-    I18n::reg("onz_a_atm", "空気吸収 A_atm (温度20℃, 湿度70%)",
-              "Atmospheric absorption A_atm (20°C, 70% RH)");
-    I18n::reg("onz_a_gr", "地面効果 A_gr (G=0.5 半硬質)",
-              "Ground effect A_gr (G=0.5, semi-hard)");
+    I18n::reg("onz_a_atm", "空気吸収 A_atm (ISO 9613-1)",
+              "Atmospheric absorption A_atm (ISO 9613-1)");
+    I18n::reg("onz_a_gr", "地面効果 A_gr", "Ground effect A_gr");
+    I18n::reg("onz_air_temp", "A_atm: 気温", "A_atm: air temperature");
+    I18n::reg("onz_air_rh", "A_atm: 相対湿度", "A_atm: relative humidity");
+    I18n::reg("onz_gr_method", "A_gr: 求め方", "A_gr: method");
+    I18n::reg("onz_gr_simple", "簡易法 (A 特性・主に柔らかい地面)",
+              "Simplified (A-weighted, mostly porous ground)");
+    I18n::reg("onz_gr_general", "一般法 (帯域ごと・地面の硬さを指定)",
+              "General (per band, with a ground factor)");
+    I18n::reg("onz_gr_g", "A_gr: 地面係数 G", "A_gr: ground factor G");
+    I18n::reg("onz_gr_g_u", "0 = 硬い (舗装・水面)  1 = 柔らかい (草地・畑)",
+              "0 = hard (paving, water), 1 = porous (grass, farmland)");
+    I18n::reg("onz_h_alpha", "α [dB/km]", "α [dB/km]");
+    I18n::reg("onz_h_atm", "A_atm [dB]", "A_atm [dB]");
+    I18n::reg("onz_h_gr", "A_gr [dB]", "A_gr [dB]");
+    I18n::reg("onz_h_misc", "A_misc [dB]", "A_misc [dB]");
+    I18n::reg("onz_h_recv", "受音点 [dB(A)]", "Receiver [dB(A)]");
     I18n::reg("onz_a_bar", "障壁回折 A_bar (防音壁)",
               "Barrier diffraction A_bar (noise wall)");
     I18n::reg("onz_a_misc", "植栽・住宅群 A_misc", "Foliage / housing A_misc");
     I18n::reg("onz_c_met", "気象補正 C_met (風向・逆転層)",
               "Meteorological correction C_met (wind, inversion)");
+    I18n::reg("onz_c0", "C_met の係数 C_0", "C_met coefficient C_0");
+    I18n::reg("onz_fol", "A_misc: 植栽を通る経路長 d_f",
+              "A_misc: path length through foliage d_f");
+    I18n::reg("onz_fol_u", "m (10 m 未満は 0)", "m (0 below 10 m)");
+    I18n::reg("onz_hous_b", "A_misc: 住宅群の建物密度 B",
+              "A_misc: building density of the housing B");
+    I18n::reg("onz_hous_b_u", "% (建物の平面積 / 全面積)",
+              "% (building plan area / total area)");
+    I18n::reg("onz_hous_d", "A_misc: 住宅群を通る経路長 d_b",
+              "A_misc: path length through the housing d_b");
+    I18n::reg("onz_c0_u", "dB (地域の気象統計から 0〜5)",
+              "dB (0 to 5, from local weather statistics)");
     I18n::reg("onz_recv_h", "受音点高さ", "Receiver height");
     I18n::reg("onz_recv_h_u", "m (1階) / 4.5m (2階)",
               "m (1st floor) / 4.5 m (2nd floor)");
     I18n::reg("onz_recv_d", "受音点距離", "Receiver distance");
     I18n::reg("onz_recv_d_u", "m (音源から)", "m (from the source)");
     I18n::reg("onz_prop_note",
-              "▸ 計算に反映されるのは A_div (幾何拡散, ISO 9613-2 §7.1) と "
-              "A_bar (前川の回折減衰) だけです。A_atm / A_gr / A_misc / C_met は"
-              "未実装で、チェックしても計算は変わりません。受音点の距離と高さは"
-              "下の「防音壁設計」「騒音予測」で使われます。",
-              "▸ Only A_div (geometrical divergence, ISO 9613-2 §7.1) and A_bar "
-              "(Maekawa diffraction) enter the computation. A_atm / A_gr / "
-              "A_misc / C_met are not implemented — ticking them changes "
-              "nothing. The receiver distance and height feed the barrier and "
-              "prediction sections below.");
+              "▸ チェックした項だけが下の「騒音予測」に入ります。「評価周波数」1 つで"
+              "求め、「オクターブ帯域ごとに計算」を選ぶと帯域ごとに求めます。\n"
+              "▸ A_atm・A_gr・C_met は基準距離との差です (基準レベルに含まれている分は"
+              "引きません)。A_misc は入力した経路上の値です。\n"
+              "▸ A_gr の簡易法は、柔らかい地面・ほぼ平らな地形・A 特性の式で、周波数に"
+              "依りません。一般法は帯域ごとに求め、硬い地面では反射で大きくなる分を"
+              "負の値で表します。地面係数 G は音源側・中間・受音側で同じ値です。"
+              "音源PWL から求めた基準レベルは地面の影響を含まないので、一般法では"
+              "全量を計上します。\n"
+              "▸ 壁で遮られるときは、壁を越える経路で地面の減衰が失われるため、"
+              "A_bar から A_gr (正の分) を差し引きます。C_met は風下の条件から長期平均へ"
+              "直す補正で、短時間の予測には使いません。\n"
+              "▸ 工場敷地 A_site と、簡易法の指向補正 D_Ω は未実装です。",
+              "▸ Only the ticked terms enter the prediction below. They are "
+              "evaluated at the single evaluation frequency, or per band when "
+              "“Calculate per octave band” is ticked.\n"
+              "▸ A_atm, A_gr and C_met are differences from the reference "
+              "distance (what the reference level already contains is not "
+              "subtracted again). A_misc is the value on the path as entered.\n"
+              "▸ The simplified A_gr is for porous ground, nearly flat terrain "
+              "and A-weighted levels, and does not depend on frequency. The "
+              "general method works per band; a negative value means that "
+              "reflection from hard ground raises the level. The same G is used "
+              "for the source, middle and receiver regions. A reference level "
+              "derived from the PWL contains no ground effect, so the general "
+              "method then counts the full amount.\n"
+              "▸ When the wall blocks the sight line, the (positive) A_gr is "
+              "subtracted from A_bar, because the path over the wall loses the "
+              "ground attenuation. C_met converts downwind conditions to a "
+              "long-term average; do not use it for short-term predictions.\n"
+              "▸ Industrial sites A_site and the directivity correction D_Omega "
+              "of the simplified method are not implemented.");
     // 防音壁
     I18n::reg("onz_bar_section", "防音壁設計 (前川チャート)",
               "Barrier design (Maekawa chart)");
@@ -157,7 +209,7 @@ const bool s_i18n = [] {
     I18n::reg("onz_top_branch", "枝付き", "Branched");
     I18n::reg("onz_top_absorb", "吸音型", "Absorptive");
     I18n::reg("onz_src_h", "音源高さ", "Source height");
-    I18n::reg("onz_bar_freq", "回折の評価周波数", "Frequency for diffraction");
+    I18n::reg("onz_bar_freq", "評価周波数", "Evaluation frequency");
     I18n::reg("onz_bar_result",
               "回折減衰 ΔL = %1 dB  (N = %2, 経路差 δ = %3 m, %4 Hz, "
               "λ = %5 m)",
@@ -206,12 +258,12 @@ const bool s_i18n = [] {
               "Noise prediction and compliance check (cross-section)");
     I18n::reg("onz_pred_hint",
               "基準距離での既知レベルを出発点に、幾何拡散 (点音源 −6 dB/距離2倍, "
-              "線音源 −3 dB/距離2倍) と上の回折減衰だけで受音点レベルを求め、"
+              "線音源 −3 dB/距離2倍) と、上でチェックした減衰から受音点レベルを求め、"
               "環境基準値と比較します。",
               "Starting from a known level at a reference distance, the receiver "
               "level is obtained from geometrical divergence (point source "
               "−6 dB per distance doubling, line source −3 dB) and the "
-              "diffraction loss above, then compared with the limit value.");
+              "attenuations ticked above, then compared with the limit value.");
     I18n::reg("onz_ref_level", "基準レベル", "Reference level");
     I18n::reg("onz_ref_dist", "基準距離", "Reference distance");
     I18n::reg("onz_src_kind", "音源の扱い", "Source treated as");
@@ -244,14 +296,37 @@ const bool s_i18n = [] {
     I18n::reg("onz_night", "夜間 (22:00-6:00)", "Night (22:00-06:00)");
     I18n::reg("onz_pred_result",
               "受音点 %1 m / 高さ %2 m: 予測 %3 dB  "
-              "(A_div = %4 dB, A_bar = %5 dB)",
+              "(A_div = %4 dB, A_bar = %5 dB, A_atm = %6 dB, A_gr = %7 dB, "
+              "C_met = %8 dB, A_misc = %9 dB)",
               "Receiver at %1 m, height %2 m: predicted %3 dB "
-              "(A_div = %4 dB, A_bar = %5 dB)");
+              "(A_div = %4 dB, A_bar = %5 dB, A_atm = %6 dB, A_gr = %7 dB, "
+              "C_met = %8 dB, A_misc = %9 dB)");
     I18n::reg("onz_pred_bad",
-              "未計算 — 基準レベル・基準距離・受音点距離を正の数で"
-              "入力してください",
+              "未計算 — 基準レベル・基準距離・受音点距離・評価周波数を正の数で"
+              "入力してください (気温は −20〜50 ℃、相対湿度は 1〜100 %、"
+              "地面係数 G は 0〜1)",
               "Not computed — enter positive values for the reference level, "
-              "reference distance and receiver distance");
+              "reference distance, receiver distance and evaluation frequency "
+              "(air temperature −20 to 50 °C, relative humidity 1 to 100 %, "
+              "ground factor G 0 to 1)");
+    I18n::reg("onz_spec", "オクターブ帯域ごとに計算し、A 特性で合計する",
+              "Calculate per octave band and add with A-weighting");
+    I18n::reg("onz_spec_db", "音源の帯域レベル", "Source band levels");
+    I18n::reg("onz_spec_u", "dB  (63 Hz〜8 kHz の 8 つ)",
+              "dB  (8 values, 63 Hz to 8 kHz)");
+    I18n::reg("onz_spec_tip",
+              "A 特性を掛ける前の帯域レベル。形だけを使い、合計は基準レベルに"
+              "合わせます。すべて同じ値はピンクノイズです",
+              "Band levels before A-weighting. Only the shape is used; the total "
+              "is set to the reference level. Equal values mean pink noise");
+    I18n::reg("onz_spec_bad",
+              "未計算 — 帯域レベルは 63 Hz から順に 8 つの数値で入れてください",
+              "Not computed - enter 8 band levels, starting at 63 Hz");
+    I18n::reg("onz_spec_on",
+              "帯域ごとに計算した A 特性の合計です。A_bar・A_atm・A_gr・A_misc は、"
+              "その項だけを外したときとの差です。",
+              "A-weighted total of the per-band levels. A_bar, A_atm, A_gr and "
+              "A_misc are the changes when only that term is removed.");
     I18n::reg("onz_judge_ok", "基準値 %1 dB に適合 (%2 dB 下回る)",
               "Meets the %1 dB limit (%2 dB below)");
     I18n::reg("onz_judge_ng", "基準値 %1 dB を %2 dB 超過",
@@ -263,20 +338,20 @@ const bool s_i18n = [] {
               "(Environment Agency Notification No. 64, 30 Sep 1998) — %1 / %2. "
               "The rating quantity is the equivalent level LAeq.");
     I18n::reg("onz_pred_note",
-              "▸ 幾何拡散と回折減衰だけの断面計算です (空気吸収・地面効果・"
-              "反射・気象は未考慮)。予測値の評価量は基準レベルに入力した量と"
-              "同じで、LAeq を入力したときだけ環境基準と直接比較できます。"
-              "交通量・車速から音響パワーを求める発生源モデル (ASJ RTN-Model / "
-              "CNOSSOS-EU) は未実装のため、基準レベルは実測値・カタログ値から"
-              "与えてください。",
-              "▸ A cross-section calculation with divergence and diffraction "
-              "only (no air absorption, ground effect, reflections or "
-              "meteorology). The predicted quantity is whatever you entered as "
-              "the reference level, so it can be compared with the limit "
-              "directly only when that is an LAeq. Emission models that derive "
-              "sound power from traffic volume and speed (ASJ RTN-Model, "
-              "CNOSSOS-EU) are not implemented, so the reference level must come "
-              "from measurements or product data.");
+              "▸ 幾何拡散・空気吸収・地面効果・回折減衰・植栽と住宅群・"
+              "気象補正の断面計算です (反射は未考慮)。予測値の評価量は基準レベルに"
+              "入力した量と同じで、LAeq を入力したときだけ環境基準と直接比較"
+              "できます。交通量・車速から音響パワーを求める発生源モデル "
+              "(ASJ RTN-Model / CNOSSOS-EU) は未実装のため、基準レベルは実測値・"
+              "カタログ値から与えてください。",
+              "▸ A cross-section calculation with divergence, air absorption, "
+              "ground effect, diffraction, foliage and housing and the "
+              "meteorological correction (no reflections). The predicted quantity is "
+              "whatever you entered as the reference level, so it can be "
+              "compared with the limit directly only when that is an LAeq. "
+              "Emission models that derive sound power from traffic volume and "
+              "speed (ASJ RTN-Model, CNOSSOS-EU) are not implemented, so the "
+              "reference level must come from measurements or product data.");
     I18n::reg("onz_pred_line_note",
               "▸ 線音源を選んだ場合も回折減衰は点音源の式で評価しています "
               "(ISO 9613-2 は線音源を等価点音源に分割して扱う) — 近似です。",
@@ -574,13 +649,53 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     sp->vbox()->addWidget(m_aBar);
     sp->vbox()->addWidget(m_aMisc);
     sp->vbox()->addWidget(m_cMet);
+    m_airTemp = numEdit("20", sp);
+    m_airTemp->setObjectName(QStringLiteral("onz_air_temp"));
+    sp->form()->addRow(I18n::tr("onz_air_temp"), unitRow(m_airTemp, "℃", sp));
+    m_airRh = numEdit("70", sp);
+    m_airRh->setObjectName(QStringLiteral("onz_air_rh"));
+    sp->form()->addRow(I18n::tr("onz_air_rh"), unitRow(m_airRh, "%", sp));
+    m_grMethod = makeSeg({ I18n::tr("onz_gr_simple"), I18n::tr("onz_gr_general") }, 0, sp);
+    m_grMethod->setObjectName(QStringLiteral("onz_gr_method"));
+    sp->form()->addRow(I18n::tr("onz_gr_method"), m_grMethod);
+    m_groundG = numEdit("0.5", sp);
+    m_groundG->setObjectName(QStringLiteral("onz_gr_g"));
+    sp->form()->addRow(I18n::tr("onz_gr_g"),
+                       unitRow(m_groundG, I18n::tr("onz_gr_g_u"), sp));
+    m_c0 = numEdit("2", sp);
+    m_c0->setObjectName(QStringLiteral("onz_c0"));
+    sp->form()->addRow(I18n::tr("onz_c0"), unitRow(m_c0, I18n::tr("onz_c0_u"), sp));
+    m_folLen = numEdit("0", sp);
+    sp->form()->addRow(I18n::tr("onz_fol"), unitRow(m_folLen, I18n::tr("onz_fol_u"), sp));
+    m_housB = numEdit("0", sp);
+    sp->form()->addRow(I18n::tr("onz_hous_b"), unitRow(m_housB, I18n::tr("onz_hous_b_u"), sp));
+    m_housLen = numEdit("0", sp);
+    sp->form()->addRow(I18n::tr("onz_hous_d"), unitRow(m_housLen, "m", sp));
+    m_folLen->setObjectName(QStringLiteral("onz_fol"));
+    m_housB->setObjectName(QStringLiteral("onz_hous_b"));
+    m_housLen->setObjectName(QStringLiteral("onz_hous_d"));
     m_recvHeight = numEdit("1.2", sp);
     sp->form()->addRow(I18n::tr("onz_recv_h"),
                        unitRow(m_recvHeight, I18n::tr("onz_recv_h_u"), sp));
     m_recvDist = numEdit("25", sp);
     sp->form()->addRow(I18n::tr("onz_recv_d"),
                        unitRow(m_recvDist, I18n::tr("onz_recv_d_u"), sp));
-    // A_div と A_bar は実計算、それ以外のチェックは未実装 (絶対規則 5)
+    m_propBands = new QTableWidget(0, 6, sp);
+    m_propBands->setObjectName(QStringLiteral("onz_prop_bands"));
+    m_propBands->setHorizontalHeaderLabels({ I18n::tr("onz_h_freq"),
+                                             I18n::tr("onz_h_alpha"),
+                                             I18n::tr("onz_h_atm"),
+                                             I18n::tr("onz_h_gr"),
+                                             I18n::tr("onz_h_misc"),
+                                             I18n::tr("onz_h_recv") });
+    m_propBands->horizontalHeader()
+        ->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_propBands->horizontalHeader()->setStretchLastSection(true);
+    m_propBands->verticalHeader()->setVisible(false);
+    m_propBands->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_propBands->setMinimumHeight(270);
+    sp->vbox()->addWidget(m_propBands);
+    // A_div / A_atm / A_gr / A_bar / A_misc / C_met を実計算 (A_site・D_Ω は未実装)
     sp->vbox()->addWidget(makeHint(I18n::tr("onz_prop_note"), sp));
     v->addWidget(sp);
 
@@ -635,6 +750,15 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
                        unitRow(m_refLevel, "dB(A)", sc));
     m_refDist = numEdit("1.0", sc);
     sc->form()->addRow(I18n::tr("onz_ref_dist"), unitRow(m_refDist, "m", sc));
+    m_spectrum = makeCheck(I18n::tr("onz_spec"), false, sc);
+    m_spectrum->setObjectName(QStringLiteral("onz_spec"));
+    sc->form()->addRow(QString(), m_spectrum);
+    m_bandLevels = numEdit("0 0 0 0 0 0 0 0", sc, 320);
+    m_bandLevels->setMinimumWidth(320);
+    m_bandLevels->setObjectName(QStringLiteral("onz_spec_db"));
+    m_bandLevels->setToolTip(I18n::tr("onz_spec_tip"));
+    sc->form()->addRow(I18n::tr("onz_spec_db"),
+                       unitRow(m_bandLevels, I18n::tr("onz_spec_u"), sc));
     m_pwlNote = makeHint(QString(), sc);
     sc->vbox()->addWidget(m_pwlNote);
     m_areaType = makeSeg({ I18n::tr("onz_area_aa"), I18n::tr("onz_area_a"),
@@ -683,11 +807,13 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     // 計算に効く入力はすべて再計算へ配線する (閉形式なので同期実行でよい)
     for (QLineEdit *e : { m_recvHeight, m_recvDist, m_srcHeight, m_barHeight,
                           m_barPos, m_barFreq, m_refLevel, m_refDist,
-                          m_plantPwl })
+                          m_plantPwl, m_c0, m_folLen, m_housB, m_housLen,
+                          m_airTemp, m_airRh, m_groundG, m_bandLevels })
         connect(e, &QLineEdit::textChanged, this, &OutdoorNoiseTab::recompute);
-    for (QCheckBox *c : { m_aDiv, m_aBar })
+    for (QCheckBox *c : { m_aDiv, m_aBar, m_aAtm, m_aGr, m_cMet, m_aMisc,
+                          m_spectrum })
         connect(c, &QCheckBox::toggled, this, &OutdoorNoiseTab::recompute);
-    for (QComboBox *c : { m_areaType, m_period })
+    for (QComboBox *c : { m_areaType, m_period, m_grMethod })
         connect(c, &QComboBox::currentIndexChanged, this,
                 &OutdoorNoiseTab::recompute);
 
@@ -753,9 +879,10 @@ void OutdoorNoiseTab::recompute()
     g.barHeightM  = barH;
     g.recvDistM   = recvD;
     g.recvHeightM = recvH;
-    const bool geomOk = okRh && okRd && okSh && okBh && okBp && okBf
+    const bool wallOk = okRh && okRd && okSh && okBh && okBp
                         && recvH > 0 && recvD > 0 && srcH > 0 && barH > 0
-                        && barD > 0 && barD < recvD && barF > 0;
+                        && barD > 0 && barD < recvD;
+    const bool geomOk = wallOk && okBf && barF > 0;
     env::BarrierResult bar;
     if (geomOk)
         bar = env::barrierDiffraction(g, barF, kSoundSpeed);
@@ -794,18 +921,95 @@ void OutdoorNoiseTab::recompute()
     model.lineSource        = lineSource;
     model.srcHeightM        = srcH;
     model.divergenceEnabled = m_aDiv->isChecked();
-    model.barrierEnabled    = m_aBar->isChecked() && geomOk;
+    model.barrierEnabled    = m_aBar->isChecked()
+                              && (m_spectrum->isChecked() ? wallOk : geomOk);
     model.barDistM       = barD;
     model.barHeightM     = barH;
     model.evalFreqHz     = barF;
     model.soundSpeedMs   = kSoundSpeed;
+    bool okTc = false, okHum = false, okG = false;
+    model.atmEnabled     = m_aAtm->isChecked();
+    model.tempC          = m_airTemp->text().toDouble(&okTc);
+    model.humidityPct    = m_airRh->text().toDouble(&okHum);
+    m_airTemp->setEnabled(model.atmEnabled);
+    m_airRh->setEnabled(model.atmEnabled);
+    model.groundEnabled  = m_aGr->isChecked();
+    model.groundGeneral  = m_grMethod->currentIndex() == 1;
+    model.groundFactor   = m_groundG->text().toDouble(&okG);
+    model.refFreeField   = industry;     // L_p(1 m) = PWL − 11 dB は自由空間の値
+    m_grMethod->setEnabled(model.groundEnabled);
+    m_groundG->setEnabled(model.groundEnabled && model.groundGeneral);
+    bool okC0 = false;
+    const double c0 = m_c0->text().toDouble(&okC0);
+    m_c0->setEnabled(m_cMet->isChecked());
+    model.metEnabled     = m_cMet->isChecked() && okC0 && c0 >= 0.0;
+    model.c0Db           = model.metEnabled ? c0 : 0.0;
+    // 植栽・住宅群: 入力が数でなければ 0 とみなす (負は 0)
+    const bool misc = m_aMisc->isChecked();
+    for (QLineEdit *e : { m_folLen, m_housB, m_housLen }) e->setEnabled(misc);
+    auto nonNeg = [](QLineEdit *e) {
+        bool ok = false;
+        const double v = e->text().toDouble(&ok);
+        return (ok && v > 0.0) ? v : 0.0;
+    };
+    model.miscEnabled    = misc;
+    model.foliageM       = nonNeg(m_folLen);
+    model.housingDensity = std::min(nonNeg(m_housB), 100.0) / 100.0;
+    model.housingM       = nonNeg(m_housLen);
+
+    // 帯域ごとの計算 (評価周波数は使わない)
+    model.spectrumEnabled = m_spectrum->isChecked();
+    m_bandLevels->setEnabled(model.spectrumEnabled);
+    bool okBands = true;
+    if (model.spectrumEnabled) {
+        const QStringList words = m_bandLevels->text().split(
+            QRegularExpression(QStringLiteral("[,\\s]+")), Qt::SkipEmptyParts);
+        okBands = words.size() == env::kGroundBandCount;
+        for (int i = 0; okBands && i < words.size(); ++i) {
+            model.bandDb[i] = words[i].toDouble(&okBands);
+            okBands = okBands && std::fabs(model.bandDb[i]) <= 300.0;
+        }
+    }
+    const bool general = model.groundEnabled && model.groundGeneral;
+    const bool needFreq = !model.spectrumEnabled
+                          && (model.atmEnabled || misc || general);
+    const bool airOk = okTc && okHum && model.tempC >= -20.0 && model.tempC <= 50.0
+                       && model.humidityPct >= 1.0 && model.humidityPct <= 100.0;
+    const bool termsOk = (!needFreq || (okBf && barF > 0))
+        && (!model.atmEnabled || airOk)
+        && (!general || (okG && okSh && srcH >= 0.0
+                         && model.groundFactor >= 0.0 && model.groundFactor <= 1.0));
 
     NoiseProfileData data;
     const bool inputOk = okRl && okRefDist && okRd && okRh
-                         && recvD > 0 && recvH > 0;
+                         && recvD > 0 && recvH > 0 && termsOk && okBands;
     const env::PredictionResult pred =
         inputOk ? env::predictLevel(model, recvD, recvH)
                 : env::PredictionResult();
+
+    // 帯域ごとの内訳 (壁を除いて、1 帯域ずつ同じ式で求める)
+    const QString dash = QStringLiteral("—");
+    m_propBands->setRowCount(env::kGroundBandCount);
+    for (int i = 0; i < env::kGroundBandCount; ++i) {
+        env::SiteModel one = model;
+        one.spectrumEnabled = false;
+        one.barrierEnabled  = false;
+        one.evalFreqHz      = env::groundBandHz(i);
+        const env::PredictionResult r =
+            pred.valid ? env::predictLevel(one, recvD, recvH)
+                       : env::PredictionResult();
+        const auto cell = [&](int col, bool on, double v, int digits) {
+            m_propBands->setItem(i, col, tabhelp::roItem(
+                on ? QString::number(v, 'f', digits) : dash));
+        };
+        cell(0, true, one.evalFreqHz, 0);
+        cell(1, airOk, 1000.0 * env::airAbsorptionDbPerM(
+                           one.evalFreqHz, model.tempC, model.humidityPct), 1);
+        cell(2, r.valid && one.atmEnabled, r.aAtmDb, 1);
+        cell(3, r.valid && one.groundEnabled, r.aGrDb, 1);
+        cell(4, r.valid && one.miscEnabled, r.aMiscDb, 1);
+        cell(5, pred.valid && model.spectrumEnabled, pred.bandLevelDb[i], 1);
+    }
 
     // 環境基準 (告示第64号) と比較する
     const env::EnvStandard std_ =
@@ -818,7 +1022,7 @@ void OutdoorNoiseTab::recompute()
             .arg(I18n::tr(night ? "onz_night" : "onz_day")));
 
     if (!pred.valid) {
-        m_predResult->setText(I18n::tr("onz_pred_bad"));
+        m_predResult->setText(I18n::tr(okBands ? "onz_pred_bad" : "onz_spec_bad"));
         m_judge->setText(I18n::tr("onz_cv_none"));
         setBadgeColor(m_judge, nullptr);
         m_profile->setData(data);
@@ -830,7 +1034,14 @@ void OutdoorNoiseTab::recompute()
                               .arg(QString::number(recvH, 'f', 2))
                               .arg(QString::number(pred.levelDb, 'f', 1))
                               .arg(QString::number(pred.aDivDb, 'f', 1))
-                              .arg(QString::number(pred.aBarDb, 'f', 1)));
+                              .arg(QString::number(pred.aBarDb, 'f', 1))
+                              .arg(QString::number(pred.aAtmDb, 'f', 1))
+                              .arg(QString::number(pred.aGrDb, 'f', 1))
+                              .arg(QString::number(pred.cMetDb, 'f', 1))
+                              .arg(QString::number(pred.aMiscDb, 'f', 1))
+                          + (model.spectrumEnabled
+                                 ? QLatin1Char('\n') + I18n::tr("onz_spec_on")
+                                 : QString()));
 
     const bool pass = std_.valid && (pred.levelDb <= limit);
     if (std_.valid) {

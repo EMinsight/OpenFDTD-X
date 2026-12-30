@@ -16,8 +16,24 @@
 //     (平成 10 年 9 月 30 日 環境庁告示第 64 号「騒音に係る環境基準について」。
 //      評価量は等価騒音レベル LAeq、昼間 6:00-22:00 / 夜間 22:00-6:00)
 //
+//   - 空気吸収 A_atm = α·d (ISO 9613-2 §7.2)。α は ISO 9613-1:1993 の式
+//     (酸素・窒素の緩和周波数 f_rO / f_rN と古典吸収の和)
+//   - 地面効果 A_gr の簡易法 (ISO 9613-2 §7.3.2 式 (10))
+//       A_gr = 4.8 − (2h_m/d)·(17 + 300/d) ≥ 0,  h_m = (h_s + h_r)/2
+//     (A 特性・主に多孔質な地面・ほぼ平坦な地形に対する式)
+//   - 地面効果 A_gr の一般法 (ISO 9613-2 §7.3.1 表 3、63 Hz〜8 kHz の帯域ごと)
+//     硬い地面の反射による増加 (負の A_gr) も出る
+//   - 気象補正 C_met (ISO 9613-2 §8 式 (21)(22))
+//       d_p ≤ 10(h_s + h_r) なら 0、それ以外 C_0·[1 − 10(h_s + h_r)/d_p]
+//     (C_0 は地域の気象統計で決まる 0〜5 dB の係数 — 利用者の入力)
+//   - 植栽 A_fol (ISO 9613-2 附属書 A 表 A.1): 植栽を通る経路長 d_f が
+//     10〜20 m なら帯域ごとの固定値、20〜200 m なら帯域ごとの dB/m × d_f
+//     (200 m を超える分は 200 m の値)
+//   - 住宅群 A_hous (附属書 A.3 式 (A.3)): 0.1·B·d_b、10 dB で頭打ち
+//     (B は住宅群の建物密度 = 建物の平面積 / 全面積、d_b は住宅群を通る経路長)
+//
 // 含まないもの (未実装 — UI 側で明示すること):
-//   空気吸収 A_atm、地面効果 A_gr、植栽・住宅群 A_misc、気象補正 C_met、
+//   工場敷地 A_site、住宅の列による付加項 A_hous,2、簡易法の指向補正 D_Ω、
 //   および交通量・車速から音響パワーレベルを求める発生源モデル
 //   (ASJ RTN-Model / CNOSSOS-EU など)。
 #pragma once
@@ -35,6 +51,53 @@ double divergenceLine(double distM);    // 10·lg(d) +  8
 //   点音源 20·lg(d/dref)、線音源 10·lg(d/dref)
 // どちらかが非正なら 0 を返す。
 double divergenceRelative(double distM, double refDistM, bool lineSource);
+
+// ── 空気吸収 (ISO 9613-1:1993) ──────────────────────────────────────────────
+// 純音の空気吸収係数 α [dB/m]。式は AirAbsorption にある (他の画面と共通)。
+// 屋外では湿度 0 % も入力の誤りとみなして 0 を返す。
+double airAbsorptionDbPerM(double freqHz, double tempC, double rhPct,
+                           double pressureKPa = 101.325);
+
+// ── 地面効果の簡易法 (ISO 9613-2 §7.3.2 式 (10)) ────────────────────────────
+// A_gr = 4.8 − (2h_m/d)(17 + 300/d)、負なら 0。h_m = (h_s + h_r)/2 [m]。
+double groundAttenuationSimple(double distM, double srcHeightM,
+                               double recvHeightM);
+
+// ── 地面効果の一般法 (ISO 9613-2 §7.3.1 表 3) ───────────────────────────────
+// 63 Hz〜8 kHz のオクターブ帯域ごと。
+const int kGroundBandCount = 8;
+double groundBandHz(int band);          // 63, 125, … 8000 (範囲外は 0)
+int    nearestGroundBand(double freqHz);// 対数軸で最も近い帯域 (不正な入力は −1)
+
+struct GroundResult {
+    bool   valid;
+    double aSourceDb;    // 音源側 A_s
+    double aReceiverDb;  // 受音側 A_r
+    double aMiddleDb;    // 中間 A_m
+    double totalDb;      // A_gr = A_s + A_r + A_m (負 = 反射で大きくなる)
+
+    GroundResult() : valid(false), aSourceDb(0), aReceiverDb(0),
+                     aMiddleDb(0), totalDb(0) {}
+};
+
+// groundFactor G は 0 (硬い地面) 〜 1 (多孔質の地面)。3 つの領域で同じ値を使う。
+GroundResult groundEffect(int band, double srcHeightM, double recvHeightM,
+                          double distM, double groundFactor);
+
+// ── A 特性 (IEC 61672-1 の表、63 Hz〜8 kHz のオクターブ帯域) ────────────────
+double aWeightingDb(int band);          // 帯域の番号は groundBandHz と同じ
+
+// ── 気象補正 (ISO 9613-2 §8 式 (21)(22)) ───────────────────────────────────
+// d_p ≤ 10(h_s + h_r) なら 0、それ以外 C_0·[1 − 10(h_s + h_r)/d_p]。
+double meteorologicalCorrection(double distM, double srcHeightM,
+                                double recvHeightM, double c0Db);
+
+// ── 植栽・住宅群 (ISO 9613-2 附属書 A) ──────────────────────────────────────
+// 植栽を通る経路長 foliageM [m] による減衰 [dB]。freqHz は最も近いオクターブ帯
+// (63 Hz〜8 kHz) へ丸める。10 m 未満は 0。
+double foliageAttenuation(double foliageM, double freqHz);
+// 住宅群: 0.1·B·d_b [dB] (10 dB で頭打ち)。density は 0〜1、pathM [m]。
+double housingAttenuation(double density, double pathM);
 
 // ── 前川チャートによる回折減衰 ──────────────────────────────────────────────
 // ΔL の実用上限 [dB]。前川のチャートは N が大きい領域で頭打ちになり、
@@ -109,7 +172,7 @@ EnvStandard environmentalStandardJp(int areaType);
 
 // ── 断面予測モデル ──────────────────────────────────────────────────────────
 // 基準距離における既知レベル (実測値・カタログ値・音響パワーからの換算値) を
-// 出発点に、幾何拡散と回折減衰だけで受音点レベルを求める簡易断面モデル。
+// 出発点に、有効にした減衰項だけで受音点レベルを求める簡易断面モデル。
 // 評価量 (LAeq / SPL) は基準レベルに与えたものがそのまま予測値の評価量になる。
 struct SiteModel {
     double refLevelDb;        // 基準距離での音圧レベル [dB]
@@ -120,32 +183,75 @@ struct SiteModel {
     bool   barrierEnabled;    // 遮音壁の回折減衰 A_bar を計上する
     double barDistM;          // 音源から壁までの水平距離 [m]
     double barHeightM;        // 壁の頂部高さ [m]
-    double evalFreqHz;        // 回折減衰の評価周波数 [Hz]
+    double evalFreqHz;        // 回折・空気吸収・植栽・地面 (一般法) の評価周波数 [Hz]
     double soundSpeedMs;      // 音速 [m/s]
+    bool   atmEnabled;        // 空気吸収 A_atm を計上する
+    double tempC;             // 気温 [℃] (A_atm)
+    double humidityPct;       // 相対湿度 [%] (A_atm)
+    bool   groundEnabled;     // 地面効果 A_gr を計上する (既定は簡易法)
+    bool   groundGeneral;     // true = 一般法 (評価周波数に最も近い帯域)
+    double groundFactor;      // 一般法の地面係数 G (0〜1)
+    bool   refFreeField;      // 基準レベルが自由空間の値 (音響パワーからの換算) で、
+                              // 地面の影響を含まない。一般法の A_gr だけに効く
+    bool   metEnabled;        // 気象補正 C_met を計上する
+    double c0Db;              // C_met の係数 C_0 [dB]
+    bool   miscEnabled;       // 植栽・住宅群 A_misc を計上する
+    double foliageM;          // 植栽を通る経路長 d_f [m]
+    double housingDensity;    // 住宅群の建物密度 B (0〜1)
+    double housingM;          // 住宅群を通る経路長 d_b [m]
+    // オクターブ帯域ごとに計算して A 特性で合計する (既定は evalFreqHz の 1 点)。
+    // bandDb は基準距離での帯域レベル (A 特性なし) で、形だけを使う: 合計の
+    // A 特性レベルが refLevelDb になるように全体を上下にずらす
+    bool   spectrumEnabled;
+    double bandDb[kGroundBandCount];
 
     SiteModel()
         : refLevelDb(0), refDistM(1.0), lineSource(false), srcHeightM(0),
           divergenceEnabled(true), barrierEnabled(false), barDistM(0),
-          barHeightM(0), evalFreqHz(500.0), soundSpeedMs(343.2) {}
+          barHeightM(0), evalFreqHz(500.0), soundSpeedMs(343.2),
+          atmEnabled(false), tempC(20.0), humidityPct(70.0),
+          groundEnabled(false), groundGeneral(false), groundFactor(0.5),
+          refFreeField(false), metEnabled(false), c0Db(0.0),
+          miscEnabled(false), foliageM(0.0), housingDensity(0.0),
+          housingM(0.0), spectrumEnabled(false), bandDb() {}
 };
 
 struct PredictionResult {
     bool          valid;
     double        levelDb;   // 予測レベル [dB]
     double        aDivDb;    // 幾何拡散による減衰 [dB]
-    double        aBarDb;    // 回折減衰 [dB]
+    double        aBarDb;    // 回折減衰 [dB] (地面効果があれば D_z − A_gr、負なら 0)
+    double        aAtmDb;    // 空気吸収 [dB] (基準距離からの増分)
+    double        aGrDb;     // 地面効果 [dB] (基準距離からの増分)
+    double        cMetDb;    // 気象補正 [dB] (基準距離からの増分)
+    double        aMiscDb;   // 植栽・住宅群 [dB] (経路上の値そのもの)
+    // spectrumEnabled のとき: 受音点の帯域ごとの A 特性レベル。上の aBarDb・
+    // aAtmDb・aGrDb・aMiscDb は、その項だけを外したときの合計との差 (項どうしは
+    // 独立でないので、足しても全体の減衰にはならない)
+    double        bandLevelDb[kGroundBandCount];
     BarrierResult barrier;
 
-    PredictionResult() : valid(false), levelDb(0), aDivDb(0), aBarDb(0) {}
+    PredictionResult()
+        : valid(false), levelDb(0), aDivDb(0), aBarDb(0), aAtmDb(0), aGrDb(0),
+          cMetDb(0), aMiscDb(0), bandLevelDb() {}
 };
 
 // 受音点距離 recvDistM・高さ recvHeightM における予測レベル。
-//   L = L_ref − A_div − A_bar
+//   L = L_ref − A_div − A_atm − A_gr − A_bar − A_misc − C_met
+// L_ref は基準距離で既知のレベルなので、A_atm / A_gr / C_met も基準距離との
+// 差として計上する (A_div と同じ扱い。A_misc は入力した経路上の値をそのまま。基準距離での受音高さも recvHeightM と
+// みなす)。障壁の陰では ISO 9613-2 §7.4 に従い A_bar = D_z − A_gr(d)
+// (負なら 0) とし、地面効果と二重に数えない。一般法の A_gr が負 (反射による増加)
+// のときは D_z をそのまま使い、増加を消さない (レベルを低く見積もらない側)。
+// refFreeField なら一般法の A_gr は差にせず全量を計上する。
+// 一般法の入力が範囲外 (G が 0〜1 の外など) なら valid = false。
+// spectrumEnabled なら帯域ごとに上の式で求め、A 特性の合計を返す。
 PredictionResult predictLevel(const SiteModel &m, double recvDistM,
                               double recvHeightM);
 
 // L(d) = targetDb となる距離 [m] を [dMinM, dMaxM] で二分探索する。
-// L(d) は距離に対し単調非増加であることを前提とする。
+// 地面効果 (一般法) があると L(d) は単調とは限らない。その場合も返す距離では
+// 必ず targetDb を横切るが、最も近い / 遠い交点とは限らない。
 // 区間内で target を挟めない場合は 0 を返す。
 double distanceForLevel(const SiteModel &m, double targetDb,
                         double recvHeightM, double dMinM, double dMaxM);

@@ -1163,6 +1163,20 @@ if(BUILD_TESTS)
     )
     add_test(NAME roomac.fitzroy COMMAND ofdx_test_fitzroy)
 
+    # 三角柱・錐台の外接範囲と、それを使う表示・形状変換
+    qt_add_executable(ofdx_test_shape_bounds tests/test_shape_bounds.cpp)
+    target_include_directories(ofdx_test_shape_bounds PRIVATE src)
+    target_link_libraries(ofdx_test_shape_bounds PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_shape_bounds PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.shape_bounds COMMAND ofdx_test_shape_bounds)
+    if(UNIX)
+        set_tests_properties(gui.shape_bounds PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # EMC / 屋外騒音 / 遮音設計の計算書 (タブを実際に動かして書き出す)
     qt_add_executable(ofdx_test_tab_report tests/test_tab_report.cpp)
     target_include_directories(ofdx_test_tab_report PRIVATE src)
@@ -1513,6 +1527,34 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 3D 表示の選択欄に出ている形式と、実際の描画が、起動直後から合うこと
+    qt_add_executable(ofdx_test_viewport_style tests/test_viewport_style.cpp)
+    target_include_directories(ofdx_test_viewport_style PRIVATE src)
+    target_link_libraries(ofdx_test_viewport_style PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_viewport_style PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.viewport_style COMMAND ofdx_test_viewport_style)
+    if(UNIX)
+        set_tests_properties(gui.viewport_style PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 3D 表示の三角柱・角錐台・円錐台が、計算と同じ位置・大きさで描かれること
+    qt_add_executable(ofdx_test_viewport_shapes tests/test_viewport_shapes.cpp)
+    target_include_directories(ofdx_test_viewport_shapes PRIVATE src)
+    target_link_libraries(ofdx_test_viewport_shapes PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_viewport_shapes PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.viewport_shapes COMMAND ofdx_test_viewport_shapes)
+    if(UNIX)
+        set_tests_properties(gui.viewport_shapes PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # プロジェクトを開いたときの、配色の当て直しと読み込みの通知の回数
     qt_add_executable(ofdx_test_project_open tests/test_project_open.cpp)
     target_include_directories(ofdx_test_project_open PRIVATE src)
@@ -1613,6 +1655,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 屋外騒音タブの伝搬項 A_atm / A_gr / C_met (acoustics/core/EnvironmentalNoise — ISO 9613-2)
+    qt_add_executable(ofdx_test_outdoor_noise tests/test_outdoor_noise.cpp)
+    target_include_directories(ofdx_test_outdoor_noise PRIVATE src)
+    target_link_libraries(ofdx_test_outdoor_noise PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_outdoor_noise PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.outdoor_noise COMMAND ofdx_test_outdoor_noise)
+    if(UNIX)
+        set_tests_properties(acoustics.outdoor_noise PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 形状タブの部品ごとの材料割当と小部品の除外 (タブを実際に動かす)
     qt_add_executable(ofdx_test_part_assignment tests/test_part_assignment.cpp)
     target_include_directories(ofdx_test_part_assignment PRIVATE src)
@@ -1665,6 +1721,20 @@ if(BUILD_TESTS)
         add_test(NAME cad.step2mesh COMMAND ofdx_test_step2mesh
             $<TARGET_FILE:ofdx_step2mesh> $<TARGET_FILE:ofdx_make_cad_samples>
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/cad)
+    endif()
+
+    # 最適化タブの「ベイズ」手法 (core/Optimizer の Method::Bayesian)
+    qt_add_executable(ofdx_test_optimize_bayes tests/test_optimize_bayes.cpp)
+    target_include_directories(ofdx_test_optimize_bayes PRIVATE src)
+    target_link_libraries(ofdx_test_optimize_bayes PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_optimize_bayes PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.optimize_bayes COMMAND ofdx_test_optimize_bayes)
+    if(UNIX)
+        set_tests_properties(gui.optimize_bayes PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
     # Runner の MPI 統合テスト (実カーネルを mpiexec 経由で起動する)。

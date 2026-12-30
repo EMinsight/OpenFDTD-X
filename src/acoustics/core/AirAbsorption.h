@@ -1,7 +1,8 @@
 // AirAbsorption.h — 空気による音の吸収 (ISO 9613-1:1993)。Qt 非依存 / C++14。
 //
 // 酸素・窒素の緩和と古典吸収の和。空間の室内応答 (SpatialRirJob) と
-// パラメトリックスピーカー (UltrasoundTab) が使う。
+// パラメトリックスピーカー (UltrasoundTab)、アレイ (ArrayCoverage)、屋外騒音
+// (EnvironmentalNoise) が使う。
 #pragma once
 
 namespace ofd {

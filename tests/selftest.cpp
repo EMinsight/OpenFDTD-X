@@ -18063,6 +18063,299 @@ static void testEnvironmentalNoise()
         check(!en::predictLevel(m, -1.0, 1.2).valid,
               "outdoor: a non-positive receiver distance is not computable");
     }
+
+    // ── 空気吸収 α (ISO 9613-1) を ISO 9613-2 表 2 と突き合わせる ──────────
+    // 表は正確な中心周波数 1000·10^(k/10) での値を小数 1 桁 (大きい値は整数) に
+    // 丸めたもの → 丸め幅 (0.06 dB/km または 0.5%) で一致を見る
+    {
+        struct Row { double tC, rh; double a[8]; };
+        static const Row kTable2[6] = {
+            { 10, 70, { 0.1, 0.4, 1.0, 1.9, 3.7,  9.7, 32.8, 117 } },
+            { 20, 70, { 0.1, 0.3, 1.1, 2.8, 5.0,  9.0, 22.9, 76.6 } },
+            { 30, 70, { 0.1, 0.3, 1.0, 3.1, 7.4, 12.7, 23.1, 59.3 } },
+            { 15, 20, { 0.3, 0.6, 1.2, 2.7, 8.2, 28.2, 88.8, 202 } },
+            { 15, 50, { 0.1, 0.5, 1.2, 2.2, 4.2, 10.8, 36.2, 129 } },
+            { 15, 80, { 0.1, 0.3, 1.1, 2.4, 4.1,  8.3, 23.7, 82.8 } },
+        };
+        bool allOk = true;
+        for (const Row &row : kTable2)
+            for (int k = 0; k < 8; ++k) {
+                const double f = 1000.0 * std::pow(10.0, (3.0 * k - 12.0) / 10.0);
+                const double a = 1000.0 * en::airAbsorptionDbPerM(f, row.tC, row.rh);
+                // 15 ℃・80%・1 kHz は 4.151 で丸めの境目 (表は 4.1) → 0.06 まで許す
+                const double tol = std::max(0.06, 0.005 * row.a[k]);
+                if (!(std::fabs(a - row.a[k]) <= tol)) {
+                    allOk = false;
+                    std::printf("  alpha %g C %g%% %g Hz: %g vs %g dB/km\n",
+                                row.tC, row.rh, f, a, row.a[k]);
+                }
+            }
+        check(allOk, "outdoor: ISO 9613-1 alpha reproduces ISO 9613-2 table 2 "
+                     "(6 conditions x 8 octaves)");
+        // 手計算 (PowerShell で同じ式): 500 Hz・20 ℃・70% で 2.7910897620 dB/km
+        check(std::fabs(en::airAbsorptionDbPerM(500, 20, 70) - 2.7910897620496478e-3) < 1e-12,
+              "outdoor: alpha(500 Hz, 20 C, 70%) by hand");
+        check(en::airAbsorptionDbPerM(0, 20, 70) == 0.0
+                  && en::airAbsorptionDbPerM(500, 20, 0) == 0.0
+                  && en::airAbsorptionDbPerM(500, 20, 70, 0) == 0.0,
+              "outdoor: alpha is 0 for non-positive frequency, humidity or pressure");
+    }
+
+    // ── 地面効果 (簡易法) と気象補正 ────────────────────────────────────────
+    {
+        // h_m = (0.5 + 1.2)/2 = 0.85 m、d = 100 m: 4.8 − (1.7/100)(17 + 3) = 4.46
+        check(std::fabs(en::groundAttenuationSimple(100, 0.5, 1.2) - 4.46) < 1e-12,
+              "outdoor: A_gr = 4.8 - (2hm/d)(17 + 300/d) at 100 m");
+        check(en::groundAttenuationSimple(5, 0.5, 1.2) == 0.0
+                  && en::groundAttenuationSimple(0, 0.5, 1.2) == 0.0,
+              "outdoor: A_gr is clipped at 0 near the source");
+        check(std::fabs(en::groundAttenuationSimple(1e7, 0.5, 1.2) - 4.8) < 1e-4,
+              "outdoor: A_gr tends to 4.8 dB far away");
+        // d_p = 100 > 10(h_s + h_r) = 17: C_0·(1 − 17/100) = 2·0.83
+        check(std::fabs(en::meteorologicalCorrection(100, 0.5, 1.2, 2.0) - 1.66) < 1e-12,
+              "outdoor: C_met = C0 (1 - 10(hs + hr)/dp)");
+        check(en::meteorologicalCorrection(17, 0.5, 1.2, 2.0) == 0.0
+                  && en::meteorologicalCorrection(10, 0.5, 1.2, 2.0) == 0.0,
+              "outdoor: C_met is 0 within dp <= 10(hs + hr)");
+    }
+
+    // ── 植栽・住宅群 (ISO 9613-2 附属書 A) ──────────────────────────────────
+    {
+        // 表 A.1: 10〜20 m は固定値 (500 Hz で 1 dB)、20〜200 m は dB/m (500 Hz で 0.05)
+        check(en::foliageAttenuation(9.9, 500) == 0.0
+                  && en::foliageAttenuation(15, 500) == 1.0
+                  && en::foliageAttenuation(15, 63) == 0.0
+                  && en::foliageAttenuation(15, 8000) == 3.0,
+              "outdoor: foliage 10-20 m uses the fixed table values");
+        check(std::fabs(en::foliageAttenuation(100, 500) - 5.0) < 1e-12
+                  && std::fabs(en::foliageAttenuation(300, 500) - 10.0) < 1e-12
+                  && std::fabs(en::foliageAttenuation(300, 8000) - 24.0) < 1e-12,
+              "outdoor: foliage 20-200 m is dB/m x d_f, capped at 200 m");
+        // 評価周波数は最も近いオクターブ帯へ: 1000 Hz → 1 kHz (0.06)、2000 Hz → 2 kHz (0.08)
+        check(std::fabs(en::foliageAttenuation(100, 1000) - 6.0) < 1e-12
+                  && std::fabs(en::foliageAttenuation(100, 2000) - 8.0) < 1e-12
+                  && std::fabs(en::foliageAttenuation(100, 20) - 2.0) < 1e-12,
+              "outdoor: foliage picks the nearest octave band");
+        check(std::fabs(en::housingAttenuation(0.3, 50) - 1.5) < 1e-12
+                  && en::housingAttenuation(0.5, 500) == 10.0
+                  && en::housingAttenuation(0, 50) == 0.0,
+              "outdoor: A_hous = 0.1 B d_b, capped at 10 dB");
+        en::SiteModel m;
+        m.refLevelDb = 80.0;
+        m.refDistM = 10.0;
+        m.miscEnabled = true;
+        m.foliageM = 100;
+        m.housingDensity = 0.3;
+        m.housingM = 50;
+        const en::PredictionResult r = en::predictLevel(m, 100.0, 1.2);
+        check(std::fabs(r.aMiscDb - 6.5) < 1e-12 && std::fabs(r.levelDb - (60.0 - 6.5)) < 1e-9,
+              "outdoor: A_misc (foliage + housing) enters the prediction as entered");
+    }
+
+    // ── 予測へ組み込む (基準距離との差として計上) ─────────────────────────
+    {
+        en::SiteModel m;
+        m.refLevelDb = 80.0;
+        m.refDistM   = 10.0;
+        m.srcHeightM = 0.5;
+        const double base = en::predictLevel(m, 100.0, 1.2).levelDb;
+        check(std::fabs(base - 60.0) < 1e-9,
+              "outdoor: new terms are off by default (L = 80 - 20)");
+        m.atmEnabled = m.groundEnabled = m.metEnabled = true;
+        m.c0Db = 2.0;
+        const en::PredictionResult r = en::predictLevel(m, 100.0, 1.2);
+        // A_atm = α·(100 − 10)、A_gr(10 m) = 0 なので 4.46、C_met(10 m) = 0 なので 1.66
+        const double aAtm = 90.0 * 2.7910897620496478e-3;
+        check(std::fabs(r.aAtmDb - aAtm) < 1e-9 && std::fabs(r.aGrDb - 4.46) < 1e-9
+                  && std::fabs(r.cMetDb - 1.66) < 1e-9
+                  && std::fabs(r.levelDb - (60.0 - aAtm - 4.46 - 1.66)) < 1e-9,
+              "outdoor: L = Lref - A_div - A_atm - A_gr - C_met relative to the reference");
+        // 基準距離では新しい項はすべて 0 (L_ref に含まれている)
+        const en::PredictionResult r0 = en::predictLevel(m, 10.0, 1.2);
+        check(std::fabs(r0.levelDb - 80.0) < 1e-9,
+              "outdoor: at the reference distance the level is the reference level");
+        // 距離に対して単調 → 等レベル距離の二分探索が使える
+        const double d55 = en::distanceForLevel(m, 55.0, 1.2, 0.5, 5000.0);
+        check(d55 > 0.0 && std::fabs(en::predictLevel(m, d55, 1.2).levelDb - 55.0) < 1e-6,
+              "outdoor: the 55 dB distance is found with all terms on");
+        // 障壁の陰では A_bar = D_z − A_gr (二重計上しない)
+        m.barrierEnabled = true;
+        m.barDistM = 5.0;
+        m.barHeightM = 3.0;
+        const en::PredictionResult rb = en::predictLevel(m, 100.0, 1.2);
+        check(rb.barrier.shadow
+                  && std::fabs(rb.aBarDb - std::max(0.0, rb.barrier.attenDb - 4.46)) < 1e-9,
+              "outdoor: behind a barrier A_bar = D_z - A_gr (ISO 9613-2 7.4)");
+    }
+
+    // ── 地面効果の一般法 (ISO 9613-2 §7.3.1) ────────────────────────────────
+    {
+        // 硬い地面 (G = 0): どの帯域も −3 dB − 3q
+        bool hard = true;
+        for (int i = 0; i < 8; ++i) {
+            const en::GroundResult g = en::groundEffect(i, 1.0, 1.5, 300.0, 0.0);
+            const double q = 1.0 - 30.0 * 2.5 / 300.0;
+            if (!g.valid || std::fabs(g.totalDb - (-3.0 - 3.0 * q)) > 1e-12)
+                hard = false;
+        }
+        check(hard, "outdoor: hard ground is −3 − 3q in every band");
+        // 柔らかい地面 (G = 1)、高さ 0・遠方の極限は各帯域の係数そのもの
+        // (両端の和): 125 Hz 2(3e^−3 + 5.7)、250 Hz 17.2、500 Hz 28、1 kHz 10
+        const double soft[8] = { -6.0, 2.0 * (3.0 * std::exp(-3.0) + 5.7),
+                                 17.2, 28.0, 10.0, 0.0, 0.0, 0.0 };
+        bool lim = true;
+        for (int i = 0; i < 8; ++i)
+            if (!(std::fabs(en::groundEffect(i, 0, 0, 1e5, 1.0).totalDb - soft[i])
+                  <= 1e-9))
+                lim = false;
+        check(lim, "outdoor: porous ground limits match the table");
+        // 高さと距離の依存を、別に打ち直した式の値で (hs 0.5, hr 4, d 100, G 0.6)
+        const double expect[8] = { -3.0, 0.4321243784456432, 4.219496760823777,
+                                   5.278776802801759, 0.8713478462410009,
+                                   -1.2, -1.2, -1.2 };
+        bool mid = true;
+        for (int i = 0; i < 8; ++i) {
+            const en::GroundResult g = en::groundEffect(i, 0.5, 4.0, 100.0, 0.6);
+            if (!(std::fabs(g.totalDb - expect[i]) <= 1e-6)) mid = false;
+        }
+        check(mid, "outdoor: height and distance dependence of A_gr");
+        // 音源と受音点を入れ替えると端の項だけが入れ替わる
+        const en::GroundResult ab = en::groundEffect(2, 0.5, 4.0, 500.0, 0.6);
+        const en::GroundResult ba = en::groundEffect(2, 4.0, 0.5, 500.0, 0.6);
+        check(ab.aSourceDb == ba.aReceiverDb && ab.aReceiverDb == ba.aSourceDb
+                  && ab.aSourceDb != ab.aReceiverDb
+                  && ab.aMiddleDb == ba.aMiddleDb,
+              "outdoor: A_gr is reciprocal");
+        check(en::nearestGroundBand(500) == 3 && en::nearestGroundBand(700) == 3
+                  && en::nearestGroundBand(720) == 4
+                  && en::nearestGroundBand(20) == 0
+                  && en::nearestGroundBand(0) == -1,
+              "outdoor: the nearest octave band is chosen on a log scale");
+        check(!en::groundEffect(8, 1, 1, 10, 0.5).valid
+                  && !en::groundEffect(3, 1, 1, 10, 1.1).valid
+                  && !en::groundEffect(3, -1, 1, 10, 0.5).valid,
+              "outdoor: invalid ground input is refused");
+    }
+
+    // ── 一般法を予測へ組み込む、オクターブ帯域ごとの計算 ────────────────────
+    {
+        en::SiteModel m;
+        m.refLevelDb = 80.0;
+        m.refDistM   = 10.0;
+        m.srcHeightM = 0.5;
+        const double base = en::predictLevel(m, 200.0, 1.2).levelDb;
+        en::SiteModel mg = m;
+        mg.groundEnabled = mg.groundGeneral = true;
+        mg.groundFactor = 0.0;
+        // 硬い地面: 全量 −1.5 −1.5 −3q, q = 1 − 30·1.7/200 → 5.235 dB。10 m では
+        // 中間の領域が無く −3 dB なので、基準距離との差は 2.235 dB
+        check(std::fabs(en::predictLevel(mg, 200.0, 1.2).levelDb - base - 2.235) < 1e-9
+                  && std::fabs(en::predictLevel(mg, 10.0, 1.2).levelDb - 80.0) < 1e-12,
+              "outdoor: the general ground effect is relative to the reference");
+        en::SiteModel mf = mg;
+        mf.refFreeField = true;
+        check(std::fabs(en::predictLevel(mf, 200.0, 1.2).levelDb - base - 5.235) < 1e-9,
+              "outdoor: a free-field reference takes the full ground effect");
+        mg.groundFactor = 1.5;
+        check(!en::predictLevel(mg, 200.0, 1.2).valid,
+              "outdoor: G outside 0..1 gives no prediction");
+        // 簡易法では G も refFreeField も効かない
+        en::SiteModel ms = m;
+        ms.groundEnabled = true;
+        const double simple = en::predictLevel(ms, 200.0, 1.2).levelDb;
+        ms.groundFactor = 0.0;
+        ms.refFreeField = true;
+        check(en::predictLevel(ms, 200.0, 1.2).levelDb == simple && simple < base,
+              "outdoor: the simplified method ignores the general-method inputs");
+
+        // 壁と地面: 柔らかい地面では A_gr + A_bar = max(D_z, A_gr)
+        en::SiteModel mb = m;
+        mb.barrierEnabled = true;
+        mb.barDistM = 5.0;
+        mb.barHeightM = 3.0;
+        const en::PredictionResult pb = en::predictLevel(mb, 25.0, 1.2);
+        en::SiteModel mbg = mb;
+        mbg.groundEnabled = mbg.groundGeneral = mbg.refFreeField = true;
+        mbg.groundFactor = 1.0;
+        const en::PredictionResult soft = en::predictLevel(mbg, 25.0, 1.2);
+        check(soft.aGrDb > 0.0
+                  && std::fabs(soft.aGrDb + soft.aBarDb
+                               - std::max(pb.aBarDb, soft.aGrDb)) < 1e-9,
+              "outdoor: the wall replaces the ground attenuation, not adds to it");
+        // 低い壁では地面の減衰の方が大きく、A_bar は 0 で止まる
+        mbg.barHeightM = 0.7;
+        const en::PredictionResult low = en::predictLevel(mbg, 25.0, 1.2);
+        check(low.barrier.shadow && low.barrier.attenDb < low.aGrDb
+                  && low.aBarDb == 0.0,
+              "outdoor: A_bar never goes negative");
+        // 硬い地面では反射の増加が残る
+        mbg.barHeightM = 3.0;
+        mbg.groundFactor = 0.0;
+        const en::PredictionResult hard = en::predictLevel(mbg, 25.0, 1.2);
+        check(hard.aBarDb == pb.aBarDb
+                  && std::fabs(hard.levelDb - pb.levelDb - 3.0) < 1e-9,
+              "outdoor: hard-ground reflection is kept behind the wall");
+
+        // オクターブ帯域ごとの計算 (壁・空気・地面・気象・植栽を全部)
+        en::SiteModel all = mb;
+        all.atmEnabled = all.groundEnabled = all.groundGeneral = all.metEnabled = true;
+        all.miscEnabled = true;
+        all.foliageM = 60.0;
+        all.c0Db = 2.0;
+        all.groundFactor = 0.6;
+        const double band[8] = { 82, 80, 77, 74, 71, 68, 63, 55 };
+        for (int i = 0; i < 8; ++i) all.bandDb[i] = band[i];
+        all.spectrumEnabled = true;
+        // 式を書き下した合計: 1 帯域ずつの予測を A 特性で足す
+        const double aw[8] = { -26.2, -16.1, -8.6, -3.2, 0, 1.2, 1, -1.1 };
+        double ref = 0, sum = 0;
+        for (int i = 0; i < 8; ++i) ref += std::pow(10, (band[i] + aw[i]) / 10);
+        const en::PredictionResult got = en::predictLevel(all, 300.0, 1.2);
+        bool bandsOk = got.valid;
+        for (int i = 0; i < 8; ++i) {
+            en::SiteModel one = all;
+            one.spectrumEnabled = false;
+            one.evalFreqHz = i ? 125.0 * std::pow(2.0, i - 1) : 63.0;
+            const double want = en::predictLevel(one, 300.0, 1.2).levelDb
+                                - 10 * std::log10(ref) + band[i] + aw[i];
+            bandsOk = bandsOk && std::fabs(got.bandLevelDb[i] - want) < 1e-9;
+            sum += std::pow(10, want / 10);
+        }
+        check(bandsOk && std::fabs(got.levelDb - 10 * std::log10(sum)) < 1e-9,
+              "outdoor: the spectrum total is the A-weighted sum of the bands");
+        // 周波数に依る項が無ければ、スペクトルの形に依らず 1 点の計算と同じ
+        en::SiteModel plain = m;
+        plain.spectrumEnabled = true;
+        for (int i = 0; i < 8; ++i) plain.bandDb[i] = band[i];
+        check(std::fabs(en::predictLevel(plain, 200.0, 1.2).levelDb - base) < 1e-9
+                  && std::fabs(en::predictLevel(plain, 10.0, 1.2).levelDb - 80.0) < 1e-9,
+              "outdoor: without frequency-dependent terms the shape does not matter");
+        // 全体を上下させても変わらない (形だけを使う)
+        en::SiteModel up = all;
+        for (int i = 0; i < 8; ++i) up.bandDb[i] += 20.0;
+        check(std::fabs(en::predictLevel(up, 300.0, 1.2).levelDb - got.levelDb) < 1e-9,
+              "outdoor: only the shape of the spectrum is used");
+        // 壁は低音に効かないので、低音の多い音源ほど受音点で大きい
+        en::SiteModel low8 = mb, high8 = mb;
+        low8.spectrumEnabled = high8.spectrumEnabled = true;
+        for (int i = 0; i < 8; ++i) { low8.bandDb[i] = -9.0 * i; high8.bandDb[i] = 3.0 * i; }
+        const en::PredictionResult pl = en::predictLevel(low8, 25.0, 1.2);
+        const en::PredictionResult ph = en::predictLevel(high8, 25.0, 1.2);
+        check(pl.levelDb > ph.levelDb + 3.0 && pl.aBarDb < ph.aBarDb && pl.aBarDb > 0.0,
+              "outdoor: a wall does less against a low-pitched source");
+        check(std::fabs(pl.levelDb + pl.aDivDb + pl.aBarDb - 80.0) < 1e-9,
+              "outdoor: the wall effect is the change when it is removed");
+        // 1 帯域だけの音源では、植栽の効き目はその帯域の表の値 (4 kHz: 0.09 dB/m)
+        en::SiteModel solo = m;
+        solo.spectrumEnabled = solo.miscEnabled = true;
+        solo.foliageM = 100.0;
+        for (int i = 0; i < 8; ++i) solo.bandDb[i] = i == 6 ? 0.0 : -200.0;
+        check(std::fabs(en::predictLevel(solo, 200.0, 1.2).aMiscDb - 9.0) < 1e-6,
+              "outdoor: foliage is evaluated in each band");
+        low8.bandDb[2] = std::nan("");
+        check(!en::predictLevel(low8, 25.0, 1.2).valid,
+              "outdoor: a missing band gives no prediction");
+    }
 }
 
 // ── 集束超音波の軸上音場 (src/acoustics/core/FocusedField) ──────────────────
@@ -27935,6 +28228,73 @@ static void testOptimizer()
         check(opt.generation() == 0 && !opt.hasBest(),
               "optimizer: a mismatched number of results does not advance the "
               "run");
+    }
+
+    // ── ベイズ最適化 (GP + EI) ────────────────────────────────────────────
+    {
+        // 1 世代目はラテン超方格: 各変数の 8 区画に 1 点ずつ、1 点目は初期値
+        std::vector<op::Variable> vars(2);
+        for (op::Variable &v : vars) { v.lo = -1.0; v.hi = 3.0; }
+        vars[1].init = 0.5; vars[1].hasInit = true;
+        op::Options o;
+        o.method = op::Method::Bayesian; o.population = 8; o.generations = 3;
+        op::Optimizer opt(vars, o);
+        check(opt.valid() && opt.ask().size() == 8, "optimizer: Bayesian starts with a batch of P");
+        bool strat = true;
+        for (int j = 0; j < 2; ++j) {
+            std::vector<int> seen(8, 0);
+            for (int i = (j == 1 ? 1 : 0); i < 8; ++i) {
+                const int cell = int((opt.ask()[size_t(i)][size_t(j)] + 1.0) / 0.5);
+                if (cell < 0 || cell > 7) strat = false; else ++seen[size_t(cell)];
+            }
+            for (int s : seen) if (s > 1) strat = false;
+        }
+        check(strat, "optimizer: Bayesian initial design is a Latin hypercube");
+        check(opt.ask()[0][1] == 0.5, "optimizer: Bayesian uses the initial value as the first point");
+        // 全点 NaN の世代のあとも、箱の中の点を出し続ける
+        opt.tell(std::vector<double>(8, std::numeric_limits<double>::quiet_NaN()));
+        bool inBox = opt.ask().size() == 8;
+        for (const auto &p : opt.ask())
+            for (double x : p) inBox = inBox && x >= -1.0 && x <= 3.0;
+        check(inBox && !opt.hasBest(), "optimizer: Bayesian survives an all-NaN batch");
+    }
+    {
+        // sphere 3 変数を 4 点 × 10 世代 (40 回) で。同じ 40 回のラテン超方格
+        // (1 世代 × 40 点 = 代理モデルを使わない) より桁で良くなる
+        RunOut bo, lhs;
+        sweep(op::Method::Bayesian, 3, -5.0, 5.0, 4, 10, false, 7, sphere, &bo);
+        sweep(op::Method::Bayesian, 3, -5.0, 5.0, 40, 1, false, 7, sphere, &lhs);
+        check(bo.hasBest && bo.inBounds && bo.monotone && bo.evaluations == 40,
+              "optimizer: Bayesian stays in the box and never worsens the best");
+        check(bo.best < 0.05 && bo.best < 0.1 * lhs.best,
+              "optimizer: Bayesian beats the same budget of space filling on sphere");
+        // 同じ seed なら同じ列 (再現性)
+        RunOut again;
+        sweep(op::Method::Bayesian, 3, -5.0, 5.0, 4, 10, false, 7, sphere, &again);
+        check(again.x == bo.x && again.best == bo.best,
+              "optimizer: Bayesian is deterministic for a given seed");
+        // 最大化: −sphere の最大は 0
+        RunOut mx;
+        sweep(op::Method::Bayesian, 2, -5.0, 5.0, 4, 8, true, 11,
+              [&](const std::vector<double> &x) { return -sphere(x); }, &mx);
+        check(mx.hasBest && mx.best > -0.05 && mx.monotone,
+              "optimizer: Bayesian maximizes when asked");
+        // 多峰 (Branin 型ではなく 1 変数の多峰): f = sin(3x) + 0.3 x²、[-3, 3] の
+        // 大域最小は x ≈ −0.491 (f ≈ −0.923、0.0001 刻みの総当たり)。局所解 x ≈ 1.53 (f ≈ −0.29) に捕まらない
+        RunOut mm;
+        sweep(op::Method::Bayesian, 1, -3.0, 3.0, 3, 8, false, 3,
+              [](const std::vector<double> &x) { return std::sin(3.0 * x[0]) + 0.3 * x[0] * x[0]; },
+              &mm);
+        check(mm.hasBest && mm.best < -0.9 && std::fabs(mm.x[0] + 0.491) < 0.05,
+              "optimizer: Bayesian finds the global minimum of a 1-D multimodal function");
+        // 一部が NaN でも進む
+        RunOut nn;
+        sweep(op::Method::Bayesian, 2, -5.0, 5.0, 4, 6, false, 5,
+              [&](const std::vector<double> &x) {
+                  return x[0] > 3.0 ? std::numeric_limits<double>::quiet_NaN() : sphere(x);
+              }, &nn);
+        check(nn.hasBest && nn.inBounds && nn.best < 0.5,
+              "optimizer: Bayesian keeps going when some points fail (NaN)");
     }
 }
 

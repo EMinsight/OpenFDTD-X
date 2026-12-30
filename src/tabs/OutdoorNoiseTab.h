@@ -114,6 +114,12 @@ private:
 
     // 伝搬経路 / propagation effects
     QCheckBox *m_aDiv, *m_aAtm, *m_aGr, *m_aBar, *m_aMisc, *m_cMet;
+    QLineEdit *m_c0;               // C_met の係数 C_0 [dB]
+    QLineEdit *m_folLen, *m_housB, *m_housLen;   // A_misc の入力
+    QLineEdit *m_airTemp, *m_airRh;    // A_atm の気温 [℃] と相対湿度 [%]
+    QComboBox *m_grMethod;             // A_gr: 簡易法 / 一般法
+    QLineEdit *m_groundG;              // 一般法の地面係数 G
+    QTableWidget *m_propBands;         // 帯域ごとの内訳
     QLineEdit *m_recvHeight, *m_recvDist;
 
     // 防音壁 / barrier
@@ -125,6 +131,8 @@ private:
     // 騒音予測 / prediction and compliance
     QLabel           *m_srcKind;      // 点音源 / 線音源 (音源種別から決まる)
     QLineEdit        *m_refLevel, *m_refDist;
+    QCheckBox        *m_spectrum;     // オクターブ帯域ごとに計算する
+    QLineEdit        *m_bandLevels;
     QLabel           *m_pwlNote;      // 工場 PWL からの換算の説明
     QComboBox        *m_areaType, *m_period;
     QLabel           *m_predResult;   // 予測レベルと内訳

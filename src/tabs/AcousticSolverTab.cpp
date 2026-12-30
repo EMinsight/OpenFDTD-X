@@ -13,11 +13,13 @@
 #include "TabHelpers.h"
 
 #include <algorithm>
+#include <memory>
 #include <QJsonArray>
 #include <QJsonDocument>
 
 #include <cmath>
 #include <QCheckBox>
+#include <QThread>
 #include <QComboBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -187,6 +189,13 @@ const bool s_i18n = [] {
         "⚠ The two RIRs were computed with different angle-dependent absorption "
         "settings, so the walls differ between the low and high bands. Rerun "
         "them with the same setting.");
+    I18n::reg("acs_hy_building", "合成しています…", "Combining…");
+    I18n::reg("acs_hy_stale",
+              "合成の途中で入力かプロジェクトが変わったので、結果を使いませんでした。もう一度実行してください。",
+              "The inputs or the project changed while combining, so the result was not "
+              "used. Run it again.");
+    I18n::reg("acs_warn_count", "⚠ ソルバーからの注意が %1 件あります (実行ログの warning の行)",
+              "⚠ The solver gave %1 warning(s) (see the warning lines in the run log)");
     I18n::reg("acs_hy_failed", "合成に失敗しました: %1",
               "Combining failed: %1");
 
@@ -1046,6 +1055,7 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
     auto *cr = new QHBoxLayout();
     cr->addWidget(new QLabel(I18n::tr("acs_hy_cross"), s4));
     m_hyCross = new QLineEdit(s4);
+    m_hyCross->setObjectName(QStringLiteral("hyCross"));
     m_hyCross->setPlaceholderText(I18n::tr("acs_hy_cross_ph"));
     m_hyCross->setMaximumWidth(120);
     cr->addWidget(m_hyCross);
@@ -1111,7 +1121,7 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
         connect(e, &QLineEdit::textChanged, this,
                 [this](const QString &) { updateHybridUi(); });
     connect(m_hyRun, &QPushButton::clicked, this,
-            &AcousticSolverTab::buildHybrid);
+            [this] { m_hyWarnings = 0; buildHybrid(); });
     connect(m_hyRunAll, &QPushButton::clicked, this,
             &AcousticSolverTab::startHybridRun);
     connect(m_hyRunLow, &QPushButton::clicked, this, [this] {
@@ -1159,8 +1169,13 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
     connect(m_runner, &AcousticRunner::finished, this, [this](bool ok) {
         m_btnStop->setEnabled(false);
         m_progress->setVisible(false);
-        m_status->setText(I18n::tr(ok ? "acs_status_done_ok"
-                                      : "acs_status_done_ng"));
+        QString st = I18n::tr(ok ? "acs_status_done_ok" : "acs_status_done_ng");
+        const int nWarn = int(m_runner->warnings().size());
+        if (ok && nWarn > 0)
+            st += QStringLiteral("\n") + I18n::tr("acs_warn_count").arg(nWarn);
+        m_status->setText(st);
+        if (m_hybridPhase == 1) m_hyWarnings = 0;
+        if (m_hybridPhase != 0) m_hyWarnings += nWarn;
         if (!ok && m_runner->roomMeshIgnored()) {
             // 別の形の室の RIR。一括可聴化の自動割当などに拾わせない
             QDir d(m_runner->workingDir());
@@ -1176,6 +1191,7 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
     });
 
     connect(m_p, &Project::changed, this, &AcousticSolverTab::refresh);
+    connect(m_p, &Project::loaded, this, [this] { ++m_loadCount; });
     connect(m_p, &Project::loaded, this, &AcousticSolverTab::refresh);
 
     refresh();
@@ -1637,7 +1653,7 @@ void AcousticSolverTab::updateResolution()
         m_btnRun->setEnabled(false);
     } else {
         m_resolved->setText(path);
-        m_btnRun->setEnabled(!m_runner->isRunning());
+        m_btnRun->setEnabled(!m_runner->isRunning() && !m_hyBusy);
     }
 }
 
@@ -1718,7 +1734,7 @@ bool AcousticSolverTab::preflightOk()
 
 void AcousticSolverTab::startSolver()
 {
-    if (m_runner->isRunning()) return;
+    if (m_runner->isRunning() || m_hyBusy) return;
     m_log->clear();
     if (!preflightOk()) return;
 
@@ -1751,7 +1767,7 @@ void AcousticSolverTab::stopSolver()
 void AcousticSolverTab::startHybridRun()
 {
     // 一括 (①→②→合成)。片方だけ走らせる場合は startHybridStage を直接呼ぶ。
-    if (m_runner->isRunning() || m_hybridPhase != 0) return;
+    if (m_runner->isRunning() || m_hybridPhase != 0 || m_hyBusy) return;
     // 先に両方のバイナリを解決して、片方しか無い状態で走り出さないようにする
     const QString fdtdBin =
         AcousticRunner::resolveSolverForHybrid(AcousticBackend::ExternalFDTD);
@@ -1774,7 +1790,7 @@ void AcousticSolverTab::startHybridRun()
 //        3 = 低域のみ / 4 = 高域のみ (それぞれ欄を埋めて終わる)
 void AcousticSolverTab::startHybridStage(int phase)
 {
-    if (m_runner->isRunning() || (m_hybridPhase != 0 && phase != 2)) return;
+    if (m_runner->isRunning() || m_hyBusy || (m_hybridPhase != 0 && phase != 2)) return;
     const bool low = (phase == 1 || phase == 3);
     const AcousticBackend backend = low ? AcousticBackend::ExternalFDTD
                                         : AcousticBackend::ExternalGeometric;
@@ -1868,13 +1884,7 @@ void AcousticSolverTab::advanceHybridRun(bool ok)
         return abort(I18n::tr("acs_hy_no_rir"));
     m_hyOut->clear();          // 既定 (低域 RIR の隣) を採り直す
     updateHybridUi();
-    buildHybrid();
-    if (!m_hyLastOut.isEmpty()) {
-        // 合成できたら可聴化の RIR に設定する (一括実行の目的地)
-        m_p->operaAcoustic().rirPath = m_hyLastOut;
-        m_p->touch();
-        emit rirAssigned(m_hyLastOut);
-    }
+    buildHybrid(true);         // 合成できたら可聴化の RIR に設定する (一括実行の目的地)
     updateResolution();
 }
 
@@ -1889,7 +1899,7 @@ void AcousticSolverTab::updateHybridUi()
 
     const QString low = m_hyLow->text().trimmed();
     const QString high = m_hyHigh->text().trimmed();
-    const bool busy = (m_hybridPhase != 0) || m_runner->isRunning();
+    const bool busy = (m_hybridPhase != 0) || m_runner->isRunning() || m_hyBusy;
     QString why;
     if (busy)
         why = I18n::tr("acs_status_running");
@@ -1950,9 +1960,10 @@ void AcousticSolverTab::updateHybridUi()
     }
 }
 
-void AcousticSolverTab::buildHybrid()
+void AcousticSolverTab::buildHybrid(bool assign)
 {
     using namespace ofd::acoustics;
+    if (m_hyBusy) return;
     const QString lowPath = m_hyLow->text().trimmed();
     const QString highPath = m_hyHigh->text().trimmed();
     QString outPath = m_hyOut->text().trimmed();
@@ -1999,16 +2010,79 @@ void AcousticSolverTab::buildHybrid()
     if (!(cfg.crossoverHz > 0.0) && !(cfg.fdtdFmaxHz > 0.0))
         return fail(I18n::tr("acs_hy_no_cross"));
 
-    HybridRirInfo info;
-    const AcousticResult<AudioBuffer> mix =
-        buildHybridRir(low.value(), high.value(), cfg, &info);
-    if (!mix.success())
-        return fail(QString::fromStdString(mix.message()));
+    // 2 本で吸音率の意味が揃っているか (ADR-0011)。合成は続けるが黙って
+    // 混ぜない
+    QStringList notes;
+    switch (QtAcousticAdapter::hybridAbsorptionMatch(meta, gaMeta)) {
+    case QtAcousticAdapter::AbsorptionMatch::BothOff:
+        notes << I18n::tr("acs_hy_absorb_off");
+        break;
+    case QtAcousticAdapter::AbsorptionMatch::Mismatched:
+        notes << I18n::tr("acs_hy_absorb_mixed");
+        break;
+    case QtAcousticAdapter::AbsorptionMatch::Consistent:
+    case QtAcousticAdapter::AbsorptionMatch::Unknown:
+        break;
+    }
+    if (m_hyWarnings > 0) notes << I18n::tr("acs_warn_count").arg(m_hyWarnings);
 
-    const AcousticResult<bool> w =
-        writeWavFile(outPath.toStdString(), mix.value());
-    if (!w.success())
-        return fail(QString::fromStdString(w.message()));
+    // 周波数変換と畳み込みは数秒かかることがあるので、GUI スレッドで回さない
+    m_hyBusy = true;
+    m_hyAssign->setEnabled(false);
+    m_btnRun->setEnabled(false);
+    m_hyResult->setText(I18n::tr("acs_hy_building"));
+    m_hyResult->setVisible(true);
+    updateHybridUi();
+    typedef AcousticResult<AudioBuffer> Mix;
+    auto lowIn = std::make_shared<AudioBuffer>(low.value());
+    auto highIn = std::make_shared<AudioBuffer>(high.value());
+    auto info = std::make_shared<HybridRirInfo>();
+    auto mix = std::make_shared<Mix>(
+        Mix::error(AcousticErrorCode::EmptyInput, "not computed"));
+    // 例外をスレッド外へ漏らさない (QThread 内で投げると std::terminate)
+    QThread *th = QThread::create([lowIn, highIn, cfg, info, mix] {
+        try {
+            *mix = buildHybridRir(*lowIn, *highIn, cfg, info.get());
+        } catch (const std::exception &e) {
+            *mix = Mix::error(AcousticErrorCode::EmptyInput, e.what());
+        } catch (...) {
+            *mix = Mix::error(AcousticErrorCode::EmptyInput, "unknown exception");
+        }
+    });
+    // 後始末はタブの寿命と切り離す (タブが先に消えても漏れない)
+    connect(th, &QThread::finished, th, &QObject::deleteLater);
+    const auto inputs = [this] {
+        return QStringList{ m_hyLow->text(), m_hyHigh->text(), m_hyOut->text(),
+                            m_hyCross->text(), QString::number(m_loadCount) };
+    };
+    connect(th, &QThread::finished, this,
+            [this, inputs, was = inputs(), outPath, assign, info, mix, notes] {
+        m_hyBusy = false;
+        if (inputs() != was) {
+            m_hyResult->setText(I18n::tr("acs_hy_stale"));
+            m_hyAssign->setEnabled(!m_hyLastOut.isEmpty());
+        } else {
+            finishHybrid(outPath, assign, *mix, *info, notes);
+        }
+        updateHybridUi();
+        updateResolution();
+    });
+    th->start();
+}
+
+void AcousticSolverTab::finishHybrid(
+    const QString &outPath, bool assign,
+    const acoustics::AcousticResult<acoustics::AudioBuffer> &mix,
+    const acoustics::HybridRirInfo &info, const QStringList &notes)
+{
+    const auto fail = [this](const std::string &msg) {
+        m_hyResult->setText(
+            I18n::tr("acs_hy_failed").arg(QString::fromStdString(msg)));
+    };
+    if (!mix.success()) return fail(mix.message());
+    const acoustics::AcousticResult<bool> w =
+        acoustics::writeWavFile(outPath.toStdString(), mix.value());
+    if (!w.success()) return fail(w.message());
 
     QStringList lines;
     lines << I18n::tr("acs_hy_done")
@@ -2022,21 +2096,14 @@ void AcousticSolverTab::buildHybrid()
                       QString::number(qulonglong(info.filterLength)));
     for (const std::string &s : info.warnings)
         lines << QStringLiteral("• ") + QString::fromStdString(s);
-    // 2 本で吸音率の意味が揃っているか (ADR-0011)。合成は続けるが黙って
-    // 混ぜない
-    switch (QtAcousticAdapter::hybridAbsorptionMatch(meta, gaMeta)) {
-    case QtAcousticAdapter::AbsorptionMatch::BothOff:
-        lines << I18n::tr("acs_hy_absorb_off");
-        break;
-    case QtAcousticAdapter::AbsorptionMatch::Mismatched:
-        lines << I18n::tr("acs_hy_absorb_mixed");
-        break;
-    case QtAcousticAdapter::AbsorptionMatch::Consistent:
-    case QtAcousticAdapter::AbsorptionMatch::Unknown:
-        break;
-    }
+    lines << notes;
     m_hyResult->setText(lines.join(QStringLiteral("\n")));
     m_hyResult->setVisible(true);
     m_hyLastOut = outPath;
     m_hyAssign->setEnabled(true);
+    if (assign) {
+        m_p->operaAcoustic().rirPath = outPath;
+        m_p->touch();
+        emit rirAssigned(outPath);
+    }
 }
