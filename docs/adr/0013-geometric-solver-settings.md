@@ -132,3 +132,19 @@ OpenAcoustics に、三角形メッシュの室 (ADR-0019) の稜線での回折
 - 既定にしないのは、メッシュの室と `diffraction` を使う既存の入力の結果を変えないため。
 - このキーを知らない古いソルバーは黙って無視する。対応したソルバーは metadata に
   `diffraction_room_edges` (稜線の数) を書く。
+
+## 追記 (2026-12-30): `diffraction_absorption` を 15 項目目に
+
+OpenAcoustics に、稜線の両側の面の吸音を入れた回折が入る
+(`acoustic.ga.diffraction_absorption`、bool、既定 false)。1 次〜4 次と室のメッシュの角の
+すべてに効く。インピーダンス楔の厳密解、2 次元の波動計算、影・反射の境界での連続性、
+相反性で検証してある (同リポジトリの検証 (O))。
+
+- GaParams に `hasDiffractionAbs` / `diffractionAbs` を足し、「回折に面の吸音を入れる」の
+  チェックを置く (稜線の回折がオンのときだけ有効)。既定のままならキーを書かない。
+  selftest `ga-ofdx:` に 3 判定を足した。
+- 既定にしないのは、既存の入力の結果を変えないため。
+- 精度は「角度依存吸音」と組で使うときに良い。自動でオンにはせず、説明に書く (低域の
+  ソルバーの結果も変わる設定なので)。
+- このキーを知らない古いソルバーは黙って無視する。対応したソルバーは metadata に
+  `diffraction_absorption` を書く。

@@ -4980,6 +4980,20 @@ static void testAudioEditEngine()
             check(dr8.load(p8, &e8) && dr8.acoustic().ga.hasDiffractionRoom
                   && dr8.acoustic().ga.diffractionRoom,
                   "ga-ofdx: diffraction at room edges round-trips");
+            // 回折に面の吸音を入れる : 既定 false では書かない
+            check(!ga8().contains("diffraction_absorption")
+                  && !dr8.acoustic().ga.hasDiffractionAbs
+                  && !dr8.acoustic().ga.diffractionAbs,
+                  "ga-ofdx: absorption in diffraction defaults to off (no key)");
+            dr8.acoustic().ga.hasDiffractionAbs = true;
+            dr8.acoustic().ga.diffractionAbs = true;
+            check(dr8.save(p8, &e8)
+                  && ga8().value("diffraction_absorption").toBool(false),
+                  "ga-ofdx: absorption in diffraction is written under acoustic.ga");
+            ofd::Project da8;
+            check(da8.load(p8, &e8) && da8.acoustic().ga.hasDiffractionAbs
+                  && da8.acoustic().ga.diffractionAbs,
+                  "ga-ofdx: absorption in diffraction round-trips");
             df8.acoustic().ga = ofd::AcousticOpts::GaParams{};
             check(df8.save(p8, &e8) && bytes8() == base8,
                   "ga-ofdx: clearing diffraction restores byte-identical output");

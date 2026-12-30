@@ -791,6 +791,10 @@ struct AcousticOpts {
         // (acoustic.ga.diffraction_room_edges。既定 false)。diffraction が
         // true のときだけ効く
         bool   hasDiffractionRoom = false; bool diffractionRoom = false;
+        // 稜線の両側の面の吸音を回折に入れる
+        // (acoustic.ga.diffraction_absorption。既定 false = 剛な面)。
+        // diffraction が true のときだけ効く
+        bool   hasDiffractionAbs = false; bool diffractionAbs = false;
     };
     GaParams ga;
 
