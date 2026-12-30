@@ -3,6 +3,7 @@
 // OpenGL context is required (works in headless / remote sessions too).
 //
 // Mouse: left-drag = orbit, middle-drag = pan, wheel = zoom, double = fit.
+// Keys : 1 = YZ, 3 = ZX, 7 = XY (3D 表示をクリックしてから。テンキーでも可)
 // Drop  : コンポーネントライブラリ (ComponentsTab) のカードを落とすと、
 //         その位置にジオメトリ / 給電点 / 観測点を追加する。
 #pragma once
@@ -156,6 +157,7 @@ protected:
     void paintEvent(QPaintEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
     void wheelEvent(QWheelEvent *) override;
     void mouseDoubleClickEvent(QMouseEvent *) override;
     // コンポーネントのドラッグ&ドロップ配置

@@ -125,7 +125,7 @@ const Tr kTr[] = {
       "e.g. antenna.step (STEP / IGES / STL / OBJ / PLY / 3MF)" },
 
     // ── マウス操作 / Mouse shortcuts ────────────────────────────────────────
-    // 実装済みの操作のみ掲載する (Viewport3D::mouse*Event / wheelEvent 準拠)。
+    // 実装済みの操作のみ掲載する (Viewport3D の mouse*Event / wheelEvent / keyPressEvent 準拠)。
     // モック由来の選択/ギズモ/スナップ等は未実装のため表から除外し注記に集約。
     { "geoc_mouse_section", "マウス操作", "Mouse shortcuts" },
     { "geoc_col_op", "操作", "Action" },
@@ -141,12 +141,16 @@ const Tr kTr[] = {
     { "geoc_ms13_k", "ホイール (ダブルクリック=全体表示)",
       "Wheel (double-click = fit view)" },
     { "geoc_ms13_a", "拡大縮小", "Zoom in / out" },
+    { "geoc_ms12_o", "正面ビュー", "Axis views" },
+    { "geoc_ms12_k", "1 / 3 / 7 (3D 表示をクリックしてから)",
+      "1 / 3 / 7 (after clicking the 3D view)" },
+    { "geoc_ms12_a", "YZ / ZX / XY 平面を正面に", "Face the YZ / ZX / XY plane" },
     { "geoc_mouse_todo",
-      "▸ 3D ビュー内での選択・ギズモ移動/回転/スケール・軸ロック・スナップ・"
-      "数字キービュー切替は未実装 (今後追加予定)。ユニットの編集は上の"
+      "▸ 3D ビュー内での選択・ギズモ移動/回転/スケール・軸ロック・スナップは"
+      "未実装 (今後追加予定)。ユニットの編集は上の"
       "「ユニット編集」節を使用してください。",
-      "▸ In-viewport selection, gizmo translate/rotate/scale, axis lock, "
-      "snapping and number-key views are not implemented yet (planned). "
+      "▸ In-viewport selection, gizmo translate/rotate/scale, axis lock "
+      "and snapping are not implemented yet (planned). "
       "Use the Unit transform section above to edit units." },
 
     // ── STEP テセレーション / Tessellation (OCCT) ───────────────────────────
@@ -1686,15 +1690,16 @@ void GeometryTab::insertUnitAfterCurrent(const Geometry &g)
 }
 
 // ── マウス操作 / Mouse shortcuts ────────────────────────────────────────────
-// Viewport3D が実際に処理する 3 操作 (+ダブルクリック) だけを表にする。
+// Viewport3D が実際に処理する 4 操作 (+ダブルクリック) だけを表にする。
 // モックにあった選択/ギズモ/スナップ等は未実装なので掲載せず、注記で明示。
 QWidget *GeometryTab::buildMouseSection()
 {
     auto *s = new SectionBox(I18n::tr("geoc_mouse_section"));
-    static const char *kRows[3] = { "geoc_ms10_", "geoc_ms11_", "geoc_ms13_" };
+    static const char *kRows[4] = { "geoc_ms10_", "geoc_ms11_", "geoc_ms13_",
+                                    "geoc_ms12_" };
     auto *t = makeTable({ I18n::tr("geoc_col_op"), I18n::tr("geoc_col_key"),
-                          I18n::tr("geoc_col_effect") }, 3, s);
-    for (int r = 0; r < 3; ++r) {
+                          I18n::tr("geoc_col_effect") }, 4, s);
+    for (int r = 0; r < 4; ++r) {
         const QString base = QLatin1String(kRows[r]);
         t->setItem(r, 0, textItem(I18n::tr(base + "o")));
         t->setItem(r, 1, textItem(I18n::tr(base + "k")));
