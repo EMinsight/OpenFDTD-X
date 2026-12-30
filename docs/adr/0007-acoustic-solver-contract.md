@@ -102,3 +102,10 @@ ADR-0004 の `AcousticBackend` 案 ({ None, ExternalSolver } の 2 値) は
 `warning:` で始まる行 (`absorption: warning:` のように 1 語の見出しが付いてもよい) に書く。
 GUI は正常終了のあとこの行を画面の実行ログへ写し、件数を状態欄に出す。書かなくても契約
 違反ではない。
+
+## 追記 (2026-12-30): 計算に入った設定を metadata.json で確かめる
+
+GUI は渡した `.ofdx` と `metadata.json` を比べ、入ったと確かめられない設定を画面に出す
+(`AcousticRunner::ignoredSettings`)。結果は採用する (メッシュの室だけは ADR-0019 のとおり採用しない)。
+ソルバーに opt-in の設定を足すときは、使ったことが分かるキーを `metadata.json` にも足し、この関数に
+1 行足す。キーを書かないことは契約違反ではないが、画面には注意が出る。

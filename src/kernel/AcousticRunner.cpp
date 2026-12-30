@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -140,6 +141,82 @@ QString AcousticRunner::resolveSolverForHybrid(AcousticBackend backend)
     return resolveSolverByName(backend);
 }
 
+QStringList AcousticRunner::ignoredSettings(const QJsonObject &acoustic,
+                                            const QJsonObject &metadata,
+                                            AcousticBackend backend)
+{
+    QStringList out;
+    const auto need = [&out](bool wanted, bool applied, const char *key) {
+        if (wanted && !applied) out << QLatin1String(key);
+    };
+    const auto on = [](const QJsonObject &o, const char *key) {
+        return o.value(QLatin1String(key)).toBool(false);
+    };
+    const auto has = [&metadata](const char *key) {
+        return metadata.contains(QLatin1String(key));
+    };
+
+    // ── 両ソルバーが読む設定 ──
+    const bool multi = on(acoustic, "multi_source");
+    need(multi, on(metadata, "multi_source"), "acs_multisrc");
+    need(on(acoustic, "angle_dependent_absorption"),
+         on(metadata, "angle_dependent_absorption"), "acs_angledep");
+
+    bool driven = false, directed = false;
+    const QJsonArray feeds = acoustic.value(QLatin1String("feeds")).toArray();
+    for (int i = 0; i < (multi ? int(feeds.size()) : qMin(1, int(feeds.size()))); ++i) {
+        const QJsonObject f = feeds.at(i).toObject();
+        driven |= f.value(QLatin1String("gain")).toDouble(1.0) != 1.0
+               || f.value(QLatin1String("delay_s")).toDouble(0.0) != 0.0;
+        const QJsonValue d = f.value(QLatin1String("directivity"));
+        directed |= !d.isUndefined() && !d.isNull()
+                 && d.toString() != QLatin1String("omni") && d.toDouble(0.0) != 1.0;
+    }
+    const QJsonObject src =
+        metadata.value(QLatin1String("sources")).toArray().at(0).toObject();
+    need(driven, src.contains(QLatin1String("gain"))
+                     && src.contains(QLatin1String("delay_s")), "acs_ign_feeds");
+    need(directed, src.contains(QLatin1String("directivity"))
+                       || src.contains(QLatin1String("directivity_a")), "acs_feeds_col_dir");
+
+    const bool ga = backend == AcousticBackend::ExternalGeometric;
+    need(!acoustic.value(QLatin1String("obstacles")).toArray().isEmpty(),
+         ga ? has("obstacle_materials")
+            : metadata.value(QLatin1String("geometry_voxels")).toArray().at(0)
+                  .toObject().contains(QLatin1String("boundary_alpha")),
+         "acs_ign_obstacles");
+    const QJsonObject room = acoustic.value(QLatin1String("room")).toObject();
+    const bool mesh = room.value(QLatin1String("mesh")).isObject();
+    need(!mesh && !room.value(QLatin1String("fill")).toArray().isEmpty(),
+         has("room_fill"), "acs_ign_fill");
+
+    if (!ga) {
+        need(on(acoustic, "frequency_dependent_impedance"),
+             on(metadata, "frequency_dependent_impedance"), "acs_fdimp");
+        return out;
+    }
+
+    // ── 幾何音響だけの設定 ──
+    const QJsonObject g = acoustic.value(QLatin1String("ga")).toObject();
+    if (!on(g, "diffraction")) return out;
+    if (!on(metadata, "diffraction")) return out << QStringLiteral("acs_ga_diffr");
+    const int order = g.value(QLatin1String("diffraction_order")).toInt(1);
+    need(order > 1, metadata.value(QLatin1String("diffraction_order")).toInt(0) == order,
+         "acs_ga_difforder");
+    need(order >= 2 && on(g, "diffraction_between_obstacles"),
+         on(metadata, "diffraction_between_obstacles"), "acs_ga_diffrgap");
+    const QJsonValue refl = g.value(QLatin1String("diffraction_reflections"));
+    need(order >= 3 && refl.isDouble(),
+         metadata.value(QLatin1String("diffraction_reflections")).toInt(-1) == refl.toInt(),
+         "acs_ga_diffrefl");
+    // 値は回折した稜線の数 (0 もありうる) なので、キーがあるかだけを見る
+    need(mesh && on(g, "diffraction_room_edges"), has("diffraction_room_edges"),
+         "acs_ga_diffrroom");
+    need(on(g, "diffraction_absorption"), on(metadata, "diffraction_absorption"),
+         "acs_ga_diffrabs");
+    return out;
+}
+
 void AcousticRunner::finish(bool ok)
 {
     // 受け手が結果を読み終えるまで占有を続ける。受け手が次の計算を始めていれば残す
@@ -179,6 +256,7 @@ void AcousticRunner::start(const AcousticRunConfig &cfg)
     }
 
     m_warnings.clear();
+    m_ignored.clear();
     const QString solver = resolveSolver(m_cfg);
     if (solver.isEmpty()) {
         fail(QStringLiteral("acoustic solver not found (searched: explicit "
@@ -282,11 +360,14 @@ void AcousticRunner::onFinished(int exitCode, QProcess::ExitStatus status)
                             "produced in %1").arg(m_cfg.workingDir));
         return;
     }
+    const auto readObject = [](const QString &path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly)
+                   ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    };
+    const QJsonObject meta = readObject(metaPath);
     if (m_cfg.roomMesh) {
-        QFile meta(metaPath);
-        m_roomMeshIgnored = !meta.open(QIODevice::ReadOnly)
-            || !QJsonDocument::fromJson(meta.readAll()).object()
-                    .value(QStringLiteral("room_mesh")).isObject();
+        m_roomMeshIgnored = !meta.value(QStringLiteral("room_mesh")).isObject();
         if (m_roomMeshIgnored) {
             fail(QStringLiteral("the solver ignored the mesh room (no room_mesh in "
                                 "metadata.json) and computed the box around it — "
@@ -294,6 +375,14 @@ void AcousticRunner::onFinished(int exitCode, QProcess::ExitStatus status)
             return;
         }
     }
+
+    // 計算中に画面の設定が変わりうるので、実際に渡したファイル (hall.ofd の隣の
+    // hall.ofdx) と比べる
+    if (!m_cfg.inputFile.isEmpty())
+        m_ignored = ignoredSettings(
+            readObject(wd.absoluteFilePath(m_cfg.inputFile + QLatin1Char('x')))
+                .value(QStringLiteral("acoustic")).toObject(),
+            meta, m_cfg.backend);
 
     // ソルバーは入力の読み替えや対象外の事項を solver.log にだけ書く (標準出力には
     // 出ない)。無音の結果なども含むので、画面のログへ写す

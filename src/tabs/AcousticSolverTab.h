@@ -147,6 +147,7 @@ private:
     int m_hybridPhase = 0;
     bool m_hyBusy = false;           // 合成を計算中 (別スレッド)
     int  m_loadCount = 0;            // 開いたプロジェクトの通し番号 (合成中の切替の検出)
+    QStringList m_hyIgnored;         // 直前の計算 (一括なら 2 本) に入っていない設定の説明
     int  m_hyWarnings = 0;           // 一括実行の 2 本が出した注意の数
 };
 
