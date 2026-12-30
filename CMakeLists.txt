@@ -1251,6 +1251,20 @@ if(BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/cad)
     endif()
 
+    # 最適化タブの「ベイズ」手法 (core/Optimizer の Method::Bayesian)
+    qt_add_executable(ofdx_test_optimize_bayes tests/test_optimize_bayes.cpp)
+    target_include_directories(ofdx_test_optimize_bayes PRIVATE src)
+    target_link_libraries(ofdx_test_optimize_bayes PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_optimize_bayes PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.optimize_bayes COMMAND ofdx_test_optimize_bayes)
+    if(UNIX)
+        set_tests_properties(gui.optimize_bayes PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # Runner の MPI 統合テスト (実カーネルを mpiexec 経由で起動する)。
     # selftest は Runner の純関数だけを見るので、実際に mpiexec を起動して
     # 完走し結果が CPU 実行と一致するところはこちらで見る。実カーネルが
