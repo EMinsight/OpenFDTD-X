@@ -39,6 +39,7 @@ class DomainBar;
 class RightDock;
 class TabNavigator;
 class CenterPane;
+class PageRestyler;
 class Viewport3D;
 class PlotPanel;
 class EvViewer;
@@ -127,6 +128,7 @@ private:
     UiStyle  m_uiStyle = UiStyle::Classic;
     UiTheme  m_uiTheme = UiTheme::Light;
     Density  m_density = Density::Normal;
+    QString  m_shownLook;            // 当ててある (スタイル, テーマ, 密度)。空 = まだ
 
     // ONN 光活性化: カーネルログ "ONN: A_eff = ... [m^2]" から抽出した
     // 実効断面積 (解析解の重ね描き用)。実行開始時に 0 へリセット。
@@ -145,6 +147,7 @@ private:
     TabNavigator   *m_nav = nullptr;
     CenterPane     *m_center = nullptr;
     QStackedWidget *m_pages = nullptr;
+    PageRestyler   *m_restyler = nullptr;    // 見えていないページの塗り直しを延ばす
     RightDock      *m_rightDock = nullptr;
     Viewport3D     *m_viewport = nullptr;
     PlotPanel      *m_plotPanel = nullptr;

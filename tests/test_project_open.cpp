@@ -5,6 +5,7 @@
 // 測らず、時間を決めている回数を数える :
 //   - 当て直しの回数            … 本体の窓に届く QEvent::StyleChange の数
 //   - 1 つのウィジェットが塗り直される回数 … 全部に届いた数 / ウィジェットの数
+//   - 見えていないページに届く回数  … ドメインの切り替えでは 0、開いたときに 1
 //   - 読み込みの通知の回数と順番 (loaded / domainChanged / changed)
 // 当て直さない場合でも、ドメイン別のアクセント色が正しく出ていること、名前を並べる
 // コンボの幅が開いたプロジェクトに合うことも見る。
@@ -14,6 +15,7 @@
 #include <QEvent>
 #include <QFontMetrics>
 #include <QImage>
+#include <QScrollArea>
 #include <QSettings>
 #include <QStyleFactory>
 #include <QStyleHints>
@@ -24,11 +26,14 @@
 #include <cstdio>
 
 #include "MainWindow.h"
+#include "TabNavigator.h"
 #include "Theme.h"
 #include "core/Domain.h"
 #include "core/Project.h"
 #include "core/ProjectTemplates.h"
 #include "tabs/AnalysisGroupsTab.h"
+#include "tabs/GeometryTab.h"
+#include "tabs/MaterialTab.h"
 #include "tabs/UltrasoundTab.h"
 
 using namespace ofd;
@@ -80,6 +85,21 @@ constexpr int kOneApply = 2;
 // 差し替え (QApplication::setStyleSheet だけ) だと、階層の深さの分だけ重なって
 // 10 を超える
 constexpr double kOneApplyPerWidget = 4.0;
+// 起動で 1 つのウィジェットに届く数 (実測 2.3)
+constexpr double kStartPerWidget = 2.8;
+
+// 実際に届いた StyleChange を数える (アプリのフィルタが止めたものは来ない)
+class StyleSpy : public QObject
+{
+public:
+    explicit StyleSpy(QWidget *w) { w->installEventFilter(this); }
+    int count = 0;
+    bool eventFilter(QObject *, QEvent *e) override
+    {
+        if (e->type() == QEvent::StyleChange) ++count;
+        return false;
+    }
+};
 
 // 塗り直しの回数の判定。外れたときは数も出す (OS と Qt の版で事情が違うため)
 void checkApplies(const CountingApp &app, bool cond, const char *step, const char *what)
@@ -186,6 +206,9 @@ int main(int argc, char **argv)
     check(app.allWidgets().size() > 5000, "start", "the window has its tabs");
     checkApplies(app, app.onWindow == 0, "start",
                  "the style sheet set before the window is not applied again");
+    // ページを親なしで作って後から入れると、入れるたびに中が全部塗り直され 3.3 になる
+    checkApplies(app, app.perWidget() < kStartPerWidget, "start",
+                 "the pages are built inside the window, not restyled when added");
     checkAccent(w, Domain::EM, UiTheme::Light, "start");
     app.button = w.findChild<QToolButton *>(QStringLiteral("primaryAction"));
 
@@ -275,6 +298,45 @@ int main(int argc, char **argv)
     };
     check(fits(mats), "long names", "the list of materials is as wide as the names");
     check(fits(recv), "long names", "the list of receivers is as wide as the names");
+
+    // ── 見えていないページの塗り直しは、開くときまで延ばす ─────────────────
+    // どちらのドメインにもあるページで見る。中の部品 (ページの中身) に届くかを数える
+    auto *nav = w.findChild<TabNavigator *>();
+    auto *shownPage = qobject_cast<QScrollArea *>(w.findChild<GeometryTab *>());
+    auto *hiddenPage = qobject_cast<QScrollArea *>(w.findChild<MaterialTab *>());
+    check(nav && shownPage && hiddenPage && shownPage->widget() && hiddenPage->widget(),
+          "hidden page", "the pages are there");
+    if (!nav || !shownPage || !hiddenPage) return 1;
+    const auto settleOn = [&](const char *key) {
+        const bool ok = nav->selectKey(QString::fromLatin1(key));
+        settle();
+        return ok;
+    };
+    check(settleOn("material") && settleOn("geometry"), "hidden page", "both pages open");
+    {
+        StyleSpy shown(shownPage->widget()), hidden(hiddenPage->widget());
+        w.setDomain(Domain::EM);
+        settle();
+        check(shownPage->isVisible() && shown.count == kOneApply, "hidden page",
+              "the page on screen is restyled at once");
+        check(hidden.count == 0, "hidden page", "a page that is not shown waits");
+        settleOn("material");
+        check(hiddenPage->isVisible() && hidden.count == 1, "hidden page",
+              "it is restyled once when it is opened");
+        settleOn("geometry");
+        settleOn("material");
+        check(hidden.count == 1, "hidden page", "and not again after that");
+        settleOn("geometry");
+        // 寸法も変わる変更 (密度) は延ばさない
+        shown.count = hidden.count = 0;
+        w.setThemeOverride(UiStyle::Classic, UiTheme::Light, Density::Compact);
+        settle();
+        check(shown.count == kOneApply && hidden.count == kOneApply, "hidden page",
+              "a change of density reaches every page at once");
+        w.setThemeOverride(UiStyle::Classic, UiTheme::Light, Density::Normal);
+        w.setDomain(Domain::Acoustic);
+        settle();
+    }
 
     // ── ドメイン・テーマの切り替え : 今までどおり配色が変わる ───────────────
     app.reset();

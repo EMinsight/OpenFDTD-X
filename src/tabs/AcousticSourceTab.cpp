@@ -2305,6 +2305,9 @@ void AcousticSourceTab::refreshArray()
 {
     if (!m_arrCovTable) return;
     const AcousticOpts::LineArray &s = m_p->acoustic().lineArray;
+    // 客席の計算は 7 帯域で 0.2 秒かかるので、同じ設定なら計算し直さない (起動で 3 回、
+    // ドメインを切り替えるたびに 1 回呼ばれる)
+    const bool same = m_arrFromModel && m_arrShown == s;
     const bool outer = m_updating;
     m_updating = true;
     const auto text = [](double v) { return QString::number(v, 'g', 6); };
@@ -2315,7 +2318,8 @@ void AcousticSourceTab::refreshArray()
     for (double v : s.splay_deg) splay << text(v);
     m_arrSplay->setText(splay.join(QStringLiteral(", ")));
     m_arrSteer->setChecked(s.steerAuto);
-    m_arrSteerDeg->setText(text(s.steer_deg));
+    if (!(same && s.steerAuto))              // 自動のときは計算した向きが入っている
+        m_arrSteerDeg->setText(text(s.steer_deg));
     m_arrNear->setValue(s.near_m);
     m_arrFar->setValue(s.far_m);
     m_arrUniform->setValue(s.uniform_dB);
@@ -2331,7 +2335,9 @@ void AcousticSourceTab::refreshArray()
     m_subRev->setChecked(s.subReverse);
     m_subDelay->setText(text(s.subDelay_ms));
     m_updating = outer;
+    if (same) return;
     updateArray();
+    m_arrFromModel = true;
 }
 
 namespace {
@@ -2372,6 +2378,7 @@ void AcousticSourceTab::updateArray()
     if (!m_arrPlot || !m_arrTable || !m_arrCovTable) return;
     const AcousticOpts::LineArray &s = m_p->acoustic().lineArray;
     m_arrShown = s;
+    m_arrFromModel = false;                  // 入力欄から来たとき。モデルからなら呼んだ側が立てる
     const acoustics::AudienceLine seats = audienceOf(s);
     acoustics::ArrayAir air;
     air.temperature_C = s.temperature_C;
@@ -2488,6 +2495,7 @@ void AcousticSourceTab::updateArray()
         for (int b = 0; b < 7; ++b) {
             std::vector<double> g;
             if (s.airCompensation) g = acoustics::airCompensationDb(els, seats, air, table[b]);
+            clearVectorState();
             const acoustics::AudienceLevels a = acoustics::audienceLevels(els, spacing, seats, air, table[b], g);
             const double dx = seats.far_m - els.front().x, dz = seats.topHeight_m - seats.earFar_m;
             const bool ok = a.spreadDb() <= s.uniform_dB;
