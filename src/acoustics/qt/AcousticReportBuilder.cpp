@@ -18,11 +18,11 @@ const bool s_i18n = [] {
     ofd::I18n::reg("rep_rir_file",   "実測 RIR",          "Measured RIR");
     ofd::I18n::reg("rep_voice_file", "歌唱音源",          "Singing source");
     ofd::I18n::reg("rep_calib",      "校正状態",          "Calibration");
-    ofd::I18n::reg("rep_calib_abs",  "Absolute (絶対 SPL 換算あり)",
+    ofd::I18n::reg("rep_calib_abs",  "絶対値 (絶対 SPL へ換算)",
                                      "Absolute (SPL conversion available)");
-    ofd::I18n::reg("rep_calib_rel",  "Relative (相対レベルのみ)",
+    ofd::I18n::reg("rep_calib_rel",  "相対レベルのみ",
                                      "Relative (relative levels only)");
-    ofd::I18n::reg("rep_calib_unc",  "Uncalibrated (未校正)",
+    ofd::I18n::reg("rep_calib_unc",  "未校正",
                                      "Uncalibrated");
     ofd::I18n::reg("rep_calib_off",  "校正オフセット",    "Calibration offset");
     // G (音の強さ) の分母 (ISO 3382-1 A.2.6)

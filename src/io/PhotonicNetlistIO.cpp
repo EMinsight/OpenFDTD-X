@@ -1,6 +1,8 @@
 // PhotonicNetlistIO.cpp — 光回路のネットリスト (gdsfactory / SiEPIC .spi)
 #include "PhotonicNetlistIO.h"
 
+#include "../core/PhotonicElements.h"
+
 #include <QFile>
 #include <QHash>
 #include <QJsonDocument>
@@ -180,6 +182,20 @@ struct Edge { Pin a, b; };
 // 表の書式は「素子.端子」なので、素子名の中のドットは置き換える
 QString nodeName(QString s) { return s.trimmed().replace('.', '_'); }
 
+// 素子の種類は部品名から推測し、長さはファイルにあるものだけを入れる
+void addElement(const QString &name, const QString &component,
+                const QMap<QString, double> &v, PhotonicNetlist &out)
+{
+    PhotonicElementRow r = pelem::guess(nodeName(name), component);
+    const optics::PartKind k = pelem::kindOf(r.type);
+    if (k == optics::PartKind::Waveguide) r.length_um = v.value(QStringLiteral("length"), r.length_um);
+    if (k == optics::PartKind::Mzi) r.length_um = v.value(QStringLiteral("delta"), r.length_um);
+    if (k == optics::PartKind::Unknown && !component.isEmpty())
+        out.warnings << QStringLiteral("素子 %1 の種類 (%2) が分かりません。表で選んでください")
+                            .arg(r.name, component);
+    out.elements << r;
+}
+
 void finish(QVector<Edge> edges, const QVector<QPair<QString, Pin>> &ports,
             PhotonicNetlist &out)
 {
@@ -278,7 +294,23 @@ bool fromTree(const QVariant &root, PhotonicNetlist &out, QString *err)
         return false;
     }
     if (out.cell.isEmpty()) out.cell = m.value(QStringLiteral("name")).toString();
-    out.instances = m.value(QStringLiteral("instances")).toMap().size();
+    const QVariantMap inst = m.value(QStringLiteral("instances")).toMap();
+    out.instances = inst.size();
+    for (auto it = inst.cbegin(); it != inst.cend(); ++it) {
+        const QVariantMap i = it.value().toMap();
+        const QVariantMap info = i.value(QStringLiteral("info")).toMap();
+        const QVariantMap set = i.value(QStringLiteral("settings")).toMap();
+        QMap<QString, double> v;           // gdsfactory の長さは μm
+        const auto num = [&v](const QVariantMap &from, const char *key, const char *to) {
+            bool ok = false;
+            const double d = from.value(QString::fromLatin1(key)).toDouble(&ok);
+            if (ok && !v.contains(QString::fromLatin1(to))) v[QString::fromLatin1(to)] = d;
+        };
+        num(info, "length", "length");
+        num(set, "length", "length");
+        num(set, "delta_length", "delta");
+        addElement(it.key(), i.value(QStringLiteral("component")).toString(), v, out);
+    }
     QVector<Edge> edges;
     int badPins = 0;
     auto add = [&](const QVariant &a, const QVariant &b) {
@@ -309,7 +341,7 @@ bool fromTree(const QVariant &root, PhotonicNetlist &out, QString *err)
 // ── SPICE 形式 (.spi) ───────────────────────────────────────────────────────
 bool fromSpice(const QByteArray &text, PhotonicNetlist &out, QString *err)
 {
-    struct Inst { QString name, model; QStringList nets; };
+    struct Inst { QString name, model; QStringList nets; double length_m; };
     struct Cell { QString name; QStringList ports; QVector<Inst> inst; };
     QStringList lines;
     for (QString s : QString::fromUtf8(text).split('\n')) {
@@ -337,7 +369,17 @@ bool fromSpice(const QByteArray &text, PhotonicNetlist &out, QString *err)
         } else if (head == QLatin1String(".ends")) {
             if (stack.size() > 1) stack.removeLast();
         } else if (!head.startsWith('.') && t.size() >= 3) {
-            cells[stack.last()].inst << Inst{ t[0], t.last(), t.mid(1, t.size() - 2) };
+            // 長さは m (SPICE の接尾辞が付くことがある)
+            static const QRegularExpression len(
+                QStringLiteral("\\s(?:wg_)?length\\s*=\\s*\"?([-+.\\deE]+)([umn]?)\\b"));
+            const QRegularExpressionMatch lm = len.match(l);
+            const QString unit = lm.captured(2);
+            const double scale = unit == "u" ? 1e-6 : unit == "n" ? 1e-9
+                                 : unit == "m" ? 1e-3 : 1.0;
+            bool ok = false;
+            const double d = lm.captured(1).toDouble(&ok) * scale;
+            cells[stack.last()].inst << Inst{ t[0], t.last(), t.mid(1, t.size() - 2),
+                                              ok ? d : -1.0 };
         }
     }
     QSet<QString> used;
@@ -355,6 +397,11 @@ bool fromSpice(const QByteArray &text, PhotonicNetlist &out, QString *err)
     const Cell &c = cells[top];
     out.cell = c.name;
     out.instances = c.inst.size();
+    for (const Inst &i : c.inst) {
+        QMap<QString, double> v;
+        if (i.length_m >= 0.0) v[QStringLiteral("length")] = i.length_m * 1e6;
+        addElement(i.name, i.model, v, out);
+    }
     QHash<QString, QVector<Pin>> net;
     QStringList order;
     for (const Inst &i : c.inst)

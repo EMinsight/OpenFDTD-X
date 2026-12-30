@@ -1,5 +1,7 @@
 // CabinAcousticsTab.cpp
 #include "CabinAcousticsTab.h"
+#include "CabinResponsePanel.h"
+#include "TransferPathPanel.h"
 #include "../core/Project.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
@@ -121,9 +123,9 @@ const bool s_i18n = [] {
               "used as a size (the model is flat).");
     I18n::reg("cab_cad_step",
               "STEP / IGES は読めません (CAD カーネルが要ります)。"
-              "STL / OBJ / PLY へ変換してから取り込んでください。",
+              "STL / OBJ / PLY / 3MF へ変換してから取り込んでください。",
               "STEP / IGES cannot be read (that needs a CAD kernel). Convert "
-              "to STL / OBJ / PLY first.");
+              "to STL / OBJ / PLY / 3MF first.");
     I18n::reg("cab_cad_done",
               "%1 から寸法を取りました (三角形 %2 枚、L×W×H = %3 × %4 × %5 m)。"
               "外接直方体なので、実際の車室より大きめに出ます。",
@@ -157,9 +159,9 @@ const bool s_i18n = [] {
     I18n::reg("cab_h_order", "次数 (nx,ny,nz)", "Order (nx,ny,nz)");
     I18n::reg("cab_h_freq", "周波数 [Hz]", "Frequency [Hz]");
     I18n::reg("cab_h_kind", "種別", "Type");
-    I18n::reg("cab_kind_axial", "軸 (axial)", "Axial");
-    I18n::reg("cab_kind_tang", "接線 (tangential)", "Tangential");
-    I18n::reg("cab_kind_obl", "斜め (oblique)", "Oblique");
+    I18n::reg("cab_kind_axial", "軸", "Axial");
+    I18n::reg("cab_kind_tang", "接線", "Tangential");
+    I18n::reg("cab_kind_obl", "斜め", "Oblique");
     I18n::reg("cab_mode_summary",
               "音速 c = %1 m/s (%2 ℃) / 容積 V = %3 m³ / "
               "%4 Hz 以下のモード数 %5 (表示 %6) / 最低次モード %7 Hz",
@@ -186,8 +188,8 @@ const bool s_i18n = [] {
               "Driver ear-position SPL (dB(A))");
     I18n::reg("cab_m_ai", "AI (会話明瞭度指数)",
               "AI (articulation index)");
-    I18n::reg("cab_m_loud", "Loudness (ISO 532-1)", "Loudness (ISO 532-1)");
-    I18n::reg("cab_m_sharp", "Sharpness / Roughness (音質評価)",
+    I18n::reg("cab_m_loud", "ラウドネス (ISO 532-1)", "Loudness (ISO 532-1)");
+    I18n::reg("cab_m_sharp", "シャープネス・ラフネス (音質評価)",
               "Sharpness / Roughness (sound quality)");
     I18n::reg("cab_h_metric", "指標", "Metric");
     I18n::reg("cab_h_value", "値", "Value");
@@ -204,7 +206,7 @@ const bool s_i18n = [] {
               "1/3 オクターブ帯域スペクトル (ISO 532-1 の実装は未着手)",
               "Third-octave spectrum (ISO 532-1 not implemented)");
     I18n::reg("cab_need_sharp",
-              "同スペクトル (Sharpness / Roughness の実装は未着手)",
+              "同スペクトル (シャープネス・ラフネスの実装は未着手)",
               "The same spectrum (sharpness / roughness not implemented)");
     I18n::reg("cab_metrics_note",
               "▸ いずれも未計算です — 車室の構造振動+音響連成解析が未実装のため、"
@@ -217,9 +219,7 @@ const bool s_i18n = [] {
               "unsupported comparisons are never displayed. The Value column "
               "fills in once a coupled analysis or a calibrated measurement "
               "provides results.");
-    I18n::reg("cab_aural_btn", "🎧 車内音の可聴化", "🎧 Auralize cabin sound");
-    I18n::reg("cab_tpa_btn", "📊 寄与度分析 (TPA)",
-              "📊 Contribution analysis (TPA)");
+    I18n::reg("cab_tpa_section", "伝達経路解析 (TPA)", "Transfer path analysis (TPA)");
     // 対策検討
     I18n::reg("cab_meas_section", "対策検討", "Countermeasures");
     I18n::reg("cab_h_meas", "対策", "Countermeasure");
@@ -292,14 +292,11 @@ const bool s_i18n = [] {
               "下の「騒音源の寄与」(チェックした源のレベルを合成しています)",
               "the contribution table below, which sums the levels of the "
               "ticked sources");
-    I18n::reg("cab_uw_cad", "吸音内装のチェック (吸音率のデータが要ります)",
-              "the absorbing-trim check boxes (they need absorption "
-              "coefficient data)");
     I18n::reg("cab_uw_cad_ok",
-              "3D モデル (STL / OBJ / PLY の外接直方体を寸法に使います) と、"
-              "下の音響モード計算",
-              "the 3D model (the bounding box of an STL / OBJ / PLY becomes "
-              "the size) and the modal calculation below");
+              "▸ 3D モデル (STL / OBJ / PLY / 3MF) は、外接直方体を下の寸法に使います。吸音内装は「車室の周波数応答」に効きます。",
+              "▸ The bounding box of the 3D model (STL / OBJ / PLY / 3MF) becomes the size below. The interior absorption acts on "
+              "“Cabin frequency response”.");
+    I18n::reg("cab_resp_section", "車室の周波数応答 (直方体近似)", "Cabin frequency response (rectangular approximation)");
     return true;
 }();
 
@@ -487,14 +484,16 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     m_absCarpet = makeCheck(I18n::tr("cab_abs_carpet"), true, sc);
     m_absDoor   = makeCheck(I18n::tr("cab_abs_door"),   true, sc);
     m_absSeat   = makeCheck(I18n::tr("cab_abs_seat"),   true, sc);
+    m_absRoof->setObjectName("cab_abs_roof");
+    m_absCarpet->setObjectName("cab_abs_carpet");
+    m_absDoor->setObjectName("cab_abs_door");
+    m_absSeat->setObjectName("cab_abs_seat");
     sc->form()->addRow(I18n::tr("cab_absorb"),
                        checkRow({ m_absRoof, m_absCarpet, m_absDoor,
                                   m_absSeat }));
     m_cadInfo = makeHint(QString(), sc);
     sc->vbox()->addWidget(m_cadInfo);
-    // 吸音内装のチェックはまだどこにも読まれない (3D モデルは取り込んで
-    // 外接直方体を寸法に使う — 下の音響モード計算へ効く)
-    sc->vbox()->addWidget(tabhelp::unwiredNote(sc, I18n::tr("cab_uw_cad"), I18n::tr("cab_uw_cad_ok")));
+    sc->vbox()->addWidget(makeHint(I18n::tr("cab_uw_cad_ok"), sc));
     v->addWidget(sc);
 
     // ── 車室音響モード (直方体近似の厳密解) ────────────────────────────────
@@ -505,6 +504,7 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     m_modal = makeCheck(I18n::tr("cab_modal"), true, smd);
     smd->form()->addRow(I18n::tr("cab_modal_row"), m_modal);
     m_dimL = numEdit("2.40", smd);
+    m_dimL->setObjectName("cab_dim_l");
     m_dimW = numEdit("1.45", smd);
     m_dimH = numEdit("1.15", smd);
     smd->form()->addRow(I18n::tr("cab_dim_l"), unitRow(m_dimL, "m", smd));
@@ -513,6 +513,7 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     m_temp = numEdit("20", smd);
     smd->form()->addRow(I18n::tr("cab_temp"), unitRow(m_temp, "℃", smd));
     m_fmax = numEdit("200", smd);
+    m_fmax->setObjectName("cab_fmax");
     smd->form()->addRow(I18n::tr("cab_fmax"), unitRow(m_fmax, "Hz", smd));
     m_modeTable = makeTable({ I18n::tr("cab_h_order"), I18n::tr("cab_h_freq"),
                               I18n::tr("cab_h_kind") }, 0, smd, 220);
@@ -521,6 +522,12 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     smd->vbox()->addWidget(m_modeSummary);
     smd->vbox()->addWidget(makeHint(I18n::tr("cab_mode_src"), smd));
     v->addWidget(smd);
+
+    // ── 車室の周波数応答 (吸音内装込み) ─────────────────────────────────────
+    auto *sr = new SectionBox(I18n::tr("cab_resp_section"), body);
+    m_response = new CabinResponsePanel(sr);
+    sr->vbox()->addWidget(m_response);
+    v->addWidget(sr);
 
     // ── 評価 ────────────────────────────────────────────────────────────────
     auto *se = new SectionBox(I18n::tr("cab_metrics_section"), body);
@@ -537,16 +544,12 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
                                 I18n::tr("cab_h_need") }, 0, se, 120);
     se->vbox()->addWidget(m_metricTable);
     se->vbox()->addWidget(makeHint(I18n::tr("cab_metrics_note"), se));
-    auto *hBtn = new QHBoxLayout();
-    auto *auralBtn = new QPushButton(I18n::tr("cab_aural_btn"), se);
-    auto *tpaBtn   = new QPushButton(I18n::tr("cab_tpa_btn"), se);
-    tabhelp::markNotImplemented(auralBtn, I18n::tr(tabhelp::notimpl::kEngine));
-    tabhelp::markNotImplemented(tpaBtn, I18n::tr(tabhelp::notimpl::kEngine));
-    hBtn->addWidget(auralBtn);
-    hBtn->addWidget(tpaBtn);
-    hBtn->addStretch(1);
-    se->vbox()->addLayout(hBtn);
     v->addWidget(se);
+
+    // ── 伝達経路解析 (CSV から) ─────────────────────────────────────────────
+    auto *stp = new SectionBox(I18n::tr("cab_tpa_section"), body);
+    stp->vbox()->addWidget(new TransferPathPanel(stp));
+    v->addWidget(stp);
 
     // ── 対策検討 ────────────────────────────────────────────────────────────
     auto *sw = new SectionBox(I18n::tr("cab_meas_section"), body);
@@ -666,6 +669,8 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
         connect(e, &QLineEdit::textChanged, this,
                 &CabinAcousticsTab::updateModes);
     connect(m_modal, &QCheckBox::toggled, this, &CabinAcousticsTab::updateModes);
+    for (QCheckBox *c : { m_absRoof, m_absCarpet, m_absDoor, m_absSeat })
+        connect(c, &QCheckBox::toggled, this, &CabinAcousticsTab::updateModes);
 
     // 評価: どの指標を対象にするかで表の行が変わる (値は常に未計算)
     for (QCheckBox *c : { m_mSpl, m_mAi, m_mLoudness, m_mSharpness })
@@ -695,6 +700,21 @@ void CabinAcousticsTab::refresh()
 void CabinAcousticsTab::updateModes()
 {
     m_modeTable->setRowCount(0);
+    {
+        CabinResponsePanel::Room room;
+        bool ok = false;
+        const double t0 = m_temp->text().toDouble(&ok);
+        room.size_m[0] = m_dimL->text().toDouble();
+        room.size_m[1] = m_dimW->text().toDouble();
+        room.size_m[2] = m_dimH->text().toDouble();
+        room.c_mps = ok ? rm::soundSpeed(t0) : 0.0;
+        room.fMax_Hz = m_fmax->text().toDouble();
+        room.roof = m_absRoof->isChecked();
+        room.carpet = m_absCarpet->isChecked();
+        room.door = m_absDoor->isChecked();
+        room.seat = m_absSeat->isChecked();
+        m_response->setRoom(room);
+    }
 
     if (!m_modal->isChecked()) {
         m_modeTable->setEnabled(false);

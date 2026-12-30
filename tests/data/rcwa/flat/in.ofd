@@ -1,0 +1,13 @@
+OpenRCWA 4 2
+title = flat
+xmesh = 0 10 1
+ymesh = 0 10 1
+zmesh = 0 10 1
+feed = Z 0.5 0.5 0.5 1 0 50
+frequency1 = 4.0e14 5.0e14 4
+rcwa = 1 500e-9
+rcwalayer = 1 1 1 0
+rcwalayer = -10 -10 1 2000e-9 2 2
+rcwalayer = 1 1 1 0
+rcwaincidence = 50 0
+end

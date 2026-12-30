@@ -1,6 +1,10 @@
 // I18n.cpp
 #include "I18n.h"
 
+#include <QCoreApplication>
+#include <QLibraryInfo>
+#include <QTranslator>
+
 using namespace ofd;
 
 I18n &I18n::instance() { static I18n inst; return inst; }
@@ -8,6 +12,58 @@ I18n &I18n::instance() { static I18n inst; return inst; }
 I18n::I18n() { loadTables(); }
 
 void I18n::setLanguage(const QString &lang) { m_lang = lang; }
+
+namespace {
+// Qt の標準ボタンと編集メニューの訳。原文は Qt のソースの文字列 (& は下線)
+class QtWords : public QTranslator {
+public:
+    using QTranslator::QTranslator;
+    bool isEmpty() const override { return false; }
+    QString translate(const char *context, const char *source, const char *, int) const override
+    {
+        static const QHash<QString, QString> table = {
+            { "OK", "OK" },                        { "&OK", "OK" },
+            { "Cancel", "キャンセル" },            { "&Cancel", "キャンセル" },
+            { "Close", "閉じる" },                 { "&Close", "閉じる" },
+            { "Save", "保存" },                    { "&Save", "保存" },
+            { "Save All", "すべて保存" },          { "Open", "開く" },
+            { "&Open", "開く" },                   { "&Yes", "はい(&Y)" },
+            { "Yes to &All", "すべてはい(&A)" },   { "&No", "いいえ(&N)" },
+            { "N&o to All", "すべていいえ(&O)" },  { "Abort", "中止" },
+            { "Retry", "再試行" },                 { "Ignore", "無視" },
+            { "Discard", "破棄" },                 { "Don't Save", "保存しない" },
+            { "Help", "ヘルプ" },                  { "Apply", "適用" },
+            { "Reset", "リセット" },               { "Restore Defaults", "既定に戻す" },
+            { "Show Details...", "詳細を表示..." },{ "Hide Details...", "詳細を隠す..." },
+            { "&Undo", "元に戻す(&U)" },           { "&Redo", "やり直し(&R)" },
+            { "Cu&t", "切り取り(&T)" },            { "&Copy", "コピー(&C)" },
+            { "&Paste", "貼り付け(&P)" },          { "Delete", "削除" },
+            { "Select All", "すべて選択" },        { "&Select All", "すべて選択(&A)" },
+            { "&Step up", "増やす(&S)" },          { "Step &down", "減らす(&D)" },
+            { "Look in:", "場所:" },               { "File &name:", "ファイル名(&N):" },
+            { "Files of type:", "ファイルの種類:" },{ "Directory:", "フォルダー:" },
+            { "&Choose", "選択(&C)" },             { "Name", "名前" },
+            { "Size", "サイズ" },                  { "Type", "種類" },
+            { "Date Modified", "更新日時" },
+        };
+        if (!context || context[0] != 'Q' || !source) return QString();   // Qt の文言だけ
+        return table.value(QString::fromUtf8(source));
+    }
+};
+} // namespace
+
+void I18n::installQtTranslation()
+{
+    if (m_lang == QLatin1String("en") || !qApp) return;
+    // 後から入れた方が先に引かれるので、内蔵の表 → Qt に付属する訳の順
+    QCoreApplication::installTranslator(new QtWords(qApp));
+    auto *own = new QTranslator(qApp);
+    const QString dir = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
+    if (own->load(QStringLiteral("qtbase_ja"), dir) || own->load(QStringLiteral("qt_ja"), dir))
+        QCoreApplication::installTranslator(own);
+    else
+        delete own;
+}
 
 void I18n::reg(const char *key, const char *ja, const char *en) {
     auto &I = instance();
@@ -185,10 +241,10 @@ void I18n::loadTables() {
     add("ge_shape_51", "円錐台 (X軸)", "Cone (X)");
     add("ge_shape_52", "円錐台 (Y軸)", "Cone (Y)");
     add("ge_shape_53", "円錐台 (Z軸)", "Cone (Z)");
-    add("ge_import", "3Dモデル取込 (STL/OBJ/PLY)",
-        "3D model import (STL/OBJ/PLY)");
-    add("ge_import_btn", "モデルを取り込む… (STEP/IGES/STL/OBJ/PLY)",
-        "Import a model… (STEP/IGES/STL/OBJ/PLY)");
+    add("ge_import", "3Dモデル取込 (STL/OBJ/PLY/3MF)",
+        "3D model import (STL/OBJ/PLY/3MF)");
+    add("ge_import_btn", "モデルを取り込む… (STEP/IGES/STL/OBJ/PLY/3MF)",
+        "Import a model… (STEP/IGES/STL/OBJ/PLY/3MF)");
     add("ge_import_hint",
         "モデルを取り込み後「ボクセル化」で現在のメッシュへ階段近似変換します。",
         "After import, press Voxelize to staircase-map the mesh onto the grid.");
@@ -196,7 +252,7 @@ void I18n::loadTables() {
     add("ge_voxel_mat", "材質番号", "Material id");
     add("ge_voxelize_hint",
         "「ボクセル化」で各セル中心の内外判定 (レイキャスト) を行い、占有セルを"
-        "直方体ユニットとして追加します。より高精度な共形/winding number 判定は"
+        "直方体ユニットとして追加します。より高精度な共形・巻き数による判定は"
         "-DUSE_LIBIGL=ON で拡張できます。",
         "Voxelize runs an inside/outside ray-cast per cell centre and adds the "
         "occupied cells as brick units. Build with -DUSE_LIBIGL=ON for "
@@ -731,7 +787,7 @@ void I18n::loadTables() {
         " (分散カーブが必要な場合は波長を変えて再追加)。",
         "Evaluates n at the centre of the optical wavelength range and adds a "
         "normal medium with εr = n².");
-    add("gc_abbe", "ガラスマップ / Abbe Diagram (nd vs vd)",
+    add("gc_abbe", "ガラスマップ (屈折率 nd とアッベ数 vd)",
         "Glass map / Abbe diagram (nd vs vd)");
     add("gc_abbe_hint",
         "横軸=アッベ数 vd (右ほど低分散)、縦軸=屈折率 nd。色消しレンズ設計の選定図。"
@@ -796,7 +852,7 @@ void I18n::loadTables() {
         "音場の質を決めます (シューボックス鏡像法)。",
         "Direct sound and first-order reflections at the receiver (shoebox "
         "image-source method). The early-reflection pattern shapes the sound field.");
-    add("ra_reflectogram", "反射音列 / Reflectogram", "Reflectogram");
+    add("ra_reflectogram", "反射音列", "Reflectogram");
     add("ra_time_ms", "時間 [ms]", "time [ms]");
     add("ra_level_db", "レベル [dB]", "level [dB]");
     add("ra_refl_section", "反射音解析", "Reflection analysis");
@@ -1264,17 +1320,18 @@ void I18n::loadTables() {
         "In-app drawing of 3-D figures (.ev3) is not implemented — choose the external viewer or the HTML output.");
     add("ev_open2d", "ev2d を開く", "Open ev2d");
     add("ev_open3d", "ev3d を開く", "Open ev3d");
+    add("ev_nolaunch", "%1 を起動できませんでした", "cannot launch %1");
     add("ev_nofile", "出力ファイルが見つかりません。先にポスト処理を実行してください。",
         "No output file found. Run post-processing first.");
 
     // ── カテゴリ付き左ナビ (app.jsx LeftDock 相当) ──────────────────────────
-    add("cat_setup",   "セットアップ / Setup",  "Setup");
-    add("cat_library", "ライブラリ / Library",  "Library");
+    add("cat_setup",   "セットアップ",  "Setup");
+    add("cat_library", "ライブラリ",  "Library");
     // 応用: ドメイン固有の応用解析タブ (ライブラリ = 部品・素材のカタログ、
     // 応用 = それを使って解く用途別のワークフロー、という切り分け)。
-    add("cat_apps",    "応用 / Applications",   "Applications");
-    add("cat_solve",   "解析 / Solve",          "Solve");
-    add("cat_post",    "ポスト / Post",         "Post");
+    add("cat_apps",    "応用",   "Applications");
+    add("cat_solve",   "解析",          "Solve");
+    add("cat_post",    "ポスト",         "Post");
     add("cat_dom_em",         "電磁ドメイン", "EM domain");
     add("cat_dom_optical",    "光ドメイン",   "Optical domain");
     add("cat_dom_acoustic",   "音響ドメイン", "Acoustic domain");
@@ -1295,11 +1352,11 @@ void I18n::loadTables() {
     add("nav_mesh",         "メッシュ詳細",   "Mesh detail");
     add("nav_perface",      "境界面詳細",     "Per-face BC");
     add("nav_components",   "コンポーネント", "Components");
-    add("nav_matexplorer",  "🔬 材料Explorer", "🔬 Material Explorer");
+    add("nav_matexplorer",  "🔬 材料エクスプローラー", "🔬 Material Explorer");
     add("nav_glasscatalog", "🔷 ガラスカタログ", "🔷 Glass Catalog");
-    add("nav_lens",         "Lens",           "Lens");
-    add("nav_layoutgds",    "GDS",            "GDS");
-    add("nav_schematic",    "Schematic",      "Schematic");
+    add("nav_lens",         "レンズ",           "Lens");
+    add("nav_layoutgds",    "レイアウト (GDS)",            "GDS");
+    add("nav_schematic",    "光回路図",      "Schematic");
     add("nav_photonics",    "FDTD/RCWA/BPM/FMM", "FDTD/RCWA/BPM/FMM");
     add("nav_modesolver",   "〓 モードソルバ FDE", "〓 Mode Solver FDE");
     add("nav_acsource",     "🎤 音源/WAV/指向性", "🎤 Source/WAV/Directivity");
@@ -1328,7 +1385,7 @@ void I18n::loadTables() {
     add("nav_displayopt", "👓 ディスプレイAR/VR", "👓 Display AR/VR");
     add("nav_tidy3d",       "☁ tidy3d",       "☁ tidy3d");
     add("nav_analysisgroups", "解析グループ", "Analysis groups");
-    add("nav_datasets",     "Datasets",       "Datasets");
+    add("nav_datasets",     "データセット",       "Datasets");
     add("nav_h5viewer",     "🎬 H5アニメ",    "🎬 H5 Animation");
     add("nav_interop",      "🔗 ツール連携",  "🔗 Interop");
     add("nav_antennachar",  "📡 アンテナ特性", "📡 Antenna Char.");
@@ -1359,12 +1416,12 @@ void I18n::loadTables() {
         "(same as View → UI level).");
 
     // ツールバー追加分 (Resources / はじめに / ギャラリー)
-    add("tb_resources",  "Resources", "Resources");
+    add("tb_resources",  "計算資源", "Resources");
     add("tb_gettingstarted", "🎓 はじめに", "🎓 Getting Started");
     add("tb_gallery_tip", "新規 — アプリケーションギャラリー",
         "New — Application Gallery");
     add("run_console",   "計算コンソール", "Run console");
-    add("run_engine_tidy3d", "☁ tidy3d Cloud", "☁ tidy3d Cloud");
+    add("run_engine_tidy3d", "☁ tidy3d クラウド", "☁ tidy3d Cloud");
     add("run_device", "デバイス番号", "Device no.");
     add("log_starting", "計算開始", "Starting computation");
     add("gsd_expert_switched",
@@ -1454,14 +1511,27 @@ void I18n::loadTables() {
     add("m_uistyle", "UI スタイル",  "UI style");
     add("theme_light", "ライト", "Light");
     add("theme_dark",  "ダーク", "Dark");
-    add("density_compact",     "Compact",     "Compact");
-    add("density_normal",      "Normal",      "Normal");
-    add("density_comfortable", "Comfortable", "Comfortable");
-    add("uistyle_classic",    "Qt Fusion (Classic)", "Qt Fusion (Classic)");
-    add("uistyle_modern",     "Qt Modern",           "Qt Modern");
-    add("uistyle_scientific", "Scientific (Dark)",   "Scientific (Dark)");
+    add("density_compact",     "つめる",     "Compact");
+    add("density_normal",      "標準",      "Normal");
+    add("density_comfortable", "ゆったり", "Comfortable");
+    add("uistyle_classic",    "Qt Fusion (従来)", "Qt Fusion (Classic)");
+    add("uistyle_modern",     "Qt Modern (新しい外観)",           "Qt Modern");
+    add("uistyle_scientific", "科学計算向け (暗色)",   "Scientific (Dark)");
 
     // ステータスバー
     add("sb_dt", "Δt", "Δt");
+    add("sb_cells", "セル数: %L1", "cells: %L1");
+    add("sb_mem", "メモリ: %1 MB", "mem: %1 MB");
+    add("sb_step", "ステップ: %1 / %2", "step: %1 / %2");
+    add("m_about", "OpenFDTD-X について…", "About OpenFDTD-X…");
+    add("about_kernels", "OpenFDTD / OpenRCWA / OpenBPM の操作画面",
+        "OpenFDTD / OpenRCWA / OpenBPM GUI front-end");
+    add("tb_main", "ツールバー", "Main");
+    add("flt_mesh", "メッシュ (%1)", "Mesh (%1)");
+    add("flt_cad_mesh", "CAD・メッシュ (%1)", "CAD/mesh (%1)");
+    add("flt_all", "すべてのファイル (*)", "All files (*)");
+    add("err_prefix", "エラー: %1", "error: %1");
+    add("err_unknown_exc", "原因の分からない例外", "unknown exception");
+    add("ax_freq_log", "周波数 [Hz] (対数)", "f [Hz] (log)");
     add("sb_cfl", "CFL", "CFL");
 }

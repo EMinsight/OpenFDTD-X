@@ -22,6 +22,11 @@ public:
     // An existing key is left alone, so loadTables() always wins.
     static void reg(const char *key, const char *ja, const char *en);
 
+    // Qt が自分で出す文言 (OK / キャンセル / 元に戻す など) を表示言語に合わせる。
+    // Qt に付属する訳 (qtbase_ja) があればそれを、配布物に入っていなければ内蔵の
+    // 表を使う。setLanguage の後、最初の画面を開く前に 1 回呼ぶ。
+    void installQtTranslation();
+
 private:
     I18n();
     void loadTables();

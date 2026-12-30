@@ -12,8 +12,8 @@
 //   rec 10 + (((isx*NSy + isy)*Ntheta + itheta)*NSz + isz)*NRz_per_range + irz
 //          : complex<float32> × NRr (受波器距離方向の複素音圧)
 //
-// GUI は 2 次元 (音源 1 点・方位 1 本) の断面だけを使うので、
-// 音源/方位インデックスは 0 に固定して深度×距離の TL 行列を作る。
+// GUI は音源 1 点だけを使うので音源インデックスは 0 に固定し、
+// 方位は中央 (2D では 1 本) を選んで深度×距離の TL 行列を作る。
 // 受波器の座標は .env を書いたのが GUI 自身なので、そちらの
 // (0..depth, 0..range) 等間隔を使う (レコード 8/9 の実数型は
 // ビルド構成 (BHC_USE_FLOATS) で float/double が変わるため読まない)。
@@ -42,8 +42,13 @@ struct ShdField {
 
 class ShdReader {
 public:
-    // <case>.shd を読み、音源 #0・方位 #0 の TL 断面を作る。
+    // <case>.shd を読み、音源 #0・中央の方位の TL 断面を作る。
+    // 方位が 2 本以上あれば中央の方位 (BellhopIO は中央を伝搬方位にする)。
     static bool read(const QString &path, ShdField &out, QString *err = nullptr);
+    // 深度 1 つの、方位 × 距離の TL (Nx2D / 3D)。行 0 = いちばん左の方位。
+    // out.nrz に方位の数を入れて返す。
+    static bool readPlan(const QString &path, int depthIndex, ShdField &out,
+                         QString *err = nullptr);
 };
 
 } // namespace ofd

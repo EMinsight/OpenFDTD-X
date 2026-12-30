@@ -19,15 +19,18 @@ class QLabel;
 class QDoubleSpinBox;
 class QSpinBox;
 class QLineEdit;
+class QPushButton;
 class QTableWidget;
 class QTableWidgetItem;
 
 namespace ofd {
 namespace optics { struct Waveguide; }
+namespace rxnoise { struct Receiver; }
 
 class MiniPlot;
 
 class Project;
+struct PhotonicElementRow;
 
 class SchematicTab : public QScrollArea {
     Q_OBJECT
@@ -36,6 +39,8 @@ public:
 
     // 光回路のネットリスト (gdsfactory / SiEPIC) で表を置き換える
     bool loadNetlistFile(const QString &path);
+    // 素子 name に S パラメータのファイル (Touchstone) を当てる
+    void assignSParameters(const QString &name, const QString &path);
 
 private slots:
     void runCircuitSim();
@@ -45,19 +50,41 @@ private slots:
     void updateNoiseBudget();   // 雑音項のチェック + 温度 → 雑音収支        // 素子 S 行列 → 波長掃引 → 指標
     void refreshNetlist();                        // model → widgets
     void refreshNetPath();                        // 経路表示を更新
+    void refreshElements();                       // 素子の表 (model → widgets)
+    void onElementChanged(int row);               // 素子の表 (widgets → model)
+    void runNetwork();                            // 回路全体の応答
     void onNetItemChanged(QTableWidgetItem *it);  // widgets → model
 
 private:
+    void showMixed(const optics::Waveguide &wg);   // 混合モード (optics/OptoLink)
+    rxnoise::Receiver receiver() const;             // 受光器の節とチェックの値
+    void storeElement(const PhotonicElementRow &r);
+    void clearNetwork();       // 入力が変わったら前の結果を消す
+    // 画面の neff / ng / 損失と熱光学シフト (shift_nm に共振のずれを返す)
+    optics::Waveguide currentWaveguide(double *shift_nm = nullptr) const;
+
     Project      *m_p;
     bool          m_updating = false;   // refresh 中の itemChanged 再入ガード
 
     // シミュレーション設定 / Simulation
     QComboBox    *m_mode = nullptr;
+    // 混合モードの駆動
+    QWidget        *m_mxBox = nullptr;
+    QCheckBox      *m_mxAuto = nullptr;
+    QDoubleSpinBox *m_mxPower = nullptr, *m_mxLam = nullptr, *m_mxVpi = nullptr;
+    QDoubleSpinBox *m_mxLen = nullptr, *m_mxBias = nullptr, *m_mxVpp = nullptr;
+    QDoubleSpinBox *m_mxRate = nullptr, *m_mxBw = nullptr;
 
     // ネットリスト / Connections
     QTableWidget *m_net = nullptr;
     QLabel       *m_netStatus = nullptr;   // 取り込みの結果
     QFont         m_netFont;            // 波長列の等幅フォント
+    // 回路全体の応答 (optics/PhotonicNetwork)
+    QTableWidget *m_elems = nullptr;
+    QComboBox    *m_netInput = nullptr;
+    QLabel       *m_netProblems = nullptr, *m_netResult = nullptr;
+    QPushButton  *m_netRun = nullptr;
+    MiniPlot     *m_netPlot = nullptr;
 
     // 回路シミュレーション (optics/PhotonicCircuit)
     QComboBox      *m_device = nullptr;    // リング (全域通過/アドドロップ) / MZI
@@ -78,6 +105,9 @@ private:
     QCheckBox    *m_phase = nullptr, *m_toShift = nullptr;
     QLineEdit    *m_lineWidth = nullptr;    // レーザ線幅 [MHz]
     QLabel       *m_phaseResult = nullptr;
+    QLineEdit    *m_pnCorner = nullptr;     // 1/f のコーナー周波数 [kHz]
+    QLineEdit    *m_pnF1 = nullptr, *m_pnF2 = nullptr;   // 範囲 [kHz]
+    MiniPlot     *m_pnPlot = nullptr;       // RIN(f)
     double        m_pnDelay_s = 0.0;        // 素子の遅延 (素子応答と共有)
     QLabel       *m_netPath = nullptr;   // ネットリストから辿った経路
     QLineEdit    *m_temp = nullptr;

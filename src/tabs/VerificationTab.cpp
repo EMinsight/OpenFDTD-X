@@ -52,14 +52,15 @@ const bool s_i18n = [] {
               "表示の区分 — 【実計算】メッシュ解像度の計画値・境界の設計反射率・"
               "自動診断 (いずれも現在のプロジェクト設定から計算) / 【実データ】"
               "収束履歴 (ソルバーの実行ログを読む) / 【未計算】各解像度での結果"
-              "比較・反射率の実測値 (ソルバー実行または未実装の機能が必要 — "
-              "該当欄は「—」のままです)",
+              "比較・反射率の実測値 (ソルバーの実行が必要 — 各解像度の結果は"
+              "「自動収束テスト実行」で埋まり、それまで該当欄は「—」です)",
               "What is shown — [computed] mesh resolution plan, boundary design "
               "reflection, auto-diagnostics (all derived from the current "
               "project settings); [measured] convergence history (read from the "
               "solver log); [not computed] per-resolution result comparison and "
-              "measured reflection (these need a run or an unimplemented "
-              "feature and stay as \"—\")");
+              "measured reflection (these need solver runs — the per-resolution "
+              "results are filled by \"Run auto-convergence test\" and stay as \"—\" "
+              "until then)");
 
     I18n::reg("ver_mesh_title", "① メッシュ解像度", "① Mesh resolution");
     I18n::reg("ver_mesh_hint",
@@ -101,12 +102,12 @@ const bool s_i18n = [] {
               "セル数・λ/Δx・推定メモリは現在のメッシュから実計算した計画値です"
               " (メモリは %1 byte/セルの見積り。λ/Δx は最も粗い方向の Δx で"
               "評価)。「結果」「誤差」列は各解像度でソルバーを実行しないと"
-              "埋まりません — 自動収束テストは未実装です。",
+              "埋まりません — 「自動収束テスト実行」で各解像度を順に実行します。",
               "Cell count, λ/Δx and estimated memory are computed from the "
               "current mesh (memory assumes %1 byte/cell; λ/Δx uses the "
               "coarsest Δx). The Result and Error columns stay empty until the "
-              "solver is run at each resolution — the automatic convergence "
-              "test is not implemented.");
+              "solver is run at each resolution — \"Run auto-convergence test\" runs "
+              "them one after another.");
     I18n::reg("ver_mesh_res_fmt", "現在のメッシュ: λ/Δx = %1 (Δx_max = %2, λ = %3 @ %4)",
               "Current mesh: λ/Δx = %1 (Δx_max = %2, λ = %3 at %4)");
     I18n::reg("ver_mesh_res_na",
@@ -187,7 +188,7 @@ const bool s_i18n = [] {
               "here from the log (%1) in the working directory");
     I18n::reg("ver_time_reload", "⟳ 実行ログを再読込", "⟳ Reload run log");
     I18n::reg("ver_time_src_fmt", "読込元: %1 (%2 点)", "Source: %1 (%2 points)");
-    I18n::reg("ver_time_x", "step", "step");
+    I18n::reg("ver_time_x", "ステップ", "step");
     I18n::reg("ver_time_y", "log10 (平均振幅)", "log10 (mean amplitude)");
     I18n::reg("ver_time_thresh", "収束判定値", "convergence threshold");
     I18n::reg("ver_time_note", "▸ 高Q構造では時間を延長してください",
@@ -329,6 +330,9 @@ const bool s_i18n = [] {
               "(core/SeriesCompare)");
     I18n::reg("ver_uw_cross", "比較ソルバの選択",
               "the cross-check solver selection");
+    I18n::reg("ver_cross_fem", "FEM (周波数領域)", "FEM (Frequency)");
+    I18n::reg("ver_cross_stack", "多層膜の転送行列 (STACK)", "STACK");
+    I18n::reg("ver_cross_t3", "tidy3d (クラウド)", "tidy3d (Cloud)");
     return true;
 }();
 
@@ -1048,7 +1052,7 @@ void VerificationTab::loadReferenceCsv()
 {
     const QString path = QFileDialog::getOpenFileName(
         this, I18n::tr("ver_cross_load"), QString(),
-        QStringLiteral("CSV (*.csv *.txt);;All files (*)"));
+        QStringLiteral("CSV (*.csv *.txt);;") + I18n::tr("flt_all"));
     if (path.isEmpty()) return;
 
     // 読み方の規則は tidy3d タブと共有 (io/SeriesCsv)
@@ -1396,7 +1400,8 @@ void VerificationTab::refreshDomain()
     m_crossBox->clear();
     switch (d) {
         case Domain::Optical:
-            m_crossBox->addItems({ "RCWA", "STACK", "tidy3d (Cloud)" });
+            m_crossBox->addItems({ "RCWA", I18n::tr("ver_cross_stack"),
+                                   I18n::tr("ver_cross_t3") });
             break;
         case Domain::Acoustic:
             m_crossBox->addItems({ I18n::tr("ver_cross_ism"),
@@ -1406,7 +1411,7 @@ void VerificationTab::refreshDomain()
             m_crossBox->addItems({ I18n::tr("ver_cross_pe"), "BEM" });
             break;
         default:   // EM
-            m_crossBox->addItem("FEM (Frequency)");
+            m_crossBox->addItem(I18n::tr("ver_cross_fem"));
             break;
     }
 

@@ -63,6 +63,9 @@ SeatMetrics seatMetrics(double r, double T, double V);
 SeatMetrics seatMetrics(const double *r, const double *gainDb, int n,
                         double T, double V);
 
+// 直接音と残響のエネルギー (基準音源の 10 m の直接音が 1) から。指向性のある音源の席の指標に使う
+SeatMetrics seatMetricsFromEnergies(double direct, double reverb, double T);
+
 // ── Schroeder 減衰曲線と ISO 3382-1 の減衰時間 ──────────────────────────
 // 統計モデルの逆積分曲線 L(t) = 10·log₁₀(E(t)/E(0)):
 //   E(t) = D·1{t≤0} + R·exp(−13.8·t/T)     (D = 直接音, R = 残響の全エネルギー)
@@ -141,6 +144,15 @@ QVector<Reflection> echogram(const AcousticOpts &a,
                              const double src[3], const double rcv[3]);
 double itdgMs(const QVector<Reflection> &refl);   // 初期時間遅れ間隙
 
+// 直方体の室 (size[3] [m]) の 6 面の、帯域ごとの吸音率を吸音表から決める。
+// 面の並びは x=0, x=L, y=0, y=W, z=0, z=H。役割は外部ソルバーと同じ:
+// 後壁 = X の両端、側壁 = Y の両端、床と客席 = z=0、天井 = z=H。
+//   - 同じ面に複数の行があれば、面積で重みを付けた平均 (客席は着席率の係数を掛ける)
+//   - 行の無い面には「その他」の行の平均。それも無ければ空気以外の全部の行の平均
+//   - どの面にも行があるときの「その他」は、吸音力を室の表面積に均等に足す
+// 使える行が 1 つも無ければ false
+bool faceAbsorption(const AcousticOpts &a, const double size[3], double alpha[6][6]);
+
 // ── 可変音響 (反射板・吸音バナー・ピット蓋・電子残響) ──────────────────────
 // 機構の状態を吸音バジェットの変化として扱い、rt60 で帯域別 RT を求める。
 // 機構は 2 状態を持ち、状態ごとに「機構の面 (面積 area) の吸音率」を与える。
@@ -200,6 +212,18 @@ VaCase variableAcousticsCase(const AcousticOpts &a,
 // levels: 63,125,250,500,1k,2k,4k Hz のオクターブ帯域騒音レベル [dB]。
 // 戻り値: NC 値 (タンジェント法, 15..70 に丸め、範囲外は端値)。
 int ncRating(const double levels[7]);
+
+// 騒音源の内訳と、実測の帯域レベルの突き合わせ。レベルはエネルギーで足す (音源どうしは無相関とみなす)
+struct NoiseBudget {
+    bool   any = false;          // 有効な行がある
+    double listed_dBA = 0.0;     // 有効な行の合計
+    double measured_dBA = 0.0;   // 帯域レベル (63..4k) の A 特性の合計
+    double unlisted_dBA = 0.0;   // 実測 − 合計 の残り (hasUnlisted のとき)
+    bool   hasUnlisted = false;  // 実測のほうが大きい
+    QVector<double> share;       // 行ごとの割合 (0..1)。無効な行は 0
+    QVector<double> without_dBA; // その行を無くしたときの合計。ほかに何も無ければ -inf
+};
+NoiseBudget noiseBudget(const AcousticOpts &a);
 // NC-XX 基準曲線の帯域値 (プロット用)。nc は 15..70 の5刻み。
 QVector<double> ncCurve(int nc);
 

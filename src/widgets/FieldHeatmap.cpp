@@ -50,6 +50,9 @@ void FieldHeatmap::clearData()
     if (m_demo) return;
     fillDemoPattern();
     m_title.clear();
+    m_marks.clear();
+    m_lines.clear();
+    m_path.clear();
     update();
 }
 
@@ -84,6 +87,7 @@ void FieldHeatmap::paintEvent(QPaintEvent *)
     const int barW = 58;
     const int titleH = m_title.isEmpty() ? 0 : 22;
     QRect area(0, titleH, width() - barW - 10, height() - titleH);
+    if (m_square) area.setWidth(qMin(area.width(), area.height()));
     if (area.width() <= 0 || area.height() <= 0) return;
 
     if (titleH) {
@@ -112,10 +116,52 @@ void FieldHeatmap::paintEvent(QPaintEvent *)
     p.setPen(QColor("#d4d4d4"));
     p.drawRect(area.adjusted(0, 0, -1, -1));
 
+    // ── 重ねる印と折れ線 ──
+    if (!m_marks.isEmpty() || !m_path.isEmpty() || !m_lines.isEmpty()) {
+        p.save();
+        p.setClipRect(area);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const auto at = [&area](const QPointF &q) {
+            return QPointF(area.left() + q.x() * area.width(),
+                           area.top() + q.y() * area.height());
+        };
+        for (const QPen &pen : { QPen(Qt::black, 3.5), QPen(Qt::white, 1.5) }) {
+            p.setPen(pen);
+            for (const QLineF &l : m_lines) p.drawLine(at(l.p1()), at(l.p2()));
+        }
+        if (m_path.size() >= 2) {
+            QPolygonF line;
+            for (const QPointF &q : m_path) line << at(q);
+            p.setPen(QPen(Qt::black, 4));
+            p.drawPolyline(line);
+            p.setPen(QPen(Qt::white, 2));
+            p.drawPolyline(line);
+        }
+        for (const Mark &m : m_marks) {
+            if (m.pos.x() < 0 || m.pos.x() > 1 || m.pos.y() < 0 || m.pos.y() > 1)
+                continue;
+            const QPointF c = at(m.pos);
+            p.setPen(QPen(Qt::black, 1));
+            p.setBrush(Qt::white);
+            if (m.ap)
+                p.drawPolygon(QPolygonF({ c + QPointF(0, -6), c + QPointF(6, 5),
+                                          c + QPointF(-6, 5) }));
+            else
+                p.drawEllipse(c, 4.5, 4.5);
+            if (m.label.isEmpty()) continue;
+            const QRectF box(c + QPointF(8, -8), QSizeF(
+                p.fontMetrics().horizontalAdvance(m.label) + 6, 16));
+            p.fillRect(box, QColor(0, 0, 0, 170));
+            p.setPen(Qt::white);
+            p.drawText(box, Qt::AlignCenter, m.label);
+        }
+        p.restore();
+    }
+
     // ── カラーバー ──
-    const int bx = width() - barW + 12;
+    const int bx = area.right() + 1 + 22;
     const int by = area.top() + 18;
-    const int bh = area.height() - 52;
+    const int bh = area.height() - 66;          // 下に 0 の値・量の名前・単位の 3 行
     if (bh > 10) {
         QLinearGradient g(0, by + bh, 0, by);   // 下=0.0, 上=1.0
         for (int s = 0; s <= 10; ++s)
@@ -129,7 +175,7 @@ void FieldHeatmap::paintEvent(QPaintEvent *)
         mono.setPointSizeF(9);
         p.setFont(mono);
         p.drawText(QRect(bx - 6, by - 16, 60, 14), Qt::AlignLeft, m_topLabel);
-        p.drawText(QRect(bx - 6, by + bh + 2, 40, 14), Qt::AlignLeft, "0.0");
+        p.drawText(QRect(bx - 6, by + bh + 2, 60, 14), Qt::AlignLeft, m_bottomLabel);
         p.drawText(QRect(bx - 6, by + bh + 18, 60, 14), Qt::AlignLeft, m_quantity);
         mono.setPointSizeF(8);
         p.setFont(mono);

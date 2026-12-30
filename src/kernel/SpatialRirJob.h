@@ -1,0 +1,83 @@
+// SpatialRirJob.h — プロジェクトの室から、鏡像法で多チャネルの RIR を作る。
+//
+// 室・音源・受音点は外部の音響ソルバーと同じ読み方 (メッシュ範囲の直方体、feeds()、
+// probes()、acoustic.feeds のゲイン・遅延・指向性、acoustic.ga の気温など)。ソルバーは
+// 起動しない。計算は acoustics/core/SpatialRir。
+#pragma once
+#include <QString>
+#include <array>
+#include <atomic>
+#include <functional>
+#include <vector>
+
+#include "../acoustics/core/RirAnalyzer.h"
+#include "../acoustics/core/SpatialRir.h"
+
+namespace ofd {
+
+class Project;
+
+// 測定した頭 (SOFA)。file が空なら剛な球。計算の初めに読む
+struct HeadChoice {
+    QString file;
+    int     directions = 0, skipped = 0;            // 読んだ向きの数、ほかの距離で使わなかった数
+    double  gap_deg = 0.0;                          // 測った向きから最も離れた向き
+};
+
+struct SpatialRirJob {
+    acoustics::ShoeboxRoom room;
+    std::vector<acoustics::IsmSource> sources;
+    double receiver[3] = { 0, 0, 0 };
+    acoustics::SpatialRirConfig config;
+    int    objects = 0;            // 計算に入らない室内の物の数
+    int    number = 0;             // エラーになった音源・受音点の番号 (1 起点)。BadHead なら SofaProblem
+    HeadChoice head;
+    double predictedRt[6] = { 0, 0, 0, 0, 0, 0 };   // 面の吸音率から Eyring の式 [s]
+};
+
+enum class SpatialRirStatus {
+    Ok, NoMesh, NoSource, NoReceiver, SourceOutside, ReceiverOutside, NotBox, NoAbsorption, BadDirectivity,
+    BadInput, BadHead, Cancelled, Failed
+};
+
+SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job);
+
+struct SpatialRirResult {
+    SpatialRirStatus status = SpatialRirStatus::Failed;
+    SpatialRirJob job;
+    acoustics::SpatialRir rir;
+    // metrics = true のときだけ
+    acoustics::SpatialMetrics spatial;
+    bool analysed = false;
+    acoustics::RirAnalysisResult analysis;          // 同じ経路のモノラルの和
+};
+SpatialRirResult runSpatialRir(const SpatialRirJob &job, bool metrics, const std::atomic<bool> *cancel = nullptr,
+                               const std::function<void(double)> &progress = nullptr);
+
+// 計算の入力を文字列にしたもの。変わったら結果は古い
+QString spatialInputKey(const acoustics::ShoeboxRoom &room, const std::vector<acoustics::IsmSource> &sources);
+
+// ── 客席の面の空間印象 (LF・LFC・IACC・BQI) ─────────────────────────────────
+// 室は size [m] の直方体 (ホール解析タブの寸法。メッシュは見ない)、音源は無指向 1 台。どの席も音源を向く
+struct SeatMapJob {
+    acoustics::ShoeboxRoom room;
+    std::vector<acoustics::IsmSource> sources;
+    std::vector<std::array<double, 3>> seats;
+    std::size_t lateFrom = 0;      // この番号からの席は、80 ms〜1 s の量 (IACC_L・G) も計算する
+    HeadChoice head;
+};
+SpatialRirStatus prepareSeatMap(const Project &p, const double size[3], const double source[3],
+                                const std::vector<std::array<double, 3>> &seats, std::size_t lateFrom, SeatMapJob *job);
+struct SeatMapResult {
+    SpatialRirStatus status = SpatialRirStatus::Failed;
+    std::vector<acoustics::SpatialMetrics> seats;
+    HeadChoice head;
+    int number = 0;                // BadHead の SofaProblem
+};
+SeatMapResult runSeatMap(const SeatMapJob &job, const std::atomic<bool> *cancel = nullptr,
+                         const std::function<void(double)> &progress = nullptr);
+
+// 画面とファイル名に使う短い名前 ("binaural", "5.1ch" など)
+QString spatialFormatTag(acoustics::SpatialFormat f);
+
+} // namespace ofd

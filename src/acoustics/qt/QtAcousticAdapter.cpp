@@ -396,7 +396,8 @@ QtAcousticAdapter::convolveBuffers(const AudioBuffer &dryBuf,
                                    std::vector<double> *outDry,
                                    std::vector<double> *outWet,
                                    double *outSampleRate,
-                                   RirResampleNote *outResample)
+                                   RirResampleNote *outResample,
+                                   WavSampleFormat format)
 {
     typedef AcousticResult<ConvolutionInfo> Result;
 
@@ -494,7 +495,7 @@ QtAcousticAdapter::convolveBuffers(const AudioBuffer &dryBuf,
 
     const AcousticResult<bool> wr = writeWavFile(
         std::string(QFile::encodeName(outputPath).constData()),
-        out.audio, WavSampleFormat::Float32);
+        out.audio, format);
     if (!wr.success())
         return Result::error(wr.errorCode(), wr.message());
 

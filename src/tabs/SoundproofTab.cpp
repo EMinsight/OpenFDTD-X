@@ -1,6 +1,7 @@
 // SoundproofTab.cpp
 #include "SoundproofTab.h"
 #include "../core/FlankingTransmission.h"
+#include "../core/ImpactSound.h"
 #include "../core/Project.h"
 #include "../widgets/MiniPlot.h"
 #include "../widgets/SectionBox.h"
@@ -51,19 +52,19 @@ const bool s_i18n = [] {
               "評価したい防音シナリオを選択 — 下に表示される設定ページが切り替わります。",
               "Choose the soundproofing scenario — this switches the settings "
               "page shown below.");
-    I18n::reg("sp_sc_partition", "間仕切壁 (Airborne)", "Partition (airborne)");
+    I18n::reg("sp_sc_partition", "間仕切壁", "Partition (airborne)");
     I18n::reg("sp_sc_partition_d",
               "オフィス・住居の隣室間の遮音。STC / Rw を評価。",
               "Room-to-room insulation in offices and dwellings. Rates STC / Rw.");
-    I18n::reg("sp_sc_facade", "外壁・窓 (Facade)", "Facade wall && window");
+    I18n::reg("sp_sc_facade", "外壁・窓", "Facade wall && window");
     I18n::reg("sp_sc_facade_d",
               "道路・鉄道騒音の屋内侵入。交通騒音スペクトル C_tr 加算。",
               "Road/rail noise intrusion. Adds traffic spectrum C_tr.");
-    I18n::reg("sp_sc_floor", "床衝撃音 (Impact)", "Floor impact");
+    I18n::reg("sp_sc_floor", "床衝撃音", "Floor impact");
     I18n::reg("sp_sc_floor_d",
               "上階の足音・物落下。タッピングマシンで Ln,w / IIC を測定。",
               "Footsteps and drops from above. Tapping machine gives Ln,w / IIC.");
-    I18n::reg("sp_sc_flank", "側路伝搬 (Flanking)", "Flanking transmission");
+    I18n::reg("sp_sc_flank", "側路伝搬", "Flanking transmission");
     I18n::reg("sp_sc_flank_d",
               "壁を回り込む音 (柱・床スラブ・天井裏)。実測値は直接透過のみより悪化。",
               "Sound bypassing the wall (columns, slabs, plenum). Field values "
@@ -82,7 +83,7 @@ const bool s_i18n = [] {
               "Absorption treatment for offices and gyms. Brings RT60 to target.");
     I18n::reg("sp_sc_speech", "会話プライバシー", "Speech privacy");
     I18n::reg("sp_sc_speech_d",
-              "執務空間の話し声漏れ。STI / Speech Privacy Class。",
+              "執務空間の話し声漏れ。STI とスピーチプライバシーの等級。",
               "Speech leakage in workspaces. STI / Speech Privacy Class.");
     // 共通
     I18n::reg("sp_vol_fmt", "体積 %1 m³", "volume %1 m³");
@@ -183,7 +184,7 @@ const bool s_i18n = [] {
     I18n::reg("sp_det_double", "二重壁構造 (空気層で葉が分離 = 構造的結合なし)",
               "Double-leaf (leaves separated by the cavity, no rigid ties)");
     I18n::reg("sp_det_damp", "制振材塗布 (内側)", "Damping compound (inner side)");
-    I18n::reg("sp_det_resil", "弾性支持 (resilient channel)",
+    I18n::reg("sp_det_resil", "弾性支持 (防振金具)",
               "Resilient channel mounting");
     I18n::reg("sp_det_seal", "気密処理 (シーリング・隙間ゼロ)",
               "Airtight sealing (zero gaps)");
@@ -301,7 +302,7 @@ const bool s_i18n = [] {
               "for the product).");
     I18n::reg("sp_ext_angle", "入射角", "Incidence angle");
     I18n::reg("sp_ext_angle_u", "° (壁面法線から)", "° (from facade normal)");
-    I18n::reg("sp_ext_diffuse", "拡散入射 (diffuse field)",
+    I18n::reg("sp_ext_diffuse", "拡散入射",
               "Diffuse-field incidence");
     I18n::reg("sp_ext_unused",
               "入射角・「拡散入射」チェックは計算に使用しません — Rw は"
@@ -388,11 +389,11 @@ const bool s_i18n = [] {
     I18n::reg("sp_floor_bare_u", "dB — 実測値 / 公表値 (空欄可)",
               "dB — measured or published value (may be left empty)");
     I18n::reg("sp_floor_unwired",
-              "床下地・天井・衝撃源の選択は計算に反映されません "
-              "(EN 12354-2 による素床 Ln,w の予測は未実装)。",
-              "The structural floor, ceiling and impact-source selections are "
-              "not used (prediction of the bare-floor Ln,w to EN 12354-2 is "
-              "not implemented).");
+              "天井・衝撃源の選択は計算に反映されません。床下地は、素床の Ln,w を"
+              "空欄にしたとき RC スラブの予測 (EN 12354-2 附属書 B) に使います。",
+              "The ceiling and impact-source selections are not used. The "
+              "structural floor is used to predict an RC slab's value "
+              "(EN 12354-2 Annex B) when the bare-floor Ln,w is left empty.");
     I18n::reg("sp_impact_section", "衝撃音発生源", "Impact source");
     I18n::reg("sp_impact_std", "標準源", "Standard source");
     I18n::reg("sp_imp_tap", "タッピングマシン", "Tapping machine");
@@ -409,11 +410,23 @@ const bool s_i18n = [] {
               "Ln,w = bare floor %1 dB − ΔLw %2 dB (reduction of impact sound "
               "by the floor covering, ISO 717-2 / ISO 12354-2).");
     I18n::reg("sp_floor_need",
-              "素床の Ln,w を入力すると、床仕上げの ΔLw を差し引いた Ln,w を"
-              "計算します。素床 Ln,w 自体の予測 (EN 12354-2) は未実装です。",
-              "Enter the bare-floor Ln,w and the covering's ΔLw is subtracted "
-              "to give Ln,w. Predicting the bare-floor Ln,w itself "
-              "(EN 12354-2) is not implemented.");
+              "木造床は EN 12354-2 附属書 B の式 (均質な重い床、面密度 100〜600 "
+              "kg/m²) の対象外なので、素床の Ln,w を入力してください。床仕上げの "
+              "ΔLw を差し引いた Ln,w を計算します。",
+              "A timber floor is outside the EN 12354-2 Annex B formula "
+              "(homogeneous heavy floors, 100-600 kg/m²), so enter the "
+              "bare-floor Ln,w. The covering's ΔLw is then subtracted to give "
+              "Ln,w.");
+    I18n::reg("sp_floor_pred_fmt",
+              "Ln,w = 素床の予測 %1 dB − ΔLw %2 dB。素床は EN 12354-2 附属書 B の "
+              "Ln,eq,0,w = 164 − 35 log10 m' (m' = %3 kg/m²、コンクリート密度 "
+              "2300 kg/m³ と仮定)。側路の補正 K は含みません (現場の L'n,w は"
+              "側壁の面密度に応じて数 dB 大きくなり得ます)。",
+              "Ln,w = predicted bare floor %1 dB − ΔLw %2 dB. The bare floor "
+              "uses EN 12354-2 Annex B, Ln,eq,0,w = 164 − 35 log10 m' "
+              "(m' = %3 kg/m², assuming concrete at 2300 kg/m³). The flanking "
+              "correction K is not included (the field L'n,w can be a few dB "
+              "higher depending on the flanking walls' mass).");
     I18n::reg("sp_floor_iic_none",
               "IIC (ASTM E989) / JIS A 1419-2 の等級は未計算 — いずれも 1/3 "
               "オクターブの衝撃音レベルスペクトルが必要で、単一数値からは"
@@ -451,7 +464,7 @@ const bool s_i18n = [] {
               "prediction to EN 12354-1 (Kij) is not implemented; only the "
               "combined R'w is computed from the inputs.");
     I18n::reg("sp_improve_section", "改善案", "Improvements");
-    I18n::reg("sp_impr_float", "床:浮き床 (vibration break) で Ff 改善 (+8 dB)",
+    I18n::reg("sp_impr_float", "床: 浮き床で Ff 改善 (+8 dB)",
               "Floor: floating floor (vibration break), Ff +8 dB");
     I18n::reg("sp_impr_hanger", "天井:防振吊金具で Fd 改善 (+6 dB)",
               "Ceiling: isolation hangers, Fd +6 dB");
@@ -1177,7 +1190,7 @@ void SoundproofTab::exportSpectrumCsv()
     }
     const QString path = tabhelp::saveTextFile(
         this, I18n::tr("sp_exp_csv_title"), QStringLiteral("spectrum.csv"),
-        QStringLiteral("CSV (*.csv);;All files (*)"), csv);
+        QStringLiteral("CSV (*.csv);;") + I18n::tr("flt_all"), csv);
     if (path.isEmpty()) return;      // 取り消し / 失敗 — 成功を名乗らない
     QMessageBox::information(
         this, I18n::tr("sp_exp_csv_title"),
@@ -1359,7 +1372,7 @@ QWidget *SoundproofTab::buildPartitionPage()
     // 音響透過損失 R(f) — 層構成からの計算結果
     auto *st = new SectionBox(I18n::tr("sp_tl_section"), page);
     auto *plot = new MiniPlot(st);
-    plot->setLabels("f [Hz] (log)", "R [dB]");
+    plot->setLabels(I18n::tr("ax_freq_log"), "R [dB]");
     plot->setXTickPow10(true);
     plot->setYRange(0, 90);
     plot->setMinimumHeight(120);
@@ -1742,11 +1755,27 @@ QWidget *SoundproofTab::buildFloorPage()
     sr->vbox()->addWidget(makeHint(I18n::tr("sp_floor_iic_none"), sr));
     v->addWidget(sr);
 
-    auto recompute = [fin, bareEdit, lnwBadge, calcLbl]() {
+    // 床下地の RC スラブの厚さ [mm] (コンボの順)。木造は式の対象外なので 0
+    static const double kSlab_mm[3] = { 150.0, 200.0, 0.0 };
+    auto recompute = [fin, base, bareEdit, lnwBadge, calcLbl]() {
         bool okBare = false;
         const double bare = bareEdit->text().toDouble(&okBare);
         const double dLw = kDeltaLw[fin->currentIndex()];
         if (!okBare || bare <= 0) {
+            // 素床の値が無ければ、RC スラブは EN 12354-2 附属書 B で予測する
+            const int bi = base->currentIndex();
+            const double slab = (bi >= 0 && bi < 3) ? kSlab_mm[bi] : 0.0;
+            const double m = ofd::impact::surfaceMass(slab, 2300.0);
+            const ofd::impact::BareFloor bf = ofd::impact::bareFloorLnw(m);
+            if (slab > 0.0 && bf.valid && bf.inRange) {
+                lnwBadge->setText(I18n::tr("sp_floor_lnw_fmt")
+                                      .arg(QString::number(bf.lnEqW_dB - dLw, 'f', 1)));
+                calcLbl->setText(I18n::tr("sp_floor_pred_fmt")
+                                     .arg(QString::number(bf.lnEqW_dB, 'f', 1),
+                                          QString::number(dLw, 'f', 0),
+                                          QString::number(m, 'f', 0)));
+                return;
+            }
             lnwBadge->setText(I18n::tr("sp_floor_lnw_none"));
             calcLbl->setText(I18n::tr("sp_floor_need"));
             return;
@@ -1760,6 +1789,8 @@ QWidget *SoundproofTab::buildFloorPage()
     };
     connect(bareEdit, &QLineEdit::textChanged, this,
             [recompute](const QString &) { recompute(); });
+    connect(base, &QComboBox::currentIndexChanged, this,
+            [recompute](int) { recompute(); });
     connect(fin, &QComboBox::currentIndexChanged, this,
             [recompute](int) { recompute(); });
     recompute();
@@ -2147,7 +2178,7 @@ QWidget *SoundproofTab::buildMachinePage()
 
     auto *si = new SectionBox(I18n::tr("sp_il_section"), page);
     auto *plot = new MiniPlot(si);
-    plot->setLabels("f [Hz] (log)", "IL [dB]");
+    plot->setLabels(I18n::tr("ax_freq_log"), "IL [dB]");
     plot->setXTickPow10(true);
     plot->setYRange(0, 60);
     plot->setMinimumHeight(110);

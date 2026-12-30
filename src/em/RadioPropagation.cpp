@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <locale>
+#include <sstream>
 
 namespace ofd {
 namespace em {
@@ -175,6 +177,94 @@ std::vector<AccessPoint> apRing(int count, double radius_m, double h_m,
     return aps;
 }
 
+PointReception receptionAt(const std::vector<AccessPoint> &aps,
+                           double x_m, double y_m, double hRx_m,
+                           double freq_hz, double rxGainDbi, double noiseDbm,
+                           double reflection, double minDistance_m)
+{
+    PointReception out;
+    if (aps.empty() || !(freq_hz > 0.0)) return out;
+    if (!(minDistance_m > 0.0)) minDistance_m = 1.0;
+    double total_mW = 0.0;
+    for (std::size_t k = 0; k < aps.size(); ++k) {
+        const double dx = x_m - aps[k].x_m, dy = y_m - aps[k].y_m;
+        double d = std::sqrt(dx * dx + dy * dy);
+        if (d < minDistance_m) d = minDistance_m;
+        const double loss =
+            twoRayPathLossDb(d, aps[k].h_m, hRx_m, freq_hz, reflection);
+        const double p = receivedPowerDbm(aps[k].eirpDbm, loss, rxGainDbi);
+        total_mW += std::pow(10.0, p / 10.0);
+        if (out.server < 0 || p > out.bestDbm) {
+            out.bestDbm = p;
+            out.server = int(k);
+        }
+    }
+    // 電力は真値 [mW] で足す (dB のままやらない)。干渉 = 最良サーバ以外の合計
+    const double noise_mW = std::pow(10.0, noiseDbm / 10.0);
+    const double best_mW = std::pow(10.0, out.bestDbm / 10.0);
+    const double intf_mW = std::max(0.0, total_mW - best_mW);
+    out.sinrDb = 10.0 * std::log10(best_mW / (intf_mW + noise_mW));
+    return out;
+}
+
+std::vector<RoutePoint> sampleRoute(const std::vector<RoutePoint> &vertices,
+                                    int intervals)
+{
+    std::vector<RoutePoint> out;
+    if (vertices.empty() || intervals < 1) return out;
+    double total = 0.0;
+    for (std::size_t i = 1; i < vertices.size(); ++i)
+        total += std::hypot(vertices[i].x_m - vertices[i - 1].x_m,
+                            vertices[i].y_m - vertices[i - 1].y_m);
+    out.push_back({ vertices[0].x_m, vertices[0].y_m, 0.0 });
+    double s = 0.0;
+    for (std::size_t i = 1; i < vertices.size(); ++i) {
+        const RoutePoint &a = vertices[i - 1], &b = vertices[i];
+        const double len = std::hypot(b.x_m - a.x_m, b.y_m - a.y_m);
+        if (!(len > 0.0)) continue;              // 同じ点の繰り返し
+        const int n = std::max(1, int(std::ceil(intervals * len / total - 1e-9)));
+        for (int k = 1; k <= n; ++k) {
+            const double t = double(k) / n;
+            out.push_back({ a.x_m + t * (b.x_m - a.x_m),
+                            a.y_m + t * (b.y_m - a.y_m), s + t * len });
+        }
+        s += len;
+    }
+    return out;
+}
+
+bool parsePointRows(const std::string &text, int minCols, int maxCols,
+                    std::vector<std::vector<double>> &rows, int *badLine)
+{
+    rows.clear();
+    if (badLine) *badLine = 0;
+    std::istringstream lines(text);
+    std::string line;
+    for (int number = 1; std::getline(lines, line); ++number) {
+        line = line.substr(0, line.find('#'));
+        for (char &c : line) if (c == ',' || c == '\t' || c == '\r') c = ' ';
+        std::istringstream words(line);
+        std::vector<double> row;
+        std::string word;
+        bool ok = true;
+        while (words >> word) {
+            std::istringstream one(word);
+            one.imbue(std::locale::classic());
+            double v = 0.0;
+            ok = ok && bool(one >> v) && one.peek() == std::istringstream::traits_type::eof()
+                 && std::isfinite(v);
+            row.push_back(v);
+        }
+        if (row.empty()) continue;
+        if (!ok || int(row.size()) < minCols || int(row.size()) > maxCols) {
+            if (badLine) *badLine = number;
+            return false;
+        }
+        rows.push_back(row);
+    }
+    return true;
+}
+
 MultiCoverage coverageMapMulti(const std::vector<AccessPoint> &aps,
                                double halfSpan_m, int n,
                                double hRx_m, double freq_hz, double rxGainDbi,
@@ -192,9 +282,6 @@ MultiCoverage coverageMapMulti(const std::vector<AccessPoint> &aps,
     g.server.assign(cells, -1);
     g.sinrDb.resize(cells);
 
-    // 雑音は真値 [mW] で持つ (電力の足し算を dB のままやらない)
-    const double noise_mW = std::pow(10.0, noiseDbm / 10.0);
-
     double lo = 0.0, hi = 0.0;
     bool first = true;
     long long covered = 0;
@@ -202,25 +289,14 @@ MultiCoverage coverageMapMulti(const std::vector<AccessPoint> &aps,
         const double y = g.coord(iy);
         for (int ix = 0; ix < n; ++ix) {
             const double x = g.coord(ix);
-            double bestDbm = 0.0, total_mW = 0.0;
-            int best = -1;
-            for (std::size_t k = 0; k < aps.size(); ++k) {
-                const double dx = x - aps[k].x_m, dy = y - aps[k].y_m;
-                double d = std::sqrt(dx * dx + dy * dy);
-                if (d < minDistance_m) d = minDistance_m;
-                const double loss =
-                    twoRayPathLossDb(d, aps[k].h_m, hRx_m, freq_hz, reflection);
-                const double p = receivedPowerDbm(aps[k].eirpDbm, loss, rxGainDbi);
-                total_mW += std::pow(10.0, p / 10.0);
-                if (best < 0 || p > bestDbm) { bestDbm = p; best = int(k); }
-            }
+            const PointReception r =
+                receptionAt(aps, x, y, hRx_m, freq_hz, rxGainDbi, noiseDbm,
+                            reflection, minDistance_m);
+            const double bestDbm = r.bestDbm;
             const std::size_t c = std::size_t(iy) * std::size_t(n) + std::size_t(ix);
             g.bestDbm[c] = bestDbm;
-            g.server[c] = best;
-            // 干渉 = 最良サーバ以外の合計 (真値で引く)
-            const double best_mW = std::pow(10.0, bestDbm / 10.0);
-            const double intf_mW = std::max(0.0, total_mW - best_mW);
-            g.sinrDb[c] = 10.0 * std::log10(best_mW / (intf_mW + noise_mW));
+            g.server[c] = r.server;
+            g.sinrDb[c] = r.sinrDb;
             if (bestDbm >= thresholdDbm) ++covered;
             if (first) { lo = hi = bestDbm; first = false; }
             else { if (bestDbm < lo) lo = bestDbm; if (bestDbm > hi) hi = bestDbm; }

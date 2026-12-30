@@ -1,5 +1,6 @@
 // AppGalleryDialog.cpp
 #include "AppGalleryDialog.h"
+#include "../tabs/TabHelpers.h"
 #include "../I18n.h"
 
 #include <QEvent>
@@ -19,7 +20,7 @@ using namespace ofd;
 namespace {
 const bool s_i18n = [] {
     ofd::I18n::reg("gal_title",
-        "応用ギャラリー / Application Gallery — FDTDで出来ること一覧",
+        "応用ギャラリー — FDTD でできることの一覧",
         "Application Gallery — what FDTD can do");
     ofd::I18n::reg("gal_hint",
         "プロジェクトテンプレートを選択してください。選ぶとシナリオに応じた"
@@ -66,7 +67,7 @@ const Item kOpticalItems[] = {
     { "opt_nonlinear", "非線形光学 / 高調波生成",   "χ(2)/χ(3) 媒質" },
     { "opt_solar",     "太陽電池 / 薄膜",            "光吸収最適化・光閉じ込め" },
     { "opt_lidar",     "LiDAR / イメージング",       "TOF・FMCW・コヒーレント検出" },
-    { "opt_raycast",   "Raycast 大規模光学系",      "カメラ・望遠鏡・レンズ系" },
+    { "opt_raycast",   "光線追跡による大規模光学系",      "カメラ・望遠鏡・レンズ系" },
     { "opt_hybrid",    "ハイブリッドFDTD+Ray",      "ナノ構造+大スケール伝搬" }
 };
 const Item kAcousticItems[] = {
@@ -96,7 +97,7 @@ const Item kUnderwaterItems[] = {
 const Item kTidy3dItems[] = {
     { "t3_large",   "大規模3D光学シミュレーション", "メタサーフェスアレイ・PIC" },
     { "t3_sweep",   "パラメータスイープ",        "1000+ジョブ並列実行" },
-    { "t3_inverse", "形状最適化 / 逆設計",        "adjoint / topology" },
+    { "t3_inverse", "形状最適化 / 逆設計",        "随伴法・トポロジー最適化" },
     { "t3_ml",      "ML/AI連携",                 "tidy3d-AI · データセット生成" }
 };
 
@@ -216,7 +217,7 @@ AppGalleryDialog::AppGalleryDialog(QWidget *parent)
             "background:%1; color:#fff; border-radius:4px; font-size:14px;")
             .arg(accent));
         head->addWidget(ic);
-        auto *ttl = new QLabel(QString::fromUtf8(g.title), groupBox);
+        auto *ttl = new QLabel(tabhelp::oneLanguage(g.title), groupBox);
         ttl->setStyleSheet("font-size:14px; font-weight:600;");
         head->addWidget(ttl);
         auto *cnt = new QLabel(I18n::tr("gal_count").arg(g.count), groupBox);

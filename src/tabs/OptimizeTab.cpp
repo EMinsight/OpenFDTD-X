@@ -39,7 +39,7 @@ const bool s_i18n = [] {
     I18n::reg("opz_sweep", "パラメータスイープ", "Parameter sweep");
     I18n::reg("opz_pso", "粒子群最適化 (PSO)", "Particle swarm (PSO)");
     I18n::reg("opz_ga", "遺伝的アルゴリズム", "Genetic algorithm");
-    I18n::reg("opz_gradient", "勾配法 (Adjoint)", "Gradient (adjoint)");
+    I18n::reg("opz_gradient", "勾配法 (随伴法)", "Gradient (adjoint)");
     I18n::reg("opz_bayesian", "ベイズ最適化", "Bayesian optimization");
     I18n::reg("opz_topology", "トポロジー最適化 (逆設計)",
               "Topology optimization (inverse design)");
@@ -92,7 +92,7 @@ const bool s_i18n = [] {
               "max(|S11(2.4~2.5GHz)|² ) — worst in-band reflection");
     I18n::reg("opz_fom_opt", "T_drop(λ=1550) - 0.5 × T_thru(λ=1550)",
               "T_drop(λ=1550) - 0.5 × T_thru(λ=1550)");
-    I18n::reg("opz_fom_ac", "C80(1kHz) — clarity を最大化",
+    I18n::reg("opz_fom_ac", "C80(1kHz) — 明瞭度を最大化",
               "C80(1kHz) — maximize clarity");
     I18n::reg("opz_fom_uw", "min(TL(50km, 100Hz)) — 50km での伝搬損失を最小化",
               "min(TL(50km, 100Hz)) — minimize transmission loss at 50 km");
@@ -163,16 +163,15 @@ const bool s_i18n = [] {
               "Run below (PSO, GA and Bayesian execute one generation as a batch, "
               "score it with the figure of merit and build the next generation)");
     I18n::reg("opz_uw_vars",
-              "変数名と単位の列 (自由記入のラベルです — 計算に使うのは"
-              "「対象量」の列)",
-              "the variable-name and unit columns (free-form labels — the "
-              "quantity column is what the run actually uses)");
+              "変数名の列 (自由記入のラベルです — 計算に使うのは「対象量」の列)",
+              "the variable-name column (a free-form label — the quantity column "
+              "is what the run actually uses)");
     I18n::reg("opz_uw_vars_ok",
               "対象量・初期値・最小 / 最大 / 分割の列 — 掃引の範囲と、"
-              "PSO / GA / ベイズの設計変数 (初期値は 1 個体目の出発点) になります",
+              "PSO / GA / ベイズの設計変数 (初期値は 1 点目) になります",
               "the quantity, initial-value and min / max / divisions columns — "
-              "they become the sweep range and the PSO / GA / Bayesian design variables "
-              "(the initial value seeds the first individual)");
+              "they become the sweep range and the PSO / GA / "
+              "Bayesian design variables (the initial value is the first point)");
     I18n::reg("opz_c_quant", "対象量", "Quantity");
     I18n::reg("opz_q_theta", "平面波 θ [deg]", "Plane wave theta [deg]");
     I18n::reg("opz_q_phi",   "平面波 φ [deg]", "Plane wave phi [deg]");
@@ -180,15 +179,15 @@ const bool s_i18n = [] {
     I18n::reg("opz_q_eps1",  "材料#1 εr への加算", "Material #1 epsr offset");
     I18n::reg("opz_q_eps2",  "材料#2 εr への加算", "Material #2 epsr offset");
     I18n::reg("opz_opt_hint",
-              "PSO / GA / ベイズはここから実際にカーネルを回します。1 世代ぶんの設計点を"
-              "まとめて実行し、上の評価量で採点して次の世代を作ります。"
-              "動かせるのは「対象量」の列に出ている量だけです "
-              "(形状寸法を動かすには掃引エンジン側の対応が要ります)。",
-              "PSO, GA and Bayesian run the kernel from here. Each generation is executed "
-              "as a batch, scored with the figure of merit above, and used to "
-              "build the next generation. Only the quantities offered in the "
-              "quantity column can be varied (varying geometry needs support in "
-              "the sweep engine).");
+              "PSO / GA / ベイズはここから実際にカーネルを回します。1 世代ぶんの"
+              "設計点をまとめて実行し、下の評価量で採点して次の世代を作ります。"
+              "動かせるのは「対象量」の列に出ている量です (平面波の角度・メッシュ"
+              "倍率・材料の εr・物体の寸法)。",
+              "PSO, GA and Bayesian run the kernel from here. Each "
+              "generation is executed as a batch, scored with the figure of merit "
+              "below, and used to build the next one. The quantities offered in "
+              "the quantity column can be varied: plane-wave angles, the mesh "
+              "factor, material epsr and object sizes.");
     I18n::reg("opz_opt_cost",
               "総ジョブ数 = 個体数 %1 × 世代 %2 = %3 回のカーネル実行",
               "Total jobs = population %1 x generations %2 = %3 kernel runs");
@@ -217,19 +216,77 @@ const bool s_i18n = [] {
               "GA and Bayesian can run.");
     I18n::reg("opz_run_optimize2", "▶ 最適化を実行", "▶ Run optimisation");
     I18n::reg("opz_uw_con",
-              "「物体寸法上限」と「吸音材厚さ上限」(形状寸法を動かす経路が"
-              "無いので拘束をかける先がありません)",
-              "the upper bounds on object size and absorber thickness (there is "
-              "no path that varies a geometry dimension, so there is nothing to "
-              "constrain)");
+              "「吸音材厚さ上限」(吸音材の厚さは設計変数に無いので、拘束を"
+              "かける先がありません)",
+              "the upper bound on absorber thickness (the thickness is not a "
+              "design variable, so there is nothing to constrain)");
     I18n::reg("opz_uw_con_ok",
               "「対称性」と「最小製造ルール」— トポロジー最適化の密度場に"
               "効きます (対称性は鏡像との平均への射影、製造ルールは閾値化した"
-              "形の最小連結長の判定)",
+              "形の最小連結長の判定)。「物体寸法上限」— 対象量が物体の寸法の行の"
+              "最大を抑えます",
               "symmetry and the minimum feature rule — they act on the "
               "topology-optimisation density field (symmetry projects onto the "
               "mirror average, and the rule checks the shortest run in the "
-              "thresholded shape)");
+              "thresholded shape). The object-size bound caps the maximum of the "
+              "rows whose quantity is an object size");
+    // 物体の寸法を設計変数にする (core/UnitResize)
+    I18n::reg("opz_q_size", "物体 #%1%2 の %3 寸法 [mm]", "object #%1%2: %3 size [mm]");
+    I18n::reg("opz_q_more", "(ほか %1 個は一覧に出していません)",
+              "(%1 more unit(s) not listed)");
+    I18n::reg("opz_anchor", "寸法を変えるとき固定する側",
+              "Fixed side when resizing");
+    I18n::reg("opz_anchor_c", "中心", "centre");
+    I18n::reg("opz_anchor_l", "座標の小さい側", "low-coordinate face");
+    I18n::reg("opz_anchor_h", "座標の大きい側", "high-coordinate face");
+    I18n::reg("opz_size_hint",
+              "物体の寸法を振るときは、面と同じ位置にある節点と、その面に接して"
+              "いる他の物体・給電点・観測点・素子も一緒に動かします (分割数は"
+              "変えません)。",
+              "When an object size is varied, mesh nodes on the moving faces and "
+              "other objects, feeds, probes and loads touching those faces move "
+              "with them (division counts are kept).");
+    I18n::reg("opz_size_max_ph", "上限 [mm] (空 = なし)", "limit [mm] (empty = none)");
+    I18n::reg("opz_size_offgrid",
+              "%1: 動かす面の位置に節点がありません。結果は寸法に対して階段状に"
+              "変わります。",
+              "%1: there is no mesh node on the moving face, so the result will "
+              "change in steps with the size.");
+    I18n::reg("opz_size_bad", "%1 = %2 mm は作れません — %3",
+              "%1 = %2 mm cannot be built — %3");
+    I18n::reg("opz_size_gone", "物体がありません。対象量を選び直してください。",
+              "the object no longer exists; pick the quantity again.");
+    I18n::reg("opz_size_noext", "この向きの寸法を持たない形です。",
+              "the shape has no size in this direction.");
+    I18n::reg("opz_size_nonpos", "寸法は正の数にしてください。",
+              "the size must be positive.");
+    I18n::reg("opz_size_edge",
+              "動かす面が解析領域の端にあります。固定する側を変えてください。",
+              "the moving face lies on the domain boundary; change the fixed "
+              "side.");
+    I18n::reg("opz_size_out", "面が解析領域の外に出ます。",
+              "the face leaves the domain.");
+    I18n::reg("opz_size_order",
+              "隣の節点を追い越すか、隣の物体がつぶれます。",
+              "it would pass the neighbouring mesh node or collapse a "
+              "neighbouring object.");
+    I18n::reg("opz_size_capped",
+              "「物体寸法上限」が最小値以下です。上限か最小を直してください。",
+              "The object-size limit is not above the minimum; change the limit "
+              "or the minimum.");
+    I18n::reg("opz_var_table", "変数表の「対象量」(チェックした行の全組合せ)",
+              "variable table quantities (every combination of checked rows)");
+    I18n::reg("opz_grid_big", "組合せが %1 点あります (上限 %2 点)。分割を減らして"
+              "ください。",
+              "There are %1 combinations (the limit is %2). Reduce the "
+              "divisions.");
+    I18n::reg("opz_apply_best", "最良点をモデルに反映", "Apply the best point to the model");
+    I18n::reg("opz_applied_best", "モデルに反映しました: %1", "Applied to the model: %1");
+    I18n::reg("opz_apply_fail",
+              "反映できませんでした。実行後に形状が変わっていないか確認して"
+              "ください。",
+              "Could not apply it. Check whether the geometry changed after the "
+              "run.");
     // 制約条件 (密度場へ効くもの)
     I18n::reg("opz_topo_sym", "対称性の種類", "Symmetry kind");
     I18n::reg("opz_sym_mx", "左右対称 (x)", "Mirror in x");
@@ -344,13 +401,13 @@ const bool s_i18n = [] {
     I18n::reg("opz_sweep_hint",
               "「掃引」手法はここから実際にカーネルを回します。1 点ずつ .ofd を"
               "書いて実行し、各点の結果から下の評価量を計算して最良点を出します。"
-              "振れるのは掃引エンジンが対応している量だけです (形状寸法を振るには"
-              "エンジン側の対応が要ります)。",
+              "「振る量」で「変数表の対象量」を選ぶと、チェックした行の全組合せを"
+              "回します (物体の寸法もここから振れます)。",
               "The sweep method actually runs the kernel from here: it writes and "
               "runs one .ofd per point, evaluates the figure of merit below for "
-              "each and reports the best point. Only quantities the sweep engine "
-              "supports can be varied (varying a geometry dimension needs engine "
-              "support).");
+              "each and reports the best point. Choose the variable table as the "
+              "variable to run every combination of the checked rows, including "
+              "object sizes.");
     I18n::reg("opz_sweep_var", "振る量", "Variable");
     I18n::reg("opz_var_theta", "平面波の入射角 θ [deg]",
               "plane-wave incidence theta [deg]");
@@ -414,6 +471,25 @@ const bool s_i18n = [] {
 
 // mock の defaultParams[domain] をそのまま転記
 struct ParamRow { const char *name, *init, *min, *max, *div, *unit; };
+// 「対象量」の一覧に出すユニットの上限 (数千個のボクセルで一覧が使えなくなる)
+const int kMaxListedUnits = 200;
+
+// 一覧を作り直す必要があるかを見るための、ユニットの並び (形と名前)
+QStringList unitKeys(const Project &p)
+{
+    QStringList out;
+    const QVector<Geometry> &u = p.geometries();
+    for (int i = 0; i < u.size() && i < kMaxListedUnits; ++i) {
+        QString axes;
+        for (int a = 0; a < 3; ++a)
+            axes += unitExtent(u[i], a, nullptr, nullptr) ? QLatin1Char('1')
+                                                          : QLatin1Char('0');
+        out << axes + u[i].name;
+    }
+    out << QString::number(u.size());
+    return out;
+}
+
 const ParamRow kEmParams[2] = {
     { "patch_length", "30.0", "25.0", "35.0", "11", "mm" },
     { "feed_offset",  "5.0",  "3.0",  "7.0",  "11", "mm" },
@@ -514,12 +590,28 @@ OptimizeTab::OptimizeTab(Project *project, QWidget *parent)
     m_params->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     m_params->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
     m_params->horizontalHeader()->resizeSection(0, 24);
+    m_params->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
+    m_params->horizontalHeader()->resizeSection(1, 30);
+    m_params->horizontalHeader()->setSectionResizeMode(8, QHeaderView::Fixed);
+    m_params->horizontalHeader()->resizeSection(8, 230);   // 物体の名前が入る
     m_params->verticalHeader()->setVisible(false);
     m_params->setMinimumHeight(120);
     sParam->vbox()->addWidget(m_params);
+    auto *anchorRow = new QHBoxLayout();
+    anchorRow->addWidget(new QLabel(I18n::tr("opz_anchor"), sParam));
+    m_anchor = new QComboBox(sParam);
+    for (const char *k : { "opz_anchor_c", "opz_anchor_l", "opz_anchor_h" })
+        m_anchor->addItem(I18n::tr(k));      // 並び = ResizeAnchor
+    connect(m_anchor, &QComboBox::currentIndexChanged, this, &OptimizeTab::updateJobs);
+    anchorRow->addWidget(m_anchor);
+    anchorRow->addStretch(1);
+    sParam->vbox()->addLayout(anchorRow);
+    sParam->vbox()->addWidget(hintLabel(I18n::tr("opz_size_hint"), sParam));
+    m_sizeNote = hintLabel(QString(), sParam);
+    m_sizeNote->setVisible(false);
+    sParam->vbox()->addWidget(m_sizeNote);
     m_jobs = new QLabel(sParam);
     sParam->vbox()->addWidget(m_jobs);
-    // 変数表はドメイン別の既定例で、編集内容はどこにも読まれない
     sParam->vbox()->addWidget(tabhelp::unwiredNote(sParam, I18n::tr("opz_uw_vars"),
                                      I18n::tr("opz_uw_vars_ok")));
     v->addWidget(sParam);
@@ -545,6 +637,15 @@ OptimizeTab::OptimizeTab(Project *project, QWidget *parent)
         connect(c, &QCheckBox::toggled, this, &OptimizeTab::updateTopology);
     conRow->addWidget(m_cRuleOpt);
     conRow->addWidget(m_cSizeEm);
+    m_sizeMax = new QLineEdit(sObj);
+    m_sizeMax->setPlaceholderText(I18n::tr("opz_size_max_ph"));
+    m_sizeMax->setMaximumWidth(150);
+    connect(m_sizeMax, &QLineEdit::textChanged, this, &OptimizeTab::updateJobs);
+    connect(m_cSizeEm, &QCheckBox::toggled, this, [this](bool on) {
+        m_sizeMax->setEnabled(on);
+        updateJobs();
+    });
+    conRow->addWidget(m_sizeMax);
     conRow->addWidget(m_cThickAc);
     conRow->addWidget(m_cSym);
     conRow->addStretch(1);
@@ -706,9 +807,8 @@ OptimizeTab::OptimizeTab(Project *project, QWidget *parent)
     auto *sRun = new SectionBox(I18n::tr("opz_run"), body);
 
     // ── 掃引の実行 (kernel/SweepRunner) ─────────────────────────────────
-    // 「掃引」だけが実際にカーネルを回す。振れるのは SweepRunner が対応して
-    // いる量に限る (平面波の入射角・メッシュ倍率)。形状寸法を振るには
-    // SweepRunner 側の対応が要るので、まだ選択肢に出さない (絶対規則 5)。
+    // 「掃引」と最適化 (PSO / GA) が実際にカーネルを回す。振れるのは
+    // SweepRunner が対応している量 (SweepParam) に限る
     sRun->vbox()->addWidget(hintLabel(I18n::tr("opz_sweep_hint"), sRun));
     sRun->vbox()->addWidget(hintLabel(I18n::tr("opz_opt_hint"), sRun));
     auto *swForm = new QFormLayout();
@@ -717,6 +817,8 @@ OptimizeTab::OptimizeTab(Project *project, QWidget *parent)
     m_sweepVar->addItem(I18n::tr("opz_var_theta"));   // 0
     m_sweepVar->addItem(I18n::tr("opz_var_phi"));     // 1
     m_sweepVar->addItem(I18n::tr("opz_var_mesh"));    // 2
+    m_sweepVar->addItem(I18n::tr("opz_var_table"));   // 3
+    connect(m_sweepVar, &QComboBox::currentIndexChanged, this, &OptimizeTab::updateJobs);
     swForm->addRow(I18n::tr("opz_sweep_var"), m_sweepVar);
     m_fomKind = new QComboBox(sRun);
     m_fomKind->addItem(I18n::tr("opz_fom_ref"));      // 0 反射 (最小化)
@@ -767,6 +869,10 @@ OptimizeTab::OptimizeTab(Project *project, QWidget *parent)
     m_resultTable->setMinimumHeight(140);
     m_resultTable->setVisible(false);
     sRun->vbox()->addWidget(m_resultTable);
+    m_applyBtn = new QPushButton(I18n::tr("opz_apply_best"), sRun);
+    m_applyBtn->setVisible(false);
+    connect(m_applyBtn, &QPushButton::clicked, this, &OptimizeTab::applyBest);
+    sRun->vbox()->addWidget(m_applyBtn);
 
     m_sweeper = new SweepRunner(this);
     connect(m_sweeper, &SweepRunner::pointFinished,
@@ -804,6 +910,25 @@ OptimizeTab::OptimizeTab(Project *project, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
 
     connect(project, &Project::domainChanged, this, &OptimizeTab::rebuildDomain);
+    // 形状が変わったら「対象量」の選択肢と寸法の範囲の確認をやり直す
+    connect(project, &Project::changed, this, &OptimizeTab::refreshQuantities);
+    connect(project, &Project::loaded, this, &OptimizeTab::refreshQuantities);
+    connect(m_params, &QTableWidget::itemChanged, this,
+            [this](QTableWidgetItem *it) {
+        if (m_updating) return;
+        const int last = m_params->rowCount() - 1;
+        if (it->row() == last && it->column() == 0
+            && it->checkState() == Qt::Checked) {
+            // 「＋ 変数を追加…」— その場所を新しい変数の行にして、下へ送る
+            m_updating = true;
+            const QByteArray name = "var" + QByteArray::number(last + 1);
+            m_params->insertRow(last);
+            setParamRow(last, name.constData(), "0", "0", "90", "11", "deg", 0);
+            it->setCheckState(Qt::Unchecked);
+            m_updating = false;
+        }
+        updateJobs();
+    });
     rebuildDomain();
 }
 
@@ -843,6 +968,7 @@ void OptimizeTab::startSweep()
         m_runStatus->setText(I18n::tr("opz_opt_notrun").arg(methodLabel(m_mode)));
         return;
     }
+    if (m_sweepVar->currentIndex() == 3) { startGrid(); return; }
     // 変数表から範囲を読む
     double from = 0, to = 0;
     int points = 0;
@@ -880,6 +1006,7 @@ void OptimizeTab::startSweep()
     cfg.run.mode = RunMode::Both;
     cfg.run.kernel = Runner::kernelForProject(*m_p);
 
+    m_samples.clear();
     prepareResultTable();
     m_progress->setVisible(true);
     m_progress->setRange(0, cfg.points);
@@ -923,19 +1050,9 @@ void OptimizeTab::onPointFinished(int index, const SweepResult &r)
     };
     QString shown = r.label.isEmpty() ? QString::number(r.value, 'g', 6)
                                       : r.label;
-    if (m_optimizing && m_optimizer) {
-        // 「#3」では何を試した点か分からないので設計ベクトルを出す
-        const std::vector<std::vector<double>> &pts = m_optimizer->ask();
-        if (index >= 0 && index < static_cast<int>(pts.size())) {
-            QStringList parts;
-            for (int j = 0; j < m_optCols.size()
-                            && j < static_cast<int>(pts[index].size()); ++j)
-                parts << QStringLiteral("%1=%2").arg(m_optCols[j].label)
-                             .arg(QString::number(pts[index][static_cast<size_t>(j)],
-                                                  'g', 4));
-            if (!parts.isEmpty()) shown = parts.join(QStringLiteral(", "));
-        }
-    }
+    // 「#3」では何を試した点か分からないので設計ベクトルを出す
+    if (index >= 0 && index < m_samples.size())
+        shown = designText(m_samples[index], 4);
     m_resultTable->setItem(row, 0, ro(shown));
     m_resultTable->setItem(row, 1, ro(fv.valid
                                           ? QString::number(fv.value, 'f', 3)
@@ -957,7 +1074,7 @@ void OptimizeTab::onPointFinished(int index, const SweepResult &r)
         m_runStatus->setText(I18n::tr("opz_opt_running")
                                  .arg(m_optimizer->generation() + 1)
                                  .arg(m_optGens)
-                                 .arg(index + 1).arg(m_optPop));
+                                 .arg(index + 1).arg(m_samples.size()));
     else
         m_runStatus->setText(I18n::tr("opz_run_running")
                                  .arg(index + 1).arg(m_progress->maximum()));
@@ -979,7 +1096,16 @@ void OptimizeTab::onSweepFinished(bool ok)
 
     const FomKind kind = static_cast<FomKind>(m_fomKind->currentIndex());
     const int best = bestPointIndex(kind, m_foms);
-    if (best >= 0 && best < rs.size()) {
+    if (best >= 0 && best < rs.size() && best < m_samples.size()) {
+        m_bestX = m_samples[best];
+        m_bestLabel->setText(I18n::tr("opz_opt_best")
+                                 .arg(designText(m_bestX, 6),
+                                      m_fomKind->currentText(),
+                                      QString::number(m_foms[best].value, 'f', 3)));
+        m_bestLabel->setVisible(true);
+        m_applyBtn->setVisible(true);
+        m_resultTable->selectRow(best);
+    } else if (best >= 0 && best < rs.size()) {
         m_bestLabel->setText(I18n::tr("opz_best_fmt")
                                  .arg(m_sweepVar->currentText())
                                  .arg(QString::number(rs[best].value, 'g', 6))
@@ -1089,8 +1215,13 @@ void OptimizeTab::prepareResultTable()
         m_resultTable->setHorizontalHeaderLabels(
             { I18n::tr("opz_col_value"), I18n::tr("opz_col_fom"),
               I18n::tr("opz_col_state") });
+    // 振った値は「物体 #1 の Z 寸法 [mm] = 50, …」と長くなるので広く取る
+    m_resultTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_resultTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_resultTable->setVisible(true);
     m_bestLabel->setVisible(false);
+    m_bestX.clear();
+    m_applyBtn->setVisible(false);
     m_paretoPlot->setVisible(false);
     m_paretoNote->setVisible(false);
 }
@@ -1111,13 +1242,15 @@ void OptimizeTab::updateRunUi()
     if (!sweep && !loop && !running && m_runStatus->text().isEmpty())
         m_runStatus->setText(I18n::tr("opz_opt_notrun")
                                  .arg(methodLabel(m_mode)));
-    // 掃引で振る量の選択は掃引のときだけ意味がある (PSO/GA は変数表の
+    // 掃引で振る量の選択は掃引のときだけ意味がある (最適化は変数表の
     // 「対象量」の列を使う)
     if (m_sweepVar) m_sweepVar->setEnabled(!running && sweep);
     for (QWidget *w : { static_cast<QWidget *>(m_fomKind),
                         static_cast<QWidget *>(m_fomFreq) })
         if (w) w->setEnabled(!running);
     if (m_params) m_params->setEnabled(!running);
+    if (m_anchor) m_anchor->setEnabled(!running);
+    if (m_applyBtn) m_applyBtn->setEnabled(!running);
 }
 
 // ── トポロジー: 密度場のパラメータ化 (core/DensityField) ───────────────────
@@ -1341,54 +1474,15 @@ void OptimizeTab::rebuildDomain()
         case Domain::Underwater: rows = kUwParams;  break;
         default:                 rows = kEmParams;  break;
     }
+    m_updating = true;
     m_params->clearSpans();
     m_params->setRowCount(3);
-    for (int r = 0; r < 2; ++r) {
-        auto *ck = new QTableWidgetItem;
-        ck->setCheckState(Qt::Checked);
-        ck->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
-        m_params->setItem(r, 0, ck);
-        auto *num = new QTableWidgetItem(QString::number(r + 1));
-        num->setFlags(num->flags() & ~Qt::ItemIsEditable);
-        m_params->setItem(r, 1, num);
-        m_params->setItem(r, 2, new QTableWidgetItem(QString::fromUtf8(rows[r].name)));
-        m_params->setItem(r, 3, new QTableWidgetItem(QString::fromUtf8(rows[r].init)));
-        m_params->setItem(r, 4, new QTableWidgetItem(QString::fromUtf8(rows[r].min)));
-        m_params->setItem(r, 5, new QTableWidgetItem(QString::fromUtf8(rows[r].max)));
-        m_params->setItem(r, 6, new QTableWidgetItem(QString::fromUtf8(rows[r].div)));
-        auto *unit = new QTableWidgetItem(QString::fromUtf8(rows[r].unit));
-        unit->setFlags(unit->flags() & ~Qt::ItemIsEditable);
-        m_params->setItem(r, 7, unit);
-        for (int c = 3; c <= 6; ++c)
-            m_params->item(r, c)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        // 対象量 — この列だけが実在の量に結び付く (名前の列は自由記入のラベル)
-        auto *q = new QComboBox(m_params);
-        q->addItem(I18n::tr("opz_q_theta"));   // 0
-        q->addItem(I18n::tr("opz_q_phi"));     // 1
-        q->addItem(I18n::tr("opz_q_mesh"));    // 2
-        q->addItem(I18n::tr("opz_q_eps1"));    // 3
-        q->addItem(I18n::tr("opz_q_eps2"));    // 4
-        q->setCurrentIndex(r == 0 ? 0 : 1);
-        m_params->setCellWidget(r, 8, q);
-    }
-    // ＋ 変数を追加… 行
-    auto *addCk = new QTableWidgetItem;
-    addCk->setCheckState(Qt::Unchecked);
-    addCk->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
-    m_params->setItem(2, 0, addCk);
-    auto *addIt = new QTableWidgetItem(I18n::tr("opz_add_row"));
-    addIt->setFlags(addIt->flags() & ~Qt::ItemIsEditable);
-    QFont af = addIt->font();
-    af.setItalic(true);
-    addIt->setFont(af);
-    m_params->setItem(2, 1, addIt);
-    m_params->setSpan(2, 1, 1, 8);
-
-    // 総ジョブ数 (スイープ時のみ表示 / mock の div0 × div1)
-    const int d0 = QString::fromUtf8(rows[0].div).toInt();
-    const int d1 = QString::fromUtf8(rows[1].div).toInt();
-    m_jobs->setText(QStringLiteral("%1 %2 × %3 = %4")
-        .arg(I18n::tr("opz_jobs")).arg(d0).arg(d1).arg(d0 * d1));
+    m_unitKeys = unitKeys(*m_p);
+    for (int r = 0; r < 2; ++r)
+        setParamRow(r, rows[r].name, rows[r].init, rows[r].min, rows[r].max,
+                    rows[r].div, rows[r].unit, r);
+    setAddRow(2);
+    m_updating = false;
 
     // ── FoM 既定式 / 制約条件 ──────────────────────────────────────────────
     const char *fomKey = (d == Domain::Optical)    ? "opz_fom_opt"
@@ -1398,6 +1492,7 @@ void OptimizeTab::rebuildDomain()
     m_fom->setText(I18n::tr(fomKey));
     m_cRuleOpt->setVisible(optical);
     m_cSizeEm->setVisible(d == Domain::EM);
+    m_sizeMax->setVisible(d == Domain::EM);
     m_cThickAc->setVisible(d == Domain::Acoustic);
 
     // ── 実行先 (tidy3d は光ドメインのみ) ───────────────────────────────────
@@ -1412,9 +1507,279 @@ void OptimizeTab::rebuildDomain()
     updateMode();
 }
 
+// ── 変数表 ──────────────────────────────────────────────────────────────────
+void OptimizeTab::setParamRow(int row, const char *name, const char *init,
+                              const char *min, const char *max, const char *div,
+                              const char *unit, int quantity)
+{
+    auto *ck = new QTableWidgetItem;
+    ck->setCheckState(Qt::Checked);
+    ck->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+    m_params->setItem(row, 0, ck);
+    const char *text[] = { name, init, min, max, div, unit };
+    for (int c = 2; c <= 7; ++c)
+        m_params->setItem(row, c, new QTableWidgetItem(QString::fromUtf8(text[c - 2])));
+    auto *num = new QTableWidgetItem(QString::number(row + 1));
+    m_params->setItem(row, 1, num);
+    for (QTableWidgetItem *ro : { num, m_params->item(row, 7) })
+        ro->setFlags(ro->flags() & ~Qt::ItemIsEditable);
+    for (int c = 3; c <= 6; ++c)
+        m_params->item(row, c)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    // 対象量 — この列だけが実在の量に結び付く (名前の列は自由記入のラベル)
+    auto *q = new QComboBox(m_params);
+    fillQuantities(q);
+    q->setCurrentIndex(quantity);
+    connect(q, &QComboBox::activated, this, [this, q] { onQuantityPicked(q); });
+    m_params->setCellWidget(row, 8, q);
+}
+
+void OptimizeTab::setAddRow(int row)
+{
+    auto *addCk = new QTableWidgetItem;
+    addCk->setCheckState(Qt::Unchecked);
+    addCk->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+    m_params->setItem(row, 0, addCk);
+    auto *addIt = new QTableWidgetItem(I18n::tr("opz_add_row"));
+    addIt->setFlags(addIt->flags() & ~Qt::ItemIsEditable);
+    QFont af = addIt->font();
+    af.setItalic(true);
+    addIt->setFont(af);
+    m_params->setItem(row, 1, addIt);
+    m_params->setSpan(row, 1, 1, 8);
+}
+
+void OptimizeTab::fillQuantities(QComboBox *q) const
+{
+    for (const char *k : { "opz_q_theta", "opz_q_phi", "opz_q_mesh",
+                           "opz_q_eps1", "opz_q_eps2" })
+        q->addItem(I18n::tr(k));              // 0〜4 (collectOptVars と対応)
+    const QVector<Geometry> &units = m_p->geometries();
+    const int shown = std::min<int>(units.size(), kMaxListedUnits);
+    for (int i = 0; i < shown; ++i)
+        for (int a = 0; a < 3; ++a) {
+            if (!unitExtent(units[i], a, nullptr, nullptr)) continue;
+            q->addItem(I18n::tr("opz_q_size")
+                           .arg(QString::number(i + 1),
+                                units[i].name.isEmpty()
+                                    ? QString()
+                                    : QStringLiteral(" (%1)").arg(units[i].name),
+                                QString(QChar('X' + a))),
+                       QStringLiteral("%1:%2").arg(i).arg(a));
+        }
+    if (units.size() > shown) {
+        q->addItem(I18n::tr("opz_q_more").arg(units.size() - shown));
+        q->setItemData(q->count() - 1, 0, Qt::UserRole - 1);   // 選べない
+    }
+}
+
+void OptimizeTab::refreshQuantities()
+{
+    if (!m_optimizing && !m_sweeper->isRunning()) {
+        const QStringList keys = unitKeys(*m_p);
+        if (keys != m_unitKeys) {
+            m_unitKeys = keys;
+            for (int r = 0; r < m_params->rowCount(); ++r) {
+                auto *q = qobject_cast<QComboBox *>(m_params->cellWidget(r, 8));
+                if (!q) continue;
+                const QString data = q->currentData().toString();
+                const int fixed = q->currentIndex();
+                q->clear();
+                fillQuantities(q);
+                // 選んでいた物体が無くなったら「未選択」にする (黙って別の量に
+                // すり替えない)
+                q->setCurrentIndex(data.isEmpty() ? fixed : q->findData(data));
+            }
+        }
+    }
+    updateJobs();
+}
+
+void OptimizeTab::onQuantityPicked(QComboBox *q)
+{
+    for (int r = 0; r < m_params->rowCount(); ++r) {
+        if (m_params->cellWidget(r, 8) != q) continue;
+        const QStringList key = q->currentData().toString()
+                                    .split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        m_updating = true;
+        double lo = 0.0, hi = 0.0;
+        if (key.size() == 2 && key[0].toInt() < m_p->geometries().size()
+            && unitExtent(m_p->geometries()[key[0].toInt()], key[1].toInt(),
+                          &lo, &hi)) {
+            // いまの寸法の ±20 % を初めの範囲にする
+            const double mm = (hi - lo) * 1e3;
+            m_params->item(r, 3)->setText(QString::number(mm, 'g', 6));
+            m_params->item(r, 4)->setText(QString::number(0.8 * mm, 'g', 6));
+            m_params->item(r, 5)->setText(QString::number(1.2 * mm, 'g', 6));
+            m_params->item(r, 7)->setText(QStringLiteral("mm"));
+        } else {
+            static const char *const kUnit[] = { "deg", "deg", "×", "—", "—" };
+            const int i = q->currentIndex();
+            if (i >= 0 && i < 5)
+                m_params->item(r, 7)->setText(QString::fromUtf8(kUnit[i]));
+        }
+        m_updating = false;
+        break;
+    }
+    updateJobs();
+}
+
+QString OptimizeTab::designText(const QVector<double> &x, int digits) const
+{
+    QStringList parts;
+    for (int j = 0; j < m_optCols.size() && j < x.size(); ++j)
+        parts << QStringLiteral("%1 = %2").arg(m_optCols[j].label,
+                                               QString::number(x[j], 'g', digits));
+    return parts.join(QStringLiteral(", "));
+}
+
+QString OptimizeTab::sizeProblem(const QVector<SweepColumn> &cols,
+                                 const std::vector<optim::Variable> &vars,
+                                 bool *offGrid) const
+{
+    if (offGrid) *offGrid = false;
+    for (int j = 0; j < cols.size(); ++j) {
+        if (cols[j].param != SweepParam::UnitSize) continue;
+        const optim::Variable &v = vars[static_cast<size_t>(j)];
+        if (!(v.hi > v.lo)) return I18n::tr("opz_size_capped");
+        for (double x : { v.lo, v.hi }) {
+            Project tmp;
+            for (int a = 0; a < 3; ++a) tmp.mesh(a) = m_p->mesh(a);
+            tmp.geometries() = m_p->geometries();
+            const ResizeResult r = resizeUnit(tmp, cols[j].index, cols[j].axis,
+                                              x * cols[j].scale, cols[j].anchor);
+            if (offGrid && r.offGrid) *offGrid = true;
+            const char *why = nullptr;
+            switch (r.error) {
+            case ResizeError::None:        break;
+            case ResizeError::BadUnit:     why = "opz_size_gone";   break;
+            case ResizeError::NoExtent:    why = "opz_size_noext";  break;
+            case ResizeError::BadSize:     why = "opz_size_nonpos"; break;
+            case ResizeError::DomainEdge:  why = "opz_size_edge";   break;
+            case ResizeError::OutOfDomain: why = "opz_size_out";    break;
+            case ResizeError::NodeOrder:   why = "opz_size_order";  break;
+            }
+            if (why)
+                return I18n::tr("opz_size_bad")
+                    .arg(cols[j].label, QString::number(x, 'g', 6), I18n::tr(why));
+        }
+    }
+    return QString();
+}
+
+// 総ジョブ数 (実際に回る点の数) と、寸法の範囲の確認
+void OptimizeTab::updateJobs()
+{
+    if (m_updating || !m_sweeper || m_optimizing || m_sweeper->isRunning()) return;
+    QVector<SweepColumn> cols;
+    std::vector<optim::Variable> vars;
+    QVector<int> divs;
+    collectOptVars(&cols, &vars, &divs);
+
+    bool offGrid = false;
+    QString note = sizeProblem(cols, vars, &offGrid);
+    if (note.isEmpty() && offGrid)
+        for (const SweepColumn &c : cols)
+            if (c.param == SweepParam::UnitSize)
+                note = I18n::tr("opz_size_offgrid").arg(c.label);
+    m_sizeNote->setText(note);
+    m_sizeNote->setVisible(!note.isEmpty());
+
+    // 「振る量」が 1 つなら最初のチェック行だけ、変数表なら全組合せ
+    const int used = m_sweepVar->currentIndex() == 3 ? int(divs.size())
+                                                     : std::min<int>(1, divs.size());
+    QStringList parts;
+    double total = used > 0 ? 1.0 : 0.0;
+    for (int j = 0; j < used; ++j) {
+        parts << QString::number(divs[j]);
+        total *= divs[j];
+    }
+    QString text = I18n::tr("opz_jobs") + QLatin1Char(' ');
+    if (used > 1) text += parts.join(QStringLiteral(" × ")) + QStringLiteral(" = ");
+    m_jobs->setText(text + QString::number(total, 'g', 9));
+}
+
+// 変数表のチェックした行の全組合せを回す
+void OptimizeTab::startGrid()
+{
+    const int kMaxPoints = 2000;
+    QVector<SweepColumn> cols;
+    std::vector<optim::Variable> vars;
+    QVector<int> divs;
+    if (!collectOptVars(&cols, &vars, &divs)) {
+        m_runStatus->setText(I18n::tr("opz_run_need"));
+        return;
+    }
+    double total = 1.0;
+    for (int n : divs) {
+        if (n < 2) { m_runStatus->setText(I18n::tr("opz_run_need")); return; }
+        total *= n;
+    }
+    if (total > kMaxPoints) {
+        m_runStatus->setText(I18n::tr("opz_grid_big")
+                                 .arg(QString::number(total, 'g', 9))
+                                 .arg(kMaxPoints));
+        return;
+    }
+    const QString problem = sizeProblem(cols, vars, nullptr);
+    if (!problem.isEmpty()) { m_runStatus->setText(problem); return; }
+
+    SweepConfig cfg;
+    cfg.columns = cols;
+    for (int i = 0; i < int(total); ++i) {
+        QVector<double> row(cols.size());
+        int k = i;
+        for (int j = cols.size() - 1; j >= 0; --j) {   // 最後の行が先に動く
+            const optim::Variable &v = vars[static_cast<size_t>(j)];
+            row[j] = v.lo + (v.hi - v.lo) * (k % divs[j]) / double(divs[j] - 1);
+            k /= divs[j];
+        }
+        cfg.samples.push_back(row);
+    }
+    cfg.run = m_runCfg;
+    cfg.run.mode = RunMode::Both;      // far1d.log が要る FoM があるため
+    cfg.run.kernel = Runner::kernelForProject(*m_p);
+
+    m_optCols = cols;
+    m_samples = cfg.samples;
+    prepareResultTable();
+    m_progress->setVisible(true);
+    m_progress->setRange(0, cfg.samples.size());
+    m_progress->setValue(0);
+    if (!m_sweeper->start(*m_p, cfg)) {
+        m_progress->setVisible(false);
+        m_runStatus->setText(m_sweeper->busyDir().isEmpty()
+            ? I18n::tr("opz_run_need")
+            : I18n::tr("run_dir_busy").arg(m_sweeper->busyDir()));
+        return;
+    }
+    m_runStatus->setText(I18n::tr("opz_run_running").arg(0).arg(cfg.samples.size()));
+    updateRunUi();
+}
+
+// 最良点の値を、実行に使ったのと同じ手順でモデルへ当てる
+void OptimizeTab::applyBest()
+{
+    if (m_bestX.isEmpty() || m_sweeper->isRunning()) return;
+    // 途中の列で失敗しても半端に変わったまま残さないよう、写しで確かめる
+    Project tmp;
+    for (int a = 0; a < 3; ++a) tmp.mesh(a) = m_p->mesh(a);
+    tmp.geometries() = m_p->geometries();
+    if (!SweepRunner::applySample(tmp, m_optCols, m_bestX)) {
+        m_runStatus->setText(I18n::tr("opz_apply_fail"));
+        return;
+    }
+    SweepRunner::applySample(*m_p, m_optCols, m_bestX);
+    // 倍率や加算の量は 2 度当てると重なるので、1 回きりにする
+    m_applyBtn->setVisible(false);
+    m_runStatus->setText(I18n::tr("opz_applied_best").arg(designText(m_bestX, 6)));
+    m_bestX.clear();
+    m_p->touch();
+}
+
 void OptimizeTab::updateMode()
 {
     updateRunUi();
+    updateJobs();
     const Domain d = m_p->activeDomain();
     for (QPushButton *b : m_methodBtns)
         b->setChecked(b->property("mode").toString() == m_mode);
@@ -1443,7 +1808,7 @@ void OptimizeTab::updateMode()
     if (m_mode == "topology" && d == Domain::Optical) updateTopology();
     m_adjointWarnRow->setVisible(d != Domain::Optical);
     m_adjointWarn->setText(I18n::tr("opz_adjoint_warn")
-        .arg(domainKey(d).toUpper()));
+        .arg(I18n::tr("d_" + domainKey(d))));
 }
 
 // ── 最適化ループ (PSO / GA / ベイズ) ────────────────────────────────────────────────
@@ -1452,10 +1817,12 @@ void OptimizeTab::updateMode()
 // samples 1 回ぶん。
 
 bool OptimizeTab::collectOptVars(QVector<SweepColumn> *cols,
-                                 std::vector<optim::Variable> *vars) const
+                                 std::vector<optim::Variable> *vars,
+                                 QVector<int> *divs) const
 {
     cols->clear();
     vars->clear();
+    if (divs) divs->clear();
     for (int r = 0; r < m_params->rowCount(); ++r) {
         const QTableWidgetItem *ck = m_params->item(r, 0);
         if (!ck || ck->checkState() != Qt::Checked) continue;
@@ -1465,11 +1832,25 @@ bool OptimizeTab::collectOptVars(QVector<SweepColumn> *cols,
         if (!q || !mn || !mx) continue;
         bool a = false, b = false;
         const double lo = mn->text().toDouble(&a);
-        const double hi = mx->text().toDouble(&b);
+        double hi = mx->text().toDouble(&b);
         if (!a || !b || !(hi > lo)) continue;
 
         SweepColumn c;
-        switch (q->currentIndex()) {
+        const QStringList key = q->currentData().toString()
+                                    .split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        if (key.size() == 2) {               // "ユニット:軸" = 物体の寸法
+            c.param = SweepParam::UnitSize;
+            c.index = key[0].toInt();
+            c.axis = key[1].toInt();
+            c.anchor = static_cast<ResizeAnchor>(m_anchor->currentIndex());
+            c.scale = 1e-3;                  // 表は mm
+            // 制約条件「物体寸法上限」。最小まで届くと範囲が無くなるので、
+            // hi <= lo のまま渡して呼び出し側に理由を出させる
+            bool okMax = false;
+            const double cap = m_sizeMax->text().trimmed().toDouble(&okMax);
+            if (okMax && m_cSizeEm->isChecked() && !m_cSizeEm->isHidden())
+                hi = std::min(hi, cap);
+        } else switch (q->currentIndex()) {
         case 1: c.param = SweepParam::PlaneWavePhi;    break;
         case 2: c.param = SweepParam::MeshRefine;      break;
         case 3: c.param = SweepParam::MaterialEpsrDelta; c.index = 1; break;
@@ -1489,6 +1870,10 @@ bool OptimizeTab::collectOptVars(QVector<SweepColumn> *cols,
         }
         cols->push_back(c);
         vars->push_back(v);
+        if (divs) {
+            const QTableWidgetItem *dv = m_params->item(r, 6);
+            divs->push_back(dv ? dv->text().toInt() : 0);
+        }
     }
     return !cols->isEmpty();
 }
@@ -1499,6 +1884,11 @@ void OptimizeTab::startOptimize()
     std::vector<optim::Variable> vars;
     if (!collectOptVars(&cols, &vars)) {
         m_runStatus->setText(I18n::tr("opz_opt_need"));
+        return;
+    }
+    const QString problem = sizeProblem(cols, vars, nullptr);
+    if (!problem.isEmpty()) {
+        m_runStatus->setText(problem);
         return;
     }
     const int pop = m_pop->text().toInt();
@@ -1521,7 +1911,6 @@ void OptimizeTab::startOptimize()
     m_optimizer = std::move(opt);
     m_optCols = cols;
     m_optGens = gens;
-    m_optPop = pop;
     m_optimizing = true;
     m_optStopped = false;
 
@@ -1554,6 +1943,7 @@ bool OptimizeTab::runGeneration()
         for (double v : p) row.push_back(v);
         cfg.samples.push_back(row);
     }
+    m_samples = cfg.samples;
     cfg.run = m_runCfg;
     cfg.run.mode = RunMode::Both;      // far1d.log が要る FoM があるため
     cfg.run.kernel = Runner::kernelForProject(*m_p);
@@ -1574,17 +1964,12 @@ void OptimizeTab::finishOptimize(bool ok)
                              .arg(gens).arg(evals));
 
     if (m_optimizer && m_optimizer->hasBest()) {
-        QStringList parts;
-        const std::vector<double> &x = m_optimizer->best();
-        for (int j = 0; j < m_optCols.size()
-                        && j < static_cast<int>(x.size()); ++j)
-            parts << QStringLiteral("%1 = %2").arg(m_optCols[j].label)
-                         .arg(QString::number(x[static_cast<size_t>(j)], 'g', 6));
+        m_bestX.clear();
+        for (double v : m_optimizer->best()) m_bestX.push_back(v);
         m_bestLabel->setText(I18n::tr("opz_opt_best")
-                                 .arg(parts.join(QStringLiteral(", ")),
-                                      m_fomKind->currentText(),
-                                      QString::number(m_optimizer->bestValue(),
-                                                      'f', 3)));
+                                 .arg(designText(m_bestX, 6), m_fomKind->currentText(),
+                                      QString::number(m_optimizer->bestValue(), 'f', 3)));
+        m_applyBtn->setVisible(true);
     } else {
         m_bestLabel->setText(I18n::tr("opz_opt_none"));
     }

@@ -168,17 +168,39 @@ const bool s_i18n = [] {
               "Write the bathymetry section to a Bellhop .bty");
     I18n::reg("oe_chk_bottom", "底質パラメータも設定",
               "Also set the sediment parameters");
+    I18n::reg("oe_chk_plan", "まわりの地形も渡す (3D 用)",
+              "Also pass the surrounding terrain (for 3D)");
+    I18n::reg("oe_chk_plan_tip",
+              "水深データセットから、測点のまわりの地形を面で読みます。水中音響タブの"
+              "「方位ごとに 2D」「3D」で使います",
+              "Reads the terrain around the site from the bathymetry dataset. Used by the "
+              "2D-per-bearing and 3D modes of the underwater tab");
+    I18n::reg("oe_plan_ok",
+              "▸ %1 から、まわり ±%2 km の地形を %3 × %3 点で渡しました。陸または"
+              "データの無い %4 点は水深 1 m にしています。",
+              "▸ Passed %3 × %3 points of terrain within ±%2 km from %1. %4 points on "
+              "land or without data are set to a depth of 1 m.");
+    I18n::reg("oe_plan_none",
+              "▸ 測点のまわりの水深データが無いため、面の地形は渡していません。3D では"
+              "断面を横へ延ばして使います。",
+              "▸ No bathymetry data around the site, so no terrain area was passed. In 3D "
+              "the section is extended sideways.");
     I18n::reg("oe_apply_btn", "✓ 環境を適用 (SSP + 地形 + 底質)",
               "✓ Apply environment (SSP + bathymetry + sediment)");
     I18n::reg("oe_export_btn", "📄 .env 書出し", "📄 Export .env");
+    I18n::reg("oe_export_ok", "書き出しました: %1", "Written: %1");
+    I18n::reg("oe_export_ng", "書き出せませんでした: %1", "Could not be written: %1");
     I18n::reg("oe_apply_note",
               "▸ 適用: SSP・底質・伝搬距離を水中音響タブへ反映。Bellhop "
               "環境ファイル (.env) と地形 (.bty) は計算実行時にも自動生成"
-              "される。SSP ファイル (.ssp) の書出しは未実装。",
+              "される。適用する音速は、どの距離でも同じ断面。距離で変わる音速は"
+              "水中音響タブで断面を足す (前に足した断面は、適用すると消える)。",
               "▸ Apply transfers the SSP, sediment and range to the "
               "underwater acoustics tab. The Bellhop environment file (.env) "
               "and the bathymetry (.bty) are generated automatically when a "
-              "run starts. Writing an SSP (.ssp) file is not implemented.");
+              "run starts. The applied profile is the same at every range; add "
+              "profiles in the underwater acoustics tab for a sea that changes "
+              "with range (applying removes profiles added before).");
     I18n::reg("oe_bty_note",
               "▸ 海域水深から合成した参考断面です (実地形データ未使用)。",
               "▸ Synthetic reference section derived from the area depth "
@@ -299,12 +321,12 @@ const bool s_i18n = [] {
     I18n::reg("oe_dl_s2", "② 公式配布ページ (ブラウザで開く)",
               "② Official distribution pages (opens in a browser)");
     I18n::reg("oe_dl_s2_hint",
-              "アプリ内での直接ダウンロードは未実装です。ボタンを押したとき"
-              "だけ既定ブラウザで公式配布ページを開きます (それ以外の通信は"
-              "行いません)。取得したファイルは ① で取込んでください。",
-              "In-app direct download is not implemented. Pressing a button "
-              "opens the official page in your default browser (no other "
-              "network traffic). Import the fetched files via ①.");
+              "ボタンを押したときだけ既定ブラウザで公式配布ページを開きます "
+              "(ここでは通信しません)。取得したファイルは ① で取込んでください。"
+              "URL が分かっていれば ③ でアプリ内から直接ダウンロードもできます。",
+              "Pressing a button opens the official page in your default browser "
+              "(nothing is sent from here). Import the fetched files via ①. If "
+              "you know the URL, ③ downloads it directly in the app.");
     I18n::reg("oe_dl_open_page", "🌐 配布ページを開く", "🌐 Open page");
     I18n::reg("oe_col_src", "取得元", "Source");
     I18n::reg("oe_col_size", "サイズ", "Size");
@@ -331,6 +353,11 @@ const bool s_i18n = [] {
               "(approximation based on WOA climatology) and the Mackenzie "
               "sound-speed formula. Querying the local dataset files is not "
               "implemented yet.");
+    I18n::reg("oe_bty_axis", "%1 km  /  最大水深 %2 m", "%1 km  /  max %2 m");
+    I18n::reg("oe_track_out", "%1: 測線の大半が陸か、格子の外です",
+              "%1: the track is mostly land or outside the grid");
+    I18n::reg("oe_flt_data", "海洋データ (*.nc *.grd *.xyz *.zip *.csv *.tif *.asc);;すべてのファイル (*)",
+              "Dataset files (*.nc *.grd *.xyz *.zip *.csv *.tif *.asc);;All files (*)");
     return true;
 }();
 
@@ -658,7 +685,7 @@ void OeBathyView::paintEvent(QPaintEvent *)
     p.drawText(QPointF(vx(12), vy(118)), QStringLiteral("0 km"));
     p.drawText(QRectF(vx(150), vy(112), vx(180), vy(10)),
                Qt::AlignRight | Qt::AlignVCenter,
-               QStringLiteral("%1 km  /  max %2 m")
+               I18n::tr("oe_bty_axis")
                    .arg(rMax, 0, 'f', rMax < 10 ? 1 : 0)
                    .arg(dMax, 0, 'f', 0));
     // 出所 — 実データか合成かを図の中で必ず区別する
@@ -1058,8 +1085,7 @@ void OeDownloadManager::importFiles()
 {
     const QStringList files = QFileDialog::getOpenFileNames(
         this, I18n::tr("oe_dl_browse"), QString(),
-        "Dataset files (*.nc *.grd *.xyz *.zip *.csv *.tif *.asc);;"
-        "All files (*)");
+        I18n::tr("oe_flt_data"));
     if (files.isEmpty()) return;
     const QString dir = oeDataDir();
     QDir().mkpath(dir);
@@ -1243,27 +1269,38 @@ OceanEnvironmentTab::OceanEnvironmentTab(Project *project, QWidget *parent)
     m_chkBottom->setChecked(true);
     chkRow->addWidget(m_chkSsp);
     chkRow->addWidget(m_chkBty);
+    m_chkPlan = new QCheckBox(I18n::tr("oe_chk_plan"), sa);
+    m_chkPlan->setToolTip(I18n::tr("oe_chk_plan_tip"));
+    m_chkPlan->setObjectName("oe_chk_plan");
+    chkRow->addWidget(m_chkPlan);
+    connect(m_chkBty, &QCheckBox::toggled, m_chkPlan, &QWidget::setEnabled);
+    m_planNote = new QLabel(sa);
+    m_planNote->setWordWrap(true);
+    m_planNote->hide();
     chkRow->addWidget(m_chkBottom);
     chkRow->addStretch(1);
     sa->vbox()->addLayout(chkRow);
     auto *btnRow = new QHBoxLayout();
     auto *applyBtn = new QPushButton(I18n::tr("oe_apply_btn"), sa);
-    // .env は実際に書出せる (計算実行時と同じ BellhopIO::envText)。
-    // .bty / .ssp は未実装のためボタン名から外す
+    // 計算実行時と同じ .env と付随ファイルを書く (BellhopIO::writeCase)
     auto *exportBtn = new QPushButton(I18n::tr("oe_export_btn"), sa);
     connect(exportBtn, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getSaveFileName(
             this, I18n::tr("oe_export_btn"),
             QStringLiteral("underwater.env"), "BELLHOP env (*.env)");
         if (path.isEmpty()) return;
-        QFile f(path);
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
-        f.write(BellhopIO::envText(*m_p).toUtf8());
+        exportEnv(path);
     });
     btnRow->addWidget(applyBtn);
     btnRow->addWidget(exportBtn);
     btnRow->addStretch(1);
     sa->vbox()->addLayout(btnRow);
+    m_exportNote = new QLabel(sa);
+    m_exportNote->setObjectName(QStringLiteral("oe_export_note"));
+    m_exportNote->setWordWrap(true);
+    m_exportNote->hide();
+    sa->vbox()->addWidget(m_exportNote);
+    sa->vbox()->addWidget(m_planNote);
     auto *applyNote = new QLabel(I18n::tr("oe_apply_note"), sa);
     applyNote->setWordWrap(true);
     sa->vbox()->addWidget(applyNote);
@@ -1367,6 +1404,23 @@ void OceanEnvironmentTab::computeSsp()
     m_cMinIdx = 0;
     for (int i = 1; i < m_ssp.size(); ++i)
         if (m_ssp[i].c < m_ssp[m_cMinIdx].c) m_cMinIdx = i;
+}
+
+bool OceanEnvironmentTab::exportEnv(const QString &path)
+{
+    const QFileInfo fi(path);
+    // 「a.b.env」の名前は a.b。拡張子が違うときは、そのまま名前に使う
+    const QString base = fi.suffix().compare(QLatin1String("env"), Qt::CaseInsensitive) == 0 ? fi.completeBaseName() : fi.fileName();
+    const UnderwaterOpts &u = m_p->underwater();
+    QString err;
+    const bool ok = BellhopIO::writeCase(u, fi.path(), base, nullptr, false, &err);
+    QStringList names{ base + QStringLiteral(".env") };
+    if (!BellhopIO::btyText(u).isEmpty()) names << base + QStringLiteral(".bty");
+    if (!BellhopIO::sbpText(u).isEmpty()) names << base + QStringLiteral(".sbp");
+    if (!BellhopIO::trcText(u).isEmpty()) names << base + QStringLiteral(".trc");
+    m_exportNote->setText(ok ? I18n::tr("oe_export_ok").arg(names.join(QStringLiteral(", "))) : I18n::tr("oe_export_ng").arg(err));
+    m_exportNote->show();
+    return ok;
 }
 
 void OceanEnvironmentTab::requery()
@@ -1483,8 +1537,7 @@ void OceanEnvironmentTab::computeSection()
             // 経路の大半が陸・欠測なら断面として使わない (次の候補へ)
             if (pts.size() < 50) {
                 if (firstErr.isEmpty())
-                    firstErr = QStringLiteral("%1: the track is mostly land or "
-                                              "outside the grid").arg(grid.source);
+                    firstErr = I18n::tr("oe_track_out").arg(grid.source);
                 continue;
             }
             m_section = pts;
@@ -1519,6 +1572,7 @@ void OceanEnvironmentTab::applyToSolver()
 
     if (m_chkSsp->isChecked()) {
         u.ssp.clear();
+        u.sspSections.clear();            // 前の海域の、離れた位置の断面は使えない
         u.ssp.reserve(m_ssp.size());
         for (const OeSspPoint &p : m_ssp)
             u.ssp.push_back({ double(p.z), p.c });
@@ -1548,7 +1602,37 @@ void OceanEnvironmentTab::applyToSolver()
         u.bathymetry.clear();
         u.bathySource.clear();
     }
+    applyPlan();
     m_p->touch();
+}
+
+// 測点のまわりの地形を面で読み、3D の伝搬計算へ渡す
+void OceanEnvironmentTab::applyPlan()
+{
+    UnderwaterOpts &u = m_p->underwater();
+    u.bathyPlan = {};
+    m_planNote->hide();
+    if (!m_chkBty->isChecked() || !m_chkPlan->isChecked()) return;
+    const GeoPoint site{ u.siteLat_deg, u.siteLon_deg };
+    const double half = 1.05 * (u.rangeMax_km + 1.0);
+    double laLo = 90, laHi = -90, loLo = 1e9, loHi = -1e9;
+    for (int k = 0; k < 16; ++k) {
+        const GeoPoint q = geoDestination(site, 22.5 * k, 1.5 * half);
+        laLo = qMin(laLo, q.lat_deg); laHi = qMax(laHi, q.lat_deg);
+        loLo = qMin(loLo, q.lon_deg); loHi = qMax(loHi, q.lon_deg);
+    }
+    int shallow = 0;
+    for (const QString &g : BathymetryIO::findGrids(oeDataDir())) {
+        BathyGrid grid;
+        if (!BathymetryIO::readGrid(g, laLo, laHi, loLo, loHi, grid, nullptr)) continue;
+        u.bathyPlan = BathymetryIO::samplePlan(grid, site, u.trackBearing_deg, half, 61, &shallow);
+        if (u.bathyPlan.isValid()) break;
+    }
+    m_planNote->setText(u.bathyPlan.isValid()
+        ? I18n::tr("oe_plan_ok").arg(u.bathyPlan.source).arg(half, 0, 'f', 1)
+              .arg(u.bathyPlan.n).arg(shallow)
+        : I18n::tr("oe_plan_none"));
+    m_planNote->show();
 }
 
 void OceanEnvironmentTab::openDownloadManager()

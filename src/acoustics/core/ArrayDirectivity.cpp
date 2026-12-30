@@ -186,16 +186,13 @@ std::vector<ArrayElement> buildLineArray(int n, double spacing_m,
         els.push_back(e);
     }
 
-    // ステアリング: û_s 方向で全素子が同相になるよう遅延を入れる。
+    // ステアリング: 箱に沿った長さ k·d に比例する遅延。直線のアレイでは û_s 方向で全素子が
+    // 同相になる。箱の位置から û_s·p_k/c とすると、曲げたアレイでは 0° でも曲がりを打ち消す
+    // 遅延が入り、傾けた効果が消える (遅延なしで鳴らす実物と違う)。
     // 最小遅延が 0 になるよう平行移動する (負の遅延は実現できない)。
-    const double th = deg2rad(steerDeg);
-    const double ux = std::cos(th), uz = -std::sin(th);
-    double minDelay = 0.0;
-    for (std::size_t i = 0; i < els.size(); ++i) {
-        els[i].delay_s = (ux * els[i].x + uz * els[i].z) / soundSpeed;
-        if (i == 0 || els[i].delay_s < minDelay) minDelay = els[i].delay_s;
-    }
-    for (std::size_t i = 0; i < els.size(); ++i) els[i].delay_s -= minDelay;
+    const double step = spacing_m * std::sin(deg2rad(steerDeg)) / soundSpeed;
+    for (int k = 0; k < n; ++k)
+        els[std::size_t(k)].delay_s = step >= 0.0 ? step * k : -step * (n - 1 - k);
     return els;
 }
 

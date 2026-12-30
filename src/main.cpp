@@ -15,10 +15,24 @@
 #include "widgets/RefractiveIndexDialog.h"
 #include "I18n.h"
 #include "Theme.h"
+#include "tabs/Worker.h"
+
+namespace {
+// ボタンの処理の中でそのまま計算するものも、遅い状態で始めない (tabs/Worker.h)
+class Application : public QApplication {
+public:
+    using QApplication::QApplication;
+    bool notify(QObject *receiver, QEvent *event) override
+    {
+        ofd::clearVectorState();
+        return QApplication::notify(receiver, event);
+    }
+};
+} // namespace
 
 int main(int argc, char *argv[])
 {
-    QApplication app(argc, argv);
+    Application app(argc, argv);
     QApplication::setOrganizationName("OpenFDTD");
     QApplication::setApplicationName("OpenFDTD-X");
     QApplication::setApplicationVersion("1.0.0");
@@ -153,6 +167,7 @@ int main(int argc, char *argv[])
         ? cli.value(langOpt)
         : QSettings().value("ui/language", "ja").toString();
     ofd::I18n::instance().setLanguage(lang);
+    ofd::I18n::instance().installQtTranslation();
 
     // テーマ (スタイル×テーマ×密度) を解決して QSS を生成・適用する。
     // ウィンドウ生成より先に貼ることで最初の描画から正しい配色になる。

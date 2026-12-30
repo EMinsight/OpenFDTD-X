@@ -1,8 +1,10 @@
 // TransmissionLineTab.cpp
 #include "TransmissionLineTab.h"
+#include "CrossSectionPanel.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
 #include "../core/CoupledLines.h"
+#include "../core/LineJunction.h"
 #include "../core/Discontinuity.h"
 #include "../core/EyeDiagram.h"
 #include "../core/TransmissionLine.h"
@@ -108,11 +110,37 @@ const bool s_i18n = [] {
     I18n::reg("tln_s2p_ok", "書き出しました: %1\n%2 点 (%3 〜 %4 GHz)",
               "Written: %1\n%2 points (%3 to %4 GHz)");
     I18n::reg("tln_s2p_ng", "書き出せませんでした: %1", "Could not write: %1");
-    I18n::reg("tln_uw_ports",
-              "ポート数 — 一様な線路 1 本は本質的に 2 ポートなので、"
-              "3 ポート以上は回路網の定義が要ります (未実装)",
-              "the port count — a single uniform line is inherently a 2-port, "
-              "so more ports need a network definition (not implemented)");
+    I18n::reg("tln_ports_hint",
+              "▸ 一様な線路 1 本は 2 ポートです。3 以上にすると、この線路 (端子 1) の先が"
+              "分かれる回路を計算します。",
+              "▸ One uniform line is a 2-port. With 3 or more, the circuit where this line "
+              "(port 1) splits at its end is calculated.");
+    I18n::reg("tln_j_port", "端子", "Port");
+    I18n::reg("tln_j_w", "線路幅 [mm]", "Width [mm]");
+    I18n::reg("tln_j_len", "長さ [mm]", "Length [mm]");
+    I18n::reg("tln_j_z", "Z₀ [Ω]", "Z₀ [Ω]");
+    I18n::reg("tln_j_deg", "電気長 [°]", "Electrical length [deg]");
+    I18n::reg("tln_j_iso", "端子 2 以降から共通点への抵抗 [Ω] (0 = 無し)",
+              "Resistor from ports 2+ to a common node [Ω] (0 = none)");
+    I18n::reg("tln_j_iso_tip",
+              "Wilkinson 分配器の分離抵抗です。2 分岐のときは、出力の間にこの 2 倍の抵抗を"
+              "1 本つなぐのと同じです",
+              "The isolation resistor of a Wilkinson divider. With two outputs it equals "
+              "one resistor of twice this value between them");
+    I18n::reg("tln_j_btn", "💾 多ポートの .sNp 書出", "💾 Export the multiport .sNp");
+    I18n::reg("tln_j_filter", "Touchstone (*.s%1p);;すべてのファイル (*)",
+              "Touchstone (*.s%1p);;All files (*)");
+    I18n::reg("tln_j_out", "出力 \\ 入力 [dB]", "Out \\ in [dB]");
+    I18n::reg("tln_j_note",
+              "%1 GHz での |S|。基準 %2 Ω。端子 1 から入れた電力のうち %3 % が反射、%4 % が"
+              "出力、残りは損失です。分岐点の寄生成分は含みません (下の T 分岐・クロスを"
+              "参照)。",
+              "|S| at %1 GHz, reference %2 Ω. Of the power into port 1, %3 % is reflected "
+              "and %4 % comes out; the rest is lost. Parasitics of the branching point are "
+              "not included (see the T-junction and cross below).");
+    I18n::reg("tln_j_bad", "線路の幅と長さは 0 より大きくしてください。",
+              "Line widths and lengths must be greater than 0.");
+    I18n::reg("tln_j_x", "log₁₀ f [GHz]", "log₁₀ f [GHz]");
 
     // 不連続部・整合
     I18n::reg("tln_disc", "不連続部・整合", "Discontinuities and matching");
@@ -325,10 +353,11 @@ const bool s_i18n = [] {
     I18n::reg("tln_xt_y", "クロストーク [dB]", "Crosstalk [dB]");
     I18n::reg("tln_xt_note",
               "▸ 導体厚は 0 とします。厚い導体では奇モードの Z₀ が下がり、結合はこれより"
-              "強くなります。ストリップラインは 2 つのモードの速さが同じなので、遠端に出るのは"
-              "終端の不整合の分だけです。",
+              "強くなります (厚みや違う幅は「任意の断面」の節へ)。ストリップラインは 2 つのモードの"
+              "速さが同じなので、遠端に出るのは終端の不整合の分だけです。",
               "▸ The conductor thickness is zero. Thick conductors lower the odd-mode Z₀ and "
-              "couple more strongly. In stripline both modes travel at the same speed, so the "
+              "couple more strongly (use the arbitrary cross-section part for thickness and "
+              "unequal widths). In stripline both modes travel at the same speed, so the "
               "far end only sees what the termination mismatch reflects.");
     I18n::reg("tln_s4p_btn", "💾 .s4p 書出 (周波数掃引)", "💾 Export .s4p (frequency sweep)");
     I18n::reg("tln_s4p_filter", "Touchstone 4ポート (*.s4p);;すべてのファイル (*)",
@@ -397,11 +426,11 @@ const bool s_i18n = [] {
     I18n::reg("tln_note",
               "▸ この表の値はすべて準 TEM の閉形式による計算結果です。導体厚 t の補正・"
               "高次モード・分散 (マイクロストリップの ε_eff(f)) は扱いません。"
-              "任意断面は OpenFEM / OpenPEEC の領分です。",
+              "導体厚と任意の断面は「任意の断面」の節で扱えます。",
               "▸ Every number in this table is a quasi-TEM closed-form result. Conductor "
               "thickness, higher-order modes and dispersion (the microstrip "
-              "eps_eff(f)) are not covered. Arbitrary cross-sections belong to "
-              "OpenFEM / OpenPEEC.");
+              "eps_eff(f)) are not covered. Thickness and other cross-sections are "
+              "handled in the arbitrary cross-section part.");
     return true;
 }();
 
@@ -567,7 +596,70 @@ TransmissionLineTab::TransmissionLineTab(Project *project, QWidget *parent)
     bRow->addWidget(m_s2pBtn);
     bRow->addStretch(1);
     sS->vbox()->addLayout(bRow);
-    sS->vbox()->addWidget(tabhelp::unwiredNote(sS, I18n::tr("tln_uw_ports")));
+    auto *pHint = new QLabel(I18n::tr("tln_ports_hint"), sS);
+    pHint->setWordWrap(true);
+    pHint->setStyleSheet(QStringLiteral("color:#888888;"));
+    sS->vbox()->addWidget(pHint);
+    m_ports->setObjectName("tln_ports");
+    m_junction = new QWidget(sS);
+    {
+        auto *jv = new QVBoxLayout(m_junction);
+        jv->setContentsMargins(0, 0, 0, 0);
+        m_arms = new QTableWidget(0, 5, m_junction);
+        m_arms->setObjectName("tln_arms");
+        m_arms->setHorizontalHeaderLabels({ I18n::tr("tln_j_port"), I18n::tr("tln_j_w"),
+                                            I18n::tr("tln_j_len"), I18n::tr("tln_j_z"),
+                                            I18n::tr("tln_j_deg") });
+        m_arms->verticalHeader()->setVisible(false);
+        m_arms->setMinimumHeight(140);
+        jv->addWidget(m_arms);
+        auto *jf = new QFormLayout();
+        m_iso = spin(m_junction, 0.0, 1.0e6, 1.0, 2);
+        m_iso->setObjectName("tln_iso");
+        m_iso->setToolTip(I18n::tr("tln_j_iso_tip"));
+        jf->addRow(I18n::tr("tln_j_iso"), m_iso);
+        jv->addLayout(jf);
+        m_jTable = new QTableWidget(m_junction);
+        m_jTable->setObjectName("tln_jtable");
+        m_jTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        m_jTable->setMinimumHeight(150);
+        jv->addWidget(m_jTable);
+        m_jPlot = new MiniPlot(m_junction);
+        m_jPlot->setMinimumHeight(180);
+        m_jPlot->setLabels(I18n::tr("tln_j_x"), QStringLiteral("|S| [dB]"));
+        jv->addWidget(m_jPlot);
+        m_jNote = new QLabel(m_junction);
+        m_jNote->setObjectName("tln_jnote");
+        m_jNote->setWordWrap(true);
+        jv->addWidget(m_jNote);
+        m_jBtn = new QPushButton(I18n::tr("tln_j_btn"), m_junction);
+        auto *jr = new QHBoxLayout();
+        jr->addWidget(m_jBtn);
+        jr->addStretch(1);
+        jv->addLayout(jr);
+        connect(m_iso, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
+        connect(m_arms, &QTableWidget::itemChanged, this,
+                [this](QTableWidgetItem *it) { onArmEdited(it->row(), it->column()); });
+        connect(m_jBtn, &QPushButton::clicked, this, [this] {
+            const int n = m_p->tline().ports;
+            const QString path = QFileDialog::getSaveFileName(
+                this, I18n::tr("tln_j_btn"), QStringLiteral("junction.s%1p").arg(n),
+                I18n::tr("tln_j_filter").arg(n));
+            if (path.isEmpty()) return;
+            QString err;
+            const int count = writeJunctionTouchstone(path, &err);
+            const double f0 = m_p->tline().freq_GHz;
+            if (count > 0)
+                QMessageBox::information(this, I18n::tr("tln_j_btn"),
+                    I18n::tr("tln_s2p_ok").arg(path, QString::number(count),
+                                               QString::number(0.1 * f0, 'g', 4),
+                                               QString::number(10.0 * f0, 'g', 4)));
+            else
+                QMessageBox::warning(this, I18n::tr("tln_j_btn"),
+                                     I18n::tr("tln_s2p_ng").arg(err));
+        });
+    }
+    sS->vbox()->addWidget(m_junction);
     v->addWidget(sS);
 
     // ── 不連続部 (core/Discontinuity — マイクロストリップのみ) ─────────────
@@ -683,6 +775,9 @@ TransmissionLineTab::TransmissionLineTab(Project *project, QWidget *parent)
     connect(m_xtShow, &QCheckBox::toggled, this, [this](bool) { onEdited(); });
     connect(m_xtGap, &QDoubleSpinBox::valueChanged, this, [this](double) { onEdited(); });
 
+    m_section = new CrossSectionPanel(project, body);
+    v->addWidget(m_section);
+
     // ── アイダイアグラム (実装済み — 上の 2 項目とは別扱い) ───────────────
     auto *sE = new SectionBox(I18n::tr("tln_d_eye"), body);
     m_eyeShow = new QCheckBox(I18n::tr("tln_eye_show"), sE);
@@ -788,6 +883,7 @@ void TransmissionLineTab::apply()
     t.freq_GHz = m_freq->value();
     t.z0Ref_ohm = m_z0Ref->value();
     t.ports = m_ports->value();
+    t.isolation_ohm = m_iso->value();
     t.showBeta   = m_gamma[0]->isChecked();
     t.showVp     = m_gamma[1]->isChecked();
     t.showVg     = m_gamma[2]->isChecked();
@@ -843,6 +939,7 @@ void TransmissionLineTab::refresh()
     m_freq->setValue(t.freq_GHz);
     m_z0Ref->setValue(t.z0Ref_ohm);
     m_ports->setValue(t.ports);
+    m_iso->setValue(t.isolation_ohm);
     m_eyeShow->setChecked(t.eyeShow);
     m_eyeRate->setValue(t.eyeBitRate_Gbps);
     m_eyePrbs->setValue(qBound(3, t.eyePrbsOrder, 11));
@@ -873,6 +970,7 @@ void TransmissionLineTab::refresh()
     m_spara[4]->setChecked(t.showTouchstone);
     m_z0FreqDep->setChecked(t.z0FreqDep);
     m_z0ReIm->setChecked(t.z0ReIm);
+    m_section->refresh();
     m_updating = false;
     recompute();
 }
@@ -893,8 +991,10 @@ void TransmissionLineTab::recompute()
     const double f = t.freq_GHz * 1.0e9;
     const tline::Result r = tline::analyze(L, f);
 
+    updateJunction();
     updateCrosstalk();
     updateDiscontinuity();
+    m_section->recompute();
     m_s2pBtn->setEnabled(r.valid && t.showTouchstone);
     m_table->clearContents();
     if (!r.valid) {
@@ -1374,6 +1474,147 @@ void TransmissionLineTab::updateDiscontinuity()
     }
     m_discPlot->setYRange(lo, hi);
     m_discPlot->setSeries(out);
+}
+
+// ── 1 点でつないだ線路 (3 ポート以上) ──────────────────────────────────────
+
+// 端子 k (0 始まり) の線路。0 はこの線路、1 以降は表の行 (無ければこの線路と同じ)
+static tline::Line armLine(const TransmissionLineOpts &t, int k)
+{
+    tline::Line L = lineOf(t);
+    if (k >= 1 && k <= t.arms.size()) {
+        L.length_mm = t.arms[k - 1].length_mm;
+        if (t.kind != 2 && t.kind != 3) L.w_mm = t.arms[k - 1].w_mm;
+    }
+    return L;
+}
+
+static std::vector<std::complex<double>> junctionAt(const TransmissionLineOpts &t, double f)
+{
+    std::vector<tline::JunctionArm> arms;
+    for (int k = 0; k < t.ports; ++k) {
+        const tline::Line L = armLine(t, k);
+        const tline::Result r = tline::analyze(L, f);
+        if (!r.valid || !(L.length_mm > 0.0)) return {};
+        // 2 ポートの sParameters() と同じ Z₀ (実数) を使う
+        arms.push_back({ r.z0_ohm, std::complex<double>(r.alphaC_Npm + r.alphaD_Npm,
+                                                           r.beta_radm) * L.length_mm * 1.0e-3 });
+    }
+    return tline::junctionS(arms, t.z0Ref_ohm, t.isolation_ohm);
+}
+
+void TransmissionLineTab::onArmEdited(int row, int column)
+{
+    if (m_updating || (column != 1 && column != 2)) return;
+    TransmissionLineOpts &t = m_p->tline();
+    // 触った時点で全部の行を確定する (それまでは「この線路と同じ」)
+    for (int k = int(t.arms.size()) + 1; k < t.ports; ++k)
+        t.arms.push_back({ t.w_mm, t.length_mm });
+    bool ok = false;
+    const double v = m_arms->item(row, column)->text().toDouble(&ok);
+    if (ok && v > 0.0) (column == 1 ? t.arms[row].w_mm : t.arms[row].length_mm) = v;
+    m_p->touch();
+    // 編集中の表は、この呼び出しから戻ったあとに書き直す
+    QMetaObject::invokeMethod(this, [this] { recompute(); }, Qt::QueuedConnection);
+}
+
+void TransmissionLineTab::updateJunction()
+{
+    const TransmissionLineOpts &t = m_p->tline();
+    m_junction->setVisible(t.ports >= 3);
+    if (t.ports < 3) return;
+    const double f0 = t.freq_GHz * 1.0e9;
+
+    const bool guard = m_updating;
+    m_updating = true;
+    m_arms->setRowCount(t.ports - 1);
+    const bool widths = t.kind != 2 && t.kind != 3;     // 同軸・平行 2 線は断面を変えない
+    for (int i = 0; i < t.ports - 1; ++i) {
+        const tline::Line L = armLine(t, i + 1);
+        const tline::Result r = tline::analyze(L, f0);
+        const QString cells[5] = {
+            QString::number(i + 2),
+            widths ? QString::number(L.w_mm, 'g', 8) : QStringLiteral("—"),
+            QString::number(L.length_mm, 'g', 8),
+            r.valid ? QString::number(r.z0_ohm, 'f', 2) : QStringLiteral("—"),
+            r.valid ? QString::number(r.beta_radm * L.length_mm * 1.0e-3 * 180.0 / M_PI, 'f', 1)
+                    : QStringLiteral("—") };
+        for (int c = 0; c < 5; ++c)
+            m_arms->setItem(i, c, (c == 1 && widths) || c == 2
+                                      ? new QTableWidgetItem(cells[c]) : tabhelp::roItem(cells[c]));
+    }
+    m_updating = guard;
+
+    const int n = t.ports;
+    const auto db = [](const std::complex<double> &z) {
+        return 20.0 * std::log10(std::max(std::abs(z), 1e-10));
+    };
+    const std::vector<std::complex<double>> s = junctionAt(t, f0);
+    m_jTable->setVisible(!s.empty());
+    m_jPlot->setVisible(!s.empty());
+    m_jBtn->setEnabled(!s.empty());
+    if (s.empty()) { m_jNote->setText(I18n::tr("tln_j_bad")); return; }
+
+    m_jTable->setRowCount(n);
+    m_jTable->setColumnCount(n + 1);
+    QStringList head(I18n::tr("tln_j_out"));
+    double out = 0.0;
+    for (int r = 0; r < n; ++r) {
+        head << QString::number(r + 1);
+        m_jTable->setItem(r, 0, tabhelp::roItem(QString::number(r + 1)));
+        for (int c = 0; c < n; ++c) {
+            const double y = db(s[size_t(r * n + c)]);
+            m_jTable->setItem(r, c + 1, tabhelp::roItem(
+                y < -100.0 ? QStringLiteral("< -100") : QString::number(y, 'f', 2)));
+        }
+        if (r > 0) out += std::norm(s[size_t(r * n)]);
+    }
+    m_jTable->setHorizontalHeaderLabels(head);
+    m_jTable->verticalHeader()->setVisible(false);
+    m_jNote->setText(I18n::tr("tln_j_note")
+                         .arg(t.freq_GHz).arg(t.z0Ref_ohm)
+                         .arg(100.0 * std::norm(s[0]), 0, 'f', 2).arg(100.0 * out, 0, 'f', 2));
+
+    // S11、端子 1 からの出力 (多ければ先頭 3 つ)、出力どうしの漏れ S32
+    struct Curve { int r, c; const char *color; };
+    QVector<Curve> curves = { { 0, 0, "#C0504D" }, { 1, 0, "#0078D4" }, { 2, 0, "#2E8B57" } };
+    if (n > 3) curves.push_back({ 3, 0, "#8064A2" });
+    curves.push_back({ 2, 1, "#D08000" });
+    QVector<MiniSeries> lines(curves.size());
+    for (int k = 0; k < curves.size(); ++k) {
+        lines[k].color = QColor(curves[k].color);
+        lines[k].label = QStringLiteral("S%1%2").arg(curves[k].r + 1).arg(curves[k].c + 1);
+    }
+    for (int i = 0; i < 401; ++i) {
+        const double fx = sweepFreq(f0, i, 401);
+        const std::vector<std::complex<double>> q = junctionAt(t, fx);
+        if (q.empty()) continue;
+        for (int k = 0; k < curves.size(); ++k)
+            lines[k].pts << QPointF(std::log10(fx * 1.0e-9),
+                                    std::max(-60.0, db(q[size_t(curves[k].r * n + curves[k].c)])));
+    }
+    m_jPlot->setYRange(-60.0, 5.0);
+    m_jPlot->setSeries(lines);
+}
+
+int TransmissionLineTab::writeJunctionTouchstone(const QString &path, QString *err)
+{
+    const TransmissionLineOpts &t = m_p->tline();
+    TouchstoneData d;
+    d.ports = t.ports;
+    d.z0 = t.z0Ref_ohm;
+    for (int i = 0; t.ports >= 3 && i < 201; ++i) {
+        const double fx = sweepFreq(t.freq_GHz * 1.0e9, i, 201);
+        const std::vector<std::complex<double>> s = junctionAt(t, fx);
+        if (s.empty()) continue;
+        d.freqHz << fx;
+        d.s << QVector<std::complex<double>>(s.begin(), s.end());
+    }
+    if (d.isEmpty()) {
+        if (err) *err = I18n::tr("tln_j_bad");
+        return 0;
+    }
+    return Touchstone::writeSnp(path, d, err) ? int(d.freqHz.size()) : 0;
 }
 
 int TransmissionLineTab::writeCoupledTouchstone(const QString &path, QString *err)

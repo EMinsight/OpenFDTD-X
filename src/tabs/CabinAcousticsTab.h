@@ -3,8 +3,9 @@
 // 自動車 / EV / 鉄道 / 航空機の車内騒音を構造振動+音響連成で予測:
 //   騒音源     — 対象ごとの寄与源 (エンジン透過/ロード/風切り/モーター…)
 //   解析手法   — 帯域別 FEM-FDTD / FE-SEA ハイブリッド / SEA の使い分け表
-//   車室モデル — CAD 読込 + 吸音内装 (いずれも未配線)
+//   車室モデル — 3D モデルの読込 (外接直方体を寸法に) + 吸音内装 (周波数応答へ)
 //   音響モード — 入力寸法からの剛壁直方体固有周波数 (実計算)
+//   周波数応答 — 音源から耳まで、吸音内装あり / なし (tabs/CabinResponsePanel)
 //   評価       — 耳位置 SPL / AI / Loudness / Sharpness (いずれも未計算)
 //   対策検討   — 効果 [dB] / 重量 / コスト (利用者入力。重量のみ合計)
 // モックは静的プロトタイプのため、設定はローカル state (メンバ既定値) のみで
@@ -26,6 +27,8 @@ class QTableWidget;
 namespace ofd {
 
 class Project;
+
+class CabinResponsePanel;
 
 class CabinAcousticsTab : public QScrollArea {
     Q_OBJECT
@@ -77,6 +80,8 @@ private:
     QLineEdit    *m_fmax;                     // 計算上限周波数 [Hz]
     QTableWidget *m_modeTable;
     QLabel       *m_modeSummary;
+
+    CabinResponsePanel *m_response;           // 音源から耳までの周波数応答
 
     // 評価 / metrics
     QCheckBox    *m_mSpl, *m_mAi, *m_mLoudness, *m_mSharpness;

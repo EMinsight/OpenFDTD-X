@@ -1,5 +1,6 @@
 // SpiceNetlist.cpp — SPICE ネットリストの読み取り (仕様は SpiceNetlist.h)
 #include "SpiceNetlist.h"
+#include "../I18n.h"
 
 #include <QFile>
 #include <QRegularExpression>
@@ -18,8 +19,8 @@ int SpiceNetlist::count(QChar type) const
 
 QString SpiceIO::fileDialogFilter()
 {
-    return QStringLiteral("SPICE netlist (*.cir *.sp *.net *.ckt *.spi);;"
-                          "All files (*)");
+    return QStringLiteral("SPICE (*.cir *.sp *.net *.ckt *.spi);;")
+           + I18n::tr("flt_all");
 }
 
 // ── 数値 ────────────────────────────────────────────────────────────────────

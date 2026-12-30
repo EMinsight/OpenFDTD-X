@@ -28,7 +28,6 @@
 #include "core/Domain.h"
 #include "core/Project.h"
 #include "core/ProjectTemplates.h"
-#include "tabs/AcousticSourceTab.h"
 #include "tabs/AnalysisGroupsTab.h"
 #include "tabs/UltrasoundTab.h"
 
@@ -135,6 +134,8 @@ QString writeTemplate(const QDir &dir, const char *domain, const char *id,
         if (ok) {
             p.materials()[0].name = longName;
             p.acoustic().receivers[0].name = longName;
+            // 一覧に名前で出るのは、室内応答のファイルを持つ受音点だけ
+            p.acoustic().receivers[0].rirFile = "x.wav";
         }
     }
     file = dir.filePath(file + QStringLiteral(".ofd"));
@@ -258,8 +259,7 @@ int main(int argc, char **argv)
     // 忘れさせなくても、項目がプロジェクトの名前のものは、名前が収まる幅になること
     QComboBox *mats = comboWith(w.findChild<UltrasoundTab *>(),
                                 project->materials().value(0).name);
-    QComboBox *recv = comboWith(w.findChild<AcousticSourceTab *>(),
-                                project->acoustic().receivers.value(0).name);
+    QComboBox *recv = w.findChild<QComboBox *>("auralReceiver");
     check(mats && recv, "long names", "the lists of the project's names are there");
     int before = 0;              // 呼ぶとその値を覚えるので、開く前に両方呼ぶ
     for (const QComboBox *c : { mats, recv })

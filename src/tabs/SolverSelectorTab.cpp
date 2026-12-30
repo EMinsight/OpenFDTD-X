@@ -24,7 +24,7 @@ const bool s_i18n = [] {
     I18n::reg("ssel_title_fmt", "ソルバ選択 (%1ドメイン · %2種)",
               "Solver (%1 domain · %2 types)");
     I18n::reg("ssel_hint",
-              "CST Studio Suite 風のソルバ選択。問題に最適な解法を選ぶ。\n"
+              "問題に最適な解法を選ぶ。\n"
               "現在のドメインで意味のあるソルバのみ表示。",
               "CST Studio-style solver picker. Choose the method best suited to the problem.\n"
               "Only solvers meaningful in the current domain are shown.");
@@ -89,7 +89,7 @@ const bool s_i18n = [] {
     I18n::reg("ssel_qres_fmt", "Q ≤ %1", "Q ≤ %1");
     I18n::reg("ssel_qres_t",
               "実行長 T = %1 ステップ × Δt = %2 に対し Q ≤ f·T。"
-              "これを超える高 Q 共振は Frequency Domain / Eigenmode 向き",
+              "これを超える高 Q 共振は 周波数領域・固有モード向き",
               "with a run length T = %1 steps × Δt = %2, Q ≤ f·T. Sharper "
               "resonances belong to a frequency-domain or eigenmode solver");
     I18n::reg("ssel_abc", "吸収境界:", "Absorbing boundary:");
@@ -110,7 +110,7 @@ const bool s_i18n = [] {
     I18n::reg("ssel_schroeder_fmt", "f_c = %1 Hz", "f_c = %1 Hz");
     I18n::reg("ssel_schroeder_t",
               "V = %1 m³ · T60(500Hz) = %2 s → f_c 未満は波動論 (FDTD/モーダル)、"
-              "以上は幾何音響 (Ray/Image-Source) の領域",
+              "以上は幾何音響 (音線・鏡像法) の領域",
               "V = %1 m³, T60(500 Hz) = %2 s → below f_c use wave-based methods "
               "(FDTD/modal), above it geometrical acoustics (ray / image "
               "source)");
@@ -132,6 +132,20 @@ const bool s_i18n = [] {
               "PE も適合",
               "Thorp absorption α = %1 dB/km (%2 dB over the whole path); at low "
               "frequency and medium range a PE solver also fits");
+    I18n::reg("ssel_n0", "過渡解析 (FDTD)", "Transient (FDTD)");
+    I18n::reg("ssel_n1", "周波数領域 (FEM)", "Frequency Domain (FEM)");
+    I18n::reg("ssel_n2", "固有モード", "Eigenmode Solver");
+    I18n::reg("ssel_n3", "RCWA (厳密結合波解析)", "RCWA (Rigorous CWA)");
+    I18n::reg("ssel_n4", "多層膜 (転送行列)", "STACK (Transfer Matrix)");
+    I18n::reg("ssel_n5", "積分方程式 (MoM)", "Integral Equation (MoM)");
+    I18n::reg("ssel_n6", "多層基板", "Multilayer Solver");
+    I18n::reg("ssel_n7", "漸近解法 (SBR/PO)", "Asymptotic (SBR/PO)");
+    I18n::reg("ssel_n8", "光線・音線追跡", "Ray Tracing (Geometric)");
+    I18n::reg("ssel_n9", "FDTD と光線の併用", "Hybrid FDTD+Ray");
+    I18n::reg("ssel_n11", "Bellhop (ガウスビーム)", "Bellhop (Gauss. beam)");
+    I18n::reg("ssel_n12", "放物方程式 (PE)", "Parabolic Equation (PE)");
+    I18n::reg("ssel_n13", "鏡像法", "Image-Source Method");
+    I18n::reg("ssel_n14", "室のモード解析", "Modal Analysis");
     return true;
 }();
 
@@ -149,30 +163,30 @@ unsigned domainBit(ofd::Domain d)
 }
 
 // mock の all[] をそのまま転記 (表示データ)。カード名・説明文は mock のハード
-// コード表記そのまま (日本語固定)。nameKey が非 nullptr のものだけ、mock の i18n
-// テーブルに ja/en があるのでカード名を I18n 経由で切り替える。
+// コード表記そのまま (日本語固定)。カード名は nameKey で表示言語に合わせる
+// (日本語表示で英語の名前が並ばないように)。name は控え。
 struct SolverDef {
     const char *ic, *name, *s, *best;
     unsigned domains, rec;
     const char *nameKey;
 };
 const SolverDef kSolvers[15] = {
-    { "⏱", "Transient (FDTD)",        "広帯域・時間応答・パルス",   "アンテナ, EMC, 透過スペクトル", EM|OPT|AC|UW, EM|OPT|AC, nullptr },
-    { "〰", "Frequency Domain (FEM)",  "単一周波数・高Q構造",       "フィルタ, 共振器, 散乱",        EM|OPT|AC, 0, nullptr },
-    { "⤓", "Eigenmode Solver",        "共振モード抽出",            "キャビティ, 結晶バンド構造",    EM|OPT|AC, 0, nullptr },
-    { "⏧", "RCWA (Rigorous CWA)",     "周期格子・厳密結合波解析",   "DBR, メタサーフェス周期",       OPT, 0, nullptr },
-    { "⫾", "STACK (Transfer Matrix)", "薄膜多層 (解析的)",          "反射防止膜, 偏光フィルタ",      OPT, 0, nullptr },
-    { "⌖", "Integral Equation (MoM)", "開放領域・遠方界",          "アンテナアレイ, RCS, 大型物体", EM, 0, nullptr },
-    { "⏎", "Multilayer Solver",       "層状構造",                  "PCB, 薄膜光学",                EM|OPT, 0, nullptr },
-    { "☼", "Asymptotic (SBR/PO)",     "波長 ≪ 物体",              "ミリ波RCS, 大型ステルス",       EM, 0, nullptr },
-    { "☄", "Ray Tracing (Geometric)", "幾何光学/音響",             "カメラ, 室内音響",              OPT|AC, 0, nullptr },
-    { "⌬", "Hybrid FDTD+Ray",         "マルチスケール",            "メタレンズ + 光学系",           OPT|AC, 0, nullptr },
+    { "⏱", "Transient (FDTD)",        "広帯域・時間応答・パルス",   "アンテナ, EMC, 透過スペクトル", EM|OPT|AC|UW, EM|OPT|AC, "ssel_n0" },
+    { "〰", "Frequency Domain (FEM)",  "単一周波数・高Q構造",       "フィルタ, 共振器, 散乱",        EM|OPT|AC, 0, "ssel_n1" },
+    { "⤓", "Eigenmode Solver",        "共振モード抽出",            "キャビティ, 結晶バンド構造",    EM|OPT|AC, 0, "ssel_n2" },
+    { "⏧", "RCWA (Rigorous CWA)",     "周期格子・厳密結合波解析",   "DBR, メタサーフェス周期",       OPT, 0, "ssel_n3" },
+    { "⫾", "STACK (Transfer Matrix)", "薄膜多層 (解析的)",          "反射防止膜, 偏光フィルタ",      OPT, 0, "ssel_n4" },
+    { "⌖", "Integral Equation (MoM)", "開放領域・遠方界",          "アンテナアレイ, RCS, 大型物体", EM, 0, "ssel_n5" },
+    { "⏎", "Multilayer Solver",       "層状構造",                  "PCB, 薄膜光学",                EM|OPT, 0, "ssel_n6" },
+    { "☼", "Asymptotic (SBR/PO)",     "波長 ≪ 物体",              "ミリ波RCS, 大型ステルス",       EM, 0, "ssel_n7" },
+    { "☄", "Ray Tracing (Geometric)", "幾何光学/音響",             "カメラ, 室内音響",              OPT|AC, 0, "ssel_n8" },
+    { "⌬", "Hybrid FDTD+Ray",         "マルチスケール",            "メタレンズ + 光学系",           OPT|AC, 0, "ssel_n9" },
     // mock i18n の sv_bem (BEM (境界要素) / BEM)。境界要素法 = 開放境界の放射・散乱。
     { "◫", "BEM",                     "境界要素法・開放境界",       "音響放射, 散乱体, 水中ターゲット", AC|UW, 0, "ssel_bem" },
-    { "🐬", "Bellhop (Gauss. beam)",   "水中音響レイトレース",       "SOFAR, 長距離(>10km)",         UW, UW, nullptr },
-    { "~",  "Parabolic Equation (PE)", "放物方程式・RAM/RAMGeo",    "中距離水中, 低周波",            UW, 0, nullptr },
-    { "🏛", "Image-Source Method",     "鏡像法",                    "直方体ホール, 初期反射",        AC, 0, nullptr },
-    { "🎵", "Modal Analysis",          "室内モーダル",              "小規模ルーム<200Hz",           AC, 0, nullptr },
+    { "🐬", "Bellhop (Gauss. beam)",   "水中音響レイトレース",       "SOFAR, 長距離(>10km)",         UW, UW, "ssel_n11" },
+    { "~",  "Parabolic Equation (PE)", "放物方程式・RAM/RAMGeo",    "中距離水中, 低周波",            UW, 0, "ssel_n12" },
+    { "🏛", "Image-Source Method",     "鏡像法",                    "直方体ホール, 初期反射",        AC, 0, "ssel_n13" },
+    { "🎵", "Modal Analysis",          "室内モーダル",              "小規模ルーム<200Hz",           AC, 0, "ssel_n14" },
 };
 
 void clearLayout(QLayout *lay)
@@ -359,7 +373,7 @@ void SolverSelectorTab::rebuildCards()
         ++slot;
     }
     m_cardSection->setTitle(I18n::tr("ssel_title_fmt")
-        .arg(domainKey(d).toUpper()).arg(visibleCount));
+        .arg(I18n::tr("d_" + domainKey(d))).arg(visibleCount));
 }
 
 // ── 自動選定ヒント (プロジェクト設定からの算出値) ───────────────────────────

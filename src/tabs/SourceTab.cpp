@@ -26,7 +26,7 @@ namespace {
 const bool s_i18n = [] {
     using ofd::I18n;
     // 波源の種類 / Source type
-    I18n::reg("sox_src_type", "波源の種類 / Source type", "Source type");
+    I18n::reg("sox_src_type", "波源の種類", "Source type");
     I18n::reg("sox_feed", "給電点", "Feed");
     I18n::reg("sox_plane", "平面波入射", "Plane wave");
     // 給電点表の位相列 (mock: src_phase)。.ofd feed 行の 6 番目 = 位相 [deg]
@@ -41,8 +41,8 @@ const bool s_i18n = [] {
     I18n::reg("sox_pulse_width", "パルス幅 [s]", "Pulse width [s]");
     I18n::reg("sox_f0", "中心周波数 [GHz]", "Center frequency [GHz]");
     I18n::reg("sox_peak_time", "ピーク時間 [s]", "Peak time [s]");
-    I18n::reg("sox_fmin", "fmin [GHz]", "fmin [GHz]");
-    I18n::reg("sox_fmax", "fmax [GHz]", "fmax [GHz]");
+    I18n::reg("sox_fmin", "最低周波数 [GHz]", "fmin [GHz]");
+    I18n::reg("sox_fmax", "最高周波数 [GHz]", "fmax [GHz]");
     I18n::reg("sox_sweep_time", "掃引時間 [s]", "Sweep time [s]");
     I18n::reg("sox_preview", "プレビュー", "Preview");
     I18n::reg("sox_wave_hint",
@@ -51,7 +51,7 @@ const bool s_i18n = [] {
               "Local preview settings only. The actual pulsewidth and frequency "
               "live on the General tab (pulsewidth / frequency).");
     I18n::reg("sox_wave_t", "t", "t");
-    I18n::reg("sox_wave_amp", "amp", "amp");
+    I18n::reg("sox_wave_amp", "振幅", "amp");
     // 平面波の振幅 (mock: src_amp) — .ofd に対応キーが無いローカル設定
     I18n::reg("sox_amp", "振幅", "Amplitude");
     I18n::reg("sox_amp_hint",
@@ -65,8 +65,8 @@ const bool s_i18n = [] {
     // 波形プレビューの周波数単位 (音響/水中は kHz)。この欄はローカル
     // プレビュー専用でモデルへ保存されないため、単位切替に換算は伴わない。
     I18n::reg("sox_f0_khz", "中心周波数 [kHz]", "Center frequency [kHz]");
-    I18n::reg("sox_fmin_khz", "fmin [kHz]", "fmin [kHz]");
-    I18n::reg("sox_fmax_khz", "fmax [kHz]", "fmax [kHz]");
+    I18n::reg("sox_fmin_khz", "最低周波数 [kHz]", "fmin [kHz]");
+    I18n::reg("sox_fmax_khz", "最高周波数 [kHz]", "fmax [kHz]");
     // 音響ドメインの波形注記: ソルバ励振は解析用波形であって、音源リストの
     // 音声ファイル (WAV) ではない (WAV は可聴化タブで RIR と畳み込む)
     I18n::reg("sox_ac_wave_note",

@@ -1,11 +1,13 @@
 // Voxelizer.cpp
 #include "Voxelizer.h"
 #include "MeshImporter.h"
+#include "MeshSdf.h"
 #include "../core/MeshAxis.h"
 
 #include <QObject>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 using namespace ofd;
@@ -223,6 +225,9 @@ VoxelResult Voxelizer::voxelize(const ImportedMesh &mesh,
         }
     }
 
+    std::unique_ptr<MeshSdf> sdf;
+    if (opt.inside == InsideTest::SignedDistance) sdf.reset(new MeshSdf(mesh));
+
     // 1 点の内外判定。メッシュ bbox の外は自明に外 (高速棄却)。
     auto insideAt = [&](double px, double py, double pz) -> bool {
         if (px < mesh.bbox[0] || px > mesh.bbox[3]) return false;
@@ -230,6 +235,7 @@ VoxelResult Voxelizer::voxelize(const ImportedMesh &mesh,
         if (pz < mesh.bbox[2] || pz > mesh.bbox[5]) return false;
         if (opt.inside == InsideTest::WindingNumber)
             return windingNumber(mesh, px, py, pz) > 0.5;
+        if (sdf) return sdf->distance(px, py, pz) < 0.0;
         int crossings = 0;
         if (useIndex) {
             const int j = qBound(0, int((py - gy0) * invGy), nb - 1);

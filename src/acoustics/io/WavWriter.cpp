@@ -26,13 +26,14 @@ void putTag(std::vector<unsigned char> &v, const char *tag) {
     v.insert(v.end(), tag, tag + 4);
 }
 
-// PCM16 量子化: ±1.0 を超える値はクランプ (自動正規化はしない)
-int quantizePcm16(double x) {
+// 整数への量子化: ±1.0 を超える値はクランプ (自動正規化はしない)。
+// full = 32767 (16 bit) / 8388607 (24 bit)
+int quantize(double x, double full) {
     if (x > 1.0) x = 1.0;
     if (x < -1.0) x = -1.0;
-    double v = std::floor(x * 32767.0 + 0.5);
-    if (v > 32767.0) v = 32767.0;
-    if (v < -32768.0) v = -32768.0;
+    double v = std::floor(x * full + 0.5);
+    if (v > full) v = full;
+    if (v < -full - 1.0) v = -full - 1.0;
     return static_cast<int>(v);
 }
 } // namespace
@@ -53,14 +54,15 @@ AcousticResult<bool> writeWavFile(const std::string &path,
     }
 
     const unsigned channels = static_cast<unsigned>(buffer.channelCount());
-    const unsigned bits = (format == WavSampleFormat::Pcm16) ? 16u : 32u;
+    const unsigned bits = (format == WavSampleFormat::Pcm16) ? 16u
+                        : (format == WavSampleFormat::Pcm24) ? 24u : 32u;
     const unsigned bytesPerSample = bits / 8u;
     const unsigned blockAlign = channels * bytesPerSample;
     const unsigned long sampleRate =
         static_cast<unsigned long>(buffer.sampleRateHz + 0.5);
     const unsigned long dataSize =
         static_cast<unsigned long>(frames) * blockAlign;
-    const unsigned formatTag = (format == WavSampleFormat::Pcm16) ? 1u : 3u;
+    const unsigned formatTag = (format == WavSampleFormat::Float32) ? 3u : 1u;
 
     std::vector<unsigned char> out;
     out.reserve(44 + dataSize + 1);
@@ -82,9 +84,14 @@ AcousticResult<bool> writeWavFile(const std::string &path,
         for (unsigned ch = 0; ch < channels; ++ch) {
             const double x = buffer.channels[ch][fr];
             if (format == WavSampleFormat::Pcm16) {
-                int v = quantizePcm16(x);
+                int v = quantize(x, 32767.0);
                 if (v < 0) v += 65536;
                 putU16(out, static_cast<unsigned>(v));
+            } else if (format == WavSampleFormat::Pcm24) {
+                int v = quantize(x, 8388607.0);
+                if (v < 0) v += 16777216;
+                putU16(out, static_cast<unsigned>(v) & 0xFFFFu);
+                out.push_back(static_cast<unsigned char>((v >> 16) & 0xFF));
             } else {
                 const float f = static_cast<float>(x);
                 unsigned int u32;

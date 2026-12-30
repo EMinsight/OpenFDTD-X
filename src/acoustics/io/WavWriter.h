@@ -1,5 +1,5 @@
-// WavWriter.h — RIFF/WAVE 書き出し (PCM16 / IEEE float32)。
-// Qt 非依存 / C++14。自動正規化はしない (PCM16 は ±1.0 を超える値を
+// WavWriter.h — RIFF/WAVE 書き出し (PCM16 / PCM24 / IEEE float32)。
+// Qt 非依存 / C++14。自動正規化はしない (整数は ±1.0 を超える値を
 // クランプして量子化、float32 は値をそのまま書き出す)。
 #pragma once
 #include <string>
@@ -12,7 +12,8 @@ namespace acoustics {
 
 enum class WavSampleFormat {
     Pcm16,   // 16 bit 整数 PCM
-    Float32  // 32 bit IEEE float
+    Float32, // 32 bit IEEE float
+    Pcm24    // 24 bit 整数 PCM
 };
 
 // buffer の全チャンネルをインターリーブして書き出す。

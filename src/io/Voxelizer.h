@@ -41,7 +41,10 @@ enum class InsideTest {
     //    (STL は面ごとに独立なので、向きが揃っていない実データは珍しくない)。
     //    io/MeshRepair の法線統一を通してから使うこと。呼び出し側は
     //    MeshDiagnostics::inconsistentEdges で事前に確認できる。
-    WindingNumber
+    WindingNumber,
+    // ③ 符号付き距離 (io/MeshSdf) の負の側。穴の近くだけが怪しくなり、三角形の木で
+    //    探すので巻き数より速い。前提は②と同じで、法線の向きが揃っていること。
+    SignedDistance
 };
 
 struct VoxelOptions {

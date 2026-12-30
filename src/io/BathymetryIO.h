@@ -85,6 +85,13 @@ public:
                                            double bearing_deg,
                                            double rangeMax_km, int n);
 
+    // 測点のまわり ±half_km の地形を n × n 点で標本化する (x = bearing、y = その
+    // 右向き)。陸・欠測の点は水深 1 m とし、その数を *shallow へ返す。測点が
+    // 陸・範囲外か、海の点が全体の 1/4 に満たなければ空
+    static UnderwaterOpts::BathyPlan samplePlan(const BathyGrid &g, const GeoPoint &site,
+                                                double bearing_deg, double half_km, int n,
+                                                int *shallow = nullptr);
+
     // データが無いときの合成断面 (従来の表示式と同じ)。
     // **実データではない**ことを呼び出し側が必ず表示すること。
     static QVector<BathyPoint> syntheticTrack(double depth_m,

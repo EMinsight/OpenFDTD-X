@@ -69,6 +69,7 @@
 #include "tabs/OptimizeTab.h"
 #include "tabs/ToleranceTab.h"
 #include "tabs/ScriptsTab.h"
+#include "tabs/HeatingPanel.h"
 #include "tabs/MultiphysicsTab.h"
 #include "tabs/AnalysisGroupsTab.h"
 #include "tabs/DatasetsTab.h"
@@ -332,18 +333,17 @@ void MainWindow::buildMenu()
 
     mHelp->addAction(I18n::tr("tb_gettingstarted"),
                      this, &MainWindow::showGettingStarted);
-    mHelp->addAction("About OpenFDTD-X…", this, [this] {
+    mHelp->addAction(I18n::tr("m_about"), this, [this] {
         QMessageBox::about(this, "OpenFDTD-X",
-            QStringLiteral("<b>OpenFDTD-X</b><br>%1<br><br>"
-                           "OpenFDTD / OpenRCWA / OpenBPM GUI front-end")
-                .arg(I18n::tr("app_subtitle")));
+            QStringLiteral("<b>OpenFDTD-X</b><br>%1<br><br>%2")
+                .arg(I18n::tr("app_subtitle"), I18n::tr("about_kernels")));
     });
 }
 
 // ── Toolbar ─────────────────────────────────────────────────────────────────
 void MainWindow::buildToolbar()
 {
-    auto *tb = addToolBar("Main");
+    auto *tb = addToolBar(I18n::tr("tb_main"));
     tb->setObjectName("MainToolBar");
     tb->setMovable(false);
     tb->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -765,8 +765,7 @@ void MainWindow::buildLeftNav(QWidget *parent)
                     rirTab, &RirAnalysisTab::applySolverRir);
         }
     }
-    // 水中音響で合成した受信インパルス応答 (WAV) を「音響編集・解析」へ渡す。
-    // 合成 → そのまま畳み込み (リバーブ) へ、が 1 手で繋がるようにする。
+    // 水中音響で保存した受信波形・インパルス応答 (WAV) を「音響編集・解析」で開く。
     if (auto *uwTab = qobject_cast<UnderwaterTab *>(m_tabUnderwater)) {
         if (auto *aeTab = qobject_cast<AudioEditorTab *>(m_tabAudioEdit)) {
             connect(uwTab, &UnderwaterTab::receivedIrExported, this,
@@ -1104,8 +1103,8 @@ void MainWindow::onProjectChanged()
             updateEngineItems(m_project->activeDomain());
         }
     }
-    m_sbCells->setText(QStringLiteral("cells: %L1").arg(m_project->totalCells()));
-    m_sbMem->setText(QStringLiteral("mem: %1 MB")
+    m_sbCells->setText(I18n::tr("sb_cells").arg(m_project->totalCells()));
+    m_sbMem->setText(I18n::tr("sb_mem")
         .arg(m_project->estimatedMemoryMB(), 0, 'f', 1));
     const double dtLimit = m_project->courantDt();
     // 実際に使う Δt: 0 なら自動 (= CFL 限界)
@@ -1158,7 +1157,7 @@ void MainWindow::openProject(const QString &path)
     QString p = path;
     if (p.isEmpty()) {
         p = QFileDialog::getOpenFileName(this, I18n::tr("tb_open"), {},
-            "OpenFDTD (*.ofd);;All files (*)");
+            QStringLiteral("OpenFDTD (*.ofd);;") + I18n::tr("flt_all"));
         if (p.isEmpty()) return;
     }
     QString err;
@@ -1666,7 +1665,7 @@ void MainWindow::onRunnerProgress(int step, int total)
 {
     if (total > 0)
         m_sbProgress->setValue(int(100.0 * step / total));
-    m_sbStep->setText(QStringLiteral("step: %1 / %2").arg(step).arg(total));
+    m_sbStep->setText(I18n::tr("sb_step").arg(step).arg(total));
 }
 
 void MainWindow::onRunnerLog(const QString &line)
@@ -1752,6 +1751,7 @@ void MainWindow::onRunnerFinished(bool ok)
                 if (lp.isEmpty()) mp->clearThermal();
                 else              mp->loadThermalFrom(lp);
             }
+            for (HeatingPanel *h : findChildren<HeatingPanel *>()) h->fileUpdated();
         }
         if (!sweeps.isEmpty() || !patterns.isEmpty()) {
             m_plotPanel->setRunResults(sweeps, patterns);
@@ -1826,8 +1826,7 @@ void MainWindow::onRunnerFinished(bool ok)
                                            m_runLength_m);
     // 水中音響 (bellhopcxx): 結果は .prt (ログ) と .shd (TL 音場) に出る。
     // .prt の先頭行と .shd の生成有無・サイズを計算コンソールへ出す。
-    // .shd (SHDFIL) のバイナリ読解・TL 図化は未実装 (外部の可視化ツールを
-    // 案内する — 未実装機能を動作済みと表示しない)。
+    // TL は水中音響タブの断面と結果ペインへ、到達 (.arr) は受信波形の欄へ渡す。
     if (ok && m_runner->config().kernel == Kernel::Bellhop) {
         const QDir wd(m_runner->workingDir());
         const QString base = BellhopIO::caseName(*m_project);
@@ -1848,7 +1847,7 @@ void MainWindow::onRunnerFinished(bool ok)
         // (この実行が生成した .shd だけを対象にする)
         auto *uwTab = qobject_cast<UnderwaterTab *>(m_tabUnderwater);
         // 到達ファイル (.arr) — 「計算モード = 到達時間」のときに出る。
-        // 受信インパルス応答の作成欄をこの実行の結果で更新する。
+        // 受信波形の欄をこの実行の結果で更新する。
         if (uwTab) uwTab->showArrivalResult(m_runner->workingDir(), base);
         {
             const QFileInfo arr(wd.filePath(base + ".arr"));

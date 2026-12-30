@@ -32,12 +32,12 @@ const bool s_i18n = [] {
     ofd::I18n::reg("cld_na", "未算出 (見積は tidy3d 側で行われます)",
                    "not estimated (tidy3d estimates on submission)");
     ofd::I18n::reg("cld_resolution", "解像度", "Resolution");
-    ofd::I18n::reg("cld_res_coarse", "粗 (auto-refine)", "Coarse (auto-refine)");
-    ofd::I18n::reg("cld_res_medium", "中 (auto-refine)", "Medium (auto-refine)");
-    ofd::I18n::reg("cld_res_fine", "細 (auto-refine)", "Fine (auto-refine)");
+    ofd::I18n::reg("cld_res_coarse", "粗 (自動で細分化)", "Coarse (auto-refine)");
+    ofd::I18n::reg("cld_res_medium", "中 (自動で細分化)", "Medium (auto-refine)");
+    ofd::I18n::reg("cld_res_fine", "細 (自動で細分化)", "Fine (auto-refine)");
     ofd::I18n::reg("cld_pml_auto", "自動 (tidy3d が決定)",
                    "Auto (decided by tidy3d)");
-    ofd::I18n::reg("cld_pml_manual", "手動 (%1 layers)", "Manual (%1 layers)");
+    ofd::I18n::reg("cld_pml_manual", "手動 (%1 層)", "Manual (%1 layers)");
     ofd::I18n::reg("cld_compare", "ローカル計算結果と並列比較",
                    "Compare side by side with the local result");
     ofd::I18n::reg("cld_download", "結果を自動ダウンロード",

@@ -30,7 +30,7 @@ using namespace ofd;
 namespace {
 const bool s_i18n = [] {
     using ofd::I18n;
-    I18n::reg("gds_layout_section", "GDSII レイアウト / Photonic IC layout",
+    I18n::reg("gds_layout_section", "GDSII レイアウト",
               "Photonic IC layout (GDSII)");
     I18n::reg("gds_layout_hint",
               "KLayout / SiEPIC PDK / RSoft CAD 互換のフォトニックICレイアウトワークスペース。\n"
@@ -41,7 +41,7 @@ const bool s_i18n = [] {
     I18n::reg("gds_pdk_custom", "カスタム PDK",   "Custom PDK");
     I18n::reg("gds_chip",       "チップサイズ",   "Chip size");
     I18n::reg("gds_grid",       "グリッド",       "Grid");
-    I18n::reg("gds_layers_section", "レイヤー / Layers", "Layers");
+    I18n::reg("gds_layers_section", "レイヤー", "Layers");
     I18n::reg("gds_col_layer",  "レイヤー",   "Layer");
     I18n::reg("gds_col_gdsnum", "GDS番号",    "GDS number");
     I18n::reg("gds_col_use",    "用途",       "Purpose");
@@ -54,7 +54,7 @@ const bool s_i18n = [] {
     I18n::reg("gds_use_heater", "熱光学ヒーター",     "Thermo-optic heater");
     I18n::reg("gds_use_pad",    "パッド",             "Pad");
     I18n::reg("gds_use_text",   "ラベル",             "Label");
-    I18n::reg("gds_cells_section", "配置済みセル / Placed cells (PCells)",
+    I18n::reg("gds_cells_section", "配置済みセル (PCell)",
               "Placed cells (PCells)");
     I18n::reg("gds_col_name",     "名前",       "Name");
     I18n::reg("gds_col_celltype", "セルタイプ", "Cell type");
@@ -150,7 +150,7 @@ const bool s_i18n = [] {
               "同じくらいにしてください。小さいほど直方体が増えます",
               "How finely slanted edges such as bends are turned into stairs. Use "
               "about the mesh spacing; smaller values create more boxes");
-    I18n::reg("gds_fdtd_section", "FDTD-IC 連携 / FDTD ↔ IC layout",
+    I18n::reg("gds_fdtd_section", "FDTD とレイアウトの連携",
               "FDTD ↔ IC layout");
     I18n::reg("gds_fdtd_hint",
               "選択した領域だけFDTDで詳細解析し、残りはSパラメータライブラリで"
@@ -224,6 +224,10 @@ const bool s_i18n = [] {
               "check that the converted geometry fits)");
     I18n::reg("gds_uw_fdtd", "FDTD へ渡す対象の選択チェック",
               "the check boxes selecting what is handed to FDTD");
+    I18n::reg("gds_g_manh", "縦横だけ (Manhattan)", "Manhattan");
+    I18n::reg("gds_g_dbu", "データベース単位 (1 nm)", "DBU (1nm)");
+    I18n::reg("gds_g_hex", "六方格子", "Hexagonal");
+    I18n::reg("gds_material_n", "材料 %1", "material %1");
     return true;
 }();
 
@@ -357,7 +361,7 @@ LayoutGDSTab::LayoutGDSTab(Project *project, QWidget *parent)
     sTop->form()->addRow(I18n::tr("gds_chip"), chipRow);
 
     m_grid = new QComboBox(sTop);
-    m_grid->addItems({ "Manhattan", "DBU (1nm)", "Hexagonal" });
+    m_grid->addItems({ I18n::tr("gds_g_manh"), I18n::tr("gds_g_dbu"), I18n::tr("gds_g_hex") });
     m_grid->setCurrentIndex(1);        // mock: value="db"
     sTop->form()->addRow(I18n::tr("gds_grid"), m_grid);
     // このフォームはまだ計算へ配線されていない (apply/refresh 不在)
@@ -582,7 +586,7 @@ void LayoutGDSTab::rebuildCells(const QVector<Footprint> &foots, int skipped)
         else if (g.materialId - 2 >= 0 && g.materialId - 2 < mats.size())
             matName = mats[g.materialId - 2].name;
         if (matName.isEmpty())
-            matName = QStringLiteral("material %1").arg(g.materialId);
+            matName = I18n::tr("gds_material_n").arg(g.materialId);
         m_cells->setItem(r, 2, new QTableWidgetItem(
             matName + " / " + I18n::tr(QStringLiteral("ge_shape_%1").arg(g.shape))));
         // パラメータ = XY 寸法 + 厚み (Z)
@@ -837,7 +841,7 @@ void LayoutGDSTab::importGds()
 {
     const QString path = QFileDialog::getOpenFileName(
         this, I18n::tr("gds_import"), QString(),
-        QStringLiteral("GDSII (*.gds *.gdsii);;All files (*)"));
+        QStringLiteral("GDSII (*.gds *.gdsii);;") + I18n::tr("flt_all"));
     if (!path.isEmpty()) loadLayout(path);
 }
 

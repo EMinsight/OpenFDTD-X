@@ -27,7 +27,7 @@ using namespace ofd;
 // ── ダイアログ固有語彙 (res_) — file-local 登録 ─────────────────────────────
 namespace {
 const bool s_i18n = [] {
-    ofd::I18n::reg("res_title", "⚙ Resource Configuration (Lumerical風)",
+    ofd::I18n::reg("res_title", "⚙ 計算資源の設定",
                    "⚙ Resource Configuration (Lumerical-style)");
     ofd::I18n::reg("res_hint",
         "FDTDの並列実行設定。プロセス数 × スレッド数 = 利用コア数。\n"

@@ -7,10 +7,13 @@
 //   ./ofdx_selftest [sample_dir]    (default: ../../data/sample)
 #include <QCoreApplication>
 #include <QDir>
+#include <QTimer>
 #include <QFileInfo>
 #include <QSet>
 #include <algorithm>
 #include <limits>
+#include <numeric>
+#include <random>
 #include <cmath>
 #include <functional>
 #include <cstdio>
@@ -43,12 +46,14 @@
 #include "io/MeshProjection.h"
 #include "io/SlicePieces.h"
 #include "io/DxfOutline.h"
+#include "io/FloorPlanImport.h"
 #include "io/SliceLineIntegral.h"
 #include "io/SliceOverlay.h"
 #include "io/VoxelSlice.h"
 #include "io/BeamPatternCsv.h"
 #include "io/NkCsv.h"
 #include "io/BellhopIO.h"
+#include "io/SoundSpeedCsv.h"
 #include "io/ShdReader.h"
 #include "io/TlSlice.h"
 #include "io/ArrReader.h"
@@ -56,6 +61,8 @@
 #include "io/SpiceNetlist.h"
 #include "optics/PhotonicCircuit.h"
 #include "io/BathymetryIO.h"
+#include "io/RayFileIO.h"
+#include "io/BsdfCsv.h"
 #include "io/PageLinkScanner.h"
 #include "io/H5Reader.h"
 #include "io/MeshAxes.h"
@@ -67,6 +74,10 @@
 #include "kernel/Runner.h"
 #include "kernel/ScratchDir.h"
 #include "../src/kernel/WorkDirLock.h"
+#include "kernel/PolarimetricRcs.h"
+#include "kernel/ScatterCrossSections.h"
+#include "kernel/PeriodicTransmission.h"
+#include "kernel/ShieldingRun.h"
 #include "kernel/SweepRunner.h"
 #include "kernel/OptimizeFom.h"
 #include "io/EvReader.h"
@@ -75,8 +86,10 @@
 #include "core/AimDirection.h"
 #include "io/MeshDiagnostics.h"
 #include "io/MeshImporter.h"
+#include "io/ZipReader.h"
 #include "io/Touchstone.h"
 #include "io/Voxelizer.h"
+#include "io/MeshSdf.h"
 #include "io/H5Writer.h"
 #include "core/GlassCatalog.h"
 #include "optics/MaterialDispersion.h"
@@ -86,6 +99,7 @@
 #include "optics/NeedleDesign.h"
 #include "io/CadConverter.h"
 #include "core/RirAutoAssign.h"
+#include "core/PaSystem.h"
 #include "core/RoomAcoustics.h"
 #include "core/FdtdVerification.h"
 #include "core/ToleranceStats.h"
@@ -96,6 +110,7 @@
 #include "acoustics/core/HybridRir.h"
 #include "acoustics/io/WavWriter.h"
 #include "acoustics/core/RoomModes.h"
+#include "acoustics/core/AirAbsorption.h"
 #include "acoustics/core/EnvironmentalNoise.h"
 #include "acoustics/core/FocusedField.h"
 #include "optics/PlasmaDispersion.h"
@@ -108,9 +123,12 @@
 #include "core/WaveformSpectrum.h"
 #include "core/LevelSum.h"
 #include "core/MeshRefine.h"
+#include "core/MeshTargets.h"
 #include "io/GdsGeometry.h"
 #include "core/FlankingTransmission.h"
+#include "core/ImpactSound.h"
 #include "core/ReceiverNoise.h"
+#include "core/CoupledLines.h"
 #include "core/TransmissionLine.h"
 #include "core/DensityField.h"
 #include "core/IlluminationScene.h"
@@ -142,6 +160,15 @@
 #include "em/EmcStandards.h"
 #include "em/LumpedRlc.h"
 #include "em/Reflection.h"
+#include "em/ClockEmission.h"
+#include "em/ConductedEmission.h"
+#include "em/CrossSection.h"
+#include "em/FloorPlan.h"
+#include "em/LayeredTissue.h"
+#include "em/VoxelThermal.h"
+#include "core/GeometryInside.h"
+#include "kernel/FieldHeating.h"
+#include "io/UnderwaterPe.h"
 #include "em/RadiatedEmission.h"
 #include "em/MieSphere.h"
 #include "em/PatternMetrics.h"
@@ -181,6 +208,7 @@
 #include <QStandardPaths>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include "../src/io/OfdPreview.h"
 #include "../src/io/RefractiveIndexDb.h"
 #include <QImage>
@@ -491,6 +519,79 @@ static void testVoxelizer()
         check(dw == 0, "voxel: winding number is exact even with a hole");
         check(dr > 50, "voxel: ray parity really does break on the hole");
         check(dw < dr, "voxel: winding number beats ray parity here");
+    }
+
+    // ── 符号付き距離 (io/MeshSdf) ─────────────────────────────────────────
+    {
+        const MeshSdf d(cube);                       // 半幅 0.55 の立方体
+        check(std::fabs(d.distance(0.1, 0.2, 0.0) + 0.35) < 1e-7
+                  && std::fabs(d.distance(1.55, 0.1, 0.0) - 1.0) < 1e-7
+                  && std::fabs(d.distance(1.55, 1.55, 0.0) - std::sqrt(2.0)) < 1e-7
+                  && std::fabs(d.distance(-1.55, 1.55, 1.55) - std::sqrt(3.0)) < 1e-7,
+              "sdf: distance to a face, an edge and a corner of a cube");
+        VoxelOptions so;
+        so.inside = InsideTest::SignedDistance;
+        const VoxelResult v = Voxelizer::voxelize(cube, ax, ax, ax, 2, 8'000'000, so);
+        ImportedMesh flipped = cube;
+        for (int t = 0; t < flipped.numTriangles; ++t)
+            for (int c = 0; c < 3; ++c)
+                std::swap(flipped.vertices[9 * t + 3 + c], flipped.vertices[9 * t + 6 + c]);
+        const VoxelResult f = Voxelizer::voxelize(flipped, ax, ax, ax, 2, 8'000'000, so);
+        check(v.ok && v.occupied == 216 && f.occupied == 216,
+              "sdf: same cells as ray parity on a cube, either orientation");
+
+        // 鋭い角だらけの星形 (多面体の頂点を交互に外へ出す)。レイの偶奇は閉じた形で厳密
+        const int nu = 16, nv = 8;
+        const double pi = 3.14159265358979323846;
+        const auto at = [&](int i, int j) {
+            if (j == 0 || j == nv) return std::array<float, 3>{ { 0, 0, j == 0 ? 0.9f : -0.9f } };
+            const double th = pi * j / nv, ph = 2 * pi * (i % nu) / nu;
+            const double r = (i + j) % 2 ? 0.9 : 0.25;
+            return std::array<float, 3>{ { float(r * std::sin(th) * std::cos(ph)),
+                                           float(r * std::sin(th) * std::sin(ph)), float(r * std::cos(th)) } };
+        };
+        ImportedMesh star;
+        const auto tri = [&](int i0, int j0, int i1, int j1, int i2, int j2) {
+            for (const auto &p : { at(i0, j0), at(i1, j1), at(i2, j2) })
+                for (float c : p) star.vertices.append(c);
+            ++star.numTriangles;
+        };
+        for (int j = 0; j < nv; ++j)
+            for (int i = 0; i < nu; ++i) {
+                if (j > 0) tri(i, j, i, j + 1, i + 1, j);
+                if (j < nv - 1) tri(i + 1, j, i, j + 1, i + 1, j + 1);
+            }
+        star.bbox[0] = star.bbox[1] = star.bbox[2] = -1;
+        star.bbox[3] = star.bbox[4] = star.bbox[5] = 1;
+        MeshAxis fine;
+        fine.nodes = { -1.003, 1.0 };
+        fine.divs = { 60 };
+        VoxelOptions one;
+        one.mergeRuns = false;
+        const VoxelResult a = Voxelizer::voxelize(star, fine, fine, fine, 2, 8'000'000, one);
+        one.inside = InsideTest::SignedDistance;
+        const VoxelResult b = Voxelizer::voxelize(star, fine, fine, fine, 2, 8'000'000, one);
+        bool same = a.bricks.size() == b.bricks.size();
+        for (int i = 0; same && i < a.bricks.size(); ++i)
+            for (int k = 0; k < 6; ++k) same = same && a.bricks[i].g[k] == b.bricks[i].g[k];
+        check(a.ok && b.ok && a.occupied > 5000 && same,
+              QStringLiteral("sdf: every cell of a spiky star agrees with ray parity (%1 / %2)")
+                  .arg(a.occupied).arg(b.occupied).toUtf8().constData());
+        // 総当たりと比べて距離そのものを確かめる
+        const MeshSdf sd(star);
+        double worst = 0;
+        for (int i = 0; i < 200; ++i) {
+            const double x = std::sin(1.7 * i), y = std::sin(2.9 * i + 1), z = std::sin(4.3 * i + 2);
+            double best = 1e300;
+            for (int t = 0; t < star.numTriangles; ++t) {
+                ImportedMesh tm;
+                tm.numTriangles = 1;
+                for (int c = 0; c < 9; ++c) tm.vertices.append(star.vertices[9 * t + c]);
+                best = std::min(best, std::fabs(MeshSdf(tm).distance(x, y, z)));
+            }
+            worst = std::max(worst, std::fabs(std::fabs(sd.distance(x, y, z)) - best));
+        }
+        check(worst < 1e-12, "sdf: the tree search finds the nearest triangle");
     }
 
     // ── まとめない設定: 占有セル数は同じで直方体が 1 セル 1 個になる ──────
@@ -1981,6 +2082,132 @@ static void testRoomAcoustics()
               "a nearer loudspeaker raises C80/STI");
     }
 
+    // 拡声用スピーカーの配置・指向性・自動エイミング (core/PaSystem)
+    {
+        AcousticOpts a;
+        a.roomL = 30; a.roomW = 20; a.roomH = 12; a.volume = 7200; a.surface = 2400;
+        a.absorption.clear();
+        AbsorptionRow r;
+        r.area = 2400;
+        for (double &al : r.alpha) al = 0.2;
+        r.alpha[5] = 0.4;
+        a.absorption << r;
+        const double T = (rt60(a, 2) + rt60(a, 3)) / 2.0;
+        QVector<PaSpeaker> sp = pa::layout(a);
+        check(sp.size() == 5 && sp[0].id == "L" && sp[4].id == "T" && sp[0].on && !sp[3].on && sp[4].on && !sp[0].directional,
+              "pa: five loudspeakers, the front fill off");
+        double p1[3];
+        pa::receiver(a, 0, p1);
+        check(sp[2].designRcv == 0 && std::fabs(sp[2].az) < 1e-9
+                  && std::fabs(std::tan(sp[2].el * M_PI / 180) - (1.2 - 0.62 * 12) / (0.27 * 30)) < 1e-9,
+              "pa: the centre loudspeaker points to P1");
+        a.roomL = 24;
+        check(!pa::layout(a)[4].on, "pa: no delay tower below 25 m");
+        a.roomL = 30;
+        // 無指向なら、距離とゲインだけの式と同じ
+        const double q[3] = { 17, 6, 1.2 };
+        double dist[4], gain[4] = { 0, 0, 0, 0 };
+        int n = 0;
+        for (const PaSpeaker &s : sp)
+            if (s.on) dist[n++] = std::sqrt(std::pow(s.pos[0] - q[0], 2) + std::pow(s.pos[1] - q[1], 2) + std::pow(s.pos[2] - q[2], 2));
+        const SeatMetrics omni = seatMetrics(dist, gain, n, T, a.volume), same = pa::seat(sp, q, T, a.volume);
+        check(n == 4 && std::fabs(same.STI - omni.STI) < 1e-12 && std::fabs(same.G - omni.G) < 1e-12, "pa: omnidirectional = distance and gain only");
+        const pa::Seats all = pa::seats(a, sp);
+        QVector<double> sorted = all.sti;
+        std::sort(sorted.begin(), sorted.end());
+        double low = 0, mean = 0;
+        for (int i = 0; i < 19; ++i) low += sorted[i] / 19;
+        for (double v : sorted) mean += v / 192;
+        check(all.valid && all.sti.size() == 192 && std::fabs(all.stiLow - low) < 1e-12 && std::fabs(all.stiMean - mean) < 1e-12 && all.directStd > 0,
+              "pa: the mean and the worst tenth of the seats");
+        const double q0[3] = { (0.10 + 0.85 * 2.5 / 12) * 30, (0.08 + 0.84 * 3.5 / 16) * 20, 1.2 };
+        check(std::fabs(all.sti[2 * 16 + 3] - pa::seat(sp, q0, T, a.volume).STI) < 1e-12, "pa: the grid runs from the stage, row by row");
+        check(pa::optimiseAim(a, &sp) == 0, "pa: nothing to aim without a directivity");
+
+        // 指向性: 正面は同じ、残響は Q 分の 1。左と右、上と下を取り違えない
+        for (const char *id : { "R", "T" }) a.pa.speakers[id].on = 0;
+        a.pa.speakers["C"].on = 0;
+        AcousticOpts::PaSettings::Speaker &l = a.pa.speakers["L"];
+        acoustics::SpeakerPolar m;
+        m.freqHz = { 2000, 2800 };                   // 1 kHz 帯域より上、4 kHz 帯域より下
+        for (int d = -180; d <= 180; d += 10) {
+            m.horizontal.angle_deg.push_back(d);
+            m.vertical.angle_deg.push_back(d);
+            for (int k = 1; k <= 2; ++k) {
+                m.horizontal.db.push_back(d > 0 ? -0.1 * k * d : 0.05 * k * d);
+                m.vertical.db.push_back(d > 0 ? -0.2 * k * d : 0.02 * k * d);
+            }
+        }
+        a.pa.models["m"] = m;
+        l.model = "m";
+        l.aimed = true; l.az = 30; l.el = -10; l.gainDb = 6;
+        sp = pa::layout(a);
+        const PaSpeaker &s = sp[0];
+        const auto ahead = [&](double az, double el, double *out) {
+            const double e = el * M_PI / 180, z = az * M_PI / 180, d[3] = { std::cos(e) * std::cos(z), std::cos(e) * std::sin(z), std::sin(e) };
+            for (int k = 0; k < 3; ++k) out[k] = s.pos[k] + 20 * d[k];
+        };
+        double front[3], up[3], down[3];
+        ahead(30, -10, front); ahead(30, 15, up); ahead(30, -40, down);
+        check(s.on && s.directional && s.band.q > 1 && std::fabs(s.directivityDb(front)) < 1e-9
+                  && std::fabs(s.directivityDb(up) + 5.0) < 1e-6 && std::fabs(s.directivityDb(down) + 0.6) < 1e-6,
+              "pa: up is up");
+        // 正面から左右へ 20° (傾いた軸のまわり)
+        double left[3], right[3];
+        for (int k = 0; k < 3; ++k) {
+            const double c = std::cos(20 * M_PI / 180), sn = std::sin(20 * M_PI / 180);
+            const double side[3] = { -0.5, std::sqrt(0.75), 0.0 };       // 方位 30° の左
+            left[k] = s.pos[k] + c * (front[k] - s.pos[k]) + 20 * sn * side[k];
+            right[k] = s.pos[k] + c * (front[k] - s.pos[k]) - 20 * sn * side[k];
+        }
+        check(std::fabs(s.directivityDb(left) + 2.0) < 1e-6 && std::fabs(s.directivityDb(right) + 1.0) < 1e-6, "pa: left is left");
+        double direct = 0;
+        const double w = std::pow(10.0, 0.6);
+        const SeatMetrics on = pa::seat(sp, front, T, a.volume, &direct),
+            want = seatMetricsFromEnergies(w * 100 / 400, w / s.band.q * 31200 * T / a.volume * std::exp(-0.04 * 20 / T), T);
+        check(std::fabs(on.STI - want.STI) < 1e-12 && std::fabs(direct - (6 + 10 * std::log10(0.25))) < 1e-9,
+              "pa: the axis keeps its level and the reverberation is divided by Q");
+        // 帯域: 中音域と 1 kHz は 1 列目、4 kHz は傾きが 2 倍の 2 列目
+        check(std::fabs(pa::layout(a, 5)[0].band.h[180 + 100] + 20) < 1e-9 && std::fabs(pa::layout(a, 3)[0].band.h[180 + 100] + 10) < 1e-9
+                  && std::fabs(s.band.h[180 + 100] + 10) < 1e-9
+                  && pa::layout(a, 5)[0].band.q > s.band.q,
+              "pa: the directivity of the chosen band");
+        check(pa::seats(a, pa::layout(a, 5), 5).stiMean > pa::seats(a, sp, 3).stiMean, "pa: and its reverberation time");
+
+        // 自動エイミング: 1 台なら総当たりと比べられる
+        a.pa = AcousticOpts::PaSettings();
+        for (const char *id : { "L", "R", "T" }) a.pa.speakers[id].on = 0;
+        a.pa.speakers["C"].coverageH = 70;
+        a.pa.speakers["C"].coverageV = 40;
+        sp = pa::layout(a);
+        const double before = pa::seats(a, sp).stiLow;
+        double best = 0;
+        QVector<PaSpeaker> t = sp;
+        for (int az = -30; az <= 30; az += 3) for (int el = -40; el <= 10; el += 2) {
+            t[2].az = az; t[2].el = el;
+            best = std::max(best, pa::seats(a, t).stiLow);
+        }
+        check(pa::optimiseAim(a, &sp) == 1, "pa: one loudspeaker aimed");
+        const double after = pa::seats(a, sp).stiLow;
+        std::printf("pa: worst tenth %.3f -> %.3f (grid search %.3f), az %.0f el %.0f\n", before, after, best, sp[2].az, sp[2].el);
+        check(after > before + 0.005 && after > best - 0.002 && std::fabs(sp[2].az) <= 2 && sp[2].el == std::round(sp[2].el),
+              "pa: as good as an exhaustive search");
+        QVector<PaSpeaker> again = sp;
+        pa::optimiseAim(a, &again);
+        check(pa::seats(a, again).score() >= pa::seats(a, sp).score() - 1e-12, "pa: never worse than before");
+        // 同じ設定の L と R は左右対称。違えば別々に
+        a.pa.speakers.clear();
+        for (const char *id : { "L", "R" }) { a.pa.speakers[id].coverageH = 60; a.pa.speakers[id].coverageV = 40; }
+        a.pa.speakers["C"].on = 0;
+        sp = pa::layout(a);
+        check(pa::optimiseAim(a, &sp) == 2 && sp[0].az == -sp[1].az && sp[0].el == sp[1].el, "pa: left and right stay mirrored");
+        check(sp[4].on && !sp[4].directional && sp[4].az == pa::layout(a)[4].az, "pa: the omnidirectional tower is left alone");
+        a.pa.speakers["R"].coverageH = 90;
+        sp = pa::layout(a);
+        pa::optimiseAim(a, &sp);
+        check(sp[0].az != -sp[1].az || sp[0].el != sp[1].el, "pa: unlike pairs move on their own");
+    }
+
     // 初期側方エネルギー比 LF / LFC (1次鏡像法 + ISO 3382-1 A.2.6)
     {
         AcousticOpts g;
@@ -2888,6 +3115,98 @@ static void testProjectTemplates()
             if (mat[size_t(i) * 2] < 6.0 || mat[size_t(i) * 2] > 14.0)
                 inSupport = false;
         check(inSupport, "mc: column 0 stays inside the uniform support");
+
+        // ⑤' Sobol' 列。[0,1] の一様変数なら標本 = 列の値 p そのもの
+        {
+            Variable u01; u01.dist = Dist::Uniform; u01.center = 0.5; u01.spread = 0.5;
+            const int dims = kSobolMaxDims;
+            const int k = 8, n2 = 1 << k;
+            const std::vector<Variable> vs(size_t(dims), u01);
+            const std::vector<double> sb = sample(vs, n2, Method::Sobol, 2026);
+            check(int(sb.size()) == n2 * dims, "mc: sobol sample count");
+            // 標本 → 32 ビット整数 X (p = (X + 0.5)/2^32)
+            auto bits = [&](int i, int j) {
+                return std::uint32_t(std::llround(sb[size_t(i) * dims + j] * 4294967296.0 - 0.5));
+            };
+            bool open01 = true;
+            for (const double x : sb) if (!(x > 0.0 && x < 1.0)) open01 = false;
+            check(open01, "mc: sobol points avoid 0 and 1 exactly");
+            // デジタルシフトは X_i ⊕ X_0 で消える → 教科書の先頭の点と比べる
+            auto unshifted = [&](int i, int j) {
+                return double(bits(i, j) ^ bits(0, j)) / 4294967296.0;
+            };
+            const double d1[] = { 0.5, 0.75, 0.25, 0.375, 0.875, 0.625, 0.125 };
+            const double d2[] = { 0.5, 0.25, 0.75, 0.375, 0.875, 0.125, 0.625 };
+            // 次元 16: V1 = 1/2、V2 = 1/4、V3 = 5/8 (m = 1, 1, 5) → 0.5, 0.75, 0.25, 0.875
+            const double d16[] = { 0.5, 0.75, 0.25, 0.875 };
+            bool first = true;
+            for (int i = 0; i < 7; ++i)
+                first = first && unshifted(i + 1, 0) == d1[i] && unshifted(i + 1, 1) == d2[i];
+            for (int i = 0; i < 4; ++i) first = first && unshifted(i + 1, 15) == d16[i];
+            check(first, "mc: sobol first points of dims 1, 2 and 16 match the sequence");
+            // 2^k 点で、どの変数も [0,1) の 2^k 等分に 1 点ずつ
+            bool strat = true;
+            for (int j = 0; j < dims; ++j) {
+                std::vector<int> h(size_t(n2), 0);
+                for (int i = 0; i < n2; ++i) h[bits(i, j) >> (32 - k)]++;
+                for (const int c : h) if (c != 1) strat = false;
+            }
+            check(strat, "mc: 2^k sobol points fill every 1/2^k stratum of every variable once");
+            // 次元 1・2 は (0,2) 列: 2^a × 2^(k−a) のどの箱にも 1 点ずつ (方向数の漸化式の検査)
+            bool net = true;
+            for (int a = 0; a <= k; ++a) {
+                std::vector<int> h(size_t(n2), 0);
+                for (int i = 0; i < n2; ++i) {
+                    const std::uint32_t bx = a ? bits(i, 0) >> (32 - a) : 0u;
+                    const std::uint32_t by = (k - a) ? bits(i, 1) >> (32 - (k - a)) : 0u;
+                    h[(bx << (k - a)) | by]++;
+                }
+                for (const int c : h) if (c != 1) net = false;
+            }
+            check(net, "mc: sobol dims 1 and 2 put one point in every elementary box");
+            // 方向数の表の質: 2^10 点で、どの 2 変数の組も t ≤ 4 の (t, 10, 2) ネット
+            // (2^a × 2^(10−t−a) のどの箱にも 2^t 点)。表を作ったときの値 (最大 4) の番人
+            {
+                const int k10 = 10, n10 = 1 << k10;
+                const std::vector<double> s10 = sample(vs, n10, Method::Sobol, 2026);
+                auto b10 = [&](int i, int j) {
+                    return std::uint32_t(std::llround(s10[size_t(i) * dims + j] * 4294967296.0 - 0.5));
+                };
+                int worstT = 0;
+                for (int j1 = 0; j1 < dims; ++j1)
+                    for (int j2 = j1 + 1; j2 < dims; ++j2) {
+                        int t = 0;
+                        for (; t <= k10; ++t) {
+                            bool okT = true;
+                            const int q = k10 - t;
+                            for (int a = 0; a <= q && okT; ++a) {
+                                std::vector<int> h(size_t(1) << q, 0);
+                                for (int i = 0; i < n10; ++i) {
+                                    const std::uint32_t bx = a ? b10(i, j1) >> (32 - a) : 0u;
+                                    const std::uint32_t by = (q - a) ? b10(i, j2) >> (32 - (q - a)) : 0u;
+                                    h[(bx << (q - a)) | by]++;
+                                }
+                                for (const int c : h) if (c != (1 << t)) { okT = false; break; }
+                            }
+                            if (okT) break;
+                        }
+                        worstT = std::max(worstT, t);
+                    }
+                check(worstT <= 4, "mc: every pair of sobol dims is a (t,10,2)-net with t <= 4");
+            }
+            check(sample(vs, 64, Method::Sobol, 5) == sample(vs, 64, Method::Sobol, 5)
+                      && sample(vs, 64, Method::Sobol, 5) != sample(vs, 64, Method::Sobol, 6),
+                  "mc: sobol is deterministic per seed and the seed moves the shift");
+            const std::vector<Variable> tooMany(size_t(dims + 1), u01);
+            check(sample(tooMany, 8, Method::Sobol, 1).empty(),
+                  "mc: more variables than the direction table gives no sample");
+            // 正規分布でも有限 (0 ちょうどを分位関数へ渡さない)
+            const std::vector<double> sn = sample({ nv }, 1024, Method::Sobol, 1);
+            bool finite = true;
+            for (const double x : sn) if (!std::isfinite(x)) finite = false;
+            check(finite && std::fabs(summarize(sn).mean - nv.center) < 0.01 * std::max(1.0, std::fabs(nv.spread)),
+                  "mc: sobol normal samples are finite and centred");
+        }
 
         // ⑥ 結果統計 — 失敗サンプル (NaN) は母数から外れる
         const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -4157,6 +4476,63 @@ static void testAudioEditEngine()
             ofd::Project o4;
             check(!o4.acoustic().multiSource,
                   "msrc-ofdx: missing key falls back to false (feed #1 only)");
+
+            // 鏡像法の RIR の設定 (acoustic.image_source) も同じ約束
+            check(!base4.contains("image_source"), "ism-ofdx: defaults write no image_source key");
+            AcousticOpts::ImageSource &s4 = rd4.acoustic().imageSource;
+            s4.format = 5; s4.maxOrder = 7; s4.duration_s = 1.25; s4.faceSource = false; s4.facing_deg = -30; s4.probe = 2;
+            check(rd4.save(p4, &e4) && !bytes4().contains("\"hrtf\""), "ism-ofdx: no hrtf key without a measured head");
+            s4.hrtf = "head 1.sofa";
+            const AcousticOpts::ImageSource set4 = s4;
+            ofd::Project rd5;
+            check(rd4.save(p4, &e4) && rd5.load(p4, &e4) && rd5.acoustic().imageSource == set4,
+                  "ism-ofdx: the settings survive a round trip");
+            rd5.acoustic().imageSource = AcousticOpts::ImageSource();
+            check(rd5.save(p4, &e4) && bytes4() == base4, "ism-ofdx: back to the defaults, the file is the same again");
+            QByteArray bad = base4;
+            const int at4 = int(bad.indexOf("\"rt60\""));
+            bad.insert(at4, "\"image_source\": { \"format\": 99, \"max_order\": -3, \"duration_s\": 1e9, \"probe\": -1 }, ");
+            QFile f4(sc4);
+            check(at4 > 0 && f4.open(QIODevice::WriteOnly) && f4.write(bad) == bad.size(), "ism-ofdx: a file with values out of range");
+            f4.close();
+            ofd::Project rd6;
+            const bool read6 = rd6.load(p4, &e4);
+            const AcousticOpts::ImageSource &s6 = rd6.acoustic().imageSource;
+            check(read6 && s6.format == 6 && s6.maxOrder == 0 && s6.duration_s == 10.0 && s6.probe == 0 && s6.faceSource,
+                  "ism-ofdx: values out of range are limited");
+
+            // 拡声用スピーカーの設定 (acoustic.pa) も同じ約束
+            check(!base4.contains("\"pa\""), "pa-ofdx: defaults write no pa key");
+            AcousticOpts::PaSettings pa7;
+            AcousticOpts::PaSettings::Speaker l7, t7;
+            l7.gainDb = -3.5; l7.model = QString::fromUtf8("箱 1"); l7.aimed = true; l7.az = 12; l7.el = -8;
+            t7.on = 0; t7.coverageH = 90; t7.coverageV = 40;
+            pa7.speakers = { { "L", l7 }, { "T", t7 } };
+            acoustics::SpeakerPolar m7;
+            m7.freqHz = { 500, 1000.5 };
+            m7.horizontal.angle_deg = { -90, 0, 90 };
+            m7.horizontal.db = { -12.25, -10, 1, 0, -12, -9 };
+            m7.vertical = m7.horizontal;
+            m7.vertical.db[1] = -20;
+            pa7.models.insert(l7.model, m7);
+            rd4.acoustic().pa = pa7;
+            rd4.acoustic().imageSource = AcousticOpts::ImageSource();
+            ofd::Project rd7;
+            check(rd4.save(p4, &e4) && rd7.load(p4, &e4) && rd7.acoustic().pa == pa7, "pa-ofdx: the settings survive a round trip");
+            rd7.acoustic().pa = AcousticOpts::PaSettings();
+            check(rd7.save(p4, &e4) && bytes4() == base4, "pa-ofdx: back to the defaults, the file is the same again");
+            QByteArray bad7 = base4;
+            bad7.insert(at4, "\"pa\": { \"speakers\": { \"L\": { \"gain_db\": 900, \"coverage_deg\": [-5, 999], \"aim_deg\": [500, -500] } }, "
+                             "\"models\": { \"x\": { \"freq_hz\": [500], \"h_angle_deg\": [0], \"h_db\": [0] } } }, ");
+            QFile f7(sc4);
+            check(f7.open(QIODevice::WriteOnly) && f7.write(bad7) == bad7.size(), "pa-ofdx: a file with values out of range");
+            f7.close();
+            ofd::Project rd8;
+            check(rd8.load(p4, &e4), "pa-ofdx: it can still be opened");
+            const AcousticOpts::PaSettings::Speaker l8 = rd8.acoustic().pa.speakers.value("L");
+            check(l8.gainDb == 60 && l8.coverageH == 0 && l8.coverageV == 360 && l8.aimed && l8.az == 180 && l8.el == -90 && l8.on == -1
+                      && rd8.acoustic().pa.models.isEmpty(),
+                  "pa-ofdx: values out of range are limited, broken directivity data are dropped");
         }
 
         // ── 角度依存吸音 (.ofdx acoustic.angle_dependent_absorption —
@@ -13643,63 +14019,25 @@ static void testArrivalIr()
     check(!ArrReader::readArrivals(path, 5, 0, h, a, &err),
           "arr: an out-of-grid receiver is refused");
 
-    // ── IR 合成 ────────────────────────────────────────────────────────────
-    // 単一到達: t=0 に振幅そのまま (直接波が原点)
+    // ── 受信波形の計算へ渡す ──────────────────────────────────────────────
     {
-        QVector<ArrArrival> one(1);
-        one[0].amp = 0.5;
-        one[0].delayS = 3.25;      // 絶対時刻は関係ない (原点は最初の到達)
-        IrSynthInfo nfo;
-        const QVector<double> ir = synthesizeIr(one, 1000.0, 0.0, &nfo);
-        check(nfo.arrivals == 1 && std::fabs(nfo.peak - 0.5) < 1e-9,
-              "ir: a single arrival keeps its amplitude");
-        check(std::fabs(nfo.firstDelayS - 3.25) < 1e-12,
-              "ir: the absolute arrival time is reported");
-        // ピークは先頭 (kHalf のオフセット位置)
-        int arg = 0;
-        for (int i = 0; i < ir.size(); ++i)
-            if (std::fabs(ir[i]) > std::fabs(ir[arg])) arg = i;
-        check(arg <= 8, "ir: t=0 is the first arrival");
-    }
-    // 位相 180° は符号反転として入る (海面反射)
-    {
-        QVector<ArrArrival> two(2);
-        two[0].amp = 1.0; two[0].phaseDeg = 0.0;   two[0].delayS = 0.0;
-        two[1].amp = 1.0; two[1].phaseDeg = 180.0; two[1].delayS = 0.010;
-        IrSynthInfo nfo;
-        const QVector<double> ir = synthesizeIr(two, 1000.0, 0.0, &nfo);
-        double lo = 0.0, hi = 0.0;
-        for (const double v : ir) { lo = std::min(lo, v); hi = std::max(hi, v); }
-        check(hi > 0.9 && lo < -0.9,
-              "ir: a 180-degree arrival goes in with the opposite sign");
-        // 遅延 10 ms = 10 サンプル @1 kHz 離れている
-        int iP = 0, iN = 0;
-        for (int i = 0; i < ir.size(); ++i) {
-            if (ir[i] > ir[iP]) iP = i;
-            if (ir[i] < ir[iN]) iN = i;
-        }
-        check(iN - iP == 10, "ir: the delay difference lands on the right sample");
-    }
-    // 分数遅延: 半サンプルずれた 2 本の重心が 0.25 サンプルに来る
-    {
-        QVector<ArrArrival> two(2);
-        two[0].amp = 1.0; two[0].delayS = 0.0;
-        two[1].amp = 1.0; two[1].delayS = 0.5 / 1000.0;
-        const QVector<double> ir = synthesizeIr(two, 1000.0, 0.0, nullptr);
-        double num = 0.0, den = 0.0;
-        for (int i = 0; i < ir.size(); ++i) { num += i * ir[i]; den += ir[i]; }
-        check(std::fabs(num / den - 8.0 - 0.25) < 0.02,
-              "ir: a half-sample arrival is interpolated, not snapped");
-    }
-    // 空入力・不正 fs
-    {
-        IrSynthInfo nfo;
-        check(synthesizeIr({}, 48000.0, 0.05, &nfo).isEmpty() && nfo.length == 0,
-              "ir: no arrivals -> empty");
-        QVector<ArrArrival> one(1);
-        one[0].amp = 1.0;
-        check(synthesizeIr(one, 0.0, 0.0, nullptr).isEmpty(),
-              "ir: a non-positive sample rate is refused");
+        QVector<ArrArrival> in(2);
+        in[0].amp = 0.5; in[0].phaseDeg = 90.0; in[0].delayS = 3.25; in[0].delayImagS = -2.0e-5;
+        in[0].srcAngleDeg = 4.0; in[0].rcvAngleDeg = -5.0; in[0].nTop = 2; in[0].nBot = 1;
+        in[1].amp = 0.25; in[1].delayS = 3.5;
+        const acoustics::ChannelRun run = ArrReader::channelRun(h, in);
+        check(run.freq_Hz == 200.0 && run.paths.size() == 2, "arr: a run carries its frequency and arrivals");
+        const acoustics::ChannelPath &p = run.paths[0];
+        check(p.amplitude == 0.5 && std::fabs(p.phase_rad - 1.5707963267949) < 1e-12 && p.delay_s == 3.25,
+              "arr: amplitude, phase and delay");
+        check(p.launch_deg == 4.0 && p.arrival_deg == -5.0 && p.surface == 2 && p.bottom == 1, "arr: angles and bounces");
+        // 吸収 = ω |Im τ| = 2π·200·2e-5
+        check(std::fabs(p.loss_np - 0.025132741228718) < 1e-12 && run.paths[1].loss_np == 0.0,
+              "arr: the absorption comes from the imaginary part of the delay");
+        check(std::abs(acoustics::channelResponse({ run }, 200.0) - 0.25 * std::polar(1.0, -2.0 * 3.14159265358979 * 700.0)
+                       - 0.5 * std::exp(-0.025132741228718) * std::polar(1.0, 1.5707963267949 - 2.0 * 3.14159265358979 * 650.0)) < 1e-9,
+              "arr: a 90-degree arrival is kept");
+        check(ArrReader::channelRun(h, {}).paths.empty(), "arr: no arrivals");
     }
     // 3D の .arr は未対応 (黙って誤読しない)
     {
@@ -13755,6 +14093,8 @@ static void testUnderwaterBathymetry()
         u.waveHeight_m = 3.2; u.surfSpecular = false; u.surfBragg = true;
         u.tlAbsorb = true; u.tlRangeMin_km = 0.75;
         u.sonarDir = 2; u.beamWidth_deg = 40.0;
+        u.rxDepth_m = 42.5; u.rxRange_km = 1.75; u.rxLow_kHz = 2.0; u.rxHigh_kHz = 6.0;
+        u.rxPulse = 2; u.rxPulse_ms = 12.5; u.rxRuns = 9; u.rxSampleRate = 96000;
         const QString j = btyTmpPath("uw_rt.ofdx");
         OfdxIO::save(j, p);
         Project q;
@@ -13781,6 +14121,10 @@ static void testUnderwaterBathymetry()
                   && qFuzzyCompare(r.tlRangeMin_km, 0.75)
                   && r.sonarDir == 2 && qFuzzyCompare(r.beamWidth_deg, 40.0),
               "bathy: sea surface / loss / directivity round-trip");
+        check(r.rxDepth_m == 42.5 && r.rxRange_km == 1.75 && r.rxLow_kHz == 2.0 && r.rxHigh_kHz == 6.0,
+              "bathy: receiver and band round-trip");
+        check(r.rxPulse == 2 && r.rxPulse_ms == 12.5 && r.rxRuns == 9 && r.rxSampleRate == 96000,
+              "bathy: pulse and sampling round-trip");
 
         // (c) .env / .bty への反映
         const QString env = BellhopIO::envText(p);
@@ -13797,8 +14141,8 @@ static void testUnderwaterBathymetry()
         check(env.contains("\n0 0.8 1200\t"),
               "bathy: bottom depth is extended to the deepest bathymetry point, "
               "and SIGMA comes from the wave height");
-        check(env.split('\n')[3].startsWith("'CVWT'"),
-              "bathy: volume absorption reaches SSPOPT");
+        check(env.split('\n')[3].startsWith("'CFWT'"),
+              "bathy: volume absorption and the rough surface reach SSPOPT");
         check(env.contains(QStringLiteral("\n0.75 ")
                            + QString::number(u.rangeMax_km) + " /"),
               "bathy: the lower range bound reaches the receiver-range line");
@@ -13896,6 +14240,182 @@ static void testUnderwaterBathymetry()
     }
 }
 
+// 水中音響: 方位ごとの 2D (Nx2D) と 3D
+static void testBellhop3D()
+{
+    g_file = "bellhop3d";
+    Project p;
+    p.setActiveDomain(Domain::Underwater);
+    UnderwaterOpts &u = p.underwater();
+    u.sonarFreq_kHz = 0.2;
+    u.rangeMax_km = 5.0;
+    u.ssp = { { 0.0, 1500.0 }, { 200.0, 1500.0 } };
+    u.bathymetry = { { 0.0, 200.0 }, { 2.0, 150.0 }, { 4.0, 60.0 } };
+    const QString env2 = BellhopIO::envText(p), bty2 = BellhopIO::btyText(p);
+    check(bty2.startsWith("'L'") && !env2.contains("NTHETA") && !env2.contains("NSX"),
+          "bellhop3d: the default stays one vertical plane");
+
+    u.propagation = 2;
+    u.numBearings = 12;
+    const QString env3 = BellhopIO::envText(p);
+    check(env3.contains("\n1\t\t\t! NSX\n0.0 /\t\t\t! SX (km)\n1\t\t\t! NSY\n0.0 /\t\t\t! SY (km)\n1\t\t\t! NSD\n"),
+          "bellhop3d: the source position comes before the source depth");
+    check(env3.contains("\n13\t\t\t! NTHETA (receiver bearings)\n-60 60 /"),
+          "bellhop3d: an odd number of bearings puts one on the track");
+    check(env3.contains("\n'CG   3'") && env3.contains("\n361\t\t\t! NBETA (ray bearings)\n-180 180 /")
+              && env3.contains("\n0.0 6 6 300\t"),
+          "bellhop3d: run type, ray bearings and the box of a 3D run");
+    const QStringList b3 = BellhopIO::btyText(p).split('\n');
+    check(b3.value(0) == "'R'" && b3.value(1) == "5" && b3.value(2) == "-6.3 0 2 4 6.3"
+              && b3.value(3) == "2" && b3.value(4) == "-6.3 6.3"
+              && b3.value(5) == "200 200 150 60 60" && b3.value(6) == b3.value(5),
+          "bellhop3d: the section is extended sideways and past the box");
+    u.sonarFreq_kHz = 30.0;
+    check(BellhopIO::bearingRays(u) == 10001 && BellhopIO::elevationRays(u) == 30000,
+          "bellhop3d: the automatic ray counts follow the phase between neighbours");
+    u.sonarFreq_kHz = 0.2;
+    u.beamType = "cartesian";
+    check(BellhopIO::envText(p).contains("\n'CG   3'"),
+          "bellhop3d: Cerveny beams fall back to geometric ones in 3D");
+    u.propagation = 1;
+    check(BellhopIO::envText(p).contains("\n'CC   2'") && BellhopIO::envText(p).contains("\n'MS' 1.0 100.0 0"),
+          "bellhop3d: and keep their extra lines elsewhere");
+    u.beamType = "geometric";
+    check(BellhopIO::envText(p).contains("\n'CG   2'")
+              && BellhopIO::envText(p).contains("\n13\t\t\t! NBETA"),
+          "bellhop3d: 2D per bearing traces along the receiver bearings");
+    u.runMode = "arrivals";
+    check(BellhopIO::propagation(u) == 0 && BellhopIO::btyText(p) == bty2,
+          "bellhop3d: arrivals stay on one vertical plane");
+    u.runMode = "coherent";
+
+    RunConfig c;
+    c.kernel = Kernel::Bellhop;
+    c.bellhopDims = 2;
+    check(Runner::solverArguments(c, "/w/case.env") == QStringList({ "-3D", "case" }),
+          "bellhop3d: the kernel is started with -3D");
+    c.bellhopDims = 1;
+    check(Runner::solverArguments(c, "/w/case.env") == QStringList({ "-Nx2D", "case" }),
+          "bellhop3d: or with -Nx2D");
+
+    // 面の地形: 真東 (右手 = 南) へ向けて、南ほど深い海
+    BathyGrid g;
+    g.ncols = g.nrows = 41;
+    g.lon0_deg = 139.0; g.lat0_deg = 34.0;
+    g.dLon_deg = g.dLat_deg = 0.05;
+    g.source = "grid";
+    for (int j = 0; j < 41; ++j)
+        for (int i = 0; i < 41; ++i)
+            g.depth_m.push_back(float(1000.0 - 400.0 * (0.05 * j - 1.0) + 100.0 * (0.05 * i - 1.0)));
+    int shallow = -1;
+    const auto plan = BathymetryIO::samplePlan(g, { 35.0, 140.0 }, 90.0, 11.12, 3, &shallow);
+    check(plan.isValid() && shallow == 0 && std::fabs(plan.depth_m[4] - 1000.0) < 0.2
+              && std::fabs(plan.depth_m[7] - 1040.0) < 0.3 && std::fabs(plan.depth_m[1] - 960.0) < 0.3
+              && std::fabs(plan.depth_m[5] - 1012.2) < 0.3,
+          "bellhop3d: the terrain area has the track along x and its right along y");
+    for (float &z : g.depth_m) if (z < 1000.0f) z = std::numeric_limits<float>::quiet_NaN();
+    check(BathymetryIO::samplePlan(g, { 35.0, 140.0 }, 90.0, 11.12, 5, &shallow).isValid() == false,
+          "bellhop3d: a site without depth data gives no terrain area");
+    check(BathymetryIO::samplePlan(g, { 34.6, 140.0 }, 90.0, 60.0, 5, &shallow).depth_m.contains(1.0)
+              && shallow > 0,
+          "bellhop3d: land becomes one metre deep and is counted");
+
+    u.propagation = 2;
+    u.bathyPlan = plan;
+    const QStringList bp = BellhopIO::btyText(p).split('\n');
+    check(bp.value(1) == "3" && bp.value(2) == "-11.12 0 11.12" && bp.value(3) == "3"
+              && bp.value(5).split(' ').value(1).toDouble() == plan.depth_m[1]
+              && bp.value(7).split(' ').value(1).toDouble() == plan.depth_m[7],
+          "bellhop3d: the terrain area is written row by row");
+    u.bathyPlan.half_km = 2.0;
+    const QStringList bq = BellhopIO::btyText(p).split('\n');
+    check(bq.value(1) == "5" && bq.value(2) == "-6.3 -2 0 2 6.3" && bq.value(5) == bq.value(6)
+              && bq.value(8) == bq.value(9),
+          "bellhop3d: a small terrain area is extended past the box");
+    check(BellhopIO::bottomDepth(u) == *std::max_element(plan.depth_m.begin(), plan.depth_m.end()),
+          "bellhop3d: the bottom reaches the deepest point of the area");
+
+    // 往復と、既定ではキーを書かないこと
+    QTemporaryDir dir;
+    const QString f = dir.filePath("a.ofdx");
+    check(OfdxIO::save(f, p, nullptr), "bellhop3d: save");
+    Project q;
+    check(OfdxIO::load(f, q, nullptr) && BellhopIO::envText(q) == BellhopIO::envText(p)
+              && BellhopIO::btyText(q) == BellhopIO::btyText(p) && q.underwater().bathyPlan.source == "grid",
+          "bellhop3d: the settings and the terrain area survive a save");
+    u.propagation = 0;
+    u.numBearings = UnderwaterOpts{}.numBearings;
+    u.bathyPlan = {};
+    check(BellhopIO::envText(p) == env2 && BellhopIO::btyText(p) == bty2,
+          "bellhop3d: switching it off restores the old input byte for byte");
+    check(OfdxIO::save(f, p, nullptr), "bellhop3d: save without it");
+    QFile side(dir.filePath("a.ofdx"));
+    const QByteArray js = side.open(QIODevice::ReadOnly) ? side.readAll() : QByteArray();
+    check(!js.isEmpty() && !js.contains("\"bearing\"") && !js.contains("bathymetry_plan"),
+          "bellhop3d: the defaults write no keys");
+
+    // 実カーネル: 断面を横へ延ばした海では、中央の方位が 2D の解と合う
+    const QString bin = qEnvironmentVariable("OFDX_BELLHOP_BIN");
+    if (!bin.isEmpty() && QFileInfo::exists(bin)) {
+        ShdField tl[3];
+        double worst = 0.0;
+        for (int d = 0; d < 3; ++d) {
+            u.propagation = d;
+            c.bellhopDims = d;
+            for (const auto &w : { qMakePair(QStringLiteral("k.env"), BellhopIO::envText(p)),
+                                   qMakePair(QStringLiteral("k.bty"), BellhopIO::btyText(p)) }) {
+                QFile o(dir.filePath(w.first));
+                if (o.open(QIODevice::WriteOnly)) o.write(w.second.toUtf8());
+            }
+            QFile::remove(dir.filePath("k.shd"));
+            QProcess proc;
+            proc.setWorkingDirectory(dir.path());
+            proc.start(bin, Runner::solverArguments(c, "k.env"));
+            QString e;
+            check(proc.waitForFinished(120000) && ShdReader::read(dir.filePath("k.shd"), tl[d], &e)
+                      && tl[d].ntheta == (d ? BellhopIO::bearingCount(u) : 1),
+                  "bellhop3d: the kernel accepts the generated input");
+            QVector<double> diff;
+            for (qsizetype i = 0; i < tl[d].tl_dB.size() && i < tl[0].tl_dB.size(); ++i)
+                if (tl[0].tl_dB[i] < 80.0f && tl[d].tl_dB[i] < 200.0f)
+                    diff.push_back(std::fabs(tl[d].tl_dB[i] - tl[0].tl_dB[i]));
+            std::sort(diff.begin(), diff.end());
+            const double p90 = diff.isEmpty() ? 1e9 : diff[diff.size() * 9 / 10];
+            std::printf("  (bellhop3d: mode %d, %d cells, p90 difference from 2D %.3f dB)\n",
+                        d, int(diff.size()), p90);
+            worst = std::max(worst, p90);
+        }
+        check(worst < 0.5, "bellhop3d: the middle bearing agrees with the 2D run");
+        u.propagation = 0;
+    }
+
+    // .shd: 3 方位 × 2 深度 × 4 距離。振幅 = 10^-(方位 + 深度/10)
+    const int nr = 4, nth = 3, nz = 2, recl = 80;
+    QByteArray shd(recl * (10 + nth * nz), '\0');
+    const auto putI = [&](int off, qint32 v) { std::memcpy(shd.data() + off, &v, 4); };
+    putI(0, recl / 4);
+    std::memcpy(shd.data() + recl, "rectilin  ", 10);
+    const qint32 dims[7] = { 1, nth, 1, 1, 1, nz, nr };
+    for (int i = 0; i < 7; ++i) putI(2 * recl + 4 * i, dims[i]);
+    for (int t = 0; t < nth; ++t)
+        for (int z = 0; z < nz; ++z)
+            for (int r = 0; r < nr; ++r) {
+                const float a = float(std::pow(10.0, -(t + 0.1 * z)));
+                std::memcpy(shd.data() + recl * (10 + t * nz + z) + 8 * r, &a, 4);
+            }
+    const QString path = dir.filePath("s.shd");
+    { QFile o(path); check(o.open(QIODevice::WriteOnly) && o.write(shd) == shd.size(), "bellhop3d: fixture"); }
+    ShdField s;
+    QString err;
+    check(ShdReader::read(path, s, &err) && s.ntheta == 3 && s.nrz == 2
+              && std::fabs(s.tl_dB[0] - 20.0) < 1e-3 && std::fabs(s.tl_dB[nr] - 22.0) < 1e-3,
+          "bellhop3d: the section is the middle bearing");
+    check(ShdReader::readPlan(path, 1, s, &err) && s.nrz == 3 && std::fabs(s.tl_dB[0] - 2.0) < 1e-3
+              && std::fabs(s.tl_dB[2 * nr] - 42.0) < 1e-3,
+          "bellhop3d: the plan is bearing by range at one depth");
+    check(!ShdReader::readPlan(path, 2, s, &err), "bellhop3d: a missing depth is an error");
+}
+
 static void testBellhop()
 {
     g_file = "bellhop";
@@ -13963,10 +14483,223 @@ static void testBellhop()
               "bellhop: Bragg scattering turns a 2 m sea into sigma = Hs/4");
         check(BellhopIO::envText(p).split('\n')[4].startsWith("0 0.5 3000"),
               "bellhop: sigma is written as SIGMA on the SSP line");
+        // カーネルは SIGMA を読み捨てるので、粗さは反射係数の表 (.trc) で渡す
+        check(BellhopIO::sspOption(u) == QStringLiteral("CFW"),
+              "bellhop: a rough surface is read from a reflection table");
+        {
+            const double f0 = u.sonarFreq_kHz;
+            u.sonarFreq_kHz = 1.0;
+            double cTop = u.ssp.first().c_mps;
+            const double g = 2.0 * 3.14159265358979323846 * 1000.0 / cTop * 0.5 * std::sin(3.14159265358979323846 / 18.0);
+            check(std::fabs(BellhopIO::surfaceReflection(u, 10.0) - std::exp(-2.0 * g * g)) < 1e-12
+                      && BellhopIO::surfaceReflection(u, 0.0) == 1.0,
+                  "bellhop: coherent reflection exp(-2 (k sigma sin theta)^2)");
+            const auto table = [&] {
+                QVector<QVector<double>> rows;
+                const QStringList lines = BellhopIO::trcText(u).split('\n', Qt::SkipEmptyParts);
+                for (int i = 1; i < lines.size(); ++i) {
+                    QVector<double> row;
+                    for (const QString &c : lines[i].split(' ')) row << c.toDouble();
+                    rows << row;
+                }
+                return qMakePair(lines.value(0).section('\t', 0, 0).toInt(), rows);
+            };
+            for (const double khz : { 0.05, 1.0, 50.0 }) {
+                u.sonarFreq_kHz = khz;
+                const auto t = table();
+                bool order = t.second.size() == t.first && t.first >= 100 && t.first < 400
+                             && t.second.first()[0] == 0.0 && t.second.last()[0] == 90.0;
+                double worst = 0.0;
+                for (int i = 0; order && i + 1 < t.second.size(); ++i) {
+                    const QVector<double> &a = t.second[i], &b = t.second[i + 1];
+                    order = b[0] > a[0] && a[2] == 180.0;
+                    worst = std::max(worst, std::fabs(0.5 * (a[1] + b[1]) - BellhopIO::surfaceReflection(u, 0.5 * (a[0] + b[0]))));
+                }
+                check(order, "bellhop: the table runs from 0 to 90 degrees in increasing order");
+                check(worst < 3e-4, "bellhop: straight lines between the rows follow the formula");
+            }
+            u.sonarFreq_kHz = f0;
+        }
+        // .env と付随ファイルをまとめて書く
+        {
+            QTemporaryDir dir;
+            QString err;
+            QStringList log;
+            const auto has = [&](const char *ext) { return QFile::exists(dir.filePath(QStringLiteral("c") + ext)); };
+            check(BellhopIO::writeCase(u, dir.path(), "c", nullptr, true, &err, &log) && has(".env") && has(".trc") && !has(".bty")
+                      && log.size() == 1 && log[0].contains("c.trc"),
+                  "bellhop: a rough case is written with its table");
+            u.surfSpecular = true;
+            check(BellhopIO::writeCase(u, dir.path(), "c", nullptr, false, &err) && has(".trc")
+                      && BellhopIO::writeCase(u, dir.path(), "c", nullptr, true, &err) && !has(".trc"),
+                  "bellhop: a table left from the last run is removed only in the run folder");
+            u.surfSpecular = false;
+            const BellhopIO::Receiver rx{ 42.0, 7.5 };
+            const QString one = BellhopIO::envText(u, &rx);
+            check(one.contains("1\t\t\t! NRD\n42 /") && one.contains("1\t\t\t! NR\n7.5 /") && !one.contains("! NRD\n201"),
+                  "bellhop: a single receiver can be asked for");
+            check(!BellhopIO::writeCase(u, dir.filePath("missing"), "c", nullptr, true, &err) && err.contains(".env"),
+                  "bellhop: a folder that is not there is reported");
+        }
+        // 音速が距離で変わる: 断面を共通の深さにそろえ、.ssp に距離 × 深さの表を書く
+        {
+            UnderwaterOpts v;
+            v.ssp = { { 0, 1510 }, { 100, 1490 } };
+            v.rangeMax_km = 10;
+            const QString plain = BellhopIO::envText(v);
+            check(BellhopIO::sspText(v).isEmpty() && !BellhopIO::sspField(v).isValid() && plain.split('\n')[3].startsWith("'CVW'"),
+                  "bellhop: one profile needs no sound-speed file");
+            v.sspSections = { { 6.0, { { 20, 1500 }, { 0, 1480 }, { 140, 1470 } } }, { 2.0, { { 50, 1505 } } } };
+            const BellhopIO::SspField f = BellhopIO::sspField(v);
+            check(f.range_km == QVector<double>({ 0, 2, 6 }) && f.depth_m == QVector<double>({ 0, 20, 50, 100 }),
+                  "bellhop: the sections share one list of depths, cut at the seabed");
+            // 6 km: 0 m 1480 → 20 m 1500 → 140 m 1470 の折れ線で、50 m は 1492.5、100 m は 1480
+            check(std::fabs(f.at(0, 1) - 1506) < 1e-9 && std::fabs(f.at(0, 2) - 1500) < 1e-9 && f.at(1, 0) == 1505 && f.at(1, 3) == 1505
+                      && f.at(2, 0) == 1480 && std::fabs(f.at(2, 2) - 1492.5) < 1e-9 && std::fabs(f.at(2, 3) - 1480) < 1e-9,
+                  "bellhop: speeds between the points of a section");
+            const QStringList ssp = BellhopIO::sspText(v).split('\n');
+            check(ssp.size() == 7 && ssp[0].startsWith("5\t") && ssp[1] == "-28 0 2 6 28" && ssp[2] == "1510 1510 1505 1480 1480"
+                      && ssp[5] == "1490 1490 1505 1480 1480",
+                  "bellhop: the table covers rays beyond the last range on both sides");
+            const QStringList env = BellhopIO::envText(v).split('\n');
+            check(env[3].startsWith("'QVW'") && env[5] == "0 1510 /" && env[6] == "20 1506 /" && env[8] == "100 1490 /",
+                  "bellhop: the .env lists the same depths");
+            v.propagation = 2;
+            const QStringList grid = BellhopIO::sspText(v).split('\n');
+            check(BellhopIO::sspOption(v) == "HVW" && grid.size() == 15 && grid[2] == "2" && grid[3] == "-28 28" && grid[4] == "4"
+                      && grid[5] == "0 20 50 100" && grid[6] == grid[7] && grid[6] == ssp[2],
+                  "bellhop: 3D takes the sea as uniform across the track");
+            v.propagation = 0;
+            QTemporaryDir dir;
+            QString err;
+            QStringList log;
+            const auto has = [&] { return QFile::exists(dir.filePath("c.ssp")); };
+            check(BellhopIO::writeCase(v, dir.path(), "c", nullptr, true, &err, &log) && has() && log.size() == 1
+                      && log[0].contains("3 profiles x 4"), "bellhop: the sound-speed file is written with the case");
+            v.sspSections.clear();
+            check(BellhopIO::writeCase(v, dir.path(), "c", nullptr, true, &err) && !has() && BellhopIO::envText(v) == plain,
+                  "bellhop: without sections the case is as before");
+            // .ofdx
+            Project a, b;
+            check(!OfdxIO::serialize(a).contains("ssp_sections"), "bellhop: sections are written only when there are any");
+            a.underwater().sspSections = { { 2.5, { { 0, 1480 }, { 70, 1475.5 } } } };
+            const QString path = dir.filePath("s.ofdx");
+            check(OfdxIO::save(path, a, nullptr) && OfdxIO::load(path, b, nullptr) && b.underwater().sspSections.size() == 1
+                      && b.underwater().sspSections[0].range_km == 2.5 && b.underwater().sspSections[0].points.size() == 2
+                      && b.underwater().sspSections[0].points[1].c_mps == 1475.5, "bellhop: sections survive a save");
+            check(OfdxIO::save(path, Project(), nullptr) && OfdxIO::load(path, b, nullptr) && b.underwater().sspSections.isEmpty(),
+                  "bellhop: a file without sections clears them");
+        }
+        // 音速の表 (CSV)
+        {
+            using namespace sspcsv;
+            check(std::fabs(mackenzie(25, 35, 1000) - 1550.744) < 1e-3, "ssp csv: Mackenzie check value");
+            Result r = parse("# cast\n0, 0, 1500\n0, 50, 1490\n5, 60, 1470\n5, 0, 1480\n");
+            check(r.error == Error::None && r.sections.size() == 2 && r.points == 4 && !r.computed && r.sections[1].range_km == 5
+                      && r.sections[1].points[0].depth_m == 0 && r.sections[1].points[1].c_mps == 1470,
+                  "ssp csv: range, depth, speed");
+            r = parse(QStringLiteral("塩分,水温 [℃],深さ [m],距離 [m]\r\n35,25,1000,3000\r\n34,10,0,3000\r\n"));
+            check(r.error == Error::None && r.computed && r.sections.size() == 1 && r.sections[0].range_km == 3
+                      && std::fabs(r.sections[0].points[1].c_mps - 1550.744) < 1e-3,
+                  "ssp csv: columns are found by their names");
+            r = parse("Depth\tSound speed\n0\t1500\n10\t1501\n");
+            check(r.error == Error::None && r.sections.size() == 1 && r.sections[0].range_km == 0 && r.points == 2, "ssp csv: one profile");
+            UnderwaterOpts v;
+            v.sspSections = { { 1, { { 0, 1500 } } } };
+            apply(r, &v);
+            check(v.ssp.size() == 2 && v.ssp[1].c_mps == 1501 && v.sspSections.isEmpty(), "ssp csv: one profile holds at every range");
+            apply(parse("2 0 1500\n4 0 1480\n"), &v);
+            check(v.ssp.size() == 2 && v.ssp[1].c_mps == 1500 && v.sspSections.size() == 2 && v.sspSections[0].range_km == 2,
+                  "ssp csv: the nearest profile holds back to the source");
+            const struct { const char *text; Error error; int line; } bad[] = {
+                { "", Error::Empty, 0 }, { "1\n", Error::Columns, 1 }, { "depth,foo\n0,1\n", Error::Columns, 1 },
+                { "0,0,1500\n0,10\n", Error::Columns, 2 }, { "0,0,1500\n0,x,1500\n", Error::Number, 2 },
+                { "-1,0,1500\n", Error::Range, 1 }, { "0,-5,1500\n", Error::Depth, 1 }, { "0,0,15\n", Error::Speed, 1 },
+                { "0,0,80,35\n", Error::Water, 1 },
+            };
+            bool all = true;
+            for (const auto &q : bad) {
+                r = parse(QString::fromUtf8(q.text));
+                all = all && r.error == q.error && r.line == q.line && r.sections.isEmpty();
+            }
+            check(all, "ssp csv: errors name the line");
+        }
+        // 海面の形 (.ati)。入れなければ、値を変えても .env は 1 バイトも変わらない
+        {
+            UnderwaterOpts v = u;
+            const QString before = BellhopIO::envText(v);
+            v.swellLength_m = 80; v.waveShortest_m = 5; v.waveSeed = 9;
+            check(BellhopIO::envText(v) == before && BellhopIO::atiText(v).isEmpty() && BellhopIO::surfaceSigma(v) == v.waveHeight_m / 4,
+                  "bellhop: a flat surface leaves the case as it was");
+            v.surfShape = true;
+            v.swellLength_m = 0; v.waveShortest_m = 0; v.waveSeed = 1; v.waveHeight_m = 4; v.tlAbsorb = false;
+            const double cut = 10 * 1500.0 / 230;
+            check(std::fabs(BellhopIO::shortestWave(v) - cut) < 1e-9, "bellhop: the shape stops at ten acoustic wavelengths");
+            const ofd::acoustics::sea::Surface sea = ofd::acoustics::sea::make(BellhopIO::seaState(v));
+            check(BellhopIO::surfaceSigma(v) == sea.residual_m && sea.residual_m > 0.1 && sea.residual_m < 1.0
+                      && BellhopIO::sspOption(v) == "CFW ~", "bellhop: the shorter waves stay in the loss table");
+            v.surfSpecular = true;
+            check(BellhopIO::surfaceSigma(v) == 0 && BellhopIO::sspOption(v) == "CVW ~", "bellhop: or are left out");
+            v.tlAbsorb = true;
+            check(BellhopIO::sspOption(v) == "CVWT~", "bellhop: the altimetry flag is the fifth letter");
+            const QStringList ati = BellhopIO::atiText(v).split('\n', Qt::SkipEmptyParts);
+            const QVector<BathyPoint> track = BellhopIO::surfaceTrack(v);
+            double crest = 0, spread = 0, apart = 0;
+            for (qsizetype i = 0; i < track.size(); ++i) {
+                spread = std::max(spread, std::fabs(track[i].depth_m + sea.at(track[i].range_km * 1000)));
+                crest = std::max(crest, -track[i].depth_m);
+                if (i) apart = std::max(apart, track[i].range_km - track[i - 1].range_km);
+            }
+            check(ati[0] == "'C'" && ati[1].toInt() == track.size() && ati.size() == track.size() + 2 && spread < 1e-12
+                      && track.first().range_km == 0 && std::fabs(track.last().range_km - 11) < 1e-9 && apart * 1000 <= cut / 8
+                      && std::fabs(ati[2].split(' ')[1].toDouble() - track[0].depth_m) < 1e-8,
+                  "bellhop: heights every eighth of the shortest wave, positive down");
+            // 音速の断面は、いちばん高い山まで延びる (届かないとカーネルが止まる)
+            const QStringList env = BellhopIO::envText(v).split('\n');
+            check(crest > 1.0 && crest == BellhopIO::surfaceCrest(v) && std::fabs(env[5].split(' ')[0].toDouble() + crest) < 1e-8
+                      && env[5].split(' ')[1] == env[6].split(' ')[1] && env[6].startsWith("0 "),
+                  "bellhop: the sound speed reaches the highest crest");
+            v.sspSections = { { 5.0, { { 0, 1490 }, { 3000, 1500 } } } };
+            const auto field = BellhopIO::sspField(v);
+            check(field.depth_m[0] == -crest && field.depth_m[1] == 0 && field.at(1, 0) == 1490 && field.at(1, 1) == 1490
+                      && BellhopIO::sspOption(v) == "QVWT~", "bellhop: and so do the sections over range");
+            v.sspSections.clear();
+            QTemporaryDir dir;
+            QStringList log;
+            check(BellhopIO::writeCase(v, dir.path(), "c", nullptr, true, nullptr, &log) && log.join(' ').contains("c.ati (")
+                      && QFile::exists(dir.filePath("c.ati")), "bellhop: the shape is written beside the case");
+            v.surfShape = false;
+            check(BellhopIO::writeCase(v, dir.path(), "c", nullptr, true, nullptr) && !QFile::exists(dir.filePath("c.ati")),
+                  "bellhop: a stale shape is removed");
+            v.surfShape = true;
+            v.waveShortest_m = 0.1;
+            check(BellhopIO::shortestWave(v) == 0.2 * 11 && BellhopIO::surfaceTrack(v).size() == 40001, "bellhop: at most 40000 points");
+            v.waveShortest_m = 0;
+            v.sonarFreq_kHz = 100;
+            check(BellhopIO::shortestWave(v) == 10, "bellhop: and 8000 when the length is automatic");
+            v.swellLength_m = 160;
+            check(BellhopIO::surfaceSigma(v) == 0 && std::fabs(BellhopIO::surfaceCrest(v) - 2) < 0.01, "bellhop: swell keeps its height");
+            v.propagation = 1;
+            check(BellhopIO::atiText(v).isEmpty() && !BellhopIO::sspOption(v).contains('~') && BellhopIO::surfaceCrest(v) == 0,
+                  "bellhop: only one vertical plane has a shape");
+            Project a, b;
+            a.underwater().surfShape = true; a.underwater().swellLength_m = 75; a.underwater().waveShortest_m = 12;
+            a.underwater().waveSeed = 42;
+            const QString path = dir.filePath("s.ofdx");
+            check(OfdxIO::save(path, a, nullptr) && OfdxIO::load(path, b, nullptr) && b.underwater().surfShape
+                      && b.underwater().swellLength_m == 75 && b.underwater().waveShortest_m == 12 && b.underwater().waveSeed == 42,
+                  "bellhop: the shape survives a save");
+            a.underwater() = UnderwaterOpts();
+            a.underwater().waveHeight_m = 2;
+            check(OfdxIO::serialize(a).contains("wave_height_m") && !OfdxIO::serialize(a).contains("swell_length_m"),
+                  "bellhop: an unused shape is not written");
+        }
         // 鏡面が優先 (両方チェックされても粗さは入らない)
         u.surfSpecular = true;
         check(BellhopIO::surfaceSigma(u) == 0.0,
               "bellhop: specular wins over Bragg when both are set");
+        check(BellhopIO::sspOption(u) == QStringLiteral("CVW") && BellhopIO::trcText(u).isEmpty(),
+              "bellhop: and no table is written");
         u.surfBragg = false;
         u.waveHeight_m = UnderwaterOpts{}.waveHeight_m;
 
@@ -17576,6 +18309,175 @@ static void testEnvironmentalNoise()
                   && std::fabs(rb.aBarDb - std::max(0.0, rb.barrier.attenDb - 4.46)) < 1e-9,
               "outdoor: behind a barrier A_bar = D_z - A_gr (ISO 9613-2 7.4)");
     }
+
+    // ── 地面効果の一般法 (ISO 9613-2 §7.3.1) ────────────────────────────────
+    {
+        // 硬い地面 (G = 0): どの帯域も −3 dB − 3q
+        bool hard = true;
+        for (int i = 0; i < 8; ++i) {
+            const en::GroundResult g = en::groundEffect(i, 1.0, 1.5, 300.0, 0.0);
+            const double q = 1.0 - 30.0 * 2.5 / 300.0;
+            if (!g.valid || std::fabs(g.totalDb - (-3.0 - 3.0 * q)) > 1e-12)
+                hard = false;
+        }
+        check(hard, "outdoor: hard ground is −3 − 3q in every band");
+        // 柔らかい地面 (G = 1)、高さ 0・遠方の極限は各帯域の係数そのもの
+        // (両端の和): 125 Hz 2(3e^−3 + 5.7)、250 Hz 17.2、500 Hz 28、1 kHz 10
+        const double soft[8] = { -6.0, 2.0 * (3.0 * std::exp(-3.0) + 5.7),
+                                 17.2, 28.0, 10.0, 0.0, 0.0, 0.0 };
+        bool lim = true;
+        for (int i = 0; i < 8; ++i)
+            if (!(std::fabs(en::groundEffect(i, 0, 0, 1e5, 1.0).totalDb - soft[i])
+                  <= 1e-9))
+                lim = false;
+        check(lim, "outdoor: porous ground limits match the table");
+        // 高さと距離の依存を、別に打ち直した式の値で (hs 0.5, hr 4, d 100, G 0.6)
+        const double expect[8] = { -3.0, 0.4321243784456432, 4.219496760823777,
+                                   5.278776802801759, 0.8713478462410009,
+                                   -1.2, -1.2, -1.2 };
+        bool mid = true;
+        for (int i = 0; i < 8; ++i) {
+            const en::GroundResult g = en::groundEffect(i, 0.5, 4.0, 100.0, 0.6);
+            if (!(std::fabs(g.totalDb - expect[i]) <= 1e-6)) mid = false;
+        }
+        check(mid, "outdoor: height and distance dependence of A_gr");
+        // 音源と受音点を入れ替えると端の項だけが入れ替わる
+        const en::GroundResult ab = en::groundEffect(2, 0.5, 4.0, 500.0, 0.6);
+        const en::GroundResult ba = en::groundEffect(2, 4.0, 0.5, 500.0, 0.6);
+        check(ab.aSourceDb == ba.aReceiverDb && ab.aReceiverDb == ba.aSourceDb
+                  && ab.aSourceDb != ab.aReceiverDb
+                  && ab.aMiddleDb == ba.aMiddleDb,
+              "outdoor: A_gr is reciprocal");
+        check(en::nearestGroundBand(500) == 3 && en::nearestGroundBand(700) == 3
+                  && en::nearestGroundBand(720) == 4
+                  && en::nearestGroundBand(20) == 0
+                  && en::nearestGroundBand(0) == -1,
+              "outdoor: the nearest octave band is chosen on a log scale");
+        check(!en::groundEffect(8, 1, 1, 10, 0.5).valid
+                  && !en::groundEffect(3, 1, 1, 10, 1.1).valid
+                  && !en::groundEffect(3, -1, 1, 10, 0.5).valid,
+              "outdoor: invalid ground input is refused");
+    }
+
+    // ── 一般法を予測へ組み込む、オクターブ帯域ごとの計算 ────────────────────
+    {
+        en::SiteModel m;
+        m.refLevelDb = 80.0;
+        m.refDistM   = 10.0;
+        m.srcHeightM = 0.5;
+        const double base = en::predictLevel(m, 200.0, 1.2).levelDb;
+        en::SiteModel mg = m;
+        mg.groundEnabled = mg.groundGeneral = true;
+        mg.groundFactor = 0.0;
+        // 硬い地面: 全量 −1.5 −1.5 −3q, q = 1 − 30·1.7/200 → 5.235 dB。10 m では
+        // 中間の領域が無く −3 dB なので、基準距離との差は 2.235 dB
+        check(std::fabs(en::predictLevel(mg, 200.0, 1.2).levelDb - base - 2.235) < 1e-9
+                  && std::fabs(en::predictLevel(mg, 10.0, 1.2).levelDb - 80.0) < 1e-12,
+              "outdoor: the general ground effect is relative to the reference");
+        en::SiteModel mf = mg;
+        mf.refFreeField = true;
+        check(std::fabs(en::predictLevel(mf, 200.0, 1.2).levelDb - base - 5.235) < 1e-9,
+              "outdoor: a free-field reference takes the full ground effect");
+        mg.groundFactor = 1.5;
+        check(!en::predictLevel(mg, 200.0, 1.2).valid,
+              "outdoor: G outside 0..1 gives no prediction");
+        // 簡易法では G も refFreeField も効かない
+        en::SiteModel ms = m;
+        ms.groundEnabled = true;
+        const double simple = en::predictLevel(ms, 200.0, 1.2).levelDb;
+        ms.groundFactor = 0.0;
+        ms.refFreeField = true;
+        check(en::predictLevel(ms, 200.0, 1.2).levelDb == simple && simple < base,
+              "outdoor: the simplified method ignores the general-method inputs");
+
+        // 壁と地面: 柔らかい地面では A_gr + A_bar = max(D_z, A_gr)
+        en::SiteModel mb = m;
+        mb.barrierEnabled = true;
+        mb.barDistM = 5.0;
+        mb.barHeightM = 3.0;
+        const en::PredictionResult pb = en::predictLevel(mb, 25.0, 1.2);
+        en::SiteModel mbg = mb;
+        mbg.groundEnabled = mbg.groundGeneral = mbg.refFreeField = true;
+        mbg.groundFactor = 1.0;
+        const en::PredictionResult soft = en::predictLevel(mbg, 25.0, 1.2);
+        check(soft.aGrDb > 0.0
+                  && std::fabs(soft.aGrDb + soft.aBarDb
+                               - std::max(pb.aBarDb, soft.aGrDb)) < 1e-9,
+              "outdoor: the wall replaces the ground attenuation, not adds to it");
+        // 低い壁では地面の減衰の方が大きく、A_bar は 0 で止まる
+        mbg.barHeightM = 0.7;
+        const en::PredictionResult low = en::predictLevel(mbg, 25.0, 1.2);
+        check(low.barrier.shadow && low.barrier.attenDb < low.aGrDb
+                  && low.aBarDb == 0.0,
+              "outdoor: A_bar never goes negative");
+        // 硬い地面では反射の増加が残る
+        mbg.barHeightM = 3.0;
+        mbg.groundFactor = 0.0;
+        const en::PredictionResult hard = en::predictLevel(mbg, 25.0, 1.2);
+        check(hard.aBarDb == pb.aBarDb
+                  && std::fabs(hard.levelDb - pb.levelDb - 3.0) < 1e-9,
+              "outdoor: hard-ground reflection is kept behind the wall");
+
+        // オクターブ帯域ごとの計算 (壁・空気・地面・気象・植栽を全部)
+        en::SiteModel all = mb;
+        all.atmEnabled = all.groundEnabled = all.groundGeneral = all.metEnabled = true;
+        all.miscEnabled = true;
+        all.foliageM = 60.0;
+        all.c0Db = 2.0;
+        all.groundFactor = 0.6;
+        const double band[8] = { 82, 80, 77, 74, 71, 68, 63, 55 };
+        for (int i = 0; i < 8; ++i) all.bandDb[i] = band[i];
+        all.spectrumEnabled = true;
+        // 式を書き下した合計: 1 帯域ずつの予測を A 特性で足す
+        const double aw[8] = { -26.2, -16.1, -8.6, -3.2, 0, 1.2, 1, -1.1 };
+        double ref = 0, sum = 0;
+        for (int i = 0; i < 8; ++i) ref += std::pow(10, (band[i] + aw[i]) / 10);
+        const en::PredictionResult got = en::predictLevel(all, 300.0, 1.2);
+        bool bandsOk = got.valid;
+        for (int i = 0; i < 8; ++i) {
+            en::SiteModel one = all;
+            one.spectrumEnabled = false;
+            one.evalFreqHz = i ? 125.0 * std::pow(2.0, i - 1) : 63.0;
+            const double want = en::predictLevel(one, 300.0, 1.2).levelDb
+                                - 10 * std::log10(ref) + band[i] + aw[i];
+            bandsOk = bandsOk && std::fabs(got.bandLevelDb[i] - want) < 1e-9;
+            sum += std::pow(10, want / 10);
+        }
+        check(bandsOk && std::fabs(got.levelDb - 10 * std::log10(sum)) < 1e-9,
+              "outdoor: the spectrum total is the A-weighted sum of the bands");
+        // 周波数に依る項が無ければ、スペクトルの形に依らず 1 点の計算と同じ
+        en::SiteModel plain = m;
+        plain.spectrumEnabled = true;
+        for (int i = 0; i < 8; ++i) plain.bandDb[i] = band[i];
+        check(std::fabs(en::predictLevel(plain, 200.0, 1.2).levelDb - base) < 1e-9
+                  && std::fabs(en::predictLevel(plain, 10.0, 1.2).levelDb - 80.0) < 1e-9,
+              "outdoor: without frequency-dependent terms the shape does not matter");
+        // 全体を上下させても変わらない (形だけを使う)
+        en::SiteModel up = all;
+        for (int i = 0; i < 8; ++i) up.bandDb[i] += 20.0;
+        check(std::fabs(en::predictLevel(up, 300.0, 1.2).levelDb - got.levelDb) < 1e-9,
+              "outdoor: only the shape of the spectrum is used");
+        // 壁は低音に効かないので、低音の多い音源ほど受音点で大きい
+        en::SiteModel low8 = mb, high8 = mb;
+        low8.spectrumEnabled = high8.spectrumEnabled = true;
+        for (int i = 0; i < 8; ++i) { low8.bandDb[i] = -9.0 * i; high8.bandDb[i] = 3.0 * i; }
+        const en::PredictionResult pl = en::predictLevel(low8, 25.0, 1.2);
+        const en::PredictionResult ph = en::predictLevel(high8, 25.0, 1.2);
+        check(pl.levelDb > ph.levelDb + 3.0 && pl.aBarDb < ph.aBarDb && pl.aBarDb > 0.0,
+              "outdoor: a wall does less against a low-pitched source");
+        check(std::fabs(pl.levelDb + pl.aDivDb + pl.aBarDb - 80.0) < 1e-9,
+              "outdoor: the wall effect is the change when it is removed");
+        // 1 帯域だけの音源では、植栽の効き目はその帯域の表の値 (4 kHz: 0.09 dB/m)
+        en::SiteModel solo = m;
+        solo.spectrumEnabled = solo.miscEnabled = true;
+        solo.foliageM = 100.0;
+        for (int i = 0; i < 8; ++i) solo.bandDb[i] = i == 6 ? 0.0 : -200.0;
+        check(std::fabs(en::predictLevel(solo, 200.0, 1.2).aMiscDb - 9.0) < 1e-6,
+              "outdoor: foliage is evaluated in each band");
+        low8.bandDb[2] = std::nan("");
+        check(!en::predictLevel(low8, 25.0, 1.2).valid,
+              "outdoor: a missing band gives no prediction");
+    }
 }
 
 // ── 集束超音波の軸上音場 (src/acoustics/core/FocusedField) ──────────────────
@@ -17975,6 +18877,1291 @@ static void testPlasmaDispersion()
         check(!sorefBennettSilicon(1550.0, -1.0, 0.0).valid,
               "plasma: negative carrier density is rejected");
     }
+}
+
+// 海中の PE (acoustics/core/ParabolicEquation) と、水中音響タブの設定からの変換
+static void testCrossSection()
+{
+    g_file = "section";
+    using namespace ofd::em;
+    typedef std::complex<double> C;
+    const double PI = 3.14159265358979323846, E0 = 8.8541878128e-12, M0 = 1.25663706212e-6, c0 = 1 / std::sqrt(E0 * M0);
+    const auto text = [](const char *what, double a, double b) {
+        return QStringLiteral("%1 (%2, %3)").arg(QString::fromUtf8(what)).arg(a).arg(b).toUtf8();
+    };
+    const auto bar = [](double x, double y, double w, double t, int net, double top = 0) {
+        XsConductor c;
+        c.x_m = x * 1e-3; c.y_m = y * 1e-3; c.width_m = w * 1e-3; c.thickness_m = t * 1e-3; c.topWidth_m = top * 1e-3;
+        c.net = net;
+        return c;
+    };
+    const auto wire = [&](double x, double y, double d, int net) {
+        XsConductor c = bar(x, y, d, 0, net);
+        c.round = true;
+        return c;
+    };
+    const auto z0 = [](const XsResult &r) { return std::sqrt(r.L[0][0] / r.C[0][0]); };
+    const auto off = [](double a, double b) { return std::fabs(a / b - 1); };
+
+    // 平らな帯 2 本: 等角写像の厳密解 (幅が違ってもよい)
+    double worst = 0;
+    for (const double right : { 2.0, 5.0 }) {
+        XsInput in;
+        in.bottomPlane = false;
+        in.conductors = { bar(-1.5, 0, 1, 0, 0), bar(0.5 * (1 + right), 0, right - 1, 0, 1) };
+        const double k = std::sqrt((right - 1) / (3 * (right + 1)));
+        worst = std::max(worst, off(solveCrossSection(in).C[0][0], 2 * E0 / tline::ellipticRatio(k)));
+    }
+    check(worst < 1e-3, text("section: coplanar strips of unequal width", worst, 0).constData());
+
+    // 正方形の外導体の中に、半分の大きさの正方形: C/ε₀ = 10.2341
+    {
+        XsInput in;
+        in.bottomPlane = false;
+        in.sigma_Spm = 0;
+        const double e = 0.1;                           // 角のすき間
+        in.conductors = { bar(0, -0.5, 1, 1, 1), bar(0, 1, 2, 0.2, 0), bar(0, -1.2, 2, 0.2, 0),
+                          bar(1.1, -1 + e, 0.2, 2 - 2 * e, 0), bar(-1.1, -1 + e, 0.2, 2 - 2 * e, 0) };
+        const XsResult r = solveCrossSection(in);
+        check(r.valid() && off(r.C[0][0], 10.2341 * E0) < 1.5e-3, text("section: square coax", r.valid() ? r.C[0][0] / E0 : 0, 10.2341).constData());
+    }
+
+    // 地板の上の丸線: C と、地板の損失も入れた抵抗
+    {
+        XsInput in;
+        in.conductors = { wire(0, 2, 1, 1) };
+        const XsResult r = solveCrossSection(in);
+        const double u = 5, rs = std::sqrt(PI * M0 / 5.8e7) / (2 * PI * 0.5e-3);
+        const double dc = 1 / (5.8e7 * PI * 0.25e-6), re = rs * (u + 1) / std::sqrt(u * u - 1);
+        check(off(r.C[0][0], 2 * PI * E0 / std::acosh(u)) < 3e-4 && off(r.rSkin[0][0], re) < 2e-3,
+              text("section: wire over a plane", off(r.C[0][0], 2 * PI * E0 / std::acosh(u)), off(r.rSkin[0][0], re)).constData());
+        check(off(xsResistance(r, 1, 0, 0), dc) < 1e-3 && off(xsResistance(r, 1e12, 0, 0), re * 1e6) < 3e-3,
+              "section: resistance runs from dc to the skin effect");
+        in.bottomPlane = false;
+        in.conductors = { wire(-2.5, -0.5, 1, 0), wire(2.5, -0.5, 1, 1) };     // 境の上に中心がある
+        in.layers = { { 0.4e-3, 5, 0 } };
+        const XsResult two = solveCrossSection(in);
+        check(off(two.rDc[0][0], 2 * dc) < 1e-9 && off(two.C0[0][0], PI * E0 / std::acosh(5.0)) < 1e-3,
+              "section: two-wire line and its return conductor");
+    }
+    // 上が空気・下が誘電体なら、境に中心を置いた 2 本の線の実効誘電率は平均になる
+    {
+        XsInput in;
+        in.bottomPlane = false;
+        in.layers = { { 0.4, 5, 0.01 } };
+        in.conductors = { wire(-1, 399.5, 1, 0), wire(1, 399.5, 1, 1) };
+        const XsResult r = solveCrossSection(in);
+        const double e = r.C[0][0] / r.C0[0][0], g = r.lossC[0][0] / r.C0[0][0];
+        check(off(e, 3) < 2e-3 && off(g, 0.01 * 5 / 2) < 4e-3, text("section: wires on a dielectric boundary", e, g).constData());
+        in.conductors = { bar(-1, 400, 1, 0, 0), bar(1, 400, 1, 0, 1) };
+        const XsResult s = solveCrossSection(in);
+        check(off(s.C[0][0] / s.C0[0][0], 3) < 2e-3, "section: thin strips on a dielectric boundary");
+    }
+
+    // 層の境をまたぐ台形と丸線: 上下を裏返しても同じ、C は対称
+    {
+        XsInput in;
+        in.bottomPlane = false;
+        in.layers = { { 0.3e-3, 8, 0.01 }, { 0.2e-3, 2, 0.02 } };
+        in.conductors = { bar(-0.6, 0.2, 0.6, 0.2, 1, 0.3), wire(0, 0.05, 0.4, 2), bar(0.6, 0.25, 0.3, 0.15, 0, 0.6) };
+        const XsResult r = solveCrossSection(in);
+        in.layers = { { 0.2e-3, 2, 0.02 }, { 0.3e-3, 8, 0.01 } };
+        in.conductors = { bar(-0.6, 0.1, 0.3, 0.2, 1, 0.6), wire(0, 0.05, 0.4, 2), bar(0.6, 0.1, 0.6, 0.15, 0, 0.3) };
+        const XsResult s = solveCrossSection(in);
+        const double flip = std::max({ off(s.C[0][0], r.C[0][0]), off(s.C[0][1], r.C[0][1]), off(s.C[1][1], r.C[1][1]) });
+        const double asym = std::max(r.asymmetry, s.asymmetry);
+        check(flip < 5e-4 && asym < 4e-4, text("section: conductors across a dielectric boundary", flip, asym).constData());
+    }
+
+    // 厚さ 0 の結合線路: 既にある解き方 (core/CoupledLines) と
+    worst = 0;
+    for (const bool strip : { false, true }) {
+        tline::Line l;
+        l.kind = strip ? tline::Kind::Stripline : tline::Kind::Microstrip;
+        l.w_mm = strip ? 1.5 : 1;
+        l.h_mm = strip ? 2 : 1;
+        l.epsr = strip ? 2.2 : 9.8;
+        l.tanD = l.sigma_Sm = 0;
+        l.length_mm = 40;
+        const tline::CoupledStatic e = tline::coupledStatic(l, 0.3);
+        XsInput in;
+        in.topPlane = strip;
+        in.layers = { { l.h_mm * 1e-3, l.epsr, 0 } };
+        const double x = 0.5 * (l.w_mm + 0.3);
+        in.conductors = { bar(-x, 1, l.w_mm, 0, 1), bar(x, 1, l.w_mm, 0, 2) };
+        const XsResult r = solveCrossSection(in);
+        const XsComplex z = xsImpedance(r, 1e9);
+        worst = std::max({ worst, off((z[0] + z[1]).real(), e.zEven_ohm), off((z[0] - z[1]).real(), e.zOdd_ohm),
+                           off((r.C[0][0] + r.C[0][1]) / (r.C0[0][0] + r.C0[0][1]), e.epsEven),
+                           off((r.C[0][0] - r.C[0][1]) / (r.C0[0][0] - r.C0[0][1]), e.epsOdd) });
+        const tline::CoupledSParam a = tline::coupledSParameters(l, e, 3e9, 50);
+        const XsComplex s = xsSParameters(r, 3e9, 0.04, 50);
+        // 手前 1・2 → 奥 3・4 の番号
+        worst = std::max({ worst, 0.1 * std::abs(s[0] - a.s11), 0.1 * std::abs(s[4 * 2] - a.s21),
+                           0.1 * std::abs(s[4 * 1] - a.s31), 0.1 * std::abs(s[4 * 3] - a.s41) });
+        check(r.rSkin.empty() && r.asymmetry < 1e-4, "section: no conductor loss without thickness");
+    }
+    check(worst < 2.5e-3, text("section: thin coupled lines match the other solver", worst, 0).constData());
+
+    // 導体の抵抗: 表面をすべて少し後退させたときの L の増え方 (Wheeler) と同じ
+    {
+        const auto make = [&](double d, bool layer) {
+            XsInput in;                                 // 台形の線・地導体・下と上の地板
+            in.quality = 2;
+            in.topPlane = layer;
+            in.layers = { { (0.6 + 2 * d) * 1e-3, 1, 0 } };
+            in.conductors = { bar(0, 0.2 + 2 * d, 0.3 - 2 * d, 0.1 - 2 * d, 1), bar(0.5, 0.2 + 2 * d, 0.3 - 2 * d, 0.1 - 2 * d, 0) };
+            return solveCrossSection(in);
+        };
+        double bad = 0;
+        for (const bool top : { false, true }) {
+            const double d = 0.004, dl = (make(d, top).L[0][0] - make(-d, top).L[0][0]) / (2 * d * 1e-3);
+            bad = std::max(bad, off(make(0, top).rSkin[0][0], std::sqrt(PI * M0 / 5.8e7) / M0 * dl));
+        }
+        check(bad < 0.02, text("section: conductor loss follows the incremental inductance", bad, 0).constData());
+    }
+
+    // 埋まった線・分けた層・細かさ
+    XsInput in;
+    in.layers = { { 0.2e-3, 4.3, 0.02 }, { 0.05e-3, 3.5, 0.02 } };
+    in.conductors = { bar(-0.35, 0.2, 0.3, 0.035, 1, 0.26), bar(0, 0.2, 0.2, 0.035, 2), bar(0.4, 0.2, 0.4, 0.035, 3) };
+    const XsResult r = solveCrossSection(in);
+    XsInput split = in;
+    split.layers = { { 0.1e-3, 4.3, 0.02 }, { 0.1e-3, 4.3, 0.02 }, { 0.05e-3, 3.5, 0.02 } };
+    split.conductors[2] = bar(0.3, 0.2, 0.2, 0.035, 3);  // 触れた 2 本は不可
+    split.conductors.push_back(bar(0.5, 0.2, 0.2, 0.035, 3));
+    check(checkCrossSection(split) == XsIssue::Overlap, "section: touching conductors are refused");
+    split.conductors = in.conductors;
+    XsInput fine = in;
+    fine.quality = 2;
+    const XsResult s = solveCrossSection(split), q = solveCrossSection(fine);
+    worst = 0;
+    double grid = 0;
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j) {
+            worst = std::max(worst, std::fabs(s.C[i][j] - r.C[i][j]) / r.C[i][i]);
+            grid = std::max({ grid, std::fabs(q.C[i][j] - r.C[i][j]) / r.C[i][i], std::fabs(q.L[i][j] - r.L[i][j]) / r.L[i][i],
+                              std::fabs(q.rSkin[i][j] - r.rSkin[i][j]) / r.rSkin[i][i] });
+        }
+    check(worst < 1e-6 && grid < 4e-3, text("section: layers can be split, finer panels agree", worst, grid).constData());
+    XsInput lossy = in;                                 // 損失だけが違う境。誘電率を少し変えたときの C の変化から
+    lossy.layers = { { 0.2e-3, 4, 0.02 }, { 0.05e-3, 4, 0 } };
+    const double g = solveCrossSection(lossy).lossC[0][0];
+    lossy.layers[0].er = 4.004;
+    const double up = solveCrossSection(lossy).C[0][0];
+    lossy.layers[0].er = 3.996;
+    check(off(g, 0.02 * (up - solveCrossSection(lossy).C[0][0]) / 0.002) < 2e-3, "section: a boundary where only the loss changes");
+    XsInput same = in;                                  // どこも同じ誘電体なら、すべてのモードが同じ速さ
+    same.topPlane = true;
+    same.layers = { { 0.2e-3, 4.3, 0.02 }, { 0.2e-3, 4.3, 0.02 } };
+    same.sigma_Spm = 0;
+    const XsResult u = solveCrossSection(same);
+    worst = 0;
+    for (const XsMode &m : xsModes(u, 1e9)) {
+        const C g = C(0, 2 * PI * 1e9 / c0) * std::sqrt(4.3 * C(1, -0.02));
+        worst = std::max(worst, std::abs(m.gamma / g - 1.0));
+    }
+    check(worst < 2e-4, text("section: one speed and loss in a uniform dielectric", worst, 0).constData());
+
+    // モード: 固有値の和が ZY の跡、電圧が固有ベクトル、S は相反で電力を増やさない
+    {
+        const double f = 5e9, w = 2 * PI * f;
+        const std::vector<XsMode> m = xsModes(r, f);
+        const auto Z = [&](std::size_t i, std::size_t j) {
+            const double a = r.rSkin[i][j] * std::sqrt(f), d = r.rDc[i][j];
+            return C(0, w * r.L[i][j]) + (d > 0 ? std::sqrt(C(d * d, 2 * a * a)) : C(a, a));
+        };
+        const auto zy = [&](std::size_t i, std::size_t j) {
+            C v = 0;
+            for (std::size_t k = 0; k < 3; ++k) v += Z(i, k) * C(w * r.lossC[k][j], w * r.C[k][j]);
+            return v;
+        };
+        C trace = zy(0, 0) + zy(1, 1) + zy(2, 2), sum = 0;
+        double vec = 0;
+        for (const XsMode &e : m) {
+            sum += e.gamma * e.gamma;
+            for (std::size_t i = 0; i < 3; ++i) {
+                C v = -e.gamma * e.gamma * e.voltage[i];
+                for (std::size_t j = 0; j < 3; ++j) v += zy(i, j) * e.voltage[j];
+                vec = std::max(vec, std::abs(v / (e.gamma * e.gamma)));
+            }
+        }
+        check(m.size() == 3 && std::abs(sum / trace - 1.0) < 1e-10 && vec < 5e-3 && m[0].gamma.imag() > m[2].gamma.imag(),
+              text("section: modes of three lines", std::abs(sum / trace - 1.0), vec).constData());
+        const XsComplex zc = xsImpedance(r, f);         // Zc Y Zc = Z
+        double id = 0;
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 3; ++j) {
+                C v = -Z(i, j);
+                for (std::size_t a = 0; a < 3; ++a)
+                    for (std::size_t b = 0; b < 3; ++b)
+                        v += zc[3 * i + a] * C(w * r.lossC[a][b], w * r.C[a][b]) * zc[3 * b + j];
+                id = std::max(id, std::abs(v / Z(i, i)));
+            }
+        check(id < 1e-10 && zc[0].real() > 20, text("section: impedance matrix", id, zc[0].real()).constData());
+        const XsComplex p = xsSParameters(r, f, 0.05, 50), half = xsSParameters(r, f, 1e-6, 50);
+        double sym = 0, power = 0;
+        for (std::size_t i = 0; i < 6; ++i) {
+            double t = 0;
+            for (std::size_t j = 0; j < 6; ++j) {
+                sym = std::max(sym, std::abs(p[6 * i + j] - p[6 * j + i]));
+                t += std::norm(p[6 * j + i]);
+            }
+            power = std::max(power, t);
+        }
+        check(sym < 1e-10 && power < 1 && power > 0.3 && std::abs(half[6 * 3] - 1.0) < 1e-3, "section: S is reciprocal and passive");
+    }
+
+    // 断れる入力
+    XsInput bad = in;
+    bad.conductors[1].net = 5;
+    check(checkCrossSection(bad) == XsIssue::NoSignal, "section: line numbers must be consecutive");
+    bad = in;
+    bad.bottomPlane = false;
+    check(checkCrossSection(bad) == XsIssue::NoReference, "section: a reference is needed");
+    bad = in;
+    bad.conductors[0].y_m = 0;
+    check(checkCrossSection(bad) == XsIssue::Overlap, "section: a line must not touch the plane");
+    bad = in;
+    bad.layers[0].er = 0.5;
+    check(checkCrossSection(bad) == XsIssue::BadLayer, "section: bad layer");
+    bad = in;
+    bad.quality = 20;
+    check(solveCrossSection(bad).issue == XsIssue::TooLarge, "section: too many panels");
+
+    // 保存: 既定のままなら書かない、変えたら全部戻る
+    QTemporaryDir dir;
+    Project p, back;
+    const QString path = dir.filePath("s.ofdx");
+    p.tline().epsr = 3;
+    OfdxIO::save(path, p);
+    QFile file(path);
+    check(file.open(QIODevice::ReadOnly) && !file.readAll().contains("cross_section"), "section: defaults are not written");
+    CrossSectionOpts &o = p.tline().section;
+    o.show = o.topPlane = true;
+    o.bottomPlane = false;
+    o.layers = { { 0.1, 2.5, 0.003 }, { 0.3, 6, 0 } };
+    o.conductors = { { true, 0.5, 0.25, 0.125, 0, 0, 1 }, { false, -0.5, 0.1, 0.4, 0.3, 0.02, 0 } };
+    OfdxIO::save(path, p);
+    OfdxIO::load(path, back);
+    const CrossSectionOpts &b = back.tline().section;
+    check(b.show && b.topPlane && !b.bottomPlane && b.layers.size() == 2 && b.layers[0].tanD == 0.003 && b.layers[1].h_mm == 0.3
+              && b.layers[1].epsr == 6 && b.conductors.size() == 2 && b.conductors[0].round && b.conductors[0].net == 1
+              && b.conductors[0].x_mm == 0.5 && b.conductors[1].y_mm == 0.1 && b.conductors[1].w_mm == 0.4
+              && b.conductors[1].top_mm == 0.3 && b.conductors[1].t_mm == 0.02 && b.conductors[1].net == 0,
+          "section: settings survive saving");
+}
+
+static void testParabolicEquation()
+{
+    g_file = "pe";
+    using namespace ofd::acoustics::pe;
+    typedef std::complex<double> C;
+    const double PI = 3.14159265358979323846;
+    const C I(0, 1);
+    const auto text = [](const char *what, double a, double b) {
+        return QStringLiteral("%1 (%2, %3)").arg(QString::fromUtf8(what)).arg(a).arg(b).toUtf8();
+    };
+
+    // 1 刻みの演算子: 進む波では exp(iσ(√(1+X) − 1))、どこでも増幅せず、進まない成分は減らす
+    {
+        const std::vector<Term> t = padeTerms(8 * PI, kTerms);
+        double err = 0, gain = 0, stop = 0;
+        for (double X = -0.4; X <= 0.1; X += 0.01)
+            err = std::max(err, std::abs(propagator(t, X) - std::exp(I * (8 * PI * (std::sqrt(1 + X) - 1)))));
+        for (double X = -80; X <= 0.15; X += 0.01) gain = std::max(gain, std::abs(propagator(t, X)));
+        for (double X = -80; X <= -1.1; X += 0.01) stop = std::max(stop, std::abs(propagator(t, X)));
+        check(err < 1e-3 && gain < 1 + 1e-6 && stop < 0.3, text("pe: one-step operator", err, stop).constData());
+    }
+
+    // 平らな液体の海底: モードの和。吸収がほとんど無い海底は、計算領域の底からの反射も見る
+    for (const double alpha : { 0.5, 0.01 }) {
+        const double H = 100, zs = 36, w = 2 * PI * 100, k1 = w / 1500, rho = 1.8;
+        Input in;
+        in.freq_Hz = 100;
+        in.sourceDepth_m = zs;
+        in.maxAngle_deg = 50;
+        in.speed = { { 0, 1500 } };
+        in.bottom = { { 0, H } };
+        in.bottomSpeed = 1800;
+        in.bottomDensity = rho;
+        in.bottomAttenuation = alpha;
+        in.depths = { 20, 46, 80, 98 };
+        for (int i = 40; i <= 60; ++i) in.ranges.push_back(200.0 * i);   // 海底へ抜ける波が消えた遠く
+        const Result r = solve(in);
+        const C k2 = w / 1800 * C(1, in.bottomAttenuation / (40 * PI * std::log10(std::exp(1.0))));
+        const auto disp = [&](C g, C kb) {
+            const C b = std::sqrt(k1 * k1 - g * g - kb * kb);
+            return g * std::cos(g * H) * rho + b * std::sin(g * H);
+        };
+        std::vector<C> g;                             // 吸収なしの根から、吸収ありの根へ
+        const double top = std::sqrt(k1 * k1 - std::norm(w / 1800));
+        double prev = disp(1e-9, w / 1800).real();
+        for (int i = 1; i <= 4000; ++i) {
+            const double x = top * i / 4000 * (1 - 1e-12), v = disp(x, w / 1800).real();
+            if (prev * v < 0) {
+                C q = x - top / 8000;
+                for (int it = 0; it < 60; ++it) {
+                    const C h = 1e-7 * top;
+                    q -= disp(q, k2) * 2.0 * h / (disp(q + h, k2) - disp(q - h, k2));
+                }
+                g.push_back(q);
+            }
+            prev = v;
+        }
+        double worst = 0, big = 0;
+        for (std::size_t i = 0; i < in.depths.size(); ++i)
+            for (std::size_t j = 0; j < in.ranges.size(); ++j) {
+                C sum = 0;
+                for (const C &q : g) {
+                    const C kr = std::sqrt(k1 * k1 - q * q), b = std::sqrt(kr * kr - k2 * k2);
+                    const C norm = H / 2 - std::sin(2.0 * q * H) / (4.0 * q) + std::pow(std::sin(q * H), 2) / (rho * 2.0 * b);
+                    sum += std::sin(q * zs) * std::sin(q * in.depths[i]) / norm * std::exp(I * kr * in.ranges[j]) / std::sqrt(kr);
+                }
+                sum *= I * PI * std::sqrt(2 / (PI * in.ranges[j])) * std::exp(-I * PI / 4.0);
+                worst = std::max(worst, std::abs(C(r.pressure[i * in.ranges.size() + j]) - sum));
+                big = std::max(big, std::abs(sum));
+            }
+        check(r.valid && g.size() >= 6 && worst < 0.03 * big, text("pe: lossy seabed matches the mode sum", worst / big, double(g.size())).constData());
+        if (alpha < 0.1) continue;
+        // 海水の吸収は距離に比例して効く
+        Input th = in;
+        th.freq_Hz = in.freq_Hz;
+        th.thorp = true;
+        const Result q = solve(th);
+        double loss = 0;
+        for (std::size_t i = 0; i < in.depths.size(); ++i)
+            loss += 20 * std::log10(std::abs(r.pressure[(i + 1) * in.ranges.size() - 1]) / std::abs(q.pressure[(i + 1) * in.ranges.size() - 1])) / 4;
+        check(std::fabs(loss / (12 * thorpAttenuation_dBpkm(100)) - 1) < 0.05, text("pe: Thorp loss grows with range", loss, 12 * thorpAttenuation_dBpkm(100)).constData());
+        check(std::fabs(thorpAttenuation_dBpkm(1000) - 0.0692) < 1e-3 && std::fabs(thorpAttenuation_dBpkm(10000) - 1.187) < 5e-3,
+              text("pe: Thorp formula", thorpAttenuation_dBpkm(1000), thorpAttenuation_dBpkm(10000)).constData());
+    }
+
+    // 音速が深さで変わる海: k² = k0²(1 − a²(z − zc)²) のモードはエルミート関数
+    {
+        const double f = 50, zc = 1500, width = 100, k0 = 2 * PI * f / 1500, a = 1 / (k0 * width * width);
+        Input in;
+        in.freq_Hz = f;
+        in.sourceDepth_m = zc + 60;
+        in.maxAngle_deg = 40;
+        in.bottom = { { 0, 3000 } };
+        for (int i = 0; i <= 600; ++i) {
+            const double z = 5.0 * i;
+            in.speed.push_back({ z, 1500 / std::sqrt(1 - std::pow(a * (z - zc), 2)) });
+        }
+        in.bottomSpeed = in.speed.back().second;
+        in.bottomDensity = 1;
+        in.ranges = { 5000, 20000 };
+        for (int i = 1; i < 600; ++i) in.depths.push_back(5.0 * i);
+        const Result r = solve(in);
+        const auto mode = [&](int n, double z) {
+            const double x = (z - zc) / width;
+            double h0 = std::pow(PI, -0.25) * std::exp(-x * x / 2) / std::sqrt(width), h1 = std::sqrt(2.0) * x * h0;
+            if (n == 0) return h0;
+            for (int m = 2; m <= n; ++m) {
+                const double h2 = std::sqrt(2.0 / m) * x * h1 - std::sqrt((m - 1.0) / m) * h0;
+                h0 = h1;
+                h1 = h2;
+            }
+            return h1;
+        };
+        double worst = 0;
+        for (int j = 0; j < 2; ++j)
+            for (int n = 0; n < 12; ++n) {
+                C got = 0;
+                for (std::size_t i = 0; i < in.depths.size(); ++i)
+                    got += 5.0 * mode(n, in.depths[i]) * C(r.pressure[i * 2 + std::size_t(j)]);
+                const double kr = std::sqrt(k0 * k0 - (2 * n + 1) * k0 * a), R = in.ranges[std::size_t(j)];
+                const C want = I * PI * std::sqrt(2 / (PI * kr * R)) * std::exp(I * (kr * R - PI / 4)) * mode(n, in.sourceDepth_m);
+                worst = std::max(worst, std::abs(got - want) / (std::sqrt(2 * PI / (kr * R)) / std::sqrt(width)));
+            }
+        check(r.valid && worst < 0.02, text("pe: sound channel matches its exact modes", worst, r.grid.work()).constData());
+    }
+
+    // 傾いた海底: 音源と受波点を入れ替えても、受け取る強さは同じ
+    {
+        Input up;
+        up.freq_Hz = 50;
+        up.speed = { { 0, 1520 }, { 50, 1500 }, { 200, 1490 } };
+        up.bottomSpeed = 1700;
+        up.bottomDensity = 1.5;
+        up.ranges = { 4000 };
+        Input down = up;
+        up.bottom = { { 0, 200 }, { 500, 200 }, { 3500, 100 } };
+        down.bottom = { { 0, 100 }, { 500, 100 }, { 3500, 200 } };
+        std::vector<double> deep, shallow;
+        for (int i = 1; i < 10; ++i) { deep.push_back(20.0 * i); shallow.push_back(10.0 * i); }
+        std::vector<Result> a, b;
+        for (int i = 0; i < 9; ++i) {
+            up.sourceDepth_m = deep[std::size_t(i)];
+            up.depths = shallow;
+            down.sourceDepth_m = shallow[std::size_t(i)];
+            down.depths = deep;
+            a.push_back(solve(up));
+            b.push_back(solve(down));
+        }
+        double ea = 0, eb = 0;
+        for (std::size_t i = 0; i < 9; ++i)
+            for (std::size_t j = 0; j < 9; ++j) { ea += std::norm(a[i].pressure[j]); eb += std::norm(b[i].pressure[j]); }
+        const double dB = 10 * std::log10(eb / ea);
+        check(std::fabs(dB) < 0.5, text("pe: reciprocity over a sloping seabed", dB, a[0].grid.dz).constData());
+    }
+
+    // 指向性: +20° (下向き) に向けた細い音束は、深い方へ進む
+    {
+        Input in;
+        in.freq_Hz = 200;
+        in.sourceDepth_m = 600;
+        in.maxAngle_deg = 50;
+        in.speed = { { 0, 1500 } };
+        in.bottom = { { 0, 1500 } };
+        in.pattern = [](double deg) { return std::exp(-std::pow((deg - 20) / 6, 2)); };
+        in.ranges = { 1000 };
+        for (int i = 0; i <= 150; ++i) in.depths.push_back(10.0 * i);
+        const Result r = solve(in);
+        std::size_t at = 0;
+        for (std::size_t i = 0; i < in.depths.size(); ++i)
+            if (std::abs(r.pressure[i]) > std::abs(r.pressure[at])) at = i;
+        const double z = 600 + 1000 * std::tan(20 * PI / 180), slant = 1000 / std::cos(20 * PI / 180);
+        check(std::fabs(in.depths[at] - z) <= 15 && std::fabs(std::abs(r.pressure[at]) * slant - 1) < 0.02,
+              text("pe: steered beam", in.depths[at] - z, std::abs(r.pressure[at]) * slant).constData());
+    }
+
+    // 画面の設定から
+    {
+        UnderwaterOpts u;
+        u.ssp = { { 0, 1510 }, { 60, 1490 } };
+        u.sonarFreq_kHz = 0.2;
+        u.rangeMax_km = 2;
+        u.numRcvDepth = 41;
+        u.numRcvRange = 21;
+        u.bathymetry = { { 1.0, 80 }, { 0.0, 60 }, { 2.0, 40 } };
+        u.srcDepth_m = 20;
+        Input in = underwaterPeInput(u);
+        check(in.speed.size() == 2 && in.speed[0].first == 0 && in.speed[1].second == 1490
+                  && in.bottom.size() == 3 && in.bottom[1].first == 1000 && in.bottom[1].second == 80
+                  && in.depths.back() == BellhopIO::bottomDepth(u) && in.depths.back() == 80
+                  && in.ranges.back() == 2000 && in.freq_Hz == 200 && in.sourceDepth_m == 20
+                  && std::fabs(in.bottomDensity - 1.9) < 1e-12 && !in.pattern && in.quality == 1,
+              "pe: settings of the tab reach the solver");
+        check(underwaterPeCheck(in) == PeIssue::None, "pe: settings accepted");
+        const ShdField f = underwaterPeField(in, solve(in));
+        // 2 km では水深 40 m: それより下は海底。距離 0 は音源そのもの
+        check(f.isValid() && f.tl_dB[qsizetype(20) * 21 + 20] < 200 && f.tl_dB[qsizetype(21) * 21 + 20] == ShdField::kNoField
+                  && f.tl_dB[qsizetype(10) * 21] == ShdField::kNoField && f.tl_dB[qsizetype(35) * 21 + 10] < 200
+                  && f.minTL > 20 && f.maxTL < 200, "pe: field shown above the seabed only");
+        u.sonarDir = 1;
+        u.beamWidth_deg = 20;
+        in = underwaterPeInput(u);
+        check(in.pattern && std::fabs(in.pattern(10) - std::sqrt(0.5)) < 1e-9, "pe: directivity of the tab");
+        u.sbpPattern = true;
+        u.sbpMeasured = { { -10, -20 }, { 0, 0 }, { 10, -40 } };
+        in = underwaterPeInput(u);
+        check(std::fabs(in.pattern(-5) - 0.55) < 1e-12 && std::fabs(in.pattern(30) - 0.01) < 1e-12, "pe: measured directivity");
+        u.srcDepth_m = 70;                            // 音源の真下は水深 60 m
+        check(underwaterPeCheck(underwaterPeInput(u)) == PeIssue::SourceInSeabed, "pe: source inside the seabed");
+        u.srcDepth_m = 20;
+        u.sonarFreq_kHz = 500;
+        u.rangeMax_km = 20;
+        check(underwaterPeCheck(underwaterPeInput(u)) == PeIssue::TooLarge, "pe: too large a grid is refused");
+        check(std::fabs(seabedCriticalAngle(in) - std::acos(1490.0 / 1650) * 180 / PI) < 1e-9, "pe: critical angle");
+        int calls = 0;
+        const Result stopped = solve(in, [&](double p) { ++calls; return p < 0.2; });
+        check(stopped.cancelled && !stopped.valid && calls > 0, "pe: cancel");
+    }
+    // 音速が距離で変わる水: 水平に進む細いビームは位相 ∫ω/c dr、振幅 √(c(R)/平均の c)/R
+    // (上下の広がりが ∫c dr に比例し、p²/(ρc) × 断面積が保たれる)。海底は水と同じにする
+    {
+        for (const double c1 : { 1530.0, 1470.0 }) {
+            Input in;
+            in.freq_Hz = 150;
+            in.sourceDepth_m = 400;
+            in.maxAngle_deg = 30;
+            in.speed = { { 0, 1500 }, { 900, 1500 } };
+            in.bottom = { { 0, 900 } };
+            in.bottomSpeed = 1500;
+            in.bottomDensity = 1;
+            in.bottomAttenuation = 0;
+            in.pattern = [](double d) { return std::exp(-d * d / 18.0); };
+            in.depths = { 400 };
+            in.ranges = { 3000 };
+            const std::complex<double> flat(solve(in).pressure[0]);
+            Profile far;
+            far.range_m = 3000;
+            far.speed = { c1, c1 };
+            in.along = { far };
+            const double time = 3000 / (c1 - 1500) * std::log(c1 / 1500);
+            const std::complex<double> ratio = std::complex<double>(solve(in).pressure[0]) / flat
+                                             * std::exp(std::complex<double>(0, -2 * PI * 150 * (time - 2.0)));
+            check(std::fabs(std::arg(ratio)) < 3e-3 && std::fabs(std::abs(ratio) - std::sqrt(c1 / (0.5 * (c1 + 1500)))) < 1e-4,
+                  text("pe: sound speed changing with range", std::arg(ratio), std::abs(ratio)).constData());
+        }
+    }
+    // 相反性: 音源と受波点を入れ替え、断面の並びも逆にすると同じ音圧
+    {
+        Input in;
+        in.freq_Hz = 200;
+        in.sourceDepth_m = 30;
+        in.speed = { { 0, 1520 }, { 40, 1515 }, { 100, 1490 } };
+        in.bottom = { { 0, 100 } };
+        in.depths = { 70 };
+        in.ranges = { 8000 };
+        Profile a, b;
+        a.range_m = 3000;
+        a.speed = { 1490, 1485, 1480 };
+        b.range_m = 6000;
+        b.speed = { 1500, 1530, 1485 };
+        in.along = { a, b };
+        const auto mid = speedProfile(in, 1500);
+        check(mid.size() == 3 && std::fabs(mid[0].second - 1505) < 1e-9 && std::fabs(mid[2].second - 1485) < 1e-9
+                  && speedProfile(in, 0) == in.speed && speedProfile(in, 7000)[1].second == 1530
+                  && std::fabs(speedProfile(in, 4500)[1].second - 1507.5) < 1e-9, "pe: profile between two sections");
+        Input back = in;
+        back.sourceDepth_m = 70;
+        back.depths = { 30 };
+        back.speed = { { 0, 1500 }, { 40, 1530 }, { 100, 1485 } };
+        Profile c = b, d = a, e;
+        c.range_m = 2000;
+        d.range_m = 5000;
+        e.range_m = 8000;
+        e.speed = { 1520, 1515, 1490 };
+        back.along = { c, d, e };
+        const std::complex<double> there(solve(in).pressure[0]), here(solve(back).pressure[0]);
+        check(std::abs(there) > 1e-5 && std::abs(there / here - 1.0) < 0.012,
+              text("pe: reciprocity through changing water", std::abs(there / here), std::arg(there / here)).constData());
+        in.along[1].speed.pop_back();
+        check(!valid(in), "pe: a section of another size is refused");
+        in.along = { b, a };
+        check(!valid(in), "pe: sections must be in order of range");
+        // 画面の設定から
+        UnderwaterOpts u;
+        u.ssp = { { 0, 1510 }, { 60, 1490 } };
+        u.sspSections = { { 4.0, { { 0, 1480 }, { 30, 1470 }, { 90, 1460 } } } };
+        const Input from = underwaterPeInput(u);
+        check(from.speed.size() == 3 && from.along.size() == 1 && from.along[0].range_m == 4000
+                  && std::fabs(from.speed[1].second - 1500) < 1e-9 && std::fabs(from.along[0].speed[2] - 1465) < 1e-9 && valid(from),
+              "pe: sections of the tab reach the solver");
+        check(from.surface.empty(), "pe: the surface is flat unless a shape is asked for");
+        u.surfShape = true;
+        u.waveHeight_m = 2;
+        u.swellLength_m = 100;
+        const Input wavy = underwaterPeInput(u);
+        const double r = wavy.surface.size() > 9 ? wavy.surface[9].first : 0;
+        check(r > 0 && std::fabs(wavy.surface[9].second + ofd::acoustics::sea::make(BellhopIO::seaState(u)).at(r)) < 1e-9
+                  && valid(wavy), "pe: the same shape as BELLHOP reaches the solver");
+        u.surfShape = false;
+        check(std::fabs(seabedCriticalAngle(from) - std::acos(1465.0 / u.bottomC_mps) * 180 / PI) < 1e-9,
+              "pe: the critical angle uses the slowest water");
+    }
+    // 保存: 既定なら何も書かない
+    {
+        Project p, q;
+        p.underwater().bathymetry = { { 0, 100 }, { 1, 90 } };
+        check(!OfdxIO::serialize(p).contains("max_angle_deg"), "pe: defaults are not written");
+        p.underwater().peAngle_deg = 45;
+        p.underwater().peFine = true;
+        QTemporaryDir dir;
+        const QString f = dir.filePath("a.ofdx");
+        check(OfdxIO::save(f, p, nullptr) && OfdxIO::load(f, q, nullptr) && q.underwater().peAngle_deg == 45
+                  && q.underwater().peFine, "pe: settings survive a save");
+    }
+}
+
+// 発熱密度・SAR の立方体平均・温度上昇 (em/VoxelThermal)
+static void testVoxelThermal()
+{
+    g_file = "voxel_thermal";
+    using namespace ofd::em;
+    using namespace ofd::em::voxel;
+    const double PI = 3.14159265358979323846;
+    const auto near = [](double a, double b, double rel) { return std::fabs(a - b) <= rel * std::fabs(b); };
+    const auto lin = [](double a, double b, int n) {
+        std::vector<double> v;
+        for (int i = 0; i <= n; ++i) v.push_back(a + (b - a) * i / n);
+        return v;
+    };
+
+    // ── 発熱密度。成分ごとに違う 1 次の電界。1 次なら辺の平均がセルの中心の値になる
+    {
+        Grid g;
+        g.x = { 0, 1e-3, 3e-3, 4e-3 };
+        g.y = { 0, 2e-3, 3e-3 };
+        g.z = { 0, 1e-3, 2e-3, 4e-3, 5e-3 };
+        const auto field = [](int d, double x, double y, double z, double *re, double *im) {
+            *re = (d + 1) + 300 * x * (d != 0) - 500 * y * (d != 1) + 200 * z * (d != 2);
+            *im = 0.5 * d - 400 * x * (d != 0) + 100 * y * (d != 1);
+        };
+        const auto magnet = [](int d, double x, double y, double z, double *re, double *im) {
+            const double q[3] = { x, y, z };                       // 面の値なので d の向きだけに変わる
+            *re = 10 * (d + 1) + 2000 * q[d];
+            *im = 5 - 1000 * q[d];
+        };
+        std::vector<float> e(g.nodes() * 6), h(e.size());
+        std::size_t n = 0;
+        for (double x : g.x) for (double y : g.y) for (double z : g.z) for (int d = 0; d < 3; ++d, n += 2) {
+            double r, i;
+            field(d, x, y, z, &r, &i);
+            e[n] = float(r); e[n + 1] = float(i);
+            magnet(d, x, y, z, &r, &i);
+            h[n] = float(r); h[n + 1] = float(i);
+        }
+        std::vector<int> mat(g.cells(), 2);
+        mat[g.at(0, 0, 0)] = 0;
+        mat[g.at(2, 1, 3)] = 3;
+        const std::vector<double> se = { 0, 0, 2.0, 0.0 }, sm = { 0, 0, 0.0, 1000.0 };
+        const std::vector<double> q = lossDensity(g, 1e9, mat, se, sm, e, h, Incident());
+        const double eta = 376.730313668;
+        bool ok = q.size() == g.cells();
+        for (std::size_t i = 0; ok && i < 3; ++i) for (std::size_t j = 0; j < 2; ++j) for (std::size_t k = 0; k < 4; ++k) {
+            const double x = (g.x[i] + g.x[i + 1]) / 2, y = (g.y[j] + g.y[j + 1]) / 2, z = (g.z[k] + g.z[k + 1]) / 2;
+            const int m = mat[g.at(i, j, k)];
+            double want = 0;
+            for (int d = 0; d < 3; ++d) {
+                double r, c;
+                if (m == 2) { field(d, x, y, z, &r, &c); want += 1.0 * (r * r + c * c); }
+                if (m == 3) { magnet(d, x, y, z, &r, &c); want += 500.0 * (r * r + c * c) / (eta * eta); }
+            }
+            ok = ok && std::fabs(q[g.at(i, j, k)] - want) <= 1e-5 * want + 1e-12;
+        }
+        check(ok, "voxel: the heat is the field at the cell centre, with the material of the cell");
+        check(lossDensity(g, 1e9, mat, se, sm, e, {}, Incident()).empty()
+                  && !lossDensity(g, 1e9, mat, se, {}, e, {}, Incident()).empty(),
+              "voxel: the magnetic field is needed only for magnetic loss");
+
+        // 散乱界が 0 の平面波。振幅 1 がどのセルでも同じ
+        const std::vector<float> zero(e.size(), 0.0f);
+        const Incident w = incidentWave(40, 25, 2);
+        const std::vector<double> qi = lossDensity(g, 3e10, std::vector<int>(g.cells(), 2), se, {}, zero, {}, w);
+        bool flat = qi.size() == g.cells();
+        for (double v : qi) flat = flat && near(v, 1.0, 1e-12);
+        for (double v : lossDensity(g, 3e10, std::vector<int>(g.cells(), 3), se, sm, zero, zero, w))
+            flat = flat && near(v, 500.0 / (eta * eta), 1e-7);
+        check(flat, "voxel: an unscattered plane wave of 1 V/m heats evenly, by E or by H");
+        // 散乱界に、位相の基準が領域の中心の逆相の入射界を入れると打ち消す
+        std::vector<float> anti(e.size());
+        n = 0;
+        for (double &x : g.x) x += 0.3;
+        for (double &y : g.y) y += 0.2;
+        for (double &z : g.z) z -= 0.4;
+        const double c0 = 299792458.0, k0 = 2 * PI * 1e9 / c0, mid[3] = { 0.302, 0.2015, -0.3975 };
+        for (double x : g.x) for (double y : g.y) for (double z : g.z) {
+            const double ph = k0 * ((x - mid[0]) * w.dir[0] + (y - mid[1]) * w.dir[1] + (z - mid[2]) * w.dir[2]);
+            for (int d = 0; d < 3; ++d, n += 2) {
+                anti[n] = float(-w.e[d] * std::cos(ph));
+                anti[n + 1] = float(w.e[d] * std::sin(ph));
+            }
+        }
+        const std::vector<double> qa = lossDensity(g, 1e9, std::vector<int>(g.cells(), 2), se, {}, anti, {}, w);
+        check(*std::max_element(qa.begin(), qa.end()) < 2e-3, "voxel: the incident wave is measured from the domain centre");
+    }
+    {   // 向き: θ = 0 から来る波は −z へ進む。E × H は進む向き
+        bool ok = true;
+        for (int pol : { 1, 2 }) for (double t : { 0.0, 35.0, 90.0, 140.0 }) for (double f : { 0.0, 70.0, 200.0 }) {
+            const Incident w = incidentWave(t, f, pol);
+            const double a = t * PI / 180, b = f * PI / 180;
+            const double from[3] = { std::sin(a) * std::cos(b), std::sin(a) * std::sin(b), std::cos(a) };
+            const double x[3] = { w.e[1] * w.h[2] - w.e[2] * w.h[1], w.e[2] * w.h[0] - w.e[0] * w.h[2],
+                                  w.e[0] * w.h[1] - w.e[1] * w.h[0] };
+            for (int d = 0; d < 3; ++d)
+                ok = ok && std::fabs(w.dir[d] + from[d]) < 1e-12 && std::fabs(x[d] - w.dir[d]) < 1e-12;
+            ok = ok && w.on && (pol == 2) == (std::fabs(w.e[2]) < 1e-12 && std::fabs(w.e[0] * from[0] + w.e[1] * from[1]) < 1e-12
+                                              && (t == 0.0 || t == 90.0 || t == 35.0 || t == 140.0) && pol == 2);
+        }
+        check(ok, "voxel: the incident wave comes from (theta, phi) with V or H polarisation");
+    }
+    {   // 分散材料の損失。ω·ε0·Im と同じ
+        const double f = 2e14, w = 2 * PI * f, e0 = 8.8541878128e-12;
+        const std::complex<double> j(0, 1), eps = 2.0 + 3e15 / (j * w) + (-4e15) / (6e14 + j * w);
+        check(near(dispersiveConductivity(3e15, -4e15, 6e14, f), -w * e0 * eps.imag(), 1e-6),
+              "voxel: the loss of a dispersive material");
+    }
+
+    // ── SAR
+    {
+        Grid g;
+        g.x = lin(0, 0.06, 25);
+        g.y = lin(0, 0.06, 20);
+        g.z = lin(-0.01, 0.07, 32);                                  // z < 0 と z > 0.06 は空気
+        std::vector<double> rho(g.cells(), 0), mixed(rho), flat(rho), decay(rho);
+        for (std::size_t i = 0; i < g.nx(); ++i) for (std::size_t j = 0; j < g.ny(); ++j) for (std::size_t k = 0; k < g.nz(); ++k) {
+            const double z = (g.z[k] + g.z[k + 1]) / 2;
+            if (z < 0 || z > 0.06) continue;
+            const std::size_t c = g.at(i, j, k);
+            rho[c] = 1100;
+            mixed[c] = (i + k) % 3 ? 900 : 1200;
+            flat[c] = 2 * mixed[c];
+            decay[c] = 1100 * std::exp(-z / 0.01);
+        }
+        const SarMap u = averagedSar(g, mixed, flat, 0.001);
+        bool even = u.valid;
+        for (std::size_t c = 0; even && c < rho.size(); ++c)
+            even = rho[c] > 0 ? near(u.value[c], 2.0, 1e-9) : u.value[c] == 0.0;
+        check(even, "voxel: uniform absorption gives the same SAR in every tissue cell and none in the air");
+        const double a = std::cbrt(0.01 / 1100);
+        const SarMap s = averagedSar(g, rho, decay, 0.01);
+        // 連続の値は表面に接した立方体の平均。立方体はセルの中心にしか置けないので少し低い
+        const double exact = 0.01 / a * (1 - std::exp(-a / 0.01));
+        check(s.valid && s.peak < 1.01 * exact && s.peak > 0.90 * exact, "voxel: the 10 g cube averages a decaying field");
+        check(near(s.side_m, a, 0.07) && (s.side_m >= a * 0.999), "voxel: the cube has the asked mass");
+        const double a1 = std::cbrt(0.001 / 1100), exact1 = 0.01 / a1 * (1 - std::exp(-a1 / 0.01));
+        const SarMap s1 = averagedSar(g, rho, decay, 0.001);
+        check(s1.peak < 1.01 * exact1 && s1.peak > 0.85 * exact1 && s1.peak > s.peak,
+              "voxel: 1 g gives more than 10 g, and no jump in the outermost layer");
+        check(!averagedSar(g, rho, flat, 5.0).valid, "voxel: no SAR when the tissue is lighter than the cube");
+        std::atomic<bool> stop(true);
+        check(!averagedSar(g, rho, flat, 0.001, &stop).valid, "voxel: the averaging can be cancelled");
+    }
+    {   // 角を 1 cm 欠いた塊で、y に増える発熱。空気が 1 割までの立方体は自分の値 (= y)、それを
+        // 超えたら周りの立方体の最大 (もっと大きい y) になる
+        Grid g;
+        g.x = g.z = lin(0, 0.026, 26);
+        g.y = lin(0, 0.03, 30);
+        std::vector<double> rho(g.cells(), 0), q(rho);
+        for (std::size_t i = 0; i < g.nx(); ++i) for (std::size_t j = 0; j < g.ny(); ++j) for (std::size_t k = 0; k < g.nz(); ++k) {
+            if (i < 10 && k < 10) continue;
+            rho[g.at(i, j, k)] = 1000;
+            q[g.at(i, j, k)] = 1000 * (double(j) + 0.5);
+        }
+        const SarMap s = averagedSar(g, rho, q, 0.001);
+        check(s.valid && near(s.value[g.at(12, 14, 12)], 14.5, 1e-6) && s.value[g.at(11, 14, 11)] > 18.0,
+              "voxel: a cube with more than a tenth of air is not used");
+    }
+    {   // 厚さ 9 mm の板。1 g の立方体は空気を 1 割より多く含むので、面の中心に置いた立方体になる。
+        // x に減る発熱では、x の小さい側へ伸ばした立方体が最大
+        Grid g;
+        g.x = lin(0, 0.06, 60);
+        g.y = lin(0, 0.05, 25);
+        g.z = { -0.02, -0.0045, 0.0045, 0.02 };
+        std::vector<double> rho(g.cells(), 0), q(rho);
+        for (std::size_t i = 0; i < g.nx(); ++i) for (std::size_t j = 0; j < g.ny(); ++j) {
+            rho[g.at(i, j, 1)] = 1000;
+            q[g.at(i, j, 1)] = 1000 * 0.01 / 0.001 * (std::exp(-g.x[i] / 0.01) - std::exp(-g.x[i + 1] / 0.01));
+        }
+        const SarMap s = averagedSar(g, rho, q, 0.001);
+        const double w = std::sqrt(0.001 / 1000 / 0.009);
+        const auto mean = [w](double a) { return 0.01 / w * (std::exp(-a / 0.01) - std::exp(-(a + w) / 0.01)); };
+        // 角では x の途中のセルから y の向きに伸ばした方が小さく、x の端の熱い所を多く含む
+        const std::size_t top = s.cell / g.nz(), j = top % g.ny();
+        check(s.valid && near(s.value[g.at(0, 12, 1)], mean(0), 5e-3) && near(s.value[g.at(29, 12, 1)], mean(0.03 - w), 5e-3)
+                  && (j == 0 || j + 1 == g.ny()) && s.peak > mean(0) && s.side_m > w,
+              "voxel: a thin plate uses the cubes that start at a face of the cell");
+    }
+
+    // ── 温度
+    {
+        HeatProblem p;
+        p.grid.x = { 0, 0.001, 0.003, 0.004, 0.0065, 0.01 };
+        p.grid.y = { 0, 1 };
+        p.grid.z = { 0, 1 };
+        const std::size_t n = p.grid.cells();
+        p.conductivity.assign(n, 0.4);
+        p.heat.assign(n, 5e4);
+        for (Edge &e : p.edge) e = Edge::Insulated;
+        p.edge[1] = Edge::Convection;
+        p.film_Wm2K = 20;
+        HeatField f = steadyRise(p);
+        check(f.ok && !f.noSink && near(f.source_W, 500, 1e-12) && near(f.toAir_W, 500, 1e-8) && f.peak == f.rise[f.cell],
+              "voxel: the heat leaves through the convecting end");
+        // 有限体積法の熱流は面で厳密。隣のセルとの差 = 熱流 × 中心の間の熱抵抗
+        bool steps = true;
+        for (std::size_t i = 0; i + 1 < n; ++i) {
+            const double q = 5e4 * p.grid.x[i + 1], d = (p.grid.x[i + 2] - p.grid.x[i]) / 2;
+            steps = steps && near(f.rise[i] - f.rise[i + 1], q * d / 0.4, 1e-6);
+        }
+        check(steps && near(f.rise[n - 1], 500.0 / 20 + 500.0 * 0.00175 / 0.4, 1e-7),
+              "voxel: conduction on an uneven mesh, film and half a cell at the end");
+        p.edge[1] = Edge::Fixed;
+        p.edgeRise = 3;
+        f = steadyRise(p);
+        check(f.ok && near(f.rise[n - 1], 3 + 500.0 * 0.00175 / 0.4, 1e-7) && near(f.toFixed_W, 500, 1e-8) && f.toAir_W == 0.0,
+              "voxel: an end of fixed temperature");
+        p.edge[1] = Edge::Insulated;
+        f = steadyRise(p);
+        check(f.ok && f.noSink && std::isnan(f.rise[0]), "voxel: a body that cannot lose heat has no steady state");
+        p.capacity.assign(n, 2e6);
+        HeatHistory h = riseAfter(p, 100, 10);
+        check(h.ok && near(h.last.peak, 2.5, 1e-9) && near(h.time.back(), 100, 1e-12) && h.peak.size() == h.time.size(),
+              "voxel: an insulated body warms at q / (rho c)");
+        p.perfusion.assign(n, 1e4);
+        const double want = 5.0 * (1 - std::exp(-1e4 * 300 / 2e6));
+        const double e1 = std::fabs(riseAfter(p, 300, 20).last.peak - want), e2 = std::fabs(riseAfter(p, 300, 40).last.peak - want);
+        check(e1 < 5e-4 * want && e1 / e2 > 3.5 && e1 / e2 < 4.5, "voxel: blood flow, second order in time");
+        f = steadyRise(p);
+        check(near(f.toBlood_W, 500, 1e-8) && near(f.peak, 5, 1e-8), "voxel: blood flow carries the heat away");
+        p.fixed.assign(n, 0);
+        p.fixed[0] = 1;
+        p.fixedRise = 7;
+        p.perfusion.clear();
+        f = steadyRise(p);
+        check(f.ok && f.rise[0] == 7.0 && near(f.toFixed_W, 5e4 * 0.009, 1e-8)
+                  && near(f.rise[1] - 7, 5e4 * 0.009 * 0.0015 / 0.4, 1e-6),
+              "voxel: a material of fixed temperature takes the heat of the others");
+        std::atomic<bool> stop(true);
+        check(!steadyRise(p, &stop).ok && !riseAfter(p, 10, 10, &stop).ok, "voxel: the temperature can be cancelled");
+        p.heat.pop_back();
+        check(!steadyRise(p).ok && !riseAfter(p, 10).ok, "voxel: arrays of the wrong size are refused");
+    }
+    {   // 2 種類の材料の界面 (直列の熱抵抗) と、空気に触れる中の面
+        HeatProblem p;
+        p.grid.x = { 0, 0.01, 0.02, 0.03 };
+        p.grid.y = { 0, 1 };
+        p.grid.z = { 0, 1 };
+        p.conductivity = { 2.0, 0.5, 0.0 };                          // 3 つ目は空気
+        p.heat = { 1e4, 0, 1e9 };                                    // 空気の発熱は数えない
+        for (Edge &e : p.edge) e = Edge::Insulated;
+        p.film_Wm2K = 25;
+        const HeatField f = steadyRise(p);
+        check(f.ok && near(f.source_W, 100, 1e-12) && near(f.toAir_W, 100, 1e-8) && f.rise[2] == 0.0
+                  && near(f.rise[1], 100 * (1 / 25.0 + 0.005 / 0.5), 1e-8)
+                  && near(f.rise[0] - f.rise[1], 100 * (0.005 / 2.0 + 0.005 / 0.5), 1e-8),
+              "voxel: two materials in series and a face to the air inside the domain");
+    }
+    {   // コの字の物体。片方の足だけが発熱し、もう片方の足だけが冷える
+        HeatProblem p;
+        p.grid.x = { 0, 1, 2, 3 };
+        p.grid.y = { 0, 1 };
+        p.grid.z = { 0, 1, 2 };
+        p.conductivity = { 1, 1, 0, 1, 1, 1 };
+        p.heat = { 1, 0, 0, 0, 0, 0 };
+        for (Edge &e : p.edge) e = Edge::Insulated;
+        p.edge[1] = Edge::Fixed;
+        p.film_Wm2K = 0;
+        HeatField f = steadyRise(p);
+        check(f.ok && !f.noSink && near(f.toFixed_W, 1, 1e-8), "voxel: the way out is followed through a bent body");
+        p.conductivity[3] = 0;                                       // 切る
+        f = steadyRise(p);
+        check(f.ok && f.noSink && std::isnan(f.rise[0]) && f.rise[4] == 0.0, "voxel: only the cut-off body has no steady state");
+    }
+    {   // 層構造の組織 (別の実装) と、定常・時間変化とも合う
+        LayeredExposure e;
+        const LayeredResult r = solveLayeredTissue(e);
+        HeatProblem p;
+        p.grid.x = p.grid.y = { 0, 0.01 };
+        p.grid.z = lin(0, 0.1, 400);
+        const std::size_t n = p.grid.cells();
+        for (std::size_t k = 0; k < n; ++k) {
+            const double z = (p.grid.z[k] + p.grid.z[k + 1]) / 2;
+            const TissueThermal t = e.thermal[z < e.skin_m ? 0 : z < e.skin_m + e.fat_m ? 1 : 2];
+            p.conductivity.push_back(t.conductivity);
+            p.capacity.push_back(t.rho * t.heat);
+            p.perfusion.push_back(perfusionCoefficient(t.perfusion, t.rho));
+            const std::size_t b = std::size_t(std::lower_bound(r.z.begin(), r.z.end(), z) - r.z.begin());
+            const double s = b == 0 ? r.sar[0] : b >= r.z.size() ? 0.0
+                : r.sar[b - 1] + (r.sar[b] - r.sar[b - 1]) * (z - r.z[b - 1]) / (r.z[b] - r.z[b - 1]);
+            p.heat.push_back(s * t.rho);
+        }
+        for (Edge &x : p.edge) x = Edge::Insulated;
+        p.edge[4] = Edge::Convection;
+        p.edge[5] = Edge::Fixed;
+        p.film_Wm2K = e.surface_Wm2K;
+        check(near(steadyRise(p).peak, r.maxRiseSteady, 5e-3) && near(riseAfter(p, e.time_s).last.peak, r.maxRiseTime, 5e-3),
+              "voxel: agrees with the layered-tissue solver, steady and after 30 min");
+    }
+}
+
+// 点が形状の中にあるか (core/GeometryInside)。体積と重心の閉形式
+static void testGeometryInside()
+{
+    g_file = "geometry_inside";
+    const double PI = 3.14159265358979323846;
+    const int n = 72;
+    std::vector<double> ax[3];
+    for (int d = 0; d < 3; ++d) for (int i = 0; i <= n; ++i) ax[d].push_back(-1 + 2.0 * i / n + 0.01 * d);
+    const double cell = std::pow(2.0 / n, 3);
+    // 台形の断面の柱: 幅が a0→a1、b0→b1 と直線で変わるときの体積と、軸の向きの重心
+    const auto taper = [](double w0, double w1, double a0, double b0, double a1, double b1, double f, double *vol, double *at) {
+        const double h = w1 - w0;
+        *vol = f * h * (a0 * b0 / 3 + a1 * b1 / 3 + (a0 * b1 + a1 * b0) / 6);
+        *at = w0 + f * h * h * (a0 * b0 / 12 + a1 * b1 / 4 + (a0 * b1 + a1 * b0) / 12) / *vol;
+    };
+    bool ok = true;
+    for (int shape : { 1, 2, 11, 12, 13, 31, 32, 33, 41, 42, 43, 51, 52, 53 }) {
+        Project p;
+        Material m;
+        p.materials().append(m);
+        p.materials().append(m);
+        Geometry g;
+        g.shape = shape;
+        g.materialId = 3;
+        double vol = 0, at[3] = { 0, 0, 0 };
+        const int own = shape % 10 - 1;
+        if (shape < 31) {
+            const double q[6] = { -0.8, 0.6, 0.7, -0.5, -0.3, 0.9 };       // y は大小を逆に書いた
+            for (int i = 0; i < 6; ++i) g.g[i] = q[i];
+            const double l[3] = { 1.4, 1.2, 1.2 };
+            vol = l[0] * l[1] * l[2] * (shape == 1 ? 1.0 : shape == 2 ? PI / 6 : PI / 4);
+            for (int d = 0; d < 3; ++d) at[d] = (q[2 * d] + q[2 * d + 1]) / 2;
+        } else if (shape < 41) {
+            const double q[8] = { -0.7, 0.8, -0.8, 0.7, -0.1, -0.6, -0.2, 0.9 };
+            for (int i = 0; i < 8; ++i) g.g[i] = q[i];
+            vol = 1.5 * std::fabs((q[3] - q[2]) * (q[7] - q[5]) - (q[4] - q[2]) * (q[6] - q[5])) / 2;
+            at[own] = 0.05;
+            at[(own + 1) % 3] = (q[2] + q[3] + q[4]) / 3;
+            at[(own + 2) % 3] = (q[5] + q[6] + q[7]) / 3;
+        } else {
+            const double q[8] = { -0.8, 0.7, 0.1, -0.15, 1.5, 0.6, 0.5, 1.2 };
+            for (int i = 0; i < 8; ++i) g.g[i] = q[i];
+            taper(q[0], q[1], q[4], q[5], q[6], q[7], shape < 51 ? 1.0 : PI / 4, &vol, &at[own]);
+            at[(own + 1) % 3] = q[2];
+            at[(own + 2) % 3] = q[3];
+        }
+        p.geometries().append(g);
+        const std::vector<int> mat = cellMaterials(p, ax[0], ax[1], ax[2]);
+        double v = 0, c[3] = { 0, 0, 0 };
+        for (std::size_t i = 0; i < mat.size(); ++i) {
+            if (mat[i] != 3) { ok = ok && mat[i] == 0; continue; }
+            v += cell;
+            const std::size_t k[3] = { i / n / n, i / n % n, i % n };
+            for (int d = 0; d < 3; ++d) c[d] += cell * (ax[d][k[d]] + ax[d][k[d] + 1]) / 2;
+        }
+        bool good = std::fabs(v / vol - 1) < 0.03;
+        for (int d = 0; d < 3; ++d) good = good && std::fabs(c[d] / v - at[d]) < 1.0 / n + 1e-3;   // 半セル
+        if (!good) std::fprintf(stderr, "  shape %d volume %g / %g centroid %g %g %g / %g %g %g\n", shape, v, vol,
+                                c[0] / v, c[1] / v, c[2] / v, at[0], at[1], at[2]);
+        ok = ok && good;
+    }
+    check(ok, "inside: volume and centroid of every shape");
+
+    Geometry box;
+    box.shape = 1;
+    const double q[6] = { 0, 1, 0, 1, 0, 0 };
+    for (int i = 0; i < 6; ++i) box.g[i] = q[i];
+    const double on[3] = { 1, 0.5, 0 }, off[3] = { 1, 0.5, 1e-3 };
+    check(insideGeometry(box, on, 1e-9) && !insideGeometry(box, off, 1e-9), "inside: the border belongs to the shape");
+    box.shape = 99;
+    check(!insideGeometry(box, on, 1e-9), "inside: an unknown shape holds nothing");
+    // 後の形状が前の形状を上書きする
+    Project p;
+    p.materials().append(Material());
+    p.materials().append(Material());
+    Geometry a, b;
+    a.shape = b.shape = 1;
+    a.materialId = 2;
+    b.materialId = 3;
+    for (int d = 0; d < 3; ++d) { a.g[2 * d] = b.g[2 * d] = 0; a.g[2 * d + 1] = 2; b.g[2 * d + 1] = 1; }
+    p.geometries().append(a);
+    p.geometries().append(b);
+    check(cellMaterials(p, { 0, 1, 2, 3 }, { 0, 1 }, { 0, 1 }) == std::vector<int>({ 3, 2, 0 }),
+          "inside: a later shape wins, and the rest is air");
+}
+
+// 発熱・SAR・温度の設定の保存と、HDF5 からの計算 (kernel/FieldHeating)
+static void testFieldHeating()
+{
+    g_file = "field_heating";
+    QTemporaryDir dir;
+    // 4 x 4 x 6 セル。下の 4 層が組織 (材料 2)、その上の 1 層が金属 (材料 3)、残りが空気
+    Project p;
+    p.materials().clear();
+    p.geometries().clear();
+    Material tissue, metal;
+    tissue.epsr = 40;
+    tissue.esgm = 2.0;
+    metal.esgm = 50.0;
+    p.materials().append(tissue);
+    p.materials().append(metal);
+    for (int i = 0; i < 2; ++i) {
+        Geometry g;
+        g.shape = 1;
+        g.materialId = 2 + i;
+        const double q[6] = { 0, 0.04, 0, 0.04, i ? 0.04 : 0.0, i ? 0.05 : 0.04 };
+        for (int k = 0; k < 6; ++k) g.g[k] = q[k];
+        p.geometries().append(g);
+    }
+    for (int d = 0; d < 3; ++d) {
+        p.mesh(d).nodes = { 0.0, d == 2 ? 0.06 : 0.04 };
+        p.mesh(d).divs = { d == 2 ? 6 : 4 };
+    }
+    p.planewave().enabled = false;
+
+    // 既定のままなら何も書かない。書いたら全部戻る
+    const auto sidecar = [&dir](const Project &q) {
+        const QString f = dir.filePath("s.ofdx");
+        OfdxIO::save(f, q);
+        QFile in(f);
+        return in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
+    };
+    const QByteArray before = sidecar(p);
+    check(!before.isEmpty() && !before.contains("\"thermal\""), "heating: nothing is written by default");
+    ThermalOpts &t = p.thermal();
+    t.power_W = 0.25; t.available = true; t.density_Wm2 = 55; t.film_Wm2K = 7; t.edge = 2; t.time_min = 6;
+    t.conductor = { 1, 8960, 385, 400, 0 };
+    p.materials()[0].thermal = { 3, 1090, 3421, 0.49, 37 };
+    p.materials()[1].thermal = { 2, 2700, 900, 237, 1 };
+    sidecar(p);
+    Project r;
+    r.materials().clear();
+    r.materials().append(Material());
+    r.materials().append(Material());
+    OfdxIO::load(dir.filePath("s.ofdx"), r);
+    const ThermalOpts &u = r.thermal();
+    check(u.power_W == 0.25 && u.available && u.density_Wm2 == 55 && u.film_Wm2K == 7 && u.edge == 2 && u.time_min == 6
+              && u.conductor == t.conductor && r.materials()[0].thermal == p.materials()[0].thermal
+              && r.materials()[1].thermal == p.materials()[1].thermal,
+          "heating: the settings come back from the side file");
+    p.thermal() = ThermalOpts();
+    p.materials()[0].thermal = p.materials()[1].thermal = MaterialThermal();
+    check(sidecar(p) == before, "heating: back to the defaults, back to the same bytes");
+
+    HeatingJob job;
+    const QString file = dir.filePath("time_series_data.h5");
+#ifndef OFD_USE_HDF5
+    check(prepareHeating(p, file, 0, &job) == HeatingStatus::NoHdf5 && heatingFrequencies(file).isEmpty(),
+          "heating: a build without HDF5 says so");
+#else
+    check(prepareHeating(p, file, 0, &job) == HeatingStatus::NoFile, "heating: no file");
+    // 電界は Ez だけ。周波数 0 番は 1、1 番は 3 V/m (一様)。給電 2 つ
+    struct Set { const char *name; std::vector<hsize_t> dims; std::vector<double> v; };
+    const auto write = [&file](const std::vector<Set> &sets) {
+        const hid_t f = H5Fcreate(file.toLocal8Bit().constData(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+        for (const char *g : { "/geometry", "/freqdomain", "/metadata", "/post" })
+            H5Gclose(H5Gcreate2(f, g, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT));
+        for (const Set &s : sets) {
+            const hid_t sp = s.dims.empty() ? H5Screate(H5S_SCALAR) : H5Screate_simple(int(s.dims.size()), s.dims.data(), nullptr);
+            const hid_t ds = H5Dcreate2(f, s.name, H5T_NATIVE_FLOAT, sp, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            H5Dwrite(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, s.v.data());
+            H5Dclose(ds);
+            H5Sclose(sp);
+        }
+        H5Fclose(f);
+    };
+    std::vector<double> e(2 * 5 * 5 * 7 * 6, 0.0);
+    for (std::size_t i = 0; i < e.size(); i += 6) e[i + 4] = i < e.size() / 2 ? 1.0 : 3.0;
+    std::vector<Set> sets = {
+        { "/geometry/Xn", { 5 }, { 0, 0.01, 0.02, 0.03, 0.04 } }, { "/geometry/Yn", { 5 }, { 0, 0.01, 0.02, 0.03, 0.04 } },
+        { "/geometry/Zn", { 7 }, { 0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06 } },
+        { "/freqdomain/freq", { 2 }, { 1e9, 2e9 } }, { "/freqdomain/E", { 2, 5, 5, 7, 3, 2 }, e },
+        { "/metadata/NFeed", {}, { 2 } }, { "/metadata/IPlanewave", {}, { 0 } },
+        { "/post/Pin0", { 2, 2 }, { 0.01, 0.02, 0.03, 0.06 } }, { "/post/Pin1", { 2, 2 }, { 0.02, 0.05, 0.06, 0.11 } },
+    };
+    write(sets);
+    check(heatingFrequencies(file) == QVector<double>({ 1e9, 2e9 }), "heating: the frequencies in the file");
+    check(prepareHeating(p, file, 2, &job) == HeatingStatus::NoFields, "heating: a frequency that is not there");
+    p.thermal().power_W = 0.8;
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::Ok && std::fabs(job.scale - 0.8 / 0.04) < 1e-6
+              && std::fabs(job.feed_W - 0.8) < 1e-9,
+          "heating: scaled to the net input power of all feeds");
+    p.thermal().available = true;
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::Ok && std::fabs(job.scale - 0.8 / 0.08) < 1e-6
+              && std::fabs(job.feed_W - 0.4) < 1e-7,
+          "heating: scaled to the available power, the net power is less");
+    p.thermal().available = false;
+
+    p.materials()[0].thermal = { 3, 1250, 3500, 0.5, 0 };
+    prepareHeating(p, file, 1, &job);
+    HeatingResult h = runHeating(job);
+    // σ|E|²/2 = 2·9/2 = 9、50·9/2 = 225 に倍率 20。体積は 6.4e-5 と 1.6e-5 m³
+    check(h.status == HeatingStatus::Ok && std::fabs(h.byMaterial_W[2] - 180 * 6.4e-5) < 1e-7
+              && std::fabs(h.byMaterial_W[3] - 4500 * 1.6e-5) < 1e-6 && std::fabs(h.total_W - h.byMaterial_W[2] - h.byMaterial_W[3]) < 1e-12,
+          "heating: heat of each material at the chosen frequency");
+    check(std::fabs(h.tissue_kg - 0.08) < 1e-7 && std::fabs(h.wholeBody_Wkg - 0.144) < 1e-6
+              && std::fabs(h.sar10g.peak - 0.144) < 1e-6 && std::fabs(h.sar1g.peak - 0.144) < 1e-6,
+          "heating: SAR of the tissue only");
+    // 金属は熱を解かないので、組織の熱は全部の面から空気へ
+    check(h.hasHeat && std::fabs(h.steady.source_W - h.byMaterial_W[2]) < 1e-12
+              && std::fabs(h.steady.toAir_W / h.steady.source_W - 1) < 1e-7 && h.tissueRise_K == h.steady.peak,
+          "heating: only the solved materials are in the temperature");
+    const double airy = h.steady.peak;
+    p.materials()[1].thermal = { 1, 2700, 900, 237, 0 };             // 金属も解くと、組織より熱くなる
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    check(h.steady.peak > airy && h.tissueRise_K < h.steady.peak && h.tissueRise_K > airy
+              && std::fabs(h.steady.source_W / h.total_W - 1) < 1e-9,
+          "heating: a hot metal warms the tissue, and the tissue maximum is its own");
+    p.materials()[1].thermal.role = 2;
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    check(h.steady.peak < airy && h.steady.toFixed_W > 0.0, "heating: a heat sink material cools the tissue");
+    // 同じ放熱体を完全導体 (材料番号 1) で作っても、組織の温度は同じ
+    const double sunk = h.tissueRise_K;
+    for (Geometry &q : p.geometries()) if (q.materialId == 3) q.materialId = 1;
+    p.thermal().conductor = p.materials()[1].thermal;
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    check(h.steady.toFixed_W > 0.0 && std::fabs(h.tissueRise_K / sunk - 1) < 1e-9,
+          "heating: a perfect conductor uses its own thermal data");
+    for (Geometry &q : p.geometries()) if (q.materialId == 1) q.materialId = 3;
+    p.thermal().conductor = MaterialThermal();
+    // 端の扱い。周期境界の向きは断熱になる
+    p.materials()[1].thermal.role = 0;
+    p.thermal().edge = 1;
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    const double top = 180 * 0.04 * (1 / 10.0 + 0.005 / 0.5);        // 上の面だけから逃げる
+    check(std::fabs(h.steady.rise[job.grid.at(0, 0, 3)] / top - 1) < 1e-6, "heating: insulated edges");
+    p.thermal().edge = 0;
+    p.general().pbcX = p.general().pbcY = true;
+    prepareHeating(p, file, 1, &job);
+    h = runHeating(job);
+    check(std::fabs(h.steady.toAir_W / h.steady.source_W - 1) < 1e-7
+              && std::fabs(h.steady.rise[job.grid.at(0, 1, 2)] - h.steady.rise[job.grid.at(3, 2, 2)]) < 1e-9
+              && std::fabs(h.steady.rise[job.grid.at(0, 1, 2)] - h.steady.rise[job.grid.at(1, 1, 2)]) < 1e-9,
+          "heating: no heat crosses a periodic boundary");
+    p.general().pbcX = p.general().pbcY = false;
+    std::atomic<bool> stop(true);
+    check(runHeating(job, &stop).status == HeatingStatus::Cancelled, "heating: can be cancelled");
+
+    // 使えない条件
+    p.materials()[0].thermal.density = 0;
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::BadInput, "heating: a density of zero is refused");
+    p.materials()[0].thermal.density = 1250;
+    p.thermal().time_min = 0;
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::BadInput, "heating: a heating time of zero is refused");
+    p.thermal().time_min = 30;
+    p.materials()[0].esgm = p.materials()[1].esgm = 0;
+    prepareHeating(p, file, 1, &job);
+    check(runHeating(job).status == HeatingStatus::NoLoss, "heating: lossless materials give no heat");
+    p.materials()[0].esgm = 2;
+    p.mesh(0).divs = { 5 };
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::MeshMismatch, "heating: a different number of cells");
+    p.mesh(0).divs = { 4 };
+    p.mesh(0).nodes = { 0.0, 0.0401 };
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::MeshMismatch, "heating: a different size");
+    p.mesh(0).nodes = { 0.0, 0.04 };
+
+    std::vector<Set> other = sets;
+    other[7].v = { 0.01, 0.0, 0.03, 0.0 };
+    write(other);
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::NoPower && prepareHeating(p, file, 0, &job) == HeatingStatus::Ok,
+          "heating: no input power at that frequency");
+    other = sets;
+    other[5].v = { 0 };
+    write(other);
+    check(prepareHeating(p, file, 1, &job) == HeatingStatus::NoExcitation, "heating: no feed and no wave");
+    // 平面波。散乱界 0 なら入射界の振幅 1 V/m が、電力密度の √(2·η0·S) 倍になる
+    other = sets;
+    other[4].v.assign(other[4].v.size(), 0.0);
+    other[6].v = { 1 };
+    other.push_back({ "/metadata/Planewave", { 2 }, { 30, 40 } });
+    other.push_back({ "/metadata/Planewave_pol", {}, { 1 } });
+    write(other);
+    p.thermal().density_Wm2 = 10;
+    p.materials()[1].esgm = 0;
+    check(prepareHeating(p, file, 0, &job) == HeatingStatus::Ok && job.wave.on, "heating: a plane wave is recognised");
+    h = runHeating(job);
+    check(std::fabs(h.wholeBody_Wkg / (2.0 * 0.5 * 2 * 376.730313668 * 10 / 1250) - 1) < 1e-6,
+          "heating: a plane wave is scaled to its power density");
+#endif
+}
+
+// 層構造の組織の SAR と温度上昇 (em/LayeredTissue)
+static void testLayeredTissue()
+{
+    g_file = "tissue";
+    using namespace ofd::em;
+    typedef std::complex<double> C;
+    const double PI = 3.14159265358979323846, E0 = 8.8541878128e-12, M0 = 1.25663706212e-6;
+    // 公表されている値 (900 / 2450 MHz、IFAC-CNR の計算表)
+    const auto is = [](Tissue t, double f, double er, double sg) {
+        return std::fabs(tissuePermittivity(t, f).real() / er - 1) < 1e-3
+            && std::fabs(tissueConductivity(t, f) / sg - 1) < 1.5e-3;
+    };
+    check(is(Tissue::Muscle, 900e6, 55.032, 0.94294) && is(Tissue::Muscle, 2450e6, 52.729, 1.7388)
+              && is(Tissue::Skin, 900e6, 41.405, 0.86674) && is(Tissue::Skin, 2450e6, 38.007, 1.464)
+              && is(Tissue::Fat, 900e6, 5.462, 0.051043) && is(Tissue::Fat, 2450e6, 5.2801, 0.10452),
+          "tissue: published permittivity and conductivity at 900 and 2450 MHz");
+
+    // 筋肉だけ: 指数で減る発熱の閉形式
+    LayeredExposure m;
+    m.skin_m = m.fat_m = 0;
+    m.freq_Hz = 2.45e9;
+    LayeredResult r = solveLayeredTissue(m);
+    const C k = C(0, 2 * PI * m.freq_Hz) * std::sqrt(M0 * E0 * tissuePermittivity(Tissue::Muscle, m.freq_Hz));
+    const C eta = std::sqrt(M0 / (E0 * tissuePermittivity(Tissue::Muscle, m.freq_Hz)));
+    const double z0 = std::sqrt(M0 / E0), al = 2 * k.real();
+    const double sab = m.power_Wm2 * (1 - std::norm((eta - z0) / (eta + z0)));
+    double sum = 0, worst = 0;
+    const double B = 1090 * 37e-6 / 60 * 1050 * 3617, K = 0.49, lam = std::sqrt(B / K);
+    const double coef = sab * al / (K * (lam * lam - al * al));           // T = coef e^{-al z} + A e^{-lam z}
+    const double A = -coef * (10.0 + K * al) / (10.0 + K * lam);          // K T'(0) = h T(0)
+    const auto exact = [&](double z) { return coef * std::exp(-al * z) + A * std::exp(-lam * z); };
+    for (std::size_t i = 0; i < r.z.size(); ++i) {
+        if (r.z[i] > 0.05) break;
+        worst = std::max(worst, std::fabs(r.riseSteady[i] - exact(r.z[i])));
+        sum = std::max(sum, std::fabs(r.sar[i] * 1090 / (sab * al * std::exp(-al * r.z[i])) - 1));
+    }
+    check(std::fabs(r.absorbed_Wm2 / sab - 1) < 1e-12 && sum < 1e-3,
+          "tissue: exponential SAR in a muscle half space");
+    check(r.maxRiseSteady > 0.05 && worst < 2e-3 * r.maxRiseSteady,
+          QStringLiteral("tissue: steady Pennes solution matches the closed form (%1 of %2 K)")
+              .arg(worst).arg(r.maxRiseSteady).toUtf8().constData());
+    const double side = std::cbrt(10e-3 / 1090);
+    check(std::fabs(r.sar10g / (sab * (1 - std::exp(-al * side)) / (1090 * side)) - 1) < 1e-9
+              && r.sar1g > r.sar10g, "tissue: 10 g cube average");
+
+    // 3 層: 界面の連立方程式を直に解いた値と、電力の収支
+    LayeredExposure s;
+    s.freq_Hz = 5.8e9;
+    r = solveLayeredTissue(s);
+    {
+        C g[3], n[3];
+        for (int i = 0; i < 3; ++i) {
+            const C e = E0 * tissuePermittivity(Tissue(i), s.freq_Hz);
+            g[i] = C(0, 2 * PI * s.freq_Hz) * std::sqrt(M0 * e);
+            n[i] = std::sqrt(M0 / e);
+        }
+        // 合成の反射係数を下から (Airy の漸化式)
+        const auto f = [](C a, C b) { return (b - a) / (b + a); };
+        const C p2 = std::exp(-2.0 * g[1] * s.fat_m), p1 = std::exp(-2.0 * g[0] * s.skin_m);
+        C q = f(n[1], n[2]) * p2;
+        q = (f(n[0], n[1]) + q) / (1.0 + f(n[0], n[1]) * q) * p1;
+        q = (f(z0, n[0]) + q) / (1.0 + f(z0, n[0]) * q);
+        check(std::fabs(r.reflection - std::norm(q)) < 1e-12, "tissue: reflection of three layers");
+    }
+    double heat = 0;
+    for (double q : r.layer_Wm2) heat += q;
+    check(std::fabs(r.absorbed_Wm2 - s.power_Wm2 * (1 - r.reflection)) < 1e-10
+              && std::fabs(heat - r.absorbed_Wm2) < 1e-10 && r.layer_Wm2[0] > 0 && r.layer_Wm2[1] > 0,
+          "tissue: absorbed power balance");
+    // σ|E|²/2 と電力の流れの差が同じ発熱になる (層の割り当ての確認)
+    std::size_t deep = 0;
+    while (r.z[deep] < s.skin_m + s.fat_m) ++deep;
+    const double decay = 2 * (C(0, 2 * PI * s.freq_Hz)
+        * std::sqrt(M0 * E0 * tissuePermittivity(Tissue::Muscle, s.freq_Hz))).real();
+    check(std::fabs(r.sar[deep] * 1090 / (r.layer_Wm2[2] * decay
+                        * std::exp(-decay * (r.z[deep] - s.skin_m - s.fat_m))) - 1) < 2e-3,
+          "tissue: SAR in the muscle under skin and fat");
+
+    // 脂肪と筋肉の境で、温度と熱の流れ (k dT/dz) がつながる
+    {
+        const auto side = [&](std::size_t a, int dir, double *grad) {           // 境への 2 次の外挿
+            const double x0 = r.z[a], x1 = r.z[a + dir], x2 = r.z[a + 2 * dir], x = s.skin_m + s.fat_m;
+            const double d1 = (r.riseSteady[a + dir] - r.riseSteady[a]) / (x1 - x0);
+            const double d2 = ((r.riseSteady[a + 2 * dir] - r.riseSteady[a + dir]) / (x2 - x1) - d1) / (x2 - x0);
+            *grad = d1 + d2 * (2 * x - x0 - x1);
+            return r.riseSteady[a] + d1 * (x - x0) + d2 * (x - x0) * (x - x1);
+        };
+        double gf = 0, gm = 0;
+        const double tf = side(deep - 1, -1, &gf), tm = side(deep, 1, &gm);
+        check(std::fabs(tf - tm) < 5e-4 * r.maxRiseSteady && std::fabs(0.21 * gf / (0.49 * gm) - 1) < 0.03,
+              QStringLiteral("tissue: temperature and heat flow join at the fat-muscle interface (%1 %2 K, %3)")
+                  .arg(tf).arg(tm).arg(0.21 * gf / (0.49 * gm)).toUtf8().constData());
+    }
+
+    // 時間変化: 長く待てば定常、短ければ断熱 (SAR·t/c)
+    s.time_s = 1e5;
+    r = solveLayeredTissue(s);
+    check(std::fabs(r.maxRiseTime / r.maxRiseSteady - 1) < 1e-4, "tissue: long exposure reaches steady state");
+    m.time_s = 5;
+    r = solveLayeredTissue(m);
+    std::size_t at = 0;
+    while (r.z[at] < 0.01) ++at;
+    check(std::fabs(r.riseTime[at] / (r.sar[at] * 5 / 3421) - 1) < 5e-3, "tissue: short exposure is adiabatic");
+    // 中間の時刻: 両端から離れた所では e^{−al z} の形のまま、1 つの時定数で上がる
+    // (両端の影響は e^{−72·0.07} の程度 = 0.7% が残る)
+    m.freq_Hz = 10e6;
+    m.time_s = 900;
+    r = solveLayeredTissue(m);
+    const double low = 2 * (C(0, 2 * PI * m.freq_Hz)
+        * std::sqrt(M0 * E0 * tissuePermittivity(Tissue::Muscle, m.freq_Hz))).real();
+    at = 0;
+    while (r.z[at] < 0.07) ++at;
+    const double grow = 1 - std::exp(-(B - K * low * low) / (1090 * 3421) * 900);
+    check(grow > 0.3 && grow < 0.6 && std::fabs(r.riseTime[at] / r.riseSteady[at] / grow - 1) < 1e-2,
+          QStringLiteral("tissue: perfusion time constant (%1 / %2)")
+              .arg(r.riseTime[at] / r.riseSteady[at]).arg(grow).toUtf8().constData());
+    m.freq_Hz = 200e9;
+    check(!m.valid() && !solveLayeredTissue(m).valid, "tissue: outside the range of the tissue model");
 }
 
 // ── SAR の定義式と指針値 (src/em/SarMetrics) ────────────────────────────────
@@ -19171,6 +21358,49 @@ static void testRadioPropagation()
               && !pr::coverageMapMulti(ring, 0.0, n, hr, f, grx, noise, thr).valid()
               && !pr::coverageMapMulti(ring, half, n, hr, 0.0, grx, noise, thr).valid(),
               "multiap: bad inputs yield an invalid grid");
+
+        // ── 1 点の受信 ────────────────────────────────────────────────────
+        {   // 局ごとに高さと EIRP が違う場合を、式を書き下した値と比べる
+            const std::vector<pr::AccessPoint> two = { { -60, 0, 12, 33 }, { 80, 30, 6, 27 } };
+            const double x = 10, y = -20;
+            const double p0 = 33 + grx - pr::twoRayPathLossDb(std::hypot(70.0, 20.0), 12, hr, f, refl);
+            const double p1 = 27 + grx - pr::twoRayPathLossDb(std::hypot(70.0, 50.0), 6, hr, f, refl);
+            const pr::PointReception q = pr::receptionAt(two, x, y, hr, f, grx, noise, refl, minD);
+            const double c = std::pow(10, std::max(p0, p1) / 10), i = std::pow(10, std::min(p0, p1) / 10);
+            check(q.server == (p1 > p0 ? 1 : 0) && std::fabs(q.bestDbm - std::max(p0, p1)) < 1e-9
+                      && std::fabs(q.sinrDb - 10 * std::log10(c / (i + std::pow(10, noise / 10)))) < 1e-9,
+                  "multiap: one point uses each AP's own position, height and power");
+            check(pr::receptionAt({}, 0, 0, hr, f, grx, noise).server == -1,
+                  "multiap: no AP, no server");
+        }
+        {   // 経路: 頂点を含み、道のりが折れ線の長さになる (3-4-5 の直角三角形)
+            const std::vector<pr::RoutePoint> v = { { 0, 0, 0 }, { 30, 40, 0 }, { 30, 40, 0 }, { 30, 0, 0 } };
+            const std::vector<pr::RoutePoint> s = pr::sampleRoute(v, 9);
+            bool corner = false, even = true;
+            for (std::size_t k = 0; k < s.size(); ++k) {
+                corner = corner || (s[k].x_m == 30 && s[k].y_m == 40 && std::fabs(s[k].s_m - 50) < 1e-12);
+                if (k) even = even && std::fabs(std::hypot(s[k].x_m - s[k-1].x_m, s[k].y_m - s[k-1].y_m) - 10) < 1e-9
+                              && std::fabs(s[k].s_m - s[k-1].s_m - 10) < 1e-9;
+            }
+            check(s.size() == 10 && corner && even && std::fabs(s.back().s_m - 90) < 1e-9,
+                  "route: evenly spaced, keeps the corners and measures the path");
+            check(pr::sampleRoute({ { 1, 1, 0 }, { 1, 1, 0 } }, 9).size() == 1
+                      && pr::sampleRoute({}, 9).empty(),
+                  "route: no length gives no segment");
+        }
+        {   // 座標の読み取り
+            std::vector<std::vector<double>> rows;
+            int bad = -1;
+            check(pr::parsePointRows("1, 2\r\n\n# note\n-3.5\t4e1 , 10 # c\n", 2, 4, rows, &bad)
+                      && bad == 0 && rows.size() == 2 && rows[0] == std::vector<double>({ 1, 2 })
+                      && rows[1] == std::vector<double>({ -3.5, 40, 10 }),
+                  "points: commas, blanks, tabs, comments and CRLF");
+            check(!pr::parsePointRows("1 2\n\n3 4x\n", 2, 4, rows, &bad) && bad == 3
+                      && !pr::parsePointRows("1\n", 2, 4, rows, &bad) && bad == 1
+                      && !pr::parsePointRows("1 2 3\n", 2, 2, rows, &bad) && bad == 1
+                      && !pr::parsePointRows("1 1e999\n", 2, 2, rows, &bad) && bad == 1,
+                  "points: a bad row is refused with its line number");
+        }
     }
 }
 
@@ -19474,6 +21704,152 @@ static void testBendWaveguide()
     }
 }
 
+// ── ZIP / deflate と 3MF ────────────────────────────────────────────────────
+// 圧縮側はどれも別の実装: deflate は zlib (qCompress)、plates_inch.3mf は 3MF
+// Consortium の lib3mf が書いたもの (tests/data/cad/make_plates_inch.py)。
+static QByteArray storedZip(const QVector<QPair<QString, QByteArray>> &files)
+{
+    QByteArray body, dir;
+    const auto put = [](QByteArray &d, quint32 v, int n) {
+        for (int i = 0; i < n; ++i) d.append(char((v >> (8 * i)) & 0xff));
+    };
+    for (const auto &f : files) {
+        const QByteArray name = f.first.toUtf8();
+        const quint32 at = quint32(body.size()), size = quint32(f.second.size());
+        const quint32 crc = ofd::crc32Of(f.second);
+        put(body, 0x04034b50u, 4); put(body, 20, 2); put(body, 0, 8);
+        put(body, crc, 4); put(body, size, 4); put(body, size, 4);
+        put(body, quint32(name.size()), 2); put(body, 0, 2);
+        body += name + f.second;
+        put(dir, 0x02014b50u, 4); put(dir, 20, 2); put(dir, 20, 2); put(dir, 0, 8);
+        put(dir, crc, 4); put(dir, size, 4); put(dir, size, 4);
+        put(dir, quint32(name.size()), 2); put(dir, 0, 12); put(dir, at, 4);
+        dir += name;
+    }
+    QByteArray end;
+    put(end, 0x06054b50u, 4); put(end, 0, 4);
+    put(end, quint32(files.size()), 2); put(end, quint32(files.size()), 2);
+    put(end, quint32(dir.size()), 4); put(end, quint32(body.size()), 4); put(end, 0, 2);
+    return body + dir + end;
+}
+
+static void testMesh3mf(const QString &dataDir)
+{
+    using namespace ofd;
+    g_file = "mesh-3mf";
+
+    // ── deflate: zlib が書いたものを戻す ──
+    {
+        QByteArray noise, text, runs;
+        quint32 s = 12345;
+        for (int i = 0; i < 70000; ++i) { s = s * 1664525u + 1013904223u; noise.append(char(s >> 24)); }
+        for (int i = 0; i < 9000; ++i) text += "<vertex x=\"" + QByteArray::number(i * 0.37) + "\"/>";
+        runs = QByteArray(100000, 'a');          // 距離 1 の重なった写し
+        bool ok = true;
+        for (const QByteArray &d : { QByteArray(), QByteArray("x"), noise, text, runs })
+            for (const int level : { 0, 1, 6, 9 }) {
+                const QByteArray z = qCompress(d, level);
+                if (d.isEmpty()) continue;       // qCompress は空を特別扱いする
+                QByteArray out;
+                const QByteArray raw = z.mid(6, z.size() - 10);
+                ok = ok && inflateRaw(raw, d.size(), &out) && out == d;
+                ok = ok && !inflateRaw(raw, d.size() - 1, &out) && !inflateRaw(raw, d.size() + 1, &out)
+                        && !inflateRaw(raw.left(raw.size() / 2), d.size(), &out);
+            }
+        check(ok, "zip: inflates what zlib wrote, and rejects a wrong size or truncated data");
+        check(crc32Of("123456789") == 0xcbf43926u, "zip: the CRC-32 check value");
+    }
+
+    // ── 本物の 3MF (deflate + ZIP64 の追加欄、inch) ──
+    {
+        const QString path = dataDir + "/cad/plates_inch.3mf";
+        const double in = 0.0254, in3 = in * in * in;
+        ImportedMesh m;
+        QString err;
+        check(MeshImporter::load(path, m, &err), qPrintable("3mf: loads the lib3mf file " + err));
+        check(m.inMetres && m.numTriangles == 48, "3mf: 4 boxes, in metres");
+        check(std::fabs(meshSignedVolume(m) / (19.0 * in3) - 1.0) < 1e-6,
+              "3mf: volume 19 in^3 (the mirrored copy still faces outwards)");
+        const double box[6] = { -2, 0, 0, 1, 10, 11 };
+        bool same = true;
+        for (int i = 0; i < 6; ++i) same = same && std::fabs(m.bbox[i] - box[i] * in) < 1e-7;
+        check(same, "3mf: item and component transforms are applied in the right order");
+        check(m.groupNames == QStringList({ "base", "assy/base", "assy/base #2",
+                                            "mixed [green]", "mixed [copper]" })
+              && m.hasGroups(), "3mf: one part per placed object and colour");
+        const QRgb cu = 0xffb87333u, gr = 0xff008000u;
+        check(m.groupColors == QVector<QRgb>({ cu, cu, cu, gr, cu }), "3mf: part colours");
+        const ImportedMesh mir = subMeshOfGroup(m, 2);
+        check(std::fabs(meshSignedVolume(mir) / (6.0 * in3) - 1.0) < 1e-6
+              && std::fabs(mir.bbox[1] - 9 * in) < 1e-7 && std::fabs(mir.bbox[4] - 10 * in) < 1e-7,
+              "3mf: the mirrored part sits where it should");
+        check(subMeshOfGroup(m, 3).numTriangles == 4, "3mf: triangle colours override the object's");
+        check(m.notes.size() == 1 && m.notes[0].contains("1 support"), "3mf: says what it skipped");
+    }
+
+    // ── 手で組んだもの: 別ファイル参照と、断るべきもの ──
+    QTemporaryDir dir;
+    const QByteArray rels = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/"
+        "relationships\"><Relationship Target=\"/3D/a.model\" Id=\"r\" Type=\"http://schemas."
+        "microsoft.com/3dmanufacturing/2013/01/3dmodel\"/></Relationships>";
+    const QByteArray core = "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" "
+        "xmlns:q=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\" ";
+    const QByteArray tet = "<object id=\"7\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/>"
+        "<vertex x=\"3\" y=\"0\" z=\"0\"/><vertex x=\"0\" y=\"3\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"2\"/>"
+        "</vertices><triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/>"
+        "<triangle v1=\"1\" v2=\"2\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/></triangles></mesh></object>";
+    const auto model = [&](const QByteArray &attr, const QByteArray &res, const QByteArray &build) {
+        return "<model " + core + attr + "><resources>" + res + "</resources><build>" + build + "</build></model>";
+    };
+    const auto load = [&](const QVector<QPair<QString, QByteArray>> &files, ImportedMesh *m, QString *err) {
+        const QString p = dir.filePath("t.3mf");
+        QFile f(p);
+        if (!f.open(QIODevice::WriteOnly)) return false;
+        f.write(storedZip(files));
+        f.close();
+        return MeshImporter::load(p, *m, err);
+    };
+    ImportedMesh m;
+    QString err;
+    check(load({ { "_rels/.rels", rels }, { "3D/a.model", model("", tet, "<item objectid=\"7\"/>") } }, &m, &err)
+          && std::fabs(meshSignedVolume(m) / 3e-9 - 1.0) < 1e-6 && !m.hasGroups() && m.groupNames.isEmpty(),
+          "3mf: without a unit the lengths are millimetres; one part means no part list");
+    check(load({ { "_rels/.rels", rels },
+                 { "3D/a.model", model("requiredextensions=\"q\"",
+                       "<object id=\"7\"><components><component q:path=\"/3D/Sub/b.model\" objectid=\"7\"/>"
+                       "</components></object>", "<item objectid=\"7\"/>") },
+                 { "3D/Sub/B.model", model("unit=\"centimeter\"", tet, "") } }, &m, &err)
+          && std::fabs(meshSignedVolume(m) / 3e-6 - 1.0) < 1e-6,
+          "3mf: an object in another model part, with that part's own unit");
+    const auto rejects = [&](const QByteArray &x, const char *word) {
+        const bool ok = load({ { "_rels/.rels", rels }, { "3D/a.model", x } }, &m, &err);
+        return !ok && err.contains(QLatin1String(word)) && m.numTriangles == 0;
+    };
+    check(rejects(model("xmlns:b=\"http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02\" "
+                        "requiredextensions=\"b\"", tet, "<item objectid=\"7\"/>"), "beamlattice"),
+          "3mf: a required extension that carries geometry is refused by name");
+    check(rejects(model("unit=\"parsec\"", tet, "<item objectid=\"7\"/>"), "unit"), "3mf: unknown unit");
+    check(rejects(model("", tet, "<item objectid=\"8\"/>"), "object 8"), "3mf: missing object");
+    check(rejects(model("", tet, "<item objectid=\"7\" transform=\"1 0 0 0 1 0 0 0 1 0 0\"/>"), "reference"),
+          "3mf: a transform needs 12 numbers");
+    check(rejects(model("", QByteArray(tet).replace("v3=\"1\"", "v3=\"4\""), "<item objectid=\"7\"/>"),
+                  "missing vertex"), "3mf: vertex index out of range");
+    check(rejects(model("", "<object id=\"1\"><components><component objectid=\"1\"/></components></object>",
+                        "<item objectid=\"1\"/>"), "nested"), "3mf: an object that contains itself");
+    check(rejects("<!DOCTYPE model>" + model("", tet, "<item objectid=\"7\"/>"), "DTD"), "3mf: no DTD");
+    check(rejects(model("", tet, ""), "build"), "3mf: nothing placed");
+    check(rejects(model("", tet, "<item objectid=\"7\"/>").chopped(9), "line"), "3mf: truncated XML");
+    {
+        QByteArray z = storedZip({ { "a.txt", "hello" } });
+        ZipReader r;
+        QByteArray out;
+        check(r.open(z) && r.read("A.TXT", &out) && out == "hello", "zip: names ignore case");
+        check(!r.open(z.chopped(5), &err), "zip: truncated file");
+        z[z.indexOf("hello")] = 'j';
+        check(r.open(z) && !r.read("a.txt", &out, &err) && err.contains("checksum"), "zip: checksum mismatch");
+    }
+}
+
 // ── 取込メッシュの位相・幾何検査 (io/MeshDiagnostics) ───────────────────────
 // ── メッシュ取込: STL / OBJ / PLY (io/MeshImporter) ─────────────────────────
 // 同じ形状 (z=0 平面の 1×1 正方形 = 三角形 2 枚・面積 1) を 3 形式で書き、
@@ -19510,8 +21886,8 @@ static void testMeshImporterFormats()
         const QStringList ext = MeshImporter::supportedExtensions();
         check(ext.contains("stl") && ext.contains("obj") && ext.contains("ply"),
               "meshimp: stl / obj / ply are advertised as supported");
-        check(!ext.contains("3mf") && !ext.contains("step"),
-              "meshimp: unsupported formats are not advertised");
+        check(ext.contains("3mf") && !ext.contains("step"),
+              "meshimp: 3mf is advertised, CAD formats are not");
         const QString filt = MeshImporter::fileDialogFilter();
         check(filt.contains("*.obj") && filt.contains("*.ply"),
               "meshimp: the dialog filter lists the new formats");
@@ -20968,8 +23344,152 @@ static void testReflection()
     }
 }
 
+// 電源線の伝導雑音 (em/ConductedEmission)。2 線の回路を節点方程式で解いた値と比べる
+static void testConductedEmission()
+{
+    g_file = "conducted";
+    using namespace ofd::em;
+    typedef std::complex<double> C;
+    const double PI = 3.14159265358979323846;
+    ConverterNoise s;
+    s.ldm_H = 47e-6;
+    s.lcm_H = 3e-3;
+    s.cy_F = 2.2e-9;
+    // 節点 p, n (電源側の 2 線)。各線は結合したチョークと AMN を通って大地へ
+    const auto solve = [&](double f, bool cm) {
+        const C jw(0, 2 * PI * f), zl = 50.0 * (jw * 50e-6) / (50.0 + jw * 50e-6);
+        // 線ごとの枝: 自己 L = Lcm + Ldm/2、相互 M = Lcm。電流 = Y V
+        const C z = jw * (s.lcm_H + 0.5 * s.ldm_H) + zl, m = jw * s.lcm_H, det = z * z - m * m;
+        const C cx = 1.0 / (s.esr_ohm + jw * s.esl_H + 1.0 / (jw * s.cx_F));
+        const C cp = cm ? 0.5 * jw * s.strayC_F : C(0);          // 浮遊容量は 2 線に半分ずつ
+        const C a = z / det + cx + jw * s.cy_F + cp, b = -m / det - cx;
+        ClockSource w;
+        w.freq_Hz = s.freq_Hz; w.rise_s = s.rise_s; w.duty = s.duty;
+        w.current_A = cm ? s.voltage_V : s.current_A;
+        const C src = clockHarmonic(w, int(std::lround(f / s.freq_Hz)));
+        const C ip = cm ? src * cp : src, in = cm ? src * cp : -src;
+        const C d = a * a - b * b, vp = (a * ip - b * in) / d, vn = (a * in - b * ip) / d;
+        return std::abs((z * vp - m * vn) / det * zl) * std::sqrt(0.5) * 1e6;
+    };
+    double worst = 0;
+    const std::vector<ConductedLevel> l = conductedEmission(s, 150e3);
+    for (const ConductedLevel &r : l)
+        worst = std::max({ worst, std::fabs(r.dm_uV / solve(r.freq_Hz, false) - 1),
+                           std::fabs(r.cm_uV / solve(r.freq_Hz, true) - 1) });
+    check(l.size() == 299 && l.front().n == 2 && l.back().n == 300 && worst < 1e-7,
+          QStringLiteral("conducted: matches the nodal solution of the two-wire circuit (%1)")
+              .arg(worst).toUtf8().constData());
+    check(std::fabs(l[5].cmCurrent_uA * std::abs(amnImpedance(l[5].freq_Hz)) / 2 / l[5].cm_uV - 1) < 1e-12
+              && l[5].total_uV == l[5].dm_uV + l[5].cm_uV,
+          "conducted: probe current and total");
+    check(std::fabs(std::abs(amnImpedance(150e3)) - 34.28) < 0.05 && std::abs(amnImpedance(30e6)) > 49.9,
+          "conducted: AMN impedance");
+    s.freq_Hz = 5e3;
+    check(!s.valid() && conductedEmission(s, 150e3).empty(), "conducted: slow switching is refused");
+
+    double qp = 0, av = 0;
+    const auto is = [&](emc::EmClass c, double f, double q, double a) {
+        return conductedLimits(c, f, &qp, &av) && std::fabs(qp - q) < 1e-9 && std::fabs(av - a) < 1e-9;
+    };
+    using emc::EmClass;
+    check(is(EmClass::B, 0.15, 66, 56) && is(EmClass::B, std::sqrt(0.075), 61, 51) && is(EmClass::B, 0.5, 56, 46)
+              && is(EmClass::B, 5, 56, 46) && is(EmClass::B, 5.01, 60, 50) && is(EmClass::B, 30, 60, 50)
+              && is(EmClass::A, 0.15, 79, 66) && is(EmClass::A, 0.5, 73, 60) && is(EmClass::A, 30, 73, 60)
+              && !conductedLimits(EmClass::A, 0.14, &qp, &av) && !conductedLimits(EmClass::A, 30.1, &qp, &av),
+          "conducted: CISPR 32 mains limits");
+}
+
 // ── 遠方界 → 放射妨害波レベル (em/RadiatedEmission) ─────────────────────────
 // 判定値は EIRP からの標準式 E = √(30·G·P)/d を手計算したもの。
+// クロックの高調波の放射 (教科書の数値と、波形・電流分布の数値積分)
+static void testClockEmission()
+{
+    g_file = "clockemission";
+    using namespace ofd::em;
+    const double PI = 3.14159265358979323846, c0 = 2.99792458e8, eta = 376.730313668;
+    ClockSource c;
+    c.freq_Hz = 50e6;
+    c.current_A = 1.0;
+    c.rise_s = 3e-9;
+    c.duty = 0.35;
+    double worst = 0;
+    for (int n : { 1, 2, 3, 7, 20 }) {
+        std::complex<double> sum = 0;
+        const int N = 200000;
+        const double tr = c.rise_s * c.freq_Hz;             // 周期を 1 とする
+        for (int k = 0; k < N; ++k) {
+            const double t = (k + 0.5) / N;
+            const double v = t < tr ? t / tr : t < c.duty ? 1.0 : t < c.duty + tr ? 1 - (t - c.duty) / tr : 0.0;
+            sum += v * std::exp(std::complex<double>(0, -2 * PI * n * t)) / double(N);
+        }
+        worst = std::max(worst, std::fabs(2 * std::abs(sum) - clockHarmonic(c, n)));
+    }
+    check(worst < 1e-8, "clockemission: harmonics match the integral of the waveform");
+    c.rise_s = 8e-9;
+    check(!c.valid() && clockHarmonic(c, 1) == 0.0, "clockemission: a rise longer than the pulse is refused");
+
+    // 線の係数: 電流分布から出した遠方界の最大
+    const auto far = [&](double L, bool standing) {         // λ = 1
+        double best = 0;
+        for (int i = 1; i <= 900; ++i) {
+            const double th = 0.5 * PI * i / 900;
+            std::complex<double> f = 0;
+            const int N = 2000;
+            for (int k = 0; k < N; ++k) {
+                const double z = L * ((k + 0.5) / N - 0.5);
+                const double I = standing ? std::sin(2 * PI * (0.5 * L - std::fabs(z))) : 1.0;
+                f += I * std::exp(std::complex<double>(0, 2 * PI * z * std::cos(th))) * (L / N);
+            }
+            best = std::max(best, PI * std::sin(th) * std::abs(f));
+        }
+        return best;
+    };
+    check(std::fabs(wireRadiationFactor(0.05, 1) / far(0.05, false) - 1) < 1e-5
+              && std::fabs(wireRadiationFactor(0.5, 1) / far(0.5, true) - 1) < 1e-5
+              && std::fabs(wireRadiationFactor(1.0, 1) / far(1.0, true) - 1) < 1e-4
+              && std::fabs(wireRadiationFactor(3.3, 1) / far(3.3, true) - 1) < 1e-3
+              && wireRadiationFactor(0.4, 1) == 1.0,
+          "clockemission: wire factor from the current distribution");
+
+    // 有名な例: 50 MHz・1 m のケーブルに 5 μA で、3 m 先 (床の反射 2 倍) が約 100 μV/m
+    ClockEmissionSetup s;
+    s.clock.freq_Hz = 50e6;
+    s.board = false;
+    const auto cable = clockEmission(s, 1);
+    check(cable.size() == 1 && std::fabs(2 * std::sqrt(2.0) * cable[0].cable_uVm - 4e-7 * PI * 50e6 * 5e-6 / 3 * 1e6) < 1e-2,
+          "clockemission: 5 uA on a 1 m cable");
+    // 小さいループ: η k² I A / 4πr
+    s.board = true;
+    s.cable = false;
+    s.traceLength_m = 0.02;
+    s.traceGap_m = 1e-3;
+    const auto loop = clockEmission(s, 9);
+    double err = 0;
+    for (const HarmonicLevel &h : loop) {
+        if (h.n % 2 == 0) continue;
+        const double k = 2 * PI * h.freq_Hz / c0;
+        const double want = eta * k * k * clockHarmonic(s.clock, h.n) * 2e-5 / (4 * PI * 3) / std::sqrt(2.0) * 1e6;
+        err = std::max(err, std::fabs(h.board_uVm / want - 1));
+    }
+    check(loop.size() == 9 && err < 1e-4 && loop[1].board_uVm < 1e-9 * loop[0].board_uVm,
+          "clockemission: a small loop follows the f^2 formula and even harmonics vanish at 50 %");
+    s.enclosure = true;
+    s.slitLength_m = 0.1;
+    const auto box = clockEmission(s, 9);
+    check(std::fabs(20 * std::log10(loop[2].board_uVm / box[2].board_uVm)
+                    - 20 * std::log10(c0 / 150e6 / 0.2)) < 1e-9,
+          "clockemission: the enclosure takes off the slit shielding");
+    s.cable = true;
+    const auto both = clockEmission(s, 5);
+    check(std::fabs(both[4].total_uVm - both[4].board_uVm - both[4].cable_uVm) < 1e-12
+              && std::fabs(both[4].cable_uVm / both[0].cable_uVm
+                           / (clockHarmonic(s.clock, 5) / clockHarmonic(s.clock, 1))
+                           - wireRadiationFactor(1, c0 / 250e6) / wireRadiationFactor(1, c0 / 50e6)) < 1e-9,
+          "clockemission: the cable current follows the clock spectrum");
+    s.distance_m = 0;
+    check(clockEmission(s, 5).empty(), "clockemission: no distance, no answer");
+}
+
 static void testRadiatedEmission()
 {
     using namespace ofd::em;
@@ -22047,6 +24567,80 @@ static void testAnalysisGroups()
     }
 }
 
+// ── 公差タブの要因表の編集 (.ofdx "tolerance.sources") ──────────────────────
+static void testToleranceSources()
+{
+    g_file = "tolerance-sources";
+
+    // 1) 既定は空 — .ofd も .ofdx もキーを書かない (従来の出力のまま)
+    {
+        Project p;
+        check(p.toleranceSources().isEmpty(), "tolsrc: default list is empty");
+        const QString base = OfdIO::serialize(p);
+        ToleranceSource t;
+        t.domain = "em"; t.key = "tol_i_epsr"; t.center = 0.1; t.spread = 0.2;
+        p.toleranceSources().push_back(t);
+        check(OfdIO::serialize(p) == base, "tolsrc: edits keep .ofd output byte-identical");
+
+        QTemporaryFile empty;
+        empty.setFileTemplate(QDir::tempPath() + "/ofdx_tol_empty_XXXXXX.ofdx");
+        if (empty.open()) {
+            Project q;
+            check(OfdxIO::save(empty.fileName(), q), "tolsrc empty ofdx save");
+            QFile jf(empty.fileName());
+            check(jf.open(QIODevice::ReadOnly), "tolsrc empty ofdx reopen");
+            const QJsonObject root = QJsonDocument::fromJson(jf.readAll()).object();
+            check(!root.contains("tolerance"), "tolsrc: no tolerance key when nothing is edited");
+        }
+    }
+    // 2) ラウンドトリップ
+    {
+        Project p1;
+        ToleranceSource a;
+        a.domain = "em"; a.key = "tol_i_epsr"; a.enabled = true; a.center = 0.02; a.spread = 0.07;
+        ToleranceSource b;
+        b.domain = "acoustic"; b.key = "tol_i_room"; b.enabled = false; b.center = -1.5; b.spread = 3.0;
+        p1.toleranceSources() = { a, b };
+        QTemporaryFile f;
+        f.setFileTemplate(QDir::tempPath() + "/ofdx_tol_XXXXXX.ofdx");
+        if (f.open()) {
+            check(OfdxIO::save(f.fileName(), p1), "tolsrc ofdx save");
+            Project p2;
+            check(OfdxIO::load(f.fileName(), p2), "tolsrc ofdx load");
+            const QVector<ToleranceSource> &r = p2.toleranceSources();
+            check(r.size() == 2 && r[0].domain == "em" && r[0].key == "tol_i_epsr"
+                      && r[0].enabled && nearlyEq(r[0].center, 0.02) && nearlyEq(r[0].spread, 0.07)
+                      && r[1].domain == "acoustic" && r[1].key == "tol_i_room" && !r[1].enabled
+                      && nearlyEq(r[1].center, -1.5) && nearlyEq(r[1].spread, 3.0),
+                  "tolsrc: rows round-trip");
+            QFile jf(f.fileName());
+            check(jf.open(QIODevice::ReadOnly), "tolsrc ofdx reopen");
+            const QJsonObject root = QJsonDocument::fromJson(jf.readAll()).object();
+            check(root.value("tolerance").toObject().value("sources").toArray().size() == 2
+                      && root.contains("optical") && root.contains("acoustic"),
+                  "tolsrc: tolerance.sources written next to the existing sections");
+        }
+    }
+    // 3) 旧 .ofdx (tolerance キー無し) を読むと空のまま。clear() でも空に戻る
+    {
+        Project p;
+        ToleranceSource t;
+        t.domain = "em"; t.key = "x";
+        p.toleranceSources().push_back(t);
+        p.clear();
+        check(p.toleranceSources().isEmpty(), "tolsrc: clear() drops the edits");
+        QTemporaryFile old;
+        old.setFileTemplate(QDir::tempPath() + "/ofdx_tol_old_XXXXXX.ofdx");
+        if (old.open()) {
+            old.write("{ \"schemaVersion\": \"1.0\", \"domain\": \"em\" }");
+            old.flush();
+            Project q;
+            check(OfdxIO::load(old.fileName(), q) && q.toleranceSources().isEmpty(),
+                  "tolsrc: a legacy .ofdx without the key leaves the list empty");
+        }
+    }
+}
+
 // ── メッシュ細分化領域 (.ofdx "geometry.refine_regions") ────────────────────
 static void testRefineRegions()
 {
@@ -22710,6 +25304,33 @@ static void testMeshRefine()
         zero.divs  = { 0 };
         check(!refineAxis(zero, {}).valid,
               "meshrefine: a zero-division axis is rejected");
+    }
+
+    // ── 精度スライダ → メッシュ (refineToMaxSpacing) ─────────────────────
+    {
+        MeshAxis two;
+        two.nodes = { 0.0, 0.1, 0.3 };
+        two.divs  = { 10, 4 };   // セル幅 0.01 と 0.05
+        // 0.02 以下へ: 細かい方 (0.01) は残し、粗い方を 0.2/0.02 = 10 分割へ
+        const MeshRefineResult r = refineToMaxSpacing(two, 0.02);
+        check(r.valid && r.axis.nodes == two.nodes
+                  && r.axis.divs == QVector<int>({ 10, 10 })
+                  && r.cellsBefore == 14 && r.cellsAfter == 20 && r.spansApplied == 1,
+              "meshrefine: max spacing refines only the coarse segment, nodes kept");
+        check(std::fabs(r.maxStepRatio - 2.0) < 1e-12
+                  && std::fabs(r.minSpacingAfter - 0.01) < 1e-15,
+              "meshrefine: max spacing reports the neighbour ratio and smallest cell");
+        // 割り切れる長さで 1 つ余分に増えない (0.1 / 0.01 は浮動小数で 10.000…2)
+        check(refineToMaxSpacing(uni, 0.1).axis.divs == QVector<int>({ 10 })
+                  && refineToMaxSpacing(two, 0.01).axis.divs == QVector<int>({ 10, 20 }),
+              "meshrefine: an exact division does not add a cell");
+        // 既に十分細かければ入力のまま (ビット等価)、粗くはしない
+        check(sameAxis(refineToMaxSpacing(two, 0.5).axis, two)
+                  && refineToMaxSpacing(two, 0.5).cellsAfter == 14,
+              "meshrefine: max spacing never coarsens");
+        check(!refineToMaxSpacing(two, 0.0).valid && !refineToMaxSpacing(two, -1).valid
+                  && !refineToMaxSpacing(MeshAxis(), 0.01).valid,
+              "meshrefine: max spacing rejects a non-positive spacing or empty axis");
     }
 }
 
@@ -23991,6 +26612,568 @@ static void testFar1dRcs()
     }
 }
 
+// ── 切断面の点と方向 / 偏波散乱行列 (io/KernelResultReader, kernel/PolarimetricRcs) ──
+static void testPolarimetricRcs()
+{
+    g_file = "polarimetric";
+    // 0°, 10°, … 360° の面。値は点の番号にして、どの点を読んだか分かるようにする
+    const auto cut = [](const char *plane, double step) {
+        FarPattern p;
+        p.plane = QString::fromLatin1(plane);
+        p.freqHz = 3e9;
+        for (int i = 0; i * step <= 360.0 + 1e-9; ++i) {
+            p.deg.push_back(i * step);
+            p.eAbsDb.push_back(i);
+            p.eThetaDb.push_back(-i);
+            p.ePhiDb.push_back(-100 - i);
+            p.eThetaDeg.push_back(0);
+            p.ePhiDeg.push_back(0);
+        }
+        return p;
+    };
+    const auto at = [](const FarPattern &p, double t, double f, bool *b = nullptr) {
+        return KernelResultReader::farCutIndexAt(p, t, f, b);
+    };
+    bool ok = false;
+    // Z 面の角度は φ (同梱の sphere.ofd がこの形: 入射 θ 90, φ 0)
+    check(at(cut("Z-plane", 10), 90, 0, &ok) == 0 && ok,
+          "polar: on the Z plane the angle is phi, not theta");
+    check(at(cut("Z-plane", 10), 90, 250) == 25 && at(cut("Z-plane", 10), 60, 0) == -1,
+          "polar: the Z plane only reaches theta 90");
+    // X / Y 面は 180° を越えると反対側の φ
+    check(at(cut("X-plane", 10), 30, 90) == 3 && at(cut("X-plane", 10), 30, 270) == 33
+              && at(cut("X-plane", 10), 30, 0) == -1,
+          "polar: the X plane covers phi 90 and 270");
+    check(at(cut("Y-plane", 10), 30, 0) == 3 && at(cut("Y-plane", 10), 30, 180) == 33,
+          "polar: the Y plane covers phi 0 and 180");
+    check(at(cut("V-plane (phi = 33.00[deg])", 10), 60, 33) == 6
+              && at(cut("V-plane (phi = 33.00[deg])", 10), 60, 213) == 30,
+          "polar: the V plane uses its own phi");
+    check(at(cut("H-plane (theta = 60.00[deg])", 10), 60, 40) == 4
+              && at(cut("H-plane (theta = 60.00[deg])", 10), 70, 40) == -1,
+          "polar: the H plane uses its own theta");
+    check(at(cut("Y-plane", 10), 34, 0) == -1 && at(cut("Y-plane", 10), 30.6, 0) == 3,
+          "polar: only points within 1 degree count");
+    check(at(cut("?-plane", 10), 0, 0) == -1 && at(cut("V-plane", 10), 0, 0) == -1,
+          "polar: an unreadable plane name yields nothing");
+    // 極 (θ = 0) は方向が同じでも、面の φ で θ / φ 成分の向きが変わる
+    check(at(cut("X-plane", 10), 0, 0, &ok) == 0 && !ok,
+          "polar: at the pole another plane has a rotated basis");
+    check(at(cut("Y-plane", 10), 0, 0, &ok) == 0 && ok,
+          "polar: at the pole the matching plane is fine");
+
+    // 実行用の複製: 入射方向を通る V 面 1 本、標本に θ が乗る、正規化なし
+    Project p;
+    p.planewave().enabled = true;
+    p.planewave().theta = 62.5;
+    p.planewave().phi = 33.0;
+    p.post().far1dNorm = true;
+    p.post().far2d = true;
+    p.general().hasF2 = true;
+    p.feeds().clear();
+    check(polarimetricBlock(p) == PolRunBlock::Ok, "polar: a plane-wave problem can run");
+    const SweepConfig cfg = polarimetricSweep();
+    check(cfg.samples.size() == 2 && bool(cfg.prepare), "polar: two runs, V then H");
+    cfg.prepare(p);
+    check(p.post().far1d.size() == 1 && p.post().far1d[0].dir == QLatin1Char('V')
+              && p.post().far1d[0].angle == 33.0 && p.post().far1d[0].div == 144
+              && !p.post().far1dNorm && !p.post().far2d,
+          "polar: one V cut that samples the incidence angle exactly");
+    SweepRunner::applySample(p, cfg.columns, cfg.samples[0]);
+    const int pv = p.planewave().pol;
+    SweepRunner::applySample(p, cfg.columns, cfg.samples[1]);
+    check(pv == 1 && p.planewave().pol == 2 && p.planewave().theta == 62.5,
+          "polar: only the polarisation changes between the runs");
+    p.planewave().theta = 0.0123;
+    preparePolarimetricRun(p);
+    check(p.post().far1d[0].div == 3600, "polar: an odd angle uses the finest cut");
+
+    // 受信・送信の割り当て: V 送信の φ 成分が HV、H 送信の θ 成分が VH
+    QVector<SweepResult> rs(2);
+    for (int k = 0; k < 2; ++k) {
+        rs[k].ok = true;
+        FarPattern f = cut("V-plane (phi = 33.00[deg])", 10);
+        f.eThetaDb[6] = k ? -30 : -10;
+        f.ePhiDb[6]   = k ? 0 : -20;
+        f.eThetaDeg[6] = k ? 20 : 10;
+        f.ePhiDeg[6]   = k ? 170 : -100;
+        rs[k].patterns.push_back(f);
+    }
+    const QVector<PolMatrix> m = polarimetricMatrix(rs, 60, 33);
+    check(m.size() == 1 && qAbs(m[0].vv - 0.1) < 1e-12 && qAbs(m[0].hv - 0.01) < 1e-12
+              && qAbs(m[0].vh - 0.001) < 1e-12 && qAbs(m[0].hh - 1.0) < 1e-12,
+          "polar: receive/transmit elements land in the right cells");
+    // S = −jF、V の向きは −θ̂
+    check(qAbs(m[0].vvDeg - 100) < 1e-9 && qAbs(m[0].vhDeg - 110) < 1e-9
+              && qAbs(m[0].hvDeg - 170) < 1e-9 && qAbs(m[0].hhDeg - 80) < 1e-9,
+          "polar: phases use the same V and H for transmit and receive");
+    {
+        // 領域の中心が入射側へ λ/8 なら、原点基準の F から 45° 戻す
+        const double lam = 2.99792458e8 / m[0].freqHz, pi = std::acos(-1.0);
+        const double st = std::sin(pi / 3), f33 = 33 * pi / 180;
+        const std::array<double, 3> c { st * std::cos(f33) * lam / 8,
+                                        st * std::sin(f33) * lam / 8, 0.5 * lam / 8 };
+        const QVector<PolMatrix> q = polarimetricMatrix(rs, 60, 33, c);
+        check(q.size() == 1 && qAbs(q[0].vvDeg - 55) < 1e-9 && q[0].vv == m[0].vv,
+              "polar: the phase reference moves to the domain centre");
+    }
+    check(polarimetricMatrix(rs, 60, 120).isEmpty(),
+          "polar: no matrix when the cut misses the direction");
+    rs[1].ok = false;
+    check(polarimetricMatrix(rs, 60, 33).isEmpty(),
+          "polar: one failed run leaves no half matrix");
+    p.general().pbcX = true;
+    check(polarimetricBlock(p) == PolRunBlock::Periodic,
+          "polar: refuses periodic boundaries");
+    p.general().pbcX = false;
+    // 断る理由
+    p.general().hasF2 = false;
+    check(polarimetricBlock(p) == PolRunBlock::NoFreq2, "polar: needs frequency2");
+    p.feeds().push_back(Feed());
+    check(polarimetricBlock(p) == PolRunBlock::HasFeed, "polar: refuses feed points");
+    p.planewave().enabled = false;
+    check(polarimetricBlock(p) == PolRunBlock::NoPlaneWave, "polar: needs a plane wave");
+}
+
+// ── 消散・散乱・吸収断面積 (kernel/ScatterCrossSections) ─────────────────────
+static void testCrossSections()
+{
+    g_file = "crosssections";
+    const double pi = std::acos(-1.0), f = 1e9, k = 2.0 * pi * f / 2.99792458e8;
+    // 前方の振幅 F = 0.3 e^{j30°} (入射電界の向き)。σ_ext = √(4π)/k · 0.3·cos30°
+    const double amp = 0.3, ph = 30.0;
+    const double want = std::sqrt(4.0 * pi) / k * amp * std::cos(ph * pi / 180.0);
+    const auto cutAt = [&](const char *plane, double deg, double eT, double eP,
+                           double extraDeg) {
+        FarPattern c;
+        c.plane = QString::fromLatin1(plane);
+        c.freqHz = f;
+        for (double d : { 0.0, deg }) {
+            c.deg.push_back(d);
+            c.eAbsDb.push_back(0.0);
+            // 符号は位相に入れる (dB は大きさだけ)
+            c.eThetaDb.push_back(eT == 0 ? -300 : 20 * std::log10(std::fabs(eT)));
+            c.ePhiDb.push_back(eP == 0 ? -300 : 20 * std::log10(std::fabs(eP)));
+            c.eThetaDeg.push_back(ph + extraDeg + (eT < 0 ? 180 : 0));
+            c.ePhiDeg.push_back(ph + extraDeg + (eP < 0 ? 180 : 0));
+        }
+        return c;
+    };
+    // 散乱: σ = A ((1 + cosθ)² + cos⁶θ)(1 + 0.5 cosφ)。平均は A (4/3 + 1/7)。
+    // 6 次は θ を 6 分割した格子で厳密に出る最高の次数
+    FieldMap m;
+    m.freqHz = f;
+    m.rows = 7;
+    m.cols = 9;
+    for (int i = 0; i < m.rows; ++i)
+        for (int j = 0; j < m.cols; ++j) {
+            const double c = std::cos(pi * i / 6);
+            const double v = 0.01 * ((1 + c) * (1 + c) + std::pow(c, 6)) * (1 + 0.5 * std::cos(2 * pi * j / 8));
+            m.values.push_back(v > 0 ? 10 * std::log10(v) : -300.0);
+        }
+    const double sca = 0.01 * (4.0 / 3.0 + 1.0 / 7.0);
+    CrossSectionSetup in;
+    in.theta = 50;
+    in.phi = 20;
+    const char *v20 = "V-plane (phi = 20.00[deg])";
+    // V 入射: 前方 (θ = 180 + 50 の側) の θ̂ は入射電界と同じ向き
+    QVector<CrossSections> r = crossSections({ cutAt(v20, 230, amp, 0, 0) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext - want) < 1e-12,
+          "cs: extinction from the forward amplitude, V incidence");
+    check(r.size() == 1 && qAbs(r[0].sca - sca) < 1e-14,
+          "cs: the sphere mean is exact on a coarse grid");
+    check(r.size() == 1 && qAbs(r[0].abs - (want - sca)) < 1e-12
+              && r[0].absResolved(), "cs: absorption is the difference");
+    in.pol = 2;
+    r = crossSections({ cutAt(v20, 230, 0, amp, 0) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext - want) < 1e-12,
+          "cs: extinction for H incidence");
+    r = crossSections({ cutAt(v20, 230, amp, 0, 0) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext) < 1e-12 && !r[0].absResolved(),
+          "cs: the cross-polar forward amplitude does not count");
+    // Z 面 (θ 90, φ 0 入射) では θ̂ が入射電界と逆向き
+    in = CrossSectionSetup();
+    in.theta = 90;
+    r = crossSections({ cutAt("Z-plane", 180, -amp, 0, 0) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext - want) < 1e-12,
+          "cs: the sign follows the basis of the cut");
+    // 領域の中心が x = 0.1: 前方 −x の遠方界は原点基準で −k·0.1 だけ遅れる
+    in.center[0] = 0.1;
+    r = crossSections({ cutAt("Z-plane", 180, -amp, 0, -k * 0.1 * 180 / pi) }, { m }, in);
+    check(r.size() == 1 && qAbs(r[0].ext - want) < 1e-9,
+          "cs: an off-centre domain gives the same extinction");
+    // 揃わない入力では数字を作らない
+    FarPattern bare = cutAt("Z-plane", 180, -amp, 0, 0);
+    bare.eThetaDeg.clear();
+    FieldMap other = m;
+    other.freqHz = 2e9;
+    check(crossSections({ bare }, { m }, in).isEmpty()
+              && crossSections({ cutAt("Z-plane", 180, -amp, 0, 0) }, { other }, in).isEmpty()
+              && crossSections({ cutAt("X-plane", 180, -amp, 0, 0) }, { m }, in).isEmpty(),
+          "cs: missing phase, frequency or forward point yields nothing");
+    // far1d.log の位相の列
+    const QVector<FarPattern> ps = KernelResultReader::parseFar1d(QStringLiteral(
+        "#1 : Z-plane, frequency[Hz] = 1.00000e+09\n"
+        "No. deg E-abs[dB] E-theta[dB] E-theta[deg] E-phi[dB] E-phi[deg]\n"
+        "   0    0.0  -1.0  -2.0  -147.5  -3.0  44.5\n"));
+    check(ps.size() == 1 && ps[0].eThetaDeg.value(0) == -147.5
+              && ps[0].ePhiDeg.value(0) == 44.5, "cs: phases are read from far1d.log");
+
+    Project p;
+    p.planewave().enabled = true;
+    p.planewave().theta = 50;
+    p.planewave().phi = 20;
+    p.planewave().pol = 2;
+    p.general().f2min = 1e9;
+    p.general().f2max = 3e9;
+    for (int a = 0; a < 3; ++a) { p.mesh(a).nodes = { -0.4, 0.6 }; p.mesh(a).divs = { 10 }; }
+    const SweepConfig cfg = crossSectionSweep(p);
+    cfg.prepare(p);
+    // 半対角 √0.75 m、3 GHz で ka = 54.5 → 2·⌈2ka + 8⌉ = 234
+    check(cfg.samples.size() == 1 && cfg.samples[0][0] == 2.0 && p.post().far2d
+              && p.post().far2dDivTheta == 234 && p.post().far2dDivPhi == 468
+              && p.post().far1d.size() == 1,
+          "cs: the far-field grid follows the electrical size");
+    const CrossSectionSetup st = crossSectionSetup(p);
+    check(st.theta == 50 && st.phi == 20 && st.pol == 2 && qAbs(st.center[1] - 0.1) < 1e-12,
+          "cs: the setup is a snapshot of the incidence");
+}
+
+// ── シールド効果 (kernel/ShieldingRun) ─────────────────────────────────────
+static void testShielding()
+{
+    g_file = "shielding";
+    // 2 つの観測点 × (E, H)。x = 0, 0.1, 0.2 の 3 点
+    const auto block = [](int n, const char *f, char c, double a, double b, double d) {
+        const QString u = c == 'E' ? QStringLiteral("V/m") : QStringLiteral("A/m");
+        QString s = QStringLiteral("#%1 : frequency[Hz] = %2\n").arg(n).arg(QLatin1String(f));
+        s += QStringLiteral(" No.     X[m]        Y[m]        Z[m]      %1[%2]     %1x[%2]\n")
+                 .arg(QLatin1Char(c)).arg(u);
+        const double v[3] = { a, b, d };
+        for (int i = 0; i < 3; ++i)
+            s += QStringLiteral("   %1  %2   0.000e+00   0.000e+00  %3  9.999e+00\n")
+                     .arg(i).arg(0.1 * i, 0, 'e', 3).arg(v[i], 0, 'e', 6);
+        return s;
+    };
+    const double h0 = 1.0 / 376.730313668;       // 入射 1 V/m の磁界
+    Probe a, b;
+    a.x = 0.11;
+    b.x = 0.21;
+    const QVector<Probe> probes { a, b };
+    const QString log =
+        block(1, "1.00000e+09", 'E', 1, 0.1, 5) + block(1, "2.00000e+09", 'E', 1, 2, 5)
+        + block(2, "1.00000e+09", 'H', 1, 0.01 * h0, 5)
+        + block(2, "2.00000e+09", 'H', 1, h0, 5)
+        + block(3, "1.00000e+09", 'E', 1, 9, 0) + block(3, "2.00000e+09", 'E', 1, 9, 1)
+        + block(4, "1.00000e+09", 'H', 1, 9, h0) + block(4, "2.00000e+09", 'H', 1, 9, h0);
+    const QVector<ShieldingPoint> r =
+        shieldingPoints(KernelResultReader::parsePostTables(log), probes);
+    check(r.size() == 4, "se: one row per probe and frequency");
+    if (r.size() == 4) {
+        check(r[0].probe == 0 && r[0].freqHz == 1e9 && qAbs(r[0].seE_dB - 20) < 1e-6
+                  && qAbs(r[0].seH_dB - 40) < 1e-4,
+              "se: the node nearest the probe, relative to 1 V/m and 1/eta0");
+        check(r[1].freqHz == 2e9 && qAbs(r[1].seE_dB + 6.0206) < 1e-3
+                  && qAbs(r[1].seH_dB) < 1e-4, "se: a stronger field is negative");
+        check(r[2].probe == 1 && std::isinf(r[2].seE_dB) && r[2].seE_dB > 0,
+              "se: an exact zero is infinite shielding");
+    }
+    check(shieldingPoints(KernelResultReader::parsePostTables(
+              block(1, "1.00000e+09", 'E', 1, 1, 1)), probes).isEmpty(),
+          "se: no magnetic line, no result");
+    check(shieldingPoints(KernelResultReader::parsePostTables(
+              block(1, "1.00000e+09", 'H', 1, 1, 1)
+              + block(2, "1.00000e+09", 'E', 1, 1, 1)), probes).isEmpty(),
+          "se: swapped lines are refused");
+    Project p;
+    a.y = 0.02;
+    a.z = 0.03;
+    p.probes() = { a };
+    p.post().near1dNoinc = true;
+    p.planewave().pol = 2;
+    const SweepConfig cfg = shieldingSweep(p);
+    cfg.prepare(p);
+    const PostOpts &po = p.post();
+    check(cfg.samples[0][0] == 2.0 && po.near1d.size() == 2 && po.near1d[0].cmp == "E"
+              && po.near1d[1].cmp == "H" && po.near1d[1].dir == QLatin1Char('X')
+              && po.near1d[1].pos1 == 0.02 && po.near1d[1].pos2 == 0.03 && !po.near1dNoinc,
+          "se: the run asks for total E and H along x through each probe");
+}
+
+// ── 周期構造の透過率・反射率 (kernel/PeriodicTransmission) ──────────────────
+static void testPeriodicTransmission()
+{
+    g_file = "periodic-transmission";
+    Project p;
+    p.probes().clear();
+    p.feeds().clear();
+    p.geometries().clear();
+    p.mesh(0) = { { 0.0, 0.01, 0.03 }, { 4, 2 } };          // 不等間隔
+    p.mesh(1) = { { 0.0, 0.03 }, { 3 } };
+    p.mesh(2) = { { -0.05, 0.07 }, { 12 } };
+    GeneralOpts &g = p.general();
+    g.pbcX = g.pbcY = true;
+    g.pbcZ = false;
+    g.hasF2 = true;
+    PlaneWave &pw = p.planewave();
+    pw.enabled = true;
+    pw.theta = 0;
+    pw.phi = 0;
+    pw.pol = 1;
+    Geometry b;
+    b.materialId = 1;
+    b.shape = 1;
+    const double box[6] = { 0, 0.03, 0, 0.03, -0.001, 0.021 };
+    for (int i = 0; i < 6; ++i) b.g[i] = box[i];
+    p.geometries().push_back(b);
+    const FssSetup s = fssSetup(p);
+    check(s.block == FssBlock::Ok && s.axis == 2 && qAbs(s.front - 0.05) < 1e-12
+              && qAbs(s.back + 0.03) < 1e-12 && qAbs(s.period - 0.03) < 1e-12,
+          "fss: the planes are three nodes outside the structure");
+    p.geometries()[0].g[4] = -0.035;
+    check(qAbs(fssSetup(p).back + 0.04) < 1e-12, "fss: but never the outermost node");
+    p.geometries()[0].g[4] = -0.001;
+    pw.theta = 180;
+    check(qAbs(fssSetup(p).front + 0.03) < 1e-12, "fss: from -z the planes swap");
+    pw.theta = 0;
+
+    // 0 次の透過 t・反射 r (直交成分つき) に、平均が 0 の高次の波を足した場
+    using cd = std::complex<double>;
+    const double pi = std::acos(-1.0), c0 = 2.99792458e8;
+    const cd t(0.3, -0.4), r(-0.2, 0.5), tx(0.1, 0.05), rx(0.0, -0.15);
+    const double x[7] = { 0, 0.0025, 0.005, 0.0075, 0.01, 0.02, 0.03 };
+    const auto text = [&](double f, bool swap) {
+        QString out;
+        const double k = 2 * pi * f / c0;
+        for (int plane = 1; plane <= 2; ++plane) {
+            const double z = plane == 1 ? 0.05 : -0.03;
+            // −z へ進む波 e^{+jk(z−zc)}。入射電界の向きは −x (V 偏波)
+            const cd in = -std::polar(1.0, k * (z - 0.01));
+            const cd ex = plane == 1 ? in + r : t, ey = plane == 1 ? rx : tx;
+            out += QStringLiteral("#%1 : frequency[Hz] = %2\n").arg(plane)
+                       .arg(f, 0, 'e', 5);
+            out += QStringLiteral("  No.  No.     X[m]        Y[m]        Z[m]      "
+                                  "E[V/m]     Ex[V/m]   Ex[deg]   Ey[V/m]   Ey[deg]   "
+                                  "Ez[V/m]   Ez[deg]\n");
+            for (int i = 0; i < 7; ++i)
+                for (int j = 0; j < 4; ++j) {
+                    // y 方向の 1 周期の余弦は等間隔の節点で平均が 0
+                    const double w = 0.7 * std::cos(2 * pi * j / 3.0);
+                    const cd a = ex + w, b = ey - w;
+                    const auto deg = [&](cd v) { return std::arg(v) * 180 / pi; };
+                    out += QStringLiteral(" %1 %2 %3 %4 %5 1.0 %6 %7 %8 %9 5.0 0.0\n")
+                               .arg(i).arg(j).arg(x[i], 0, 'e', 3)
+                               .arg(0.01 * j, 0, 'e', 3).arg(z, 0, 'e', 3)
+                               .arg(std::abs(a), 0, 'e', 9).arg(deg(a), 0, 'f', 7)
+                               .arg(std::abs(b), 0, 'e', 9).arg(deg(b), 0, 'f', 7);
+                }
+        }
+        if (swap) out.replace(QLatin1String("Ex[V/m]"), QLatin1String("Hx[A/m]"));
+        return out;
+    };
+    const QVector<FssPoint> q = fssPoints(text(3e9, false) + text(12e9, false), s);
+    check(q.size() == 2, "fss: one row per frequency");
+    if (q.size() == 2) {
+        const double T = std::norm(t) + std::norm(tx), R = std::norm(r) + std::norm(rx);
+        check(qAbs(q[0].T - T) < 1e-6 && qAbs(q[1].T - T) < 1e-6,
+              "fss: transmittance is the plane average behind");
+        check(qAbs(q[0].R - R) < 1e-6 && qAbs(q[1].R - R) < 1e-6,
+              "fss: reflectance is the front average minus the incident wave");
+        check(qAbs(q[0].Tcross - std::norm(tx)) < 1e-6
+                  && qAbs(q[0].Rcross - std::norm(rx)) < 1e-6, "fss: cross-polar part");
+        check(!q[0].higherOrders && q[1].higherOrders,
+              "fss: orders propagate once the period reaches the wavelength");
+    }
+    const QString one = text(3e9, false);
+    check(fssPoints(one.left(one.indexOf(QLatin1String("#2"))), s).isEmpty(),
+          "fss: the plane behind is required");
+    check(fssPoints(one.left(one.size() - 120), s).isEmpty(), "fss: truncated table");
+    check(fssPoints(text(3e9, true), s).isEmpty(), "fss: an H table is refused");
+    {
+        Project d;
+        fssSweep(s).prepare(d);
+        const PostOpts &po = d.post();
+        check(po.near2d.size() == 2 && po.near2d[0].dir == QLatin1Char('Z')
+                  && po.near2d[0].pos == s.front && po.near2d[1].pos == s.back
+                  && !po.near2dNoinc && !po.near2dZoom,
+              "fss: the run asks for the total field on both planes");
+    }
+    // 実行できない理由
+    p.geometries()[0].g[5] = 0.065;
+    check(fssSetup(p).block == FssBlock::NoRoom, "fss: a layer through the plane");
+    p.geometries().clear();
+    pw.theta = 10;
+    check(fssSetup(p).block == FssBlock::NotNormal, "fss: oblique incidence");
+    pw.theta = 90;
+    check(fssSetup(p).block == FssBlock::BadPbc, "fss: periodic along the incidence");
+    g.pbcX = false;
+    g.pbcZ = true;
+    const FssSetup sx = fssSetup(p);
+    check(sx.block == FssBlock::Ok && sx.axis == 0 && qAbs(sx.e[2] - 1) < 1e-12,
+          "fss: incidence along x, V polarisation is +z");
+    p.mesh(1).divs[0] = 1;
+    check(fssSetup(p).block == FssBlock::OneCell, "fss: one cell across");
+}
+
+// ── 細分化の対象の検出と等比の遷移 (core/MeshTargets, core/MeshRefine) ─────────
+static void testMeshTargets()
+{
+    g_file = "mesh-targets";
+    const auto axis = [](double lo, double hi, int n) {
+        MeshAxis m;
+        m.nodes = { lo, hi };
+        m.divs = { n };
+        return m;
+    };
+    const auto unit = [](int shape, int mat, std::initializer_list<double> v) {
+        Geometry g;
+        g.shape = shape;
+        g.materialId = mat;
+        int i = 0;
+        for (double x : v) g.g[i++] = x;
+        return g;
+    };
+    const auto near = [](double a, double b) { return qAbs(a - b) < 1e-9; };
+    const auto isSpan = [&](const RefineSpan &s, double lo, double hi, double r) {
+        return near(s.lo, lo) && near(s.hi, hi) && near(s.ratio, r);
+    };
+    // 0 … 1 を 10 分割 (セル 0.1)
+    const MeshAxis mesh[3] = { axis(0, 1, 10), axis(0, 1, 10), axis(0, 1, 10) };
+
+    // 範囲
+    double lo = 0, hi = 0;
+    check(unitBounds(unit(51, 1, { 0.2, 0.8, 0.5, 0.4, 0.2, 0.3, 0.6, 0.1 }), 1, &lo, &hi)
+              && near(lo, 0.2) && near(hi, 0.8), "targets: cone bounds use the wider end (u)");
+    check(unitBounds(unit(52, 1, { 0.2, 0.8, 0.5, 0.4, 0.2, 0.3, 0.6, 0.1 }), 0, &lo, &hi)
+              && near(lo, 0.25) && near(hi, 0.55), "targets: cone bounds, second section axis");
+    check(unitBounds(unit(33, 1, { 0, 1, 0.3, 0.1, 0.2, 0.9, 0.5, 0.7 }), 0, &lo, &hi)
+              && near(lo, 0.1) && near(hi, 0.3), "targets: prism bounds span the vertices");
+    check(!unitBounds(unit(54, 1, { 0, 1, 0, 1, 0, 1 }), 0, &lo, &hi),
+          "targets: unknown shapes have no bounds");
+
+    MeshTargetOptions o;
+    o.ratio = 3;
+    // エッジ: 面の両側 1 セル。領域の端にある面は数えない
+    o.edges = true;
+    MeshTargets t = detectMeshTargets({ unit(1, 1, { 0.3, 0.6, 0.0, 0.5, 0.4, 0.4 }) },
+                                      {}, mesh, o);
+    check(t.edges == 1 && t.spans[0].size() == 2 && isSpan(t.spans[0][0], 0.2, 0.4, 3)
+              && isSpan(t.spans[0][1], 0.5, 0.7, 3), "targets: both faces of a box");
+    check(t.spans[1].size() == 1 && isSpan(t.spans[1][0], 0.4, 0.6, 3),
+          "targets: a face on the domain edge is not an edge");
+    check(t.spans[2].size() == 1 && isSpan(t.spans[2][0], 0.3, 0.5, 3),
+          "targets: a zero-thickness plate counts once");
+    t = detectMeshTargets({ unit(13, 1, { 0.3, 0.7, 0.3, 0.7, 0.2, 0.8 }),
+                            unit(2, 1, { 0.3, 0.7, 0.3, 0.7, 0.2, 0.8 }) }, {}, mesh, o);
+    check(t.edges == 1 && t.spans[0].isEmpty() && t.spans[1].isEmpty()
+              && t.spans[2].size() == 2, "targets: a cylinder only has edges at its ends");
+    // 湾曲面
+    o.edges = false;
+    o.curves = true;
+    t = detectMeshTargets({ unit(13, 1, { 0.3, 0.7, 0.35, 0.65, 0.2, 0.8 }),
+                            unit(1, 1, { 0.3, 0.7, 0.3, 0.7, 0.2, 0.8 }) }, {}, mesh, o);
+    check(t.curves == 1 && t.spans[0].size() == 1 && isSpan(t.spans[0][0], 0.3, 0.7, 3)
+              && t.spans[1].size() == 1 && isSpan(t.spans[1][0], 0.35, 0.65, 3)
+              && t.spans[2].isEmpty(), "targets: curved axes only");
+    // 薄膜: 2 セル未満の軸だけ。面が節点になって厚さが割られる
+    o.curves = false;
+    o.thin = true;
+    t = detectMeshTargets({ unit(1, 1, { 0.1, 0.9, 0.4, 0.6, 0.42, 0.45 }) }, {}, mesh, o);
+    check(t.thin == 1 && t.spans[0].isEmpty() && t.spans[1].isEmpty()
+              && t.spans[2].size() == 1, "targets: only the thin axis");
+    const MeshRefineResult film = refineAxis(mesh[2], t.spans[2]);
+    check(film.axis.nodes.contains(0.42) && film.axis.nodes.contains(0.45)
+              && near(film.minSpacingAfter, 0.01), "targets: a film gets the ratio in cells");
+    // 高 εr: λ/N を満たす比率。c = 1, f = 1, N = 10 → 背景はちょうど 0.1
+    o.thin = false;
+    o.highIndex = true;
+    o.speed = 1.0;
+    o.freqHz = 1.0;
+    o.lambdaDiv = 10;
+    Material m4, metal, slow;
+    m4.epsr = 4.0;
+    m4.amur = 1.5625;                     // n = 2.5
+    metal.type = 2;
+    metal.einf = 1.0;
+    metal.ae = -100.0;
+    metal.be = 1.0;
+    slow.soundSpeed = 171.5;
+    const QVector<Material> mats { m4, metal, slow };
+    t = detectMeshTargets({ unit(1, 2, { 0.2, 0.5, 0.2, 0.5, 0.2, 0.5 }),
+                            unit(1, 3, { 0.2, 0.5, 0.2, 0.5, 0.2, 0.5 }),
+                            unit(1, 1, { 0.2, 0.5, 0.2, 0.5, 0.2, 0.5 }) }, mats, mesh, o);
+    check(t.highIndex == 1 && t.spans[0].size() == 1 && isSpan(t.spans[0][0], 0.2, 0.5, 3),
+          "targets: the ratio is what lambda/N needs in the material");
+    check(near(relativeIndex(mats, 4, 1.0, true, 343.0), 2.0)
+              && near(relativeIndex(mats, 4, 1.0, false, 343.0), 1.0)
+              && near(relativeIndex(mats, 99, 1.0, false, 1.0), 1.0),
+          "targets: sound speed counts for acoustics only");
+    // 分散: ε = 1 + 3/(1 + j) = 2.5 − 1.5j → Re√ε
+    Material deb;
+    deb.type = 2;
+    deb.einf = 1.0;
+    deb.ae = 3.0;
+    deb.be = 1.0;
+    deb.ce = 1.0 / (2.0 * std::acos(-1.0));
+    check(near(relativeIndex({ deb }, 2, 1.0, false, 1.0),
+               std::sqrt((std::sqrt(8.5) + 2.5) / 2.0)),
+          "targets: dispersive materials are evaluated at the frequency");
+    // 違反の一覧: 背景は満たし、物体は λ/4
+    const QVector<Geometry> one { unit(1, 2, { 0.2, 0.5, 0.2, 0.5, 0.2, 0.5 }) };
+    QVector<MeshViolation> v = meshViolations(one, mats, mesh, o);
+    check(v.size() == 1 && v[0].unit == 0 && near(v[0].cellsPerLambda, 4.0),
+          "targets: lambda/N violations name the object");
+    o.lambdaDiv = 11;
+    v = meshViolations(one, mats, mesh, o);
+    check(v.size() == 2 && v[0].unit == -1 && near(v[0].cellsPerLambda, 10.0),
+          "targets: and the background");
+    // 細分化すれば違反が消える
+    o.lambdaDiv = 10;
+    const MeshRefineResult fx = refineAxis(mesh[0], t.spans[0], 5);
+    const MeshAxis fine[3] = { fx.axis, fx.axis, fx.axis };
+    check(meshViolations(one, mats, fine, o).isEmpty(),
+          "targets: refining to the detected ratio clears the violation");
+
+    // ── 等比の遷移 ─────────────────────────────────────────────────────────
+    MeshAxis longAxis = axis(0, 4, 40);
+    const QVector<RefineSpan> sp { { 1.0, 1.2, 3.0 } };
+    const MeshRefineResult g0 = refineAxis(longAxis, sp), g5 = refineAxis(longAxis, sp, 5);
+    check(near(g0.maxStepRatio, 3.0) && g5.maxStepRatio < 1.21,
+          "grade: the step falls from 3 to about 3^(1/6)");
+    double widest = 0;
+    for (int i = 0; i < g5.axis.divs.size(); ++i)
+        widest = std::max(widest, (g5.axis.nodes[i + 1] - g5.axis.nodes[i]) / g5.axis.divs[i]);
+    check(widest <= 0.1 * (1 + 1e-9), "grade: no cell is wider than the original");
+    check(g5.axis.isValid() && g5.axis.nodes.first() == 0.0 && g5.axis.nodes.last() == 4.0
+              && g5.axis.nodes.contains(1.0) && g5.axis.nodes.contains(1.2),
+          "grade: domain ends and span ends stay put");
+    // 遷移が収まらない狭い隙間でも壊れない
+    const MeshRefineResult tight =
+        refineAxis(axis(0, 1, 10), { { 0.2, 0.4, 5.0 }, { 0.6, 0.8, 5.0 } }, 10);
+    widest = 0;
+    for (int i = 0; i < tight.axis.divs.size(); ++i)
+        widest = std::max(widest, (tight.axis.nodes[i + 1] - tight.axis.nodes[i])
+                                      / tight.axis.divs[i]);
+    check(tight.axis.isValid() && widest <= 0.1 * (1 + 1e-9) && tight.maxStepRatio < 1.5
+              && tight.axis.nodes.contains(0.4) && tight.axis.nodes.contains(0.6),
+          "grade: a gap too narrow for the ramp still grades smoothly");
+    // 行の長さは OfdIO が書く行と同じ
+    Project p;
+    p.mesh(0) = g5.axis;
+    QTemporaryDir td;
+    const QString path = td.filePath("m.ofd");
+    p.save(path);
+    QFile f(path);
+    int len = -1;
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text))
+        while (!f.atEnd()) {
+            const QByteArray l = f.readLine().trimmed();
+            if (l.startsWith("xmesh")) len = int(l.size());
+        }
+    check(len > 0 && len == meshLineLength(g5.axis),
+          "grade: the line length matches the written file");
+}
+
 // ── tidy3d エクスポート設定 (io/Tidy3dExporter) ────────────────────────────
 // 判定は生成スクリプトの中身そのもの。**既定値では従来の出力と 1 バイトも
 // 変わらない**ことを最初に固定し (絶対規則 2)、設定を変えたときだけ差が出る
@@ -24795,6 +27978,256 @@ static void testFlankingTransmission()
               "flanking: a non-finite R is skipped rather than poisoning the "
               "sum");
     }
+}
+
+// ── 空気吸収 (acoustics/core/AirAbsorption) ─────────────────────────────────
+static void testAirAbsorption()
+{
+    g_file = "air-absorption";
+    // ── 空気吸収 (ISO 9613-1) ───────────────────────────────────────────
+    // 期待値は ISO 9613-2 表 2 の丸めた係数 [dB/km] (63 Hz〜8 kHz)。
+    // 表の丸めの分だけ許す (15 ℃ 80 % 1 kHz だけは 4.151 が 4.1 と丸められて
+    // いるので、0.05 ちょうどではなく 0.06)
+    {
+        struct Row { double t, rh; double v[8]; };
+        const Row rows[] = {
+            { 10, 70, { 0.1, 0.4, 1.0, 1.9, 3.7, 9.7, 32.8, 117 } },
+            { 20, 70, { 0.1, 0.3, 1.1, 2.8, 5.0, 9.0, 22.9, 76.6 } },
+            { 30, 70, { 0.1, 0.3, 1.0, 3.1, 7.4, 12.7, 23.1, 59.3 } },
+            { 15, 20, { 0.3, 0.6, 1.2, 2.7, 8.2, 28.2, 88.8, 202 } },
+            { 15, 50, { 0.1, 0.5, 1.2, 2.2, 4.2, 10.8, 36.2, 129 } },
+            { 15, 80, { 0.1, 0.3, 1.1, 2.4, 4.1, 8.3, 23.7, 82.8 } },
+        };
+        bool ok = true;
+        for (const Row &r : rows)
+            for (int i = 0; i < 8; ++i) {
+                // 規格の表は正確な中心周波数 1000·10^(3k/10) の値
+                const double f = 1000.0 * std::pow(10.0, 0.3 * (i - 4));
+                const double a = 1000.0 * ofd::acoustics::air::absorptionDbPerM(f, r.t, r.rh);
+                const double tol = r.v[i] >= 100 ? 0.51 : 0.06;
+                if (!(std::fabs(a - r.v[i]) <= tol)) {
+                    ok = false;
+                    printf("  (A_atm %g C %g %% %g Hz: %g vs %g dB/km)\n",
+                           r.t, r.rh, f, a, r.v[i]);
+                }
+            }
+        check(ok, "air: air absorption matches ISO 9613-2 Table 2");
+        check(ofd::acoustics::air::absorptionDbPerM(1000, 20, -1) == 0.0
+                  && ofd::acoustics::air::absorptionDbPerM(1000, -300, 50) == 0.0
+                  && ofd::acoustics::air::absorptionDbPerM(0, 20, 50) == 0.0,
+              "air: impossible air states yield no absorption");
+        // 古典吸収は 1/p に比例する。緩和が効かない乾いた空気の高い周波数で比べる
+        const double a1 = ofd::acoustics::air::absorptionDbPerM(1e6, 20, 0, 101.325);
+        const double a2 = ofd::acoustics::air::absorptionDbPerM(1e6, 20, 0, 50.6625);
+        check(std::fabs(a2 / a1 - 2.0) < 1e-3,
+              "air: classical absorption scales with 1/pressure");
+    }
+}
+
+// ── 物体の寸法を変える (core/UnitResize) と、寸法を振る掃引の列 ─────────────
+static void testUnitResize()
+{
+    g_file = "unit-resize";
+    // 基板 (x −20..20, z 0..2 mm) の上に厚さ 0 のパッチ (x −10..10, z = 2)、
+    // 給電は z = 0..2 の間。z の外側に空気
+    const auto build = [](Project &p) {
+        p.mesh(0).nodes = { -0.03, -0.02, -0.01, 0.01, 0.02, 0.03 };
+        p.mesh(0).divs = { 5, 5, 10, 5, 5 };
+        p.mesh(1) = p.mesh(0);
+        p.mesh(2).nodes = { -0.01, 0.0, 0.002, 0.012 };
+        p.mesh(2).divs = { 5, 4, 5 };
+        Geometry sub, patch;
+        const double s[6] = { -0.02, 0.02, -0.02, 0.02, 0.0, 0.002 };
+        const double t[6] = { -0.01, 0.01, -0.01, 0.01, 0.002, 0.002 };
+        std::copy(s, s + 6, sub.g);
+        std::copy(t, t + 6, patch.g);
+        p.geometries() = { sub, patch };
+        Feed f;
+        f.x = 0.005; f.z = 0.002;
+        p.feeds() = { f };
+        Probe q;
+        q.x = 0.01;
+        p.probes() = { q };
+        Load l;
+        l.x = -0.01;
+        p.loads() = { l };
+    };
+    const auto near = [](double a, double b) { return std::fabs(a - b) < 1e-15; };
+    double lo = 0.0, hi = 0.0;
+    {
+        Project p;
+        build(p);
+        const ResizeResult r = resizeUnit(p, 1, 0, 0.024, ResizeAnchor::Center);
+        check(r.ok() && !r.offGrid, "resize: the patch length changes on grid");
+        check(unitExtent(p.geometries()[1], 0, &lo, &hi) && near(lo, -0.012)
+                  && near(hi, 0.012), "resize: both faces move about the centre");
+        check(near(p.mesh(0).nodes[2], -0.012) && near(p.mesh(0).nodes[3], 0.012)
+                  && p.mesh(0).nodes[1] == -0.02
+                  && p.mesh(0).divs == QVector<int>({ 5, 5, 10, 5, 5 }),
+              "resize: the mesh nodes on the faces follow, the rest and the "
+              "divisions stay");
+        check(near(p.probes()[0].x, 0.012) && near(p.loads()[0].x, -0.012)
+                  && p.feeds()[0].x == 0.005,
+              "resize: a probe and a load on the faces follow, an inner feed "
+              "does not");
+        check(p.geometries()[0].g[0] == -0.02 && p.mesh(1).nodes[2] == -0.01
+                  && p.geometries()[1].g[2] == -0.01,
+              "resize: other objects and other axes are untouched");
+    }
+    {   // 基板を厚くすると、載っているパッチと給電点も上がる
+        Project p;
+        build(p);
+        check(resizeUnit(p, 0, 2, 0.003, ResizeAnchor::Low).ok()
+                  && p.geometries()[0].g[4] == 0.0 && near(p.geometries()[0].g[5], 0.003)
+                  && near(p.geometries()[1].g[4], 0.003)
+                  && near(p.geometries()[1].g[5], 0.003)
+                  && near(p.feeds()[0].z, 0.003) && near(p.mesh(2).nodes[2], 0.003),
+              "resize: whatever sits on the moving face moves with it");
+    }
+    {
+        Project p;
+        build(p);
+        check(resizeUnit(p, 1, 0, 0.015, ResizeAnchor::High).ok()
+                  && near(p.geometries()[1].g[0], -0.005)
+                  && p.geometries()[1].g[1] == 0.01, "resize: the high face stays");
+        std::swap(p.geometries()[0].g[0], p.geometries()[0].g[1]);
+        check(resizeUnit(p, 0, 0, 0.05, ResizeAnchor::Center).ok()
+                  && near(p.geometries()[0].g[0], 0.025)
+                  && near(p.geometries()[0].g[1], -0.025),
+              "resize: a unit written high-to-low keeps its order");
+    }
+    {   // 断るときは何も変えない
+        Project p, ref;
+        build(p);
+        build(ref);
+        const auto same = [&] {
+            for (int a = 0; a < 3; ++a)
+                if (p.mesh(a).nodes != ref.mesh(a).nodes) return false;
+            for (int i = 0; i < 2; ++i)
+                for (int k = 0; k < 8; ++k)
+                    if (p.geometries()[i].g[k] != ref.geometries()[i].g[k]) return false;
+            return p.feeds()[0].z == ref.feeds()[0].z;
+        };
+        const auto err = [&](int u, int a, double s, ResizeAnchor c) {
+            const ResizeError e = resizeUnit(p, u, a, s, c).error;
+            check(same(), "resize: a refused size leaves the project unchanged");
+            return e;
+        };
+        check(err(1, 0, 0.041, ResizeAnchor::Center) == ResizeError::NodeOrder,
+              "resize: a face may not pass the next mesh node");
+        check(err(1, 0, 0.0, ResizeAnchor::Center) == ResizeError::BadSize
+                  && err(1, 0, std::nan(""), ResizeAnchor::Low) == ResizeError::BadSize,
+              "resize: a size must be positive");
+        check(err(1, 2, 0.001, ResizeAnchor::Low) == ResizeError::NoExtent,
+              "resize: a zero-thickness sheet has no thickness to vary");
+        check(err(2, 0, 0.01, ResizeAnchor::Low) == ResizeError::BadUnit
+                  && err(0, 3, 0.01, ResizeAnchor::Low) == ResizeError::BadUnit,
+              "resize: unit and axis must exist");
+        // 右の面だけがパッチと同じ位置にある薄い物体 (左の面は節点に無い)
+        const QVector<Geometry> two = p.geometries();
+        Geometry thin = two[1];
+        thin.g[0] = 0.008;
+        p.geometries().push_back(thin);
+        check(err(1, 0, 0.012, ResizeAnchor::Center) == ResizeError::NodeOrder
+                  && p.geometries()[2].g[1] == 0.01,
+              "resize: a neighbour is not turned inside out");
+        p.geometries() = two;
+        check(err(0, 0, 0.06, ResizeAnchor::Center) == ResizeError::OutOfDomain,
+              "resize: a face may not leave the domain");
+        p.geometries()[0].g[4] = ref.geometries()[0].g[4] = -0.01;
+        check(err(0, 2, 0.02, ResizeAnchor::High) == ResizeError::DomainEdge
+                  && err(0, 2, 0.02, ResizeAnchor::Center) == ResizeError::DomainEdge,
+              "resize: a face on the domain boundary is not moved");
+        check(resizeUnit(p, 0, 2, 0.013, ResizeAnchor::Low).ok(),
+              "resize: with the boundary face fixed the other one moves");
+    }
+    {   // 面の上に節点が無い / 三角柱の断面 / 円柱
+        Project p;
+        build(p);
+        p.geometries()[1].g[1] = 0.0095;
+        const QVector<double> nodes = p.mesh(0).nodes;
+        check(resizeUnit(p, 1, 0, 0.0185, ResizeAnchor::Low).offGrid
+                  && p.mesh(0).nodes == nodes,
+              "resize: a face between nodes moves alone and is reported");
+        Geometry prism;
+        prism.shape = 33;
+        prism.g[0] = 0.0; prism.g[1] = 0.002;
+        check(!unitExtent(prism, 0, &lo, &hi) && unitExtent(prism, 2, &lo, &hi)
+                  && near(hi - lo, 0.002),
+              "resize: a prism only has a size along its own axis");
+    }
+    {   // 掃引の列: 表の mm を m にして当てる。作れない寸法は false
+        Project p;
+        build(p);
+        SweepColumn c;
+        c.param = SweepParam::UnitSize;
+        c.index = 1; c.axis = 0; c.scale = 1e-3;
+        check(SweepRunner::applySample(p, { c }, { 25.0 })
+                  && unitExtent(p.geometries()[1], 0, &lo, &hi)
+                  && near(hi - lo, 0.025), "resize: a sweep column sets a size in mm");
+        check(!SweepRunner::applySample(p, { c }, { 45.0 })
+                  && unitExtent(p.geometries()[1], 0, &lo, &hi)
+                  && near(hi - lo, 0.025),
+              "resize: a size that cannot be built fails the sample");
+    }
+    {   // 作れない点だけの掃引: カーネルを起動せず、全点「失敗」で終わる
+        Project p;
+        build(p);
+        SweepColumn c;
+        c.param = SweepParam::UnitSize;
+        c.index = 1;
+        QTemporaryDir dir;
+        SweepConfig cfg;
+        cfg.columns = { c };
+        cfg.samples = { { 0.05 }, { 0.06 }, { 0.07 } };
+        cfg.baseDir = dir.path();
+        SweepRunner sw;
+        QEventLoop loop;
+        bool ended = false, okAll = true;
+        int points = 0;
+        QObject::connect(&sw, &SweepRunner::pointFinished, &loop,
+                         [&](int, const SweepResult &r) { if (!r.ok) ++points; });
+        QObject::connect(&sw, &SweepRunner::finished, &loop, [&](bool ok) {
+            ended = true;
+            okAll = ok;
+            loop.quit();
+        });
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+        const bool started = sw.start(p, cfg);
+        if (started && !ended) loop.exec();
+        check(started && ended && !okAll && points == 3 && !sw.isRunning()
+                  && !QDir(dir.path()).exists(QStringLiteral("sweep_000")),
+              "resize: points that cannot be built fail without a kernel run");
+    }
+}
+
+// ── 素床の床衝撃音の予測 (core/ImpactSound, EN 12354-2 附属書 B) ─────────────
+// 判定は式そのものの代数: m' = 100 で 164 − 70 = 94 dB、面密度が 10 倍で
+// 35 dB 下がる。範囲 (100〜600 kg/m²) の端、タブが RC スラブで出す値。
+static void testImpactSound()
+{
+    g_file = "impact";
+    namespace im = ofd::impact;
+    auto approx = [](double a, double b, double tol) { return std::fabs(a - b) <= tol; };
+    const im::BareFloor b100 = im::bareFloorLnw(100.0);
+    check(b100.valid && b100.inRange && approx(b100.lnEqW_dB, 94.0, 1e-12),
+          "impact: m' = 100 kg/m2 gives 164 - 70 = 94 dB");
+    const im::BareFloor b1000 = im::bareFloorLnw(1000.0);
+    check(b1000.valid && !b1000.inRange && approx(b1000.lnEqW_dB, 59.0, 1e-12),
+          "impact: ten times the mass is 35 dB lower (and out of range)");
+    check(im::bareFloorLnw(600.0).inRange && !im::bareFloorLnw(600.001).inRange
+              && !im::bareFloorLnw(99.999).inRange,
+          "impact: the fitted range is 100 to 600 kg/m2");
+    check(!im::bareFloorLnw(0.0).valid && !im::bareFloorLnw(-5.0).valid
+              && !im::bareFloorLnw(std::nan("")).valid,
+          "impact: a non-positive or NaN mass is rejected");
+    check(approx(im::surfaceMass(150.0, 2300.0), 345.0, 1e-12)
+              && approx(im::surfaceMass(200.0, 2300.0), 460.0, 1e-12),
+          "impact: surface mass is thickness times density");
+    // 手計算 (PowerShell): 164 − 35·log10(345) = 75.1763316724354、460 → 70.8034758911449
+    check(approx(im::bareFloorLnw(345.0).lnEqW_dB, 75.1763316724354, 1e-12)
+              && approx(im::bareFloorLnw(460.0).lnEqW_dB, 70.8034758911449, 1e-12),
+          "impact: RC 150 / 200 mm slabs by hand");
 }
 
 // ── 微分なし最適化 PSO / GA (core/Optimizer) ───────────────────────────────
@@ -28984,10 +32417,160 @@ static void testMtf()
               qPrintable(QString("mtf: a blurred spot loses contrast sooner "
                                  "than the diffraction limit (%1 < %2 cyc/mm)")
                              .arg(f50g, 0, 'f', 1).arg(f50d, 0, 'f', 1)));
+        // 幅 w の一様なぼけは sinc(νw) = 0.5 → ν = 0.6033545/w。表示の刻みより
+        // 低い周波数で落ちても、上限の取り方に依らず読める
+        std::vector<double> wide;
+        for (int i = 0; i < 4000; ++i) wide.push_back(2.0 * ((i + 0.5) / 4000 - 0.5));
+        const double exact = 0.6033545 / 2.0;
+        check(std::fabs(geometricFrequencyAtMtf(wide, nc, 0.5) - exact) < 1e-3 * exact
+                  && std::fabs(geometricFrequencyAtMtf(wide, 2.0, 0.5) - exact) < 1e-3 * exact
+                  && geometricFrequencyAtMtf(wide, 0.1, 0.5) == 0.0,
+              "mtf: the 50 % frequency of a heavy blur does not depend on the plot spacing");
         // 座標を渡さなければ幾何の列は空 (無いものを 0 で埋めない)
         const MtfCurve d0 = mtfCurve({}, lam, fnum, 16);
         check(d0.geometric.empty(),
               "mtf: with no ray data the geometric series stays empty");
+    }
+
+    // ⑥ 収差込みの回折 MTF: 収差なしの極限 = 回折限界
+    const double na = 0.125;                       // F/4
+    {
+        const AberratedMtf a = aberratedMtf(
+            [](double, double, double *w) { *w = 0.3; return true; }, na, lam, false, 21);
+        double worst = 0.0;
+        for (std::size_t i = 0; i < a.nu.size(); ++i)
+            worst = std::max(worst, std::fabs(
+                a.mtf[i] - diffractionLimitedMtf(a.nu[i], lam, fnum)));
+        check(a.complete && a.nu.size() == 21 && std::fabs(a.cutoff - nc) < 1e-9
+                  && worst < 1e-9,
+              "mtf: a constant wavefront reproduces the diffraction limit");
+    }
+    // ⑦ 焦点ずれ W = W20 ρ²: 位相差 4 W20 s u は v に依らないので 1 重積分になる
+    {
+        const double w20 = 0.7 * lam * 1e-6;
+        const AberratedMtf a = aberratedMtf(
+            [&](double x, double y, double *w) { *w = w20 * (x * x + y * y); return true; },
+            na, lam, true, 11);
+        double worst = 0.0;
+        for (int i = 1; i < 10; ++i) {
+            const double s = i / 10.0;
+            const int N = 200000;
+            double want = 0.0;
+            for (int k = 0; k < N; ++k) {
+                const double u = (1.0 - s) * (k + 0.5) / N;
+                want += std::cos(2 * M_PI * 0.7 * 4.0 * s * u)
+                        * std::sqrt(1.0 - (u + s) * (u + s));
+            }
+            want *= 4.0 / M_PI * (1.0 - s) / N;
+            worst = std::max(worst, std::fabs(a.mtf[i] - std::fabs(want)));
+        }
+        check(a.complete && worst < 1e-6, "mtf: defocus matches the one-dimensional integral");
+    }
+    // ⑧ 実レンズ: λ → 0 で幾何 MTF に一致する (開口・波面・軸の対応の検査)。
+    //    視野 3° で非点とコマがあり、x と y は違う曲線になる
+    {
+        std::vector<ofd::paraxial::Surface> ps(2);
+        ps[0].R = 50; ps[0].thickness = 5; ps[0].nAfter = 1.5168; ps[0].stop = true;
+        ps[1].R = -50; ps[1].thickness = 0; ps[1].nAfter = 1.0;
+        const ofd::paraxial::SystemData pd = ofd::paraxial::analyze(ps, -1, 4.0, 0.0);
+        ofd::raytrace::System sys;
+        sys.surfaces = ofd::raytrace::fromParaxial(ps);
+        sys.imageDistance = pd.bfl;
+        const double epd = 4.0, field = 3.0;
+        const ofd::wavefront::Reference ref = ofd::wavefront::reference(sys, epd, field);
+        double naX = 0, naY = 0;
+        check(ref.valid && ofd::wavefront::imageNa(sys, epd, field, ref, &naX, &naY)
+                  && naX > naY && naY > 0.98 * naX,
+              "mtf: an oblique pupil is narrower along the field");
+        const PupilOpd opd = [&](double x, double y, double *w) {
+            return ofd::wavefront::opdAt(sys, epd, field, ref, x, y, w);
+        };
+        std::vector<double> xs, ys;      // 面積の等しい輪に同じ本数
+        const int rings = 120, spokes = 240;
+        for (int i = 0; i < rings; ++i)
+            for (int k = 0; k < spokes; ++k) {
+                const double r = std::sqrt((i + 0.5) / rings), t = 2 * M_PI * k / spokes;
+                const ofd::raytrace::RayResult q = ofd::raytrace::traceRay(
+                    sys, epd, field, r * std::cos(t), r * std::sin(t));
+                xs.push_back(q.x);
+                ys.push_back(q.y);
+            }
+        const double lamS = 5.0;         // nm。カットオフの 1/100 付近を見る
+        double worst = 0.0, split = 0.0;
+        int seen = 0;
+        for (int axis = 0; axis < 2; ++axis) {
+            const AberratedMtf a = aberratedMtf(opd, axis ? naY : naX, lamS, axis == 1, 2001);
+            for (std::size_t i = 1; i < a.nu.size() && a.nu[i] < 60.0; ++i) {
+                worst = std::max(worst, std::fabs(a.mtf[i]
+                                 - geometricMtf(axis ? ys : xs, a.nu[i])));
+                split = std::max(split, std::fabs(geometricMtf(xs, a.nu[i])
+                                                  - geometricMtf(ys, a.nu[i])));
+                ++seen;
+            }
+        }
+        check(seen > 8 && split > 0.2 && worst < 0.01,
+              qPrintable(QString("mtf: short waves approach the geometric MTF in both "
+                                 "directions (%1, x-y split %2, %3 points)")
+                             .arg(worst).arg(split).arg(seen)));
+        // 像面が焦点から 20 % 手前: 周波数の目盛りは焦点ではなく像面までの距離で
+        // 決まる (光線の方向から開口数を取ると 25 % ずれて落ちる)
+        {
+            ofd::raytrace::System sd = sys;
+            sd.imageDistance = 0.8 * pd.bfl;
+            const ofd::wavefront::Reference rd = ofd::wavefront::reference(sd, epd, 0.0);
+            double nx = 0, ny = 0;
+            const bool ok = rd.valid && ofd::wavefront::imageNa(sd, epd, 0.0, rd, &nx, &ny);
+            const PupilOpd od = [&](double x, double y, double *w) {
+                return ofd::wavefront::opdAt(sd, epd, 0.0, rd, x, y, w);
+            };
+            std::vector<double> xd;
+            for (int i = 0; i < rings; ++i)
+                for (int k = 0; k < spokes; ++k) {
+                    const double r = std::sqrt((i + 0.5) / rings), t = 2 * M_PI * k / spokes;
+                    xd.push_back(ofd::raytrace::traceRay(sd, epd, 0.0, r * std::cos(t),
+                                                         r * std::sin(t)).x);
+                }
+            const double lamD = 50.0, top = mtfCutoff_cyc_per_mm(lamD, 0.5 / nx);
+            const double g50 = geometricFrequencyAtMtf(xd, top, 0.5);
+            const AberratedMtf a = aberratedMtf(od, nx, lamD, false, 41, 4.0 * g50 / top);
+            const double d50 = frequencyAtMtf(a.nu, a.mtf, 0.5);
+            check(ok && g50 > 0.0 && std::fabs(d50 - g50) < 0.01 * g50,
+                  qPrintable(QString("mtf: a strongly defocused image keeps the frequency "
+                                     "scale (%1 vs %2 cyc/mm)").arg(d50).arg(g50)));
+        }
+        // 範囲を狭めても同じ周波数の値は変わらない
+        const AberratedMtf wide = aberratedMtf(opd, naX, 550.0, false, 9);
+        const AberratedMtf part = aberratedMtf(opd, naX, 550.0, false, 3, 0.25);
+        check(part.complete && part.nu.size() == 3
+                  && std::fabs(part.nu[2] - wide.nu[2]) < 1e-9
+                  && std::fabs(part.mtf[2] - wide.mtf[2]) < 1e-12,
+              "mtf: a narrower range samples the same curve");
+        // 可視光では収差があるので回折限界を超えない
+        const AberratedMtf v = aberratedMtf(opd, naX, 550.0, false, 21);
+        bool below = v.complete;
+        for (std::size_t i = 0; i < v.nu.size(); ++i)
+            below = below && v.mtf[i] <= diffractionLimitedMtf(v.nu[i], 550.0, 0.5 / naX) + 1e-6;
+        check(below, "mtf: aberrations never beat the diffraction limit");
+    }
+    // ⑨ けられ (半分が通らない瞳) は通った光で正規化し、大きすぎる収差は打ち切る
+    {
+        const AberratedMtf h = aberratedMtf(
+            [](double x, double, double *w) { *w = 0; return x > 0; }, na, lam, false, 5);
+        // s = 0.25: 半円どうしの重なり ∫_s^{1−s} 2√(1 − (x+s)²) dx を半円の面積で割る
+        double want = 0.0;
+        const int N = 100000;
+        for (int i = 0; i < N; ++i) {
+            const double x = 0.25 + 0.5 * (i + 0.5) / N;
+            want += 2.0 * std::sqrt(1.0 - (x + 0.25) * (x + 0.25)) * 0.5 / N;
+        }
+        want /= M_PI / 2;
+        check(h.nu.size() >= 3 && h.mtf[0] == 1.0 && h.mtf[2] < 0.02
+                  && std::fabs(h.mtf[1] - want) < 0.03,
+              "mtf: a half-blocked pupil is normalised by the light that gets through");
+        const AberratedMtf big = aberratedMtf(
+            [&](double x, double y, double *w) { *w = 3e3 * lam * 1e-6 * (x * x + y * y); return true; },
+            na, lam, false, 21);
+        check(!big.complete && !big.valid(), "mtf: a hopelessly large aberration stops early");
     }
 }
 
@@ -29353,6 +32936,46 @@ static void testPhaseNoise()
         bad.power_W = 0.0;
         check(!analyse(bad).valid,
               "phnoise: a zero input power is rejected rather than divided by");
+    }
+
+    // ⑥ 周波数ごとの分布
+    {
+        const double dnu = 1.0e6, tau = 1.0e-9;
+        // 白色だけなら全周波数の合計が厳密解 2π·Δν·τ
+        const double all = phaseVarianceInBand(1.0, 1e18, dnu, 0.0, tau);
+        const double s2 = 2.0 * M_PI * dnu * tau;
+        check(std::fabs(all / s2 - 1.0) < 1e-6,
+              "phnoise: the white spectrum integrates to 2*pi*dnu*tau");
+        // 低い周波数では sin(πfτ) ≈ πfτ: S = 4πτ²Δν(1 + fc/f)、分散は閉形式
+        const double fc = 3.0e4, f1 = 1e2, f2 = 1e5;
+        const double want = 4 * M_PI * tau * tau * dnu
+                            * ((f2 - f1) + fc * std::log(f2 / f1));
+        check(std::fabs(phaseVarianceInBand(f1, f2, dnu, fc, tau) / want - 1.0) < 1e-7,
+              "phnoise: the 1/f part adds fc*ln(f2/f1) at low frequency");
+        // コーナー周波数ちょうどで、1/f を足した値は白色の 2 倍
+        check(std::fabs(phaseDifferencePsd(fc, dnu, fc, tau)
+                        / phaseDifferencePsd(fc, dnu, 0.0, tau) - 2.0) < 1e-12,
+              "phnoise: at the corner frequency the 1/f part equals the floor");
+        // f = n/τ で遅延の両端の位相が揃い、ゆらぎが消える
+        check(phaseDifferencePsd(1.0 / tau, dnu, fc, tau)
+                  < 1e-25 * phaseDifferencePsd(0.5 / tau, dnu, fc, tau),
+              "phnoise: the spectrum has a null at 1/tau");
+        // 区間を分けても合計は同じ (刻みの切り替えと末尾の式をまたぐ)
+        double split = 0;
+        for (double a = 1e3; a < 0.9e15; a *= 10)
+            split += phaseVarianceInBand(a, a * 10, dnu, 1e8, tau);
+        check(std::fabs(split / phaseVarianceInBand(1e3, 1e15, dnu, 1e8, tau) - 1) < 1e-6,
+              "phnoise: the band integral is additive");
+        // 1/τ よりずっと上では sin² が平均の 1/2 になる
+        const double hi = 1e13, far = 1e15, hc = 1e13;
+        const double tail = 2 * dnu / M_PI
+                            * (1 / hi - 1 / far + 0.5 * hc * (1 / (hi * hi) - 1 / (far * far)));
+        check(std::fabs(phaseVarianceInBand(hi, far, dnu, hc, tau) / tail - 1) < 1e-6,
+              "phnoise: far above 1/tau the spectrum averages out");
+        check(phaseVarianceInBand(0.0, 1e6, dnu, fc, tau) < 0
+                  && phaseVarianceInBand(1e6, 1e3, dnu, fc, tau) < 0
+                  && phaseVarianceInBand(1.0, 1e6, dnu, -1.0, tau) < 0,
+              "phnoise: a band without a lower limit is refused");
     }
 }
 
@@ -30410,6 +34033,452 @@ static void testDxfOutline()
         check(!parseDxfOutline(QString(), &o, &err),
               "dxf: empty input is refused");
     }
+}
+
+// ── 間取りの反射と透過 (em/FloorPlan) ──────────────────────────────────────
+static void testFloorPlan()
+{
+    g_file = "floorplan";
+    using namespace ofd::em::floorplan;
+    namespace prop = ofd::em::propagation;
+    using cd = std::complex<double>;
+    const double pi = 3.14159265358979323846, c0 = 299792458.0;
+    auto num = [](const char *key) {
+        for (std::size_t k = 0; k < materials().size(); ++k)
+            if (std::string(materials()[k].key) == key) return int(k);
+        return -1;
+    };
+    const int concrete = num("concrete"), glass = num("glass"), metal = num("metal"),
+              board = num("plasterboard"), wood = num("wood");
+    const double f = 5.2e9, k0 = 2.0 * pi * f / c0;
+
+    // 材料: 公開されている 9 GHz の値 (MathWorks buildingMaterialPermittivity の例) と比べる
+    const struct { const char *key; double eps, sigma; } at9[] = {
+        { "wood", 1.99, 0.049528 }, { "glass", 6.31, 0.068299 }, { "ceiling", 1.48, 0.011674 },
+        { "chipboard", 2.58, 0.12044 }, { "plywood", 2.71, 0.33 }, { "marble", 7.074, 0.04209 },
+        { "floorboard", 3.66, 0.085726 } };
+    bool table = true;
+    for (const auto &m : at9) {
+        const cd eta = permittivity(num(m.key), 9e9);
+        const double sigma = -eta.imag() * 2.0 * pi * 9e9 * 8.8541878128e-12;
+        table = table && std::fabs(eta.real() - m.eps) < 1e-9 && std::fabs(sigma / m.sigma - 1.0) < 5e-5;
+    }
+    check(table, "plan: material table matches the published values at 9 GHz");
+
+    // 板: 面で折り返す波を 1 つずつ足した和 (閉形式とは独立)
+    double worst = 0.0;
+    for (double deg : { 0.0, 35.0, 70.0 }) {
+        const double c = std::cos(deg * pi / 180.0), s2 = 1.0 - c * c;
+        const cd eta(5.24, -0.6), n = std::sqrt(eta - s2);
+        const cd phase = std::exp(cd(0, -1) * k0 * 0.03 * n);
+        const SlabCoefficients s = slab(eta, c, 0.03, f);
+        for (int tm = 0; tm < 2; ++tm) {
+            const cd a = tm ? eta * c : cd(c), r01 = (a - n) / (a + n);
+            // 裏面で折り返すたびに −r01、入って出る積は 1 − r01²
+            cd reflSum = r01, transSum = 0.0, wave = (1.0 - r01 * r01) * phase;
+            for (int k = 0; k < 60; ++k) {
+                transSum += wave;
+                reflSum += wave * (-r01) * phase;
+                wave *= r01 * r01 * phase * phase;
+            }
+            worst = std::max(worst, std::abs((tm ? s.rTm : s.rTe) - reflSum)
+                                  + std::abs((tm ? s.tTm : s.tTe) - transSum));
+        }
+    }
+    check(worst < 1e-12, "plan: slab coefficients equal the sum of internal bounces");
+    double balance = 0.0;
+    for (double c : { 1.0, 0.6, 0.2 }) {
+        const SlabCoefficients s = slab(3.0, c, 0.041, f);
+        balance = std::max({ balance, std::fabs(std::norm(s.rTe) + std::norm(s.tTe) - 1.0),
+                             std::fabs(std::norm(s.rTm) + std::norm(s.tTm) - 1.0) });
+    }
+    check(balance < 1e-12, "plan: a lossless slab conserves power");
+    check(std::abs(slab(4.0, std::cos(std::atan(2.0)), 0.0, f).rTm) < 1e-12,
+          "plan: no TM reflection at the Brewster angle");
+    const SlabCoefficients air = slab(1.0, 0.7, 0.2, f);
+    check(std::abs(air.rTe) + std::abs(air.rTm) < 1e-14
+              && std::abs(air.tTe * std::exp(cd(0, k0 * 0.2 * 0.7)) - 1.0) < 1e-12,
+          "plan: a wall made of air does nothing");
+
+    // 壁が無ければ自由空間
+    Plan open;
+    const std::vector<Path> los = Tracer(open, 0, 0, 2.0, f, 3).trace(6.0, 3.0, 1.0);
+    const double d = std::sqrt(46.0);
+    check(los.size() == 1 && std::fabs(linkStats(los).powerDb + prop::freeSpacePathLossDb(d, f)) < 1e-9
+              && std::fabs(los[0].delay_s() - d / c0) < 1e-20,
+          "plan: free space without walls");
+
+    // 金属の床: 鏡像を手で足した和
+    auto ray = [&](double len) { return c0 / f / (4.0 * pi * len) * std::polar(1.0, -k0 * len); };
+    Plan floor;
+    floor.floor = metal;
+    const cd two = [&] {
+        cd s = 0.0;
+        for (const Path &p : Tracer(floor, 0, 0, 2.0, f, 1).trace(9.0, 0.0, 1.0)) s += p.gain;
+        return s;
+    }();
+    const cd twoRef = ray(std::hypot(9.0, 1.0)) + ray(std::hypot(9.0, 3.0));
+    check(std::abs(two - twoRef) < 2e-3 * std::abs(ray(9.0)), "plan: metal floor adds the image in phase for vertical polarisation");
+
+    // 金属の壁 2 枚の間 (y = 0 と 3)、高さは同じ: 電界は壁に平行なので像の符号は交互
+    Plan corridor;
+    corridor.walls = { { -200, 0, 200, 0, metal, 0.0, 0.0 }, { -200, 3, 200, 3, metal, 0.0, 0.0 } };
+    cd sum = 0.0, ref = 0.0;
+    const std::vector<Path> guide = Tracer(corridor, 0, 1.1, 1.5, f, 6).trace(7.0, 2.3, 1.5);
+    for (const Path &p : guide) sum += p.gain;
+    for (int m = -3; m <= 3; ++m) {
+        ref += ray(std::hypot(7.0, 2.3 - (6.0 * m + 1.1)));                          // 偶数回
+        if (m > -3) ref -= ray(std::hypot(7.0, 2.3 - (6.0 * m - 1.1)));              // 奇数回 (−5〜5)
+    }
+    check(guide.size() == 13 && std::abs(sum / ref - 1.0) < 2e-3, "plan: corridor equals the alternating image series");
+
+    // 直方体の部屋では、どの鏡像も必ず見える: m 回の経路は 4m² + 2 本
+    Plan room;
+    room.floor = concrete;
+    room.ceiling = glass;
+    room.ceilingHeight_m = 2.7;
+    room.walls = { { 0, 0, 5, 0, concrete, 0.1, 0.0 }, { 5, 0, 5, 4, glass, 0.01, 0.0 },
+                   { 5, 4, 0, 4, board, 0.1, 0.0 }, { 0, 4, 0, 0, wood, 0.05, 0.0 } };
+    const std::vector<Path> box = Tracer(room, 1.2, 0.9, 2.1, f, 3).trace(3.7, 2.6, 0.8, true);
+    int count[4] = { 0, 0, 0, 0 }, through = 0;
+    bool inside = true;
+    for (const Path &p : box) {
+        ++count[p.reflections];
+        through += p.walls;
+        double len = 0.0;
+        for (std::size_t k = 3; k < p.points.size(); k += 3) {
+            len += std::sqrt(std::pow(p.points[k] - p.points[k - 3], 2) + std::pow(p.points[k + 1] - p.points[k - 2], 2)
+                             + std::pow(p.points[k + 2] - p.points[k - 1], 2));
+            inside = inside && p.points[k + 2] > -1e-9 && p.points[k + 2] < 2.7 + 1e-9;
+        }
+        inside = inside && std::fabs(len - p.length_m) < 1e-9 && int(p.points.size()) == 3 * (p.reflections + 2);
+    }
+    check(count[0] == 1 && count[1] == 6 && count[2] == 18 && count[3] == 38 && through == 0,
+          "plan: a box room has 4m^2+2 paths of order m and none crosses a wall");
+    check(inside, "plan: drawn points add up to the path length");
+
+    // 部屋の中に仕切りと低い間仕切り。送受信を入れ替えても、平面図を回しても同じ
+    Plan office = room;
+    office.walls.push_back({ 2.0, 0.0, 2.6, 2.5, board, 0.1, 0.0 });
+    office.walls.push_back({ 2.4, 3.0, 4.4, 2.8, wood, 0.03, 1.5 });
+    auto total = [](const std::vector<Path> &ps) {
+        cd s = 0.0;
+        for (const Path &p : ps) s += p.gain;
+        return s;
+    };
+    const std::vector<Path> forward = Tracer(office, 0.8, 1.3, 2.2, f, 3).trace(4.1, 1.9, 1.1);
+    const std::vector<Path> back = Tracer(office, 4.1, 1.9, 1.1, f, 3).trace(0.8, 1.3, 2.2);
+    check(forward.size() == back.size() && forward.size() > 40
+              && std::abs(total(forward) / total(back) - 1.0) < 1e-9,
+          "plan: swapping transmitter and receiver changes nothing");
+    const double cr = std::cos(0.7), sr = std::sin(0.7);
+    auto turn = [&](double &x, double &y) { const double u = cr * x - sr * y + 3.0; y = sr * x + cr * y - 1.0; x = u; };
+    Plan turned = office;
+    for (Wall &w : turned.walls) { turn(w.x1, w.y1); turn(w.x2, w.y2); }
+    double tx[2] = { 0.8, 1.3 }, rx[2] = { 4.1, 1.9 };
+    turn(tx[0], tx[1]);
+    turn(rx[0], rx[1]);
+    const std::vector<Path> rotated = Tracer(turned, tx[0], tx[1], 2.2, f, 3).trace(rx[0], rx[1], 1.1);
+    check(rotated.size() == forward.size() && std::abs(total(rotated) / total(forward) - 1.0) < 1e-9,
+          "plan: rotating the plan changes nothing");
+
+    // 壁 1 枚の透過、継ぎ目、低い間仕切り、1 枚あたりの決まった損失
+    Plan one;
+    one.walls = { { 3, -5, 3, 0, concrete, 0.12, 0.0 }, { 3, 0, 3, 5, concrete, 0.12, 0.0 } };
+    const double free6 = -prop::freeSpacePathLossDb(6.0, f);
+    const double loss = 10.0 * std::log10(std::norm(slab(permittivity(concrete, f), 1.0, 0.12, f).tTe));
+    const std::vector<Path> wall = Tracer(one, 0, 0, 1.5, f, 0).trace(6, 0, 1.5);
+    check(wall.size() == 1 && wall[0].walls == 1 && std::fabs(linkStats(wall).powerDb - free6 - loss) < 1e-9 && loss < -5.0,
+          "plan: a joint between two walls counts once and costs the slab transmission");
+    one.walls = { { 3, -5, 3, 5, concrete, 0.12, 1.4 } };
+    check(Tracer(one, 0, 0, 1.5, f, 0).trace(6, 0, 1.5)[0].walls == 0
+              && Tracer(one, 0, 0, 1.5, f, 0).trace(6, 0, 1.2)[0].walls == 1,
+          "plan: a low partition is passed over");
+    one.walls = { { 3, -5, 3, 5, concrete, 0.12, 0.0 }, { 4, -5, 5, 5, wood, 0.12, 0.0 } };
+    one.wallLossDb = 7.0;
+    const std::vector<Path> fixed = Tracer(one, 0, 0, 1.5, f, 3).trace(6, 0, 1.5);
+    check(fixed.size() == 1 && std::fabs(linkStats(fixed).powerDb - free6 + 14.0) < 1e-9,
+          "plan: fixed loss per wall");
+
+    // 広がりの統計
+    std::vector<Path> pair(2);
+    pair[0].gain = 1e-3;
+    pair[1].gain = cd(0.0, 1e-3);
+    pair[0].length_m = 3.0;
+    pair[1].length_m = 3.0 + 40e-9 * c0;
+    pair[0].arriveAz = pi - 0.5;
+    pair[1].arriveAz = -pi + 0.5;
+    const LinkStats st = linkStats(pair);
+    check(std::fabs(st.rmsDelay_s - 20e-9) < 1e-15 && std::fabs(st.meanDelay_s - (3.0 / c0 + 20e-9)) < 1e-15
+              && std::fabs(st.arriveSpread_deg - std::sqrt(-2.0 * std::log(std::cos(0.5))) * 180.0 / pi) < 1e-9
+              && st.departSpread_deg < 1e-4 && std::fabs(st.kFactorDb) < 1e-9,
+          "plan: delay and angle spread of two equal paths");
+    check(std::abs(response(pair, 12.5e6) - (1e-3 * std::polar(1.0, -2.0 * pi * 12.5e6 * 3.0 / c0)
+              + cd(0.0, 1e-3) * std::polar(1.0, -2.0 * pi * 12.5e6 * pair[1].length_m / c0))) < 1e-12,
+          "plan: frequency response of two paths");
+
+    // 経路 1 本の行列は階数 1。向きの違う経路が増えると容量が増える
+    const double bw = 20e6, snr = 100.0;
+    check(std::fabs(mimoCapacity(los, f, bw, snr, 1, 1) / prop::shannonCapacity(bw, 20.0) - 1.0) < 1e-12
+              && std::fabs(mimoCapacity(los, f, bw, snr, 4, 4) / (bw * std::log2(401.0)) - 1.0) < 1e-12,
+          "plan: a single path gives a rank-one channel");
+    const double rich = mimoCapacity(box, f, bw, snr, 4, 4);
+    check(rich > 1.5 * bw * std::log2(401.0) && rich < prop::mimoCapacity(bw, 20.0, 4, 4) * 1.2,
+          "plan: reflections raise the MIMO capacity");
+
+    // カバレッジ: 壁が無ければ各点が自由空間、干渉は残りの局の和。スレッドの数に依らない
+    const std::vector<prop::AccessPoint> aps = { { -3.0, 0.0, 2.0, 20.0 }, { 3.0, 1.0, 2.0, 23.0 } };
+    CoverageOptions opt;
+    const prop::MultiCoverage free = coverage(open, aps, 8.0, 9, 1.0, f, 2.0, -90.0, -40.0, opt);
+    double off = 0.0;
+    for (int iy = 0; iy < 9; ++iy)
+        for (int ix = 0; ix < 9; ++ix) {
+            double p[2];
+            for (int a = 0; a < 2; ++a)
+                p[a] = aps[a].eirpDbm + 2.0 - prop::freeSpacePathLossDb(
+                    std::sqrt(std::pow(free.coord(ix) - aps[a].x_m, 2) + std::pow(free.coord(iy) - aps[a].y_m, 2) + 1.0), f);
+            const int b = p[1] > p[0] ? 1 : 0;
+            const std::size_t at = std::size_t(iy * 9 + ix);
+            const double sinr = p[b] - 10.0 * std::log10(std::pow(10.0, p[1 - b] / 10.0) + 1e-9);
+            off = std::max({ off, std::fabs(free.bestDbm[at] - p[b]), std::fabs(free.sinrDb[at] - sinr),
+                             free.server[at] == b ? 0.0 : 1.0 });
+        }
+    check(off < 1e-9, "plan: coverage without walls is free space with interference");
+    opt.order = 2;
+    opt.threads = 1;
+    const prop::MultiCoverage single = coverage(office, aps, 6.0, 21, 1.0, f, 0.0, -90.0, -40.0, opt);
+    opt.threads = 5;
+    check(coverage(office, aps, 6.0, 21, 1.0, f, 0.0, -90.0, -40.0, opt).bestDbm == single.bestDbm,
+          "plan: coverage does not depend on the thread count");
+    const int above = int(std::count_if(single.bestDbm.begin(), single.bestDbm.end(), [](double v) { return v >= -40.0; }));
+    check(above > 0 && above < 441 && std::fabs(single.coveredFraction - above / 441.0) < 1e-12,
+          "plan: covered fraction");
+    check(affordableOrder(office, aps, 1, 3, 1e6) == 3 && affordableOrder(office, aps, 1, 3, 1e2) == 2
+              && affordableOrder(office, aps, 100000, 3, 1e6) == 0,
+          "plan: the bounce limit follows the amount of work");
+
+    // 箱の 6 面すべてで折り返す鏡像の数は |i|+|j|+|k| <= N の格子点の数
+    const int marble = num("marble");
+    Plan shell;
+    shell.walls = { { -3, -2, 4, -2, concrete, 0.2, 0 }, { 4, -2, 4, 3, concrete, 0.2, 0 },
+                  { 4, 3, -3, 3, concrete, 0.2, 0 }, { -3, 3, -3, -2, concrete, 0.2, 0 } };
+    shell.floor = marble;
+    shell.ceiling = wood;
+    shell.ceilingHeight_m = 2.7;
+    bool octahedron = true;
+    for (int n = 0; n < 4; ++n)
+        octahedron = octahedron && int(Tracer(shell, 0.31, 0.47, 1.13, f, n).trace(-1.21, 1.77, 0.89).size())
+                                       == (4 * n * n * n + 6 * n * n + 8 * n + 3) / 3;
+    check(octahedron, "plan: a closed shell has every image up to the order");
+
+    // 床と天井は別の材料。垂直偏波の上下の反射は TM。向きは送受とも仰角で
+    shell.walls.clear();
+    const std::vector<Path> updown = Tracer(shell, 0, 0, 1.0, f, 1).trace(3, 4, 2.0);
+    bool sides = updown.size() == 3;
+    for (const Path &p : updown) {
+        const double rise = &p == &updown[0] ? 1.0 : &p == &updown[1] ? -3.0 : 2.4;
+        const double len = std::hypot(5.0, rise);
+        const double refl = &p == &updown[0] ? 1.0
+            : std::abs(slab(permittivity(&p == &updown[1] ? marble : wood, f), std::fabs(rise) / len, 0.0, f).rTm);
+        const double arrive = &p == &updown[0] ? -rise : rise;
+        sides = sides && std::fabs(p.length_m - len) < 1e-12
+             && std::fabs(std::abs(p.gain) * 4.0 * pi * len * f / c0 / refl - 1.0) < 1e-9
+             && std::fabs(p.departEl - std::asin(rise / len)) < 1e-12 && std::fabs(p.arriveEl - std::asin(arrive / len)) < 1e-12
+             && std::fabs(p.departAz - std::atan2(4.0, 3.0)) < 1e-12 && std::fabs(p.arriveAz - std::atan2(-4.0, -3.0)) < 1e-12;
+    }
+    check(sides, "plan: floor and ceiling use their own material and give the arrival angles");
+
+    // 床だけ・天井だけのときは 1 回しか折り返さず、低い壁は折り返した後の高さで通るかを決める
+    Plan half;
+    half.floor = marble;
+    half.ceiling = -1;
+    half.walls = { { 8, -1, 8, 1, wood, 0.03, 1.0 } };
+    const std::vector<Path> under = Tracer(half, 0, 0, 2.0, f, 3).trace(10, 0, 2.0);
+    half.floor = -1;
+    half.ceiling = wood;
+    half.ceilingHeight_m = 2.7;
+    half.walls[0].height_m = 2.0;
+    const std::vector<Path> over = Tracer(half, 0, 0, 0.5, f, 3).trace(10, 0, 0.5);
+    check(under.size() == 2 && under[0].walls == 0 && under[1].walls == 0 && over.size() == 2 && over[0].walls == 1 && over[1].walls == 1,
+          "plan: a low wall is compared with the height after the bounce");
+    Plan side;
+    side.floor = side.ceiling = -1;
+    side.walls = { { -5, 2, 5, 2, concrete, 0.2, 1.0 } };
+    check(Tracer(side, -2, 0, 1.5, f, 1).trace(2, 0, 1.5).size() == 1 && Tracer(side, -2, 0, 0.8, f, 1).trace(2, 0, 0.8).size() == 2,
+          "plan: antennas above a low wall get no reflection from it");
+
+    // 水平面の中を斜めに抜けると、垂直偏波は TE。位相は厚さの分の自由空間を差し引いたもの
+    side.walls = { { 2, -9, 2, 9, concrete, 0.2, 0 } };
+    const Path skew = Tracer(side, 0, 0, 1.0, f, 0).trace(4, 3, 1.0)[0];
+    const cd freeRay = std::polar(c0 / f / (4.0 * pi * 5.0), -std::fmod(k0 * 5.0, 2.0 * pi));
+    const cd through2 = slab(permittivity(concrete, f), 0.8, 0.2, f).tTe * std::polar(1.0, k0 * 0.2 * 0.8);
+    check(std::abs(skew.gain / freeRay / through2 - 1.0) < 1e-9, "plan: oblique penetration is TE with the wall's own phase");
+    side.walls[0].thickness_m = 0.0;
+    check(std::abs(Tracer(side, 0, 0, 1.0, f, 0).trace(4, 3, 1.0)[0].gain) == 0.0, "plan: a wall without a thickness lets nothing through");
+
+    // 遅れの違う同じ強さの 2 本: 帯域がうなりの 1 周期なら、平均の容量は log2 の積分の閉形式
+    std::vector<Path> beat(2);
+    beat[0].gain = beat[1].gain = 1e-3;
+    beat[0].length_m = 3.0;
+    beat[1].length_m = 3.0 + 50e-9 * c0;
+    check(std::fabs(mimoCapacity(beat, f, 20e6, 3.0, 1, 1) / (20e6 * std::log2((4.0 + std::sqrt(7.0)) / 2.0)) - 1.0) < 1e-9,
+          "plan: capacity is averaged over the fading in the band");
+    // 向きの違う 2 本の 2×2: det(I + s H Hᴴ) = 1 + s‖H‖² + s²|det H|²
+    beat[0].gain = 2e-3;
+    beat[1].gain = std::polar(1e-3, 0.7);
+    beat[0].arriveAz = 0.3;  beat[0].departAz = -0.2; beat[0].arriveEl = 0.1;  beat[0].departEl = -0.1;
+    beat[1].arriveAz = 1.0;  beat[1].departAz = 0.6;  beat[1].arriveEl = 0.5;  beat[1].departEl = 0.4;
+    const cd ar = std::polar(1.0, pi * std::sin(0.7) * std::cos(0.5)), at = std::polar(1.0, pi * std::sin(0.8) * std::cos(0.4));
+    const cd g1 = beat[0].gain, g2 = beat[1].gain;
+    const double sScale = 50.0 / 2.0 / 5e-6;
+    const double norm = std::norm(g1 + g2) + std::norm(g1 + g2 * ar) + std::norm(g1 + g2 * at) + std::norm(g1 + g2 * ar * at);
+    const double det = std::norm(g1 * g2 * (ar - 1.0) * (at - 1.0));
+    check(std::fabs(mimoCapacity(beat, f, 1.0, 50.0, 2, 2) / std::log2(1.0 + sScale * norm + sScale * sScale * det) - 1.0) < 1e-6,
+          "plan: 2x2 capacity follows the path directions");
+
+    // 位相込みの受信電力は、経路の複素振幅の和
+    const std::vector<Tracer> single1 = { Tracer(shell, 0, 0, 1.0, f, 1) };
+    const std::vector<prop::AccessPoint> ap1 = { { 0, 0, 1.0, 10.0 } };
+    const cd added = updown[0].gain + updown[1].gain + updown[2].gain;
+    check(std::fabs(receptionAt(single1, ap1, 3, 4, 2.0, 0.0, -90.0, true).bestDbm - 10.0 - 10.0 * std::log10(std::norm(added))) < 1e-9
+              && std::fabs(receptionAt(single1, ap1, 3, 4, 2.0, 0.0, -90.0, false).bestDbm - 10.0 - linkStats(updown).powerDb) < 1e-9,
+          "plan: reception can include the phases");
+
+    // 二重線で描いた図 (斜めに置いた 4 x 3 m の部屋、壁 0.15 m、幅 0.8 m の開口と、奥の一重線)
+    std::vector<Segment> drawn;
+    auto line = [&](double x1, double y1, double x2, double y2) {
+        turn(x1, y1);
+        turn(x2, y2);
+        drawn.push_back({ x1, y1, x2, y2 });
+    };
+    line(0, 0, 4, 0); line(4, 0, 4, 3); line(4, 3, 0, 3); line(0, 3, 0, 0);
+    line(0.15, 2.85, 0.15, 0.15); line(3.85, 0.15, 3.85, 1.0); line(3.85, 1.0, 3.85, 2.85);
+    line(3.85, 2.85, 2.0, 2.85); line(2.0, 2.85, 0.15, 2.85);
+    // 下の壁の内側は開口の両側だけ。外側の線も開口で切る
+    drawn.erase(drawn.begin());
+    line(0, 0, 1.5, 0); line(0.15, 0.15, 1.5, 0.15); line(1.5, 0, 1.5, 0.15);
+    line(2.3, 0, 4, 0); line(2.3, 0.15, 3.85, 0.15); line(2.3, 0, 2.3, 0.15);
+    line(6, 0, 6, 3);
+    const std::vector<Wall> found = wallsFromLines(drawn, 0.5, 0.1, board);
+    const double expect[6][5] = { { 0.075, 0.075, 1.5, 0.075, 0.15 }, { 2.3, 0.075, 3.925, 0.075, 0.15 },
+                                  { 3.925, 0.075, 3.925, 2.925, 0.15 }, { 0.075, 2.925, 3.925, 2.925, 0.15 },
+                                  { 0.075, 0.075, 0.075, 2.925, 0.15 }, { 6, 0, 6, 3, 0.1 } };
+    int matched = 0;
+    for (const auto &e : expect) {
+        double ax = e[0], ay = e[1], bx = e[2], by = e[3];
+        turn(ax, ay);
+        turn(bx, by);
+        for (const Wall &w : found)
+            matched += std::fabs(w.thickness_m - e[4]) < 1e-9 && w.material == board
+                    && std::min(std::hypot(w.x1 - ax, w.y1 - ay) + std::hypot(w.x2 - bx, w.y2 - by),
+                                std::hypot(w.x2 - ax, w.y2 - ay) + std::hypot(w.x1 - bx, w.y1 - by)) < 1e-9;
+    }
+    check(found.size() == 6 && matched == 6, "plan: double lines become centre lines with a thickness");
+    check(wallsFromLines(drawn, 0.0, 0.1, board).size() == 13, "plan: double lines stay as drawn when not merged");
+}
+
+// ── 間取りの取り込み (io/FloorPlanImport) と保存 (.ofdx "channel") ────────────
+static void testFloorPlanImport()
+{
+    g_file = "floorplan-io";
+    using ofd::em::floorplan::Segment;
+    // 線・開いた折れ線・閉じた折れ線・旧形式の折れ線。円は読まない
+    const QString entities =
+        QStringLiteral("0\nLINE\n10\n0\n20\n0\n11\n4000\n21\n1000\n")
+        + dxfPoly({ { 0, 0 }, { 10000, 0 }, { 10000, 6000 } }, false)
+        + dxfPoly({ { 1000, 1000 }, { 2000, 1000 }, { 2000, 1500 } }, true)
+        + QStringLiteral("0\nPOLYLINE\n66\n1\n70\n1\n10\n0\n20\n0\n"
+                         "0\nVERTEX\n10\n5000\n20\n1000\n0\nVERTEX\n10\n6000\n20\n1000\n"
+                         "0\nVERTEX\n10\n6000\n20\n3000\n0\nSEQEND\n"
+                         "0\nCIRCLE\n10\n1\n20\n1\n40\n5\n");
+    ofd::DxfOutline o;
+    QString err;
+    check(ofd::parseDxfOutline(dxfWrap(QString(), entities), &o, &err) && o.lines.size() == 1 + 2 + 3 + 3
+              && o.oldPolylines == 1 && o.loops.size() == 1 && o.lines[0].x2 == 4000 && o.lines[0].y2 == 1000
+              && o.lines[2].x1 == 10000 && o.lines[2].y2 == 6000 && o.lines[5].x2 == 1000 && o.lines[5].y1 == 1500
+              && o.lines[8].x1 == 6000 && o.lines[8].y1 == 3000 && o.lines[8].x2 == 5000,
+          "plan: lines and polylines are read from a DXF");
+
+    QTemporaryDir dir;
+    auto write = [&dir](const QString &name, const QByteArray &data) {
+        const QString path = dir.filePath(name);
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly)) f.write(data);
+        return path;
+    };
+    ofd::FloorPlanFile f;
+    const QString noUnit = write("a.dxf", dxfWrap(QString(), entities).toUtf8());
+    check(!ofd::loadFloorPlan(noUnit, 0, 1, &f, &err) && f.needsUnit, "plan: a file without a unit asks for one");
+    check(ofd::loadFloorPlan(noUnit, 1e-2, 1, &f, &err) && std::fabs(f.width_m - 100) < 1e-9, "plan: the chosen unit is used");
+    const QString mm = write("b.dxf", dxfWrap("9\n$INSUNITS\n70\n4\n", entities).toUtf8());
+    check(ofd::loadFloorPlan(mm, 0, 1, &f, &err) && std::fabs(f.width_m - 10) < 1e-12 && std::fabs(f.depth_m - 6) < 1e-12
+              && f.skipped == 1 && std::fabs(f.lines[0].x1 + 5) < 1e-12 && std::fabs(f.lines[0].y2 + 2) < 1e-12,
+          "plan: the file's unit is used and the centre becomes the origin");
+
+    // 4 × 2 × 3 m の箱 (z = 1〜4 m) の側面と、その中の高さ 1 m の低い壁を、切って壁にする
+    QVector<float> tri;
+    auto quad = [&tri](double x1, double y1, double x2, double y2, double z1, double z2) {
+        for (const double v : { x1, y1, z1, x2, y2, z1, x2, y2, z2, x1, y1, z1, x2, y2, z2, x1, y1, z2 })
+            tri.push_back(float(v));
+    };
+    quad(0, 0, 4, 0, 1, 4);
+    quad(4, 0, 4, 2, 1, 4);
+    quad(4, 2, 0, 2, 1, 4);
+    quad(0, 2, 0, 0, 1, 4);
+    quad(1, 0, 1, 2, 1, 2);
+    auto total = [](const std::vector<Segment> &lines) {
+        double sum = 0.0;
+        for (const Segment &s : lines) sum += std::hypot(s.x2 - s.x1, s.y2 - s.y1);
+        return sum;
+    };
+    check(std::fabs(total(ofd::sliceTriangles(tri, 1.7)) - 14) < 1e-6 && std::fabs(total(ofd::sliceTriangles(tri, 2.5)) - 12) < 1e-6
+              && std::fabs(total(ofd::sliceTriangles(tri, 2.0)) - 14) < 1e-6 && ofd::sliceTriangles(tri, 5).empty(),
+          "plan: a mesh is cut at the given height");
+    QByteArray stl = "solid s\n";
+    for (int k = 0; k + 9 <= tri.size(); k += 9) {
+        stl += "facet normal 0 0 0\nouter loop\n";
+        for (int v = 0; v < 9; v += 3)
+            stl += "vertex " + QByteArray::number(1000 * tri[k + v]) + ' ' + QByteArray::number(1000 * tri[k + v + 1]) + ' '
+                 + QByteArray::number(1000 * tri[k + v + 2]) + '\n';
+        stl += "endloop\nendfacet\n";
+    }
+    const QString mesh = write("c.stl", stl + "endsolid s\n");
+    check(ofd::loadFloorPlan(mesh, 1e-3, 0.5, &f, &err) && std::fabs(f.width_m - 4) < 1e-6 && std::fabs(f.depth_m - 2) < 1e-6
+              && std::fabs(f.zMax_m - f.zMin_m - 3) < 1e-6
+              && ofd::em::floorplan::wallsFromLines(f.lines, 0.5, 0.1, 0).size() == 5,
+          "plan: the cut height is measured from the bottom of the model");
+    check(ofd::loadFloorPlan(mesh, 1e-3, 1.5, &f, &err) && ofd::em::floorplan::wallsFromLines(f.lines, 0.5, 0.1, 0).size() == 4,
+          "plan: a higher cut misses the low wall");
+    check(!ofd::loadFloorPlan(dir.filePath("none.dxf"), 1, 1, &f, &err) && !f.needsUnit && !err.isEmpty(), "plan: a missing file fails");
+
+    // 保存: 既定のままなら書かない、変えたら全部戻る
+    ofd::Project p, back;
+    const QString path = dir.filePath("s.ofdx");
+    ofd::OfdxIO::save(path, p);
+    QFile file(path);
+    check(file.open(QIODevice::ReadOnly) && !file.readAll().contains("\"channel\""), "plan: defaults are not written");
+    ofd::ChannelOpts &c = p.channel();
+    c.env = 1; c.band = 2; c.indoorN = 27.5; c.largeCity = true; c.apCount = 3; c.apLayout = 1; c.apRadius_m = 12;
+    c.apCoords = "1, 2"; c.mimo = c.beamforming = false; c.quantity = 1; c.threshold_dBm = -70; c.rxKind = 2;
+    c.rxCoords = "3, 4\n5, 6"; c.freq_GHz = 28; c.dist_m = 20; c.hTx_m = 3; c.hRx_m = 1; c.eirp_dBm = 33; c.gRx_dBi = 2;
+    c.bw_MHz = 400; c.nf_dB = 5; c.reflection = 0.5;
+    c.plan.use = c.plan.coherent = true; c.plan.materials = false; c.plan.wallLoss_dB = 6; c.plan.floor.clear();
+    c.plan.ceiling = "metal"; c.plan.ceiling_m = 3.5; c.plan.order = 1; c.plan.linkX_m = -1.5; c.plan.linkY_m = 2.5;
+    c.plan.walls = { { 1, 2, 3, 4, "glass", 12, 0 }, { -1, -2, -3, -4.5, "wood", 30, 1.4 } };
+    ofd::OfdxIO::save(path, p);
+    ofd::OfdxIO::load(path, back);
+    const ofd::ChannelOpts &b = back.channel();
+    check(b.env == 1 && b.band == 2 && b.indoorN == 27.5 && b.largeCity && b.apCount == 3 && b.apLayout == 1 && b.apRadius_m == 12
+              && b.apCoords == "1, 2" && !b.mimo && !b.beamforming && b.quantity == 1 && b.threshold_dBm == -70 && b.rxKind == 2
+              && b.rxCoords == "3, 4\n5, 6" && b.freq_GHz == 28 && b.dist_m == 20 && b.hTx_m == 3 && b.hRx_m == 1
+              && b.eirp_dBm == 33 && b.gRx_dBi == 2 && b.bw_MHz == 400 && b.nf_dB == 5 && b.reflection == 0.5,
+          "plan: the link settings survive saving");
+    const ofd::FloorPlanOpts &q = b.plan;
+    check(q.use && q.coherent && !q.materials && q.wallLoss_dB == 6 && q.floor.isEmpty() && q.ceiling == "metal" && q.ceiling_m == 3.5
+              && q.order == 1 && q.linkX_m == -1.5 && q.linkY_m == 2.5 && q.walls.size() == 2 && q.walls[0].material == "glass"
+              && q.walls[0].thickness_mm == 12 && q.walls[1].x1 == -1 && q.walls[1].y1 == -2 && q.walls[1].x2 == -3
+              && q.walls[1].y2 == -4.5 && q.walls[1].height_m == 1.4,
+          "plan: the walls survive saving");
 }
 
 // ── 直交断面の切り分け (io/SlicePieces) ───────────────────────────────────
@@ -32005,6 +36074,763 @@ static void testParetoFront()
     }
 }
 
+// TIR レンズと導光板。期待値はフレネルの式と幾何を直接積分したもので、追跡の
+// 実装は使わない
+static void testLightBody()
+{
+    g_file = "lightbody";
+    namespace il = ofd::illum;
+    const double PI = 3.14159265358979323846, PHI = 1000.0, n = 1.49;
+    // 空気 → 媒質の透過率 (入射角 i)
+    const auto T = [&](double i) {
+        const double r = std::asin(std::sin(i) / n);
+        if (i < 1e-9) return 4 * n / ((n + 1) * (n + 1));
+        const double s = std::sin(i - r) / std::sin(i + r), p = std::tan(i - r) / std::tan(i + r);
+        return 1 - 0.5 * (s * s + p * p);
+    };
+
+    il::Scene s;
+    s.source.flux_lm = PHI;
+    s.target.distance_mm = 1000;
+    s.target.half_mm = 100;
+    s.angleBins = 1800;                     // 0.1°
+    s.lens.enabled = true;
+    const il::TirLensShape shape(s.lens);
+    il::LightHit rim;                       // 底の縁は指定した外半径にある
+    check(shape.hit({ 3.25, 0, 1e-6 }, { 1, 0, 0 }, 1e-9, &rim)
+              && std::fabs(3.25 + rim.t - s.lens.baseRadius_mm) < 1e-4 && rim.normal.x > 0,
+          "lightbody: the base has the given radius");
+    check(shape.valid() && shape.height_mm() > s.lens.cavityHeight_mm
+              && shape.aperture_mm() > s.lens.baseRadius_mm, "lightbody: the lens has a shape");
+    {
+        double want = 0;
+        const int N = 20000;
+        const double e = shape.edgeAngle_rad();
+        for (int k = 0; k < N; ++k) {
+            const double th = 0.5 * PI * (k + 0.5) / N;
+            // 天井: 屈折して軸に平行になる条件 tan r = sinθ/(n − cosθ)。側面: 入射角 90° − θ
+            const double r = std::atan2(std::sin(th), n - std::cos(th));
+            want += (th < e ? T(std::asin(n * std::sin(r))) : T(0.5 * PI - th)) * T(0)
+                  * std::sin(2 * th) * 0.5 * PI / N;
+        }
+        const il::Result r = il::trace(s, 100000);
+        const double got = r.intensity_cd[0] * 2 * PI * (1 - std::cos(PI / 1800)) / PHI;
+        check(r.valid && std::fabs(got - want) < 0.005,
+              QStringLiteral("lightbody: a point source leaves collimated (%1, expected %2)")
+                  .arg(got).arg(want).toUtf8().constData());
+        check(std::fabs(r.fluxOut_lm + r.fluxAbsorbed_lm - PHI) < 1e-9 * PHI
+                  && r.fluxAbsorbed_lm == 0.0 && r.raysTrapped == 0,
+              "lightbody: a clear lens loses nothing");
+        // 大きさのある光源: 軸上光度は輝度 × 開口面積を越えない (輝度の保存)
+        s.source.kind = il::Source::Chip;
+        s.source.size_mm = 1.0;
+        s.angleBins = 180;
+        const il::Result c = il::trace(s, 100000);
+        const double limit = PHI / PI * PI * shape.aperture_mm() * shape.aperture_mm();
+        check(c.axialIntensity_cd < limit * T(0) && c.axialIntensity_cd > 0.5 * limit
+                  && c.beamValid && c.beamAngleFwhm_deg < 20.0,
+              QStringLiteral("lightbody: brightness is conserved (%1 of %2 cd)")
+                  .arg(c.axialIntensity_cd).arg(limit).toUtf8().constData());
+        s.source.size_mm = 2 * s.lens.cavityRadius_mm;
+        check(std::strcmp(il::traceBlocker(s, 10), "lens") == 0,
+              "lightbody: a chip larger than the cavity is refused");
+        s.source.size_mm = 1.0;
+        s.reflector.enabled = true;
+        s.reflector.radius_mm = 20;
+        s.reflector.focal_mm = 1.0;
+        check(std::strcmp(il::traceBlocker(s, 10), "overlap") == 0,
+              "lightbody: a reflector cutting the lens is refused");
+        s.reflector.focal_mm = 9.0;
+        check(il::traceBlocker(s, 10) == nullptr, "lightbody: a larger one is fine");
+        s.reflector.enabled = false;
+        s.diffuser.enabled = true;
+        s.diffuser.z_mm = shape.height_mm() - 0.1;
+        check(std::strcmp(il::traceBlocker(s, 10), "overlap") == 0,
+              "lightbody: a diffuser inside the lens is refused");
+    }
+
+    il::Scene g;
+    g.source.flux_lm = PHI;
+    g.target.distance_mm = 1000;
+    g.target.half_mm = 1000;
+    g.source.kind = il::Source::Chip;
+    g.guide.enabled = true;
+    g.guide.length_mm = 60;
+    g.guide.thickness_mm = 2;
+    g.source.size_mm = 2;                   // 端面いっぱい (反射の位相が一様になる)
+    g.guide.gap_mm = 1e-4;
+    g.guide.leds = 1;
+    g.guide.sheetReflectance = 0;
+    // 端面を通り、底のドットで消え残って反対側へ出る割合 (端面での往復反射を含む)
+    const auto through = [&](bool dots) {
+        double sum = 0;
+        const int N = 200, M = 100, P = 16;
+        for (int k = 0; k < N; ++k)
+            for (int m = 0; m < M; ++m) {
+                const double q = (k + 0.5) / N, th = std::asin(std::sqrt(q));
+                const double si = std::sin(th) / n, R = 1 - T(th);
+                // 底に当たる間隔 2T·dx/|dz|。最初の位置 (位相) は一様
+                const double step = 4 * std::sqrt(1 - si * si)
+                                  / (si * std::fabs(std::sin(2 * PI * (m + 0.5) / M)));
+                double sv = dots ? 0 : 1;
+                for (int p = 0; dots && p < P; ++p) {
+                    double keep = 1;
+                    for (double x = step * (p + 0.5) / P; x < 60; x += step)
+                        keep *= 1 - 1 / ((1 - x / 60) / 0.1 + x / 60 / 0.6);
+                    sv += keep / P;
+                }
+                sum += (1 - R) * (1 - R) * sv / (1 - R * R * sv * sv) / N / M;
+            }
+        return sum;
+    };
+    g.guide.dotStart = g.guide.dotEnd = 1e-12;
+    il::Result r = il::trace(g, 100000);
+    check(r.valid && std::fabs(r.guideFlux_lm[il::GuideFar] / PHI - through(false)) < 0.005
+              && std::fabs(r.guideFlux_lm[il::GuideTop]) < 1e-6 * PHI
+              && std::fabs(r.guideFlux_lm[il::GuideLeft]) < 1e-6 * PHI,
+          QStringLiteral("lightbody: without dots all light is guided to the far edge (%1, %2)")
+              .arg(r.guideFlux_lm[il::GuideFar] / PHI).arg(through(false)).toUtf8().constData());
+    g.guide.dotReflectance = 0;             // 吸収するドット: 消え方が閉じた式になる
+    g.guide.dotStart = 0.1;
+    g.guide.dotEnd = 0.6;
+    {
+        const double want = through(true);
+        r = il::trace(g, 200000);
+        check(std::fabs(r.guideFlux_lm[il::GuideFar] / PHI - want) < 0.005,
+              QStringLiteral("lightbody: the dots take the expected share (%1, %2)")
+                  .arg(r.guideFlux_lm[il::GuideFar] / PHI).arg(want).toUtf8().constData());
+        check(std::fabs(r.fluxOut_lm + r.fluxAbsorbed_lm - PHI) < 1e-9 * PHI,
+              "lightbody: the light guide budget closes");
+    }
+    g.guide = il::LightGuide();
+    g.guide.enabled = true;
+    g.source.size_mm = 1;
+    const auto evenness = [&](double a, double b, double *top) {
+        g.guide.dotStart = a;
+        g.guide.dotEnd = b;
+        const il::Result q = il::trace(g, 200000);
+        *top = q.guideFlux_lm[il::GuideTop];
+        double sum = 0;
+        for (double e : q.guideExitance_lm_m2) sum += e * 60e-3 * 100e-3 / il::Result::kGuideBins;
+        check(std::fabs(sum - *top) < 1e-9 * PHI, "lightbody: the bands add up to the top face");
+        return *std::min_element(q.guideExitance_lm_m2.begin(), q.guideExitance_lm_m2.end())
+             / *std::max_element(q.guideExitance_lm_m2.begin(), q.guideExitance_lm_m2.end());
+    };
+    double t1 = 0, t2 = 0;
+    const double flat = evenness(0.3, 0.3, &t1), graded = evenness(0.15, 0.6, &t2);
+    check(graded > 2 * flat && t2 > 0.4 * PHI && t2 < PHI,
+          QStringLiteral("lightbody: graded dots are more even (%1 vs %2, top %3 lm)")
+              .arg(graded).arg(flat).arg(t2).toUtf8().constData());
+    g.guide.sheetReflectance = 0;
+    double t3 = 0;
+    evenness(0.15, 0.6, &t3);
+    // シートが無ければ底から漏れるだけで、シートはその大半を上へ返す
+    const double lost = il::trace(g, 200000).guideFlux_lm[il::GuideBottom];
+    check(t2 - t3 > 0.5 * lost && t2 - t3 < 1.1 * lost && lost > 0.01 * PHI,
+          QStringLiteral("lightbody: the sheet returns light to the top (%1 of %2 lm)")
+              .arg(t2 - t3).arg(lost).toUtf8().constData());
+    g.guide.dotStart = 0;
+    check(std::strcmp(il::traceBlocker(g, 10), "guide") == 0,
+          "lightbody: zero dot coverage is refused");
+
+    // 保存: 触らなければ 1 バイトも増えず、変えた値は往復する
+    QTemporaryDir dir;
+    ofd::Project p, q;
+    p.illumination().tirLens = true;
+    p.illumination().tirCavityH_mm = 5.25;
+    p.illumination().lgLeds = 9;
+    const QString path = dir.filePath("a.ofdx");
+    check(ofd::OfdxIO::save(path, p) && ofd::OfdxIO::load(path, q)
+              && q.illumination().tirCavityH_mm == 5.25 && q.illumination().lgLeds == 9,
+          "lightbody: the sizes survive a round trip");
+    p.illumination().tirCavityH_mm = ofd::IlluminationOpts().tirCavityH_mm;
+    p.illumination().lgLeds = ofd::IlluminationOpts().lgLeds;
+    ofd::OfdxIO::save(path, p);
+    QFile f(path);
+    check(f.open(QIODevice::ReadOnly) && !f.readAll().contains("cavity_height_mm"),
+          "lightbody: untouched sizes are not written");
+}
+
+// 屈折体での偏光・フレネル係数の切替・分散
+static void testLightPhysics()
+{
+    g_file = "lightphysics";
+    namespace il = ofd::illum;
+    using C = std::complex<double>;
+    const double PI = 3.14159265358979323846, n = 1.49;
+    const auto rs = [](double i, double r) { return i < 1e-9 ? 0.0 : std::pow(std::sin(i - r) / std::sin(i + r), 2); };
+    const auto rp = [](double i, double r) { return i < 1e-9 ? 0.0 : std::pow(std::tan(i - r) / std::tan(i + r), 2); };
+
+    // 1 回の界面: 偏光の向きで平均すれば無偏光の式、ブルースター角の反射は s だけ
+    il::LightField er, et;
+    il::LightVec dr, dt;
+    double worst = 0;
+    for (double th : { 0.0, 0.3, 0.9, 1.4 }) {
+        const il::LightVec d{ std::sin(th), 0, std::cos(th) };
+        double sum = 0;
+        for (int k = 0; k < 8; ++k) {
+            const double c = std::cos(k * PI / 8), q = std::sin(k * PI / 8);
+            sum += il::fresnelPolarized({ c * d.z, q, -c * d.x }, d, { 0, 0, 1 }, 1, n, &er, &et, &dr, &dt) / 8;
+            const C along = et.x * dt.x + et.y * dt.y + et.z * dt.z;
+            worst = std::max({ worst, std::abs(along), std::fabs(dt.x - d.x / n),
+                               std::fabs(std::norm(et.x) + std::norm(et.y) + std::norm(et.z) - 1) });
+        }
+        worst = std::max(worst, std::fabs(sum - il::fresnelUnpolarized(d.z, 1, n)));
+    }
+    check(worst < 1e-12, "lightphysics: one surface, all polarizations average to the usual formula");
+    const double br = std::atan(n);
+    const il::LightVec b{ std::sin(br), 0, std::cos(br) };
+    il::fresnelPolarized({ b.z * std::sqrt(0.5), std::sqrt(0.5), -b.x * std::sqrt(0.5) }, b, { 0, 0, 1 },
+                         1, n, &er, &et, &dr, &dt);
+    check(std::fabs(std::abs(er.y) - 1) < 1e-12, "lightphysics: Brewster reflection is purely s");
+    // 全反射の s と p の位相差: tan(δ/2) = cosθ √(sin²θ − 1/n²) / sin²θ
+    const double t = 1.0;
+    const il::LightVec v{ std::sin(t), 0, std::cos(t) };
+    const double R = il::fresnelPolarized({ v.z * std::sqrt(0.5), std::sqrt(0.5), -v.x * std::sqrt(0.5) }, v,
+                                          { 0, 0, 1 }, n, 1, &er, &et, &dr, &dt);
+    const C along = -er.x * dr.z + er.z * dr.x;     // 反射後の p 成分
+    const double delta = 2 * std::atan(std::cos(t) * std::sqrt(std::pow(std::sin(t), 2) - 1 / n / n)
+                                       / std::pow(std::sin(t), 2));
+    const double got = std::fabs(std::arg(along / er.y));
+    check(R == 1.0 && std::min(std::fabs(got - delta), std::fabs(PI - got - delta)) < 1e-12,
+          "lightphysics: phase between s and p at total reflection");
+
+    // 広い板を通る光: s と p を別々に往復させた和になる (無偏光の式とは違う)
+    il::Scene g;
+    g.source.flux_lm = 1000;
+    g.target.distance_mm = 1e5;
+    g.target.half_mm = 1000;
+    g.guide.enabled = true;
+    g.guide.length_mm = 1;
+    g.guide.width_mm = g.guide.thickness_mm = 1e4;
+    g.guide.gap_mm = 1e-4;
+    g.guide.leds = 1;
+    g.guide.sheetReflectance = 0;
+    g.guide.dotStart = g.guide.dotEnd = 1e-12;
+    double pol = 0, plain = 0, inPlane = 0;
+    const int N = 2000, M = 90;
+    for (int k = 0; k < N; ++k) {
+        const double th = std::asin(std::sqrt((k + 0.5) / N)), r = std::asin(std::sin(th) / n);
+        const double a = rs(th, r), c = rp(th, r);
+        const double ts = (1 - a) / (1 + a), tp = (1 - c) / (1 + c), m = 0.5 * (a + c);
+        pol += 0.5 * (ts + tp) / N;
+        plain += (1 - m) / (1 + m) / N;
+        for (int j = 0; j < M; ++j) {               // 光軸 z を含む面への割合
+            const double ph = 2 * PI * (j + 0.5) / M;
+            const double x = std::cos(th), y = std::sin(th) * std::cos(ph), z = std::sin(th) * std::sin(ph);
+            // s = (d × x̂)/|…| と、z 軸を含む面に垂直な単位ベクトル m = (−y, x, 0)/ρ
+            const double sm = z * x / std::hypot(y, z) / std::hypot(x, y);
+            inPlane += 0.5 * (ts * (1 - sm * sm) + tp * sm * sm) / N / M;
+        }
+    }
+    inPlane /= pol;
+    il::TraceOptions o;
+    const double u = il::trace(g, 200000, o).guideFlux_lm[il::GuideFar] / 1000;
+    o.polarization = true;
+    const il::Result q = il::trace(g, 200000, o);
+    const double far = q.guideFlux_lm[il::GuideFar] / 1000;
+    check(std::fabs(far - pol) < 0.0015 && std::fabs(u - plain) < 0.0015 && pol - plain > 0.004,
+          QStringLiteral("lightphysics: a plate with polarization (%1, %2) and without (%3, %4)")
+              .arg(far).arg(pol).arg(u).arg(plain).toUtf8().constData());
+    // 反射した側の光も合わせると、反射が s に偏っているぶんが混ざる。透過が大半なので目安で見る
+    check(std::fabs(q.meridionalShare - (inPlane * pol + 0.5 * (1 - pol))) < 0.03,
+          QStringLiteral("lightphysics: share in the plane of the axis (%1, %2)")
+              .arg(q.meridionalShare).arg(inPlane).toUtf8().constData());
+    o.polarization = false;
+    o.fresnel = false;
+    check(std::fabs(il::trace(g, 20000, o).guideFlux_lm[il::GuideFar] / 1000 - 1) < 1e-3,
+          "lightphysics: without Fresnel reflection everything passes");
+    g.guide.length_mm = 60;                 // 側面で何度も全反射する細い板
+    g.guide.width_mm = 10;
+    g.guide.thickness_mm = 2;
+    check(std::fabs(il::trace(g, 20000, o).guideFlux_lm[il::GuideFar] / 1000 - 1) < 1e-3,
+          "lightphysics: total reflection stays without Fresnel reflection");
+
+    // 分散: アッベ数の定義そのもの
+    const double nF = il::cauchyIndex(n, 30, 486.13), nC = il::cauchyIndex(n, 30, 656.27);
+    check(std::fabs((n - 1) / (nF - nC) - 30) < 1e-9 && il::cauchyIndex(n, 30, 587.56) == n,
+          "lightphysics: the index follows the Abbe number");
+    il::Scene s;
+    s.source.flux_lm = 1000;
+    s.target.distance_mm = 1000;
+    s.angleBins = 1800;
+    s.lens.enabled = true;
+    const auto axial = [&](double lam) {
+        il::TraceOptions w;
+        w.abbe = 30;
+        w.spectrum = [lam](double l) { return std::fabs(l - lam) < 1 ? 1.0 : 0.0; };
+        return il::trace(s, 40000, w).intensity_cd[0];
+    };
+    const double ref = il::trace(s, 40000).intensity_cd[0];
+    check(std::fabs(axial(587.5) / ref - 1) < 0.02 && axial(450) < 0.5 * ref,
+          QStringLiteral("lightphysics: only the design wavelength stays collimated (%1, %2 of %3)")
+              .arg(axial(587.5)).arg(axial(450)).arg(ref).toUtf8().constData());
+    // 色: 分散が無ければ内と外は光源の色、あれば外側がずれる
+    ofd::IlluminationOpts io;
+    const auto src = ofd::optics::evaluateSource(io).chrom;
+    s.source.kind = il::Source::Chip;
+    s.source.size_mm = 0.2;                 // 大きいチップでは光源の大きさに埋もれる
+    s.angleBins = 180;
+    il::TraceOptions w;
+    w.spectrum = ofd::optics::sourceSpectrum(io);
+    w.abbe = 1e9;
+    const il::Result flat = il::trace(s, 200000, w);
+    check(std::fabs(flat.fluxEmitted_lm / 1000 - 1) < 1e-3
+              && std::fabs(flat.fluxOut_lm + flat.fluxAbsorbed_lm - flat.fluxEmitted_lm) < 1e-6,
+          "lightphysics: the flux budget with wavelengths");
+    w.abbe = 30;
+    const il::Result disp = il::trace(s, 200000, w);
+    const auto diff = [](const ofd::colorimetry::Chromaticity &a, const ofd::colorimetry::Chromaticity &c) {
+        return std::hypot(a.up - c.up, a.vp - c.vp);
+    };
+    check(flat.colorInside.valid && diff(flat.colorInside, src) < 0.002
+              && diff(flat.colorOutside, src) < 0.002,
+          QStringLiteral("lightphysics: no dispersion, no color shift (%1, %2)")
+              .arg(diff(flat.colorInside, src)).arg(diff(flat.colorOutside, src)).toUtf8().constData());
+    check(diff(disp.colorInside, disp.colorOutside) > 0.01 + diff(flat.colorInside, flat.colorOutside),
+          QStringLiteral("lightphysics: dispersion colors the edge of the beam (%1, %2)")
+              .arg(diff(disp.colorInside, disp.colorOutside))
+              .arg(diff(flat.colorInside, flat.colorOutside)).toUtf8().constData());
+}
+
+// 光源のレイデータ (io/RayFileIO) の読み込みと追跡
+static void testRayFile()
+{
+    g_file = "rayfile";
+    namespace il = ofd::illum;
+    const QTemporaryDir dir;
+    const auto put = [&](const QString &name, const QByteArray &b) {
+        QFile f(dir.filePath(name));
+        if (f.open(QIODevice::WriteOnly)) f.write(b);
+        return dir.filePath(name);
+    };
+    const auto binary = [](quint32 id, quint32 unit, quint32 format, quint32 flux, quint32 n,
+                           const QVector<float> &rays) {
+        QByteArray b(208, '\0');
+        const auto u32 = [&](int off, quint32 v) { qToLittleEndian(v, b.data() + off); };
+        u32(0, id); u32(4, n); u32(136, unit); u32(192, format); u32(196, flux);
+        std::memcpy(b.data() + 8, "LED sample", 10);
+        for (float v : rays) {
+            char c[4];
+            qToLittleEndian(v, c);
+            b.append(c, 4);
+        }
+        return b;
+    };
+    ofd::RayFileInfo fi;
+    QString err;
+
+    // 1 行の光線: 位置は単位から mm へ、向きは単位ベクトルへ。強度 0 は捨てる
+    const QVector<float> two{ 0.1f, 0.2f, 0.3f, 0, 0, 2, 3,   0, 0, 0, 0, 1, 0, 0,   0, 0, 0, 0.6f, 0, 0.8f, 1 };
+    for (quint32 id : { 1010u, 8675309u }) {
+        const auto set = ofd::RayFileIO::read(put("a.dat", binary(id, 2, 0, 1, 3, two)), &fi, &err);
+        check(set && set->rays.size() == 2 && std::fabs(set->rays[0].x - 1) < 1e-6
+                  && std::fabs(set->rays[0].y - 2) < 1e-6 && std::fabs(set->rays[0].z - 3) < 1e-6
+                  && set->rays[0].n == 1.0f && set->rays[1].l == 0.6f && set->rays[0].weight == 3.0f
+                  && fi.lumens && !fi.spectral && fi.totalFlux == 4.0 && fi.raysInFile == 3
+                  && fi.description == "LED sample",
+              "rayfile: a binary file");
+    }
+    check(!ofd::RayFileIO::read(put("b.dat", binary(1010, 4, 0, 0, 4, two)), nullptr, &err) && !err.isEmpty(),
+          "rayfile: a truncated file is refused");
+    check(!ofd::RayFileIO::read(put("c.dat", binary(1010, 9, 0, 0, 3, two)), nullptr, &err) && !err.isEmpty(),
+          "rayfile: an unknown unit is refused");
+    check(!ofd::RayFileIO::read(put("d.ray", "TM25 something"), nullptr, &err) && !err.isEmpty()
+              && !ofd::RayFileIO::read(dir.filePath("none"), nullptr, &err) && !err.isEmpty(),
+          "rayfile: other formats and missing files are refused");
+    {
+        const auto set = ofd::RayFileIO::read(
+            put("e.txt", "2 1\r\n1 0 0  0 0 1  5 0.45\r\n\r\n0\t0 0 0 1 0 1 0.63\r\n"), &fi, &err);
+        check(set && set->rays.size() == 2 && std::fabs(set->rays[0].x - 25.4f) < 1e-4f && fi.spectral
+                  && std::fabs(set->rays[1].lambda_nm - 630) < 1e-3 && set->rays[1].m == 1.0f,
+              "rayfile: a text file with wavelengths");
+        check(!ofd::RayFileIO::read(put("f.txt", "2 1\n1 0 0 0 0 1 5\n1 0 x 0 0 1 5\n"), nullptr, &err)
+                  && err.contains("3"), "rayfile: the bad line is named");
+        check(!ofd::RayFileIO::read(put("g.txt", "3 1\n1 0 0 0 0 1 5\n"), nullptr, &err),
+              "rayfile: missing lines are refused");
+    }
+
+    // ランバート分布から作った一覧 (強度はわざと不揃いにする) は、点光源の追跡と同じ配光になる
+    const double kPi = 3.14159265358979;
+    QVector<float> lamb;
+    const int n = 200000;
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(0, 1);
+    for (int i = 0; i < n; ++i) {
+        const double q = u(rng), a = 2 * kPi * u(rng), w = i % 4 == 0 ? 2.5 : 0.5;
+        lamb << float(0.2 * u(rng) - 0.1) << float(0.2 * u(rng) - 0.1) << 0.0f
+             << float(std::sqrt(q) * std::cos(a)) << float(std::sqrt(q) * std::sin(a))
+             << float(std::sqrt(1 - q)) << float(w);
+    }
+    const QString file = put("lamb.dat", binary(1010, 4, 0, 0, quint32(n), lamb));
+    il::Scene s;
+    s.source.kind = il::Source::Rays;
+    s.source.raySet = ofd::RayFileIO::read(file, &fi, &err);
+    il::Result r = il::trace(s, 100000);
+    check(r.valid && std::fabs(r.fluxEmitted_lm - 1000) < 1e-6
+              && std::fabs(r.intensity_cd[45] / (1000 / kPi * std::cos(45.5 * kPi / 180)) - 1) < 0.05
+              && std::fabs(r.beamAngleFwhm_deg - 120) < 5,
+          QStringLiteral("rayfile: a Lambertian list traces like a Lambertian source (%1, %2)")
+              .arg(r.intensity_cd[45]).arg(r.beamAngleFwhm_deg).toUtf8().constData());
+    const auto thin = ofd::RayFileIO::read(file, &fi, &err, 30000);
+    check(thin && thin->rays.size() > 25000 && thin->rays.size() <= 30000 && fi.raysInFile == n
+              && std::fabs(fi.totalFlux / n - 1) < 0.02,
+          "rayfile: a large file is thinned evenly");
+
+    // 重み: 3:1 の 2 本は光束を 3:1 に分ける
+    s.source.raySet = ofd::RayFileIO::read(dir.filePath("a.dat"), &fi, &err);
+    r = il::trace(s, 1000);
+    const double omega = 2 * kPi * (1 - std::cos(kPi / 180));
+    check(std::fabs(r.intensity_cd[0] * omega - 750) < 1e-6, "rayfile: the weights split the flux");
+
+    // 出発点が光学系からはみ出すときは追跡しない
+    s.diffuser.enabled = true;
+    s.diffuser.z_mm = 3.5;
+    check(il::traceBlocker(s, 10) == nullptr, "rayfile: the start points are inside");
+    s.diffuser.z_mm = 2.9;
+    check(std::strcmp(il::traceBlocker(s, 10), "raystart") == 0, "rayfile: a start point beyond the diffuser");
+    s.diffuser.enabled = false;
+    s.lens.enabled = true;
+    s.lens.cavityRadius_mm = 2.0;
+    check(std::strcmp(il::traceBlocker(s, 10), "raystart") == 0, "rayfile: a start point outside the cavity");
+    s.lens.enabled = false;
+    s.reflector.enabled = true;
+    s.reflector.focal_mm = 0.1; s.reflector.radius_mm = 20;
+    check(std::strcmp(il::traceBlocker(s, 10), "raystart") == 0, "rayfile: a start point outside the reflector");
+    s.reflector.enabled = false;
+
+    // 波長: 正面が青、斜めが黄色。明るさは V(λ) で重み付けし、色は光線ごと
+    {
+        const auto set = ofd::RayFileIO::read(
+            put("h.sdf", binary(1010, 4, 2, 0, 2, { 0, 0, 0, 0, 0, 1, 1, 0.45f,
+                                                    0, 0, 0, 0.6f, 0, 0.8f, 1, 0.58f })), &fi, &err);
+        s.source.raySet = set;
+        r = il::trace(s, 100000);
+        const double b = ofd::colorimetry::cieYbar(450), y = ofd::colorimetry::cieYbar(580);
+        const auto c1 = ofd::colorimetry::chromaticity({ ofd::colorimetry::cieXbar(450), b, ofd::colorimetry::cieZbar(450) });
+        const auto c2 = ofd::colorimetry::chromaticity({ ofd::colorimetry::cieXbar(580), y, ofd::colorimetry::cieZbar(580) });
+        check(std::fabs(r.intensity_cd[0] * omega / 1000 - b / (b + y)) < 1e-3
+                  && ofd::colorimetry::deltaUV(r.colorInside, c1) < 1e-3
+                  && ofd::colorimetry::deltaUV(r.colorOutside, c2) < 1e-3,
+              "rayfile: each ray keeps its own color");
+    }
+
+    // 設定からの組み立て
+    ofd::IlluminationOpts o;
+    o.surface = 0;
+    o.rayFile = file;
+    long long rays = 0;
+    il::Scene sc;
+    check(std::strcmp(il::sceneFromOpts(o, &sc, &rays), "phosphor_ray") == 0,
+          "rayfile: ray data and the phosphor layer exclude each other");
+    o.phosphor = o.reflector = o.diffuser = false;
+    check(il::sceneFromOpts(o, &sc, &rays) == nullptr && sc.source.raySet
+              && sc.source.raySet->rays.size() == size_t(n),
+          "rayfile: the options load the file");
+    const auto before = sc.source.raySet;
+    il::sceneFromOpts(o, &sc, &rays);
+    check(sc.source.raySet == before, "rayfile: an unchanged file is not read again");
+    o.rayFile = dir.filePath("a.dat");
+    check(il::sceneFromOpts(o, &sc, &rays) == nullptr && rays == 2,
+          "rayfile: no more rays are traced than the file has");
+}
+
+// 実測の散乱分布 (io/BsdfCsv, optics/MeasuredBsdf)
+static void testMeasuredBsdf()
+{
+    g_file = "bsdf";
+    namespace il = ofd::illum;
+    const double rad = 3.14159265358979 / 180;
+    const QTemporaryDir dir;
+    const auto put = [&](const QString &name, const QString &s) {
+        QFile f(dir.filePath(name));
+        if (f.open(QIODevice::WriteOnly)) f.write(s.toUtf8());
+        return dir.filePath(name);
+    };
+    // 表を関数から作る
+    const auto table = [&](const QVector<double> &ti, double dts, double dps, double maxPhi, auto fn) {
+        QString s = QStringLiteral("# test\ntheta_i, theta_s, phi_s, bsdf\n");
+        for (double a : ti)
+            for (double b = 0; b <= 90; b += dts)
+                for (double c = 0; c <= maxPhi; c += dps)
+                    s += QStringLiteral("%1,%2,%3,%4\n").arg(a).arg(b).arg(c).arg(fn(a, b, c));
+        return s;
+    };
+    const auto lambert = [](double, double, double) { return 0.8 / 3.14159265358979; };
+    QString err;
+
+    // 一様な BSDF: 積分は反射率、方向は cos 分布 (⟨cosθ⟩ = 2/3)
+    // (θs が 0 と 90 だけの粗い表でも、1 つの升目の中は cos 分布)
+    for (double maxPhi : { 180.0, 330.0, 360.0 }) {
+        const double step = maxPhi == 360.0 ? 90 : 10;
+        const auto b = ofd::BsdfCsv::read(put("a.csv", table({ 0, 60 }, step, 30, maxPhi, lambert)), &err);
+        check(b && std::fabs(b->integral(0) - 0.8) < 1e-5 && std::fabs(b->integral(1) - 0.8) < 1e-5,
+              "bsdf: a uniform table integrates to its reflectance");
+        if (!b) continue;
+        std::mt19937 rng(3);
+        std::uniform_real_distribution<double> d(0, 1);
+        double z = 0, x = 0, y = 0;
+        const int n = 200000;
+        for (int i = 0; i < n; ++i) {
+            const double u[5] = { d(rng), d(rng), d(rng), d(rng), d(rng) };
+            double o[3];
+            b->sample(0.5, u, o);           // θi = 60° = 表の点なので、ずらしは無い
+            x += o[0]; y += o[1]; z += o[2];
+        }
+        check(std::fabs(z / n - 2.0 / 3) < 3e-3 && std::fabs(x / n) < 5e-3 && std::fabs(y / n) < 5e-3,
+              "bsdf: a uniform table scatters with the cosine law");
+    }
+
+    // 鏡面方向の細い山: θi の間でも山が鏡面方向に来る
+    const auto lobe = [&](double a, double b, double c) {
+        const double x = std::sin(b * rad) * std::cos(c * rad) - std::sin(a * rad),
+                     y = std::sin(b * rad) * std::sin(c * rad);
+        return std::exp(-(x * x + y * y) / 0.002);
+    };
+    const auto spec = ofd::BsdfCsv::read(put("b.csv", table({ 0, 20, 40, 60 }, 2, 5, 180, lobe)), &err);
+    check(spec != nullptr, "bsdf: a table with a specular peak");
+    if (spec) {
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<double> d(0, 1);
+        double x = 0, x2 = 0, y = 0;
+        const int n = 50000;
+        for (int i = 0; i < n; ++i) {
+            const double u[5] = { d(rng), d(rng), d(rng), d(rng), d(rng) };
+            double o[3];
+            spec->sample(std::cos(30 * rad), u, o);
+            x += o[0]; x2 += o[0] * o[0]; y += o[1];
+        }
+        const double sd = std::sqrt(x2 / n - x * x / n / n);
+        check(std::fabs(x / n - 0.5) < 0.01 && sd < 0.045 && std::fabs(y / n) < 2e-3,
+              QStringLiteral("bsdf: the peak follows the specular direction (%1, %2)")
+                  .arg(x / n).arg(sd).toUtf8().constData());
+
+        // 追跡: 斜めの 1 本が拡散板を通ると直進の側に、鏡では反射の側に散る
+        auto set = std::make_shared<il::RaySet>();
+        il::SourceRay q;
+        q.l = 0.5f; q.n = float(std::cos(30 * rad));
+        set->rays.push_back(q);
+        set->finish();
+        il::Scene s;
+        s.source.kind = il::Source::Rays;
+        s.source.raySet = set;
+        s.bsdf = spec;
+        s.diffuser.enabled = true;
+        s.diffuser.z_mm = 10;
+        s.diffuser.transmittance = 1;
+        s.diffuser.model = il::Scatter::Measured;
+        s.target.distance_mm = 10 + 1000 * std::cos(30 * rad);
+        s.target.half_mm = 700;
+        const il::Result r = il::trace(s, 20000);
+        double left = 0, right = 0;
+        for (int j = 0; j < r.cells; ++j)
+            for (int i = 0; i < r.cells; ++i)
+                (i > r.cells / 2 ? right : left) += r.illuminance_lx[size_t(j * r.cells + i)];
+        check(r.valid && right > 50 * left && r.intensity_cd[30] > 5 * r.intensity_cd[15],
+              "bsdf: transmission keeps the forward side");
+        s.bsdf.reset();
+        check(std::strcmp(il::traceBlocker(s, 10), "bsdf") == 0, "bsdf: a missing table is reported");
+    }
+    // 反射鏡と拡散板で、一様な表はランバートと同じ光束になる
+    {
+        ofd::IlluminationOpts o;
+        o.srcModel = 0;
+        o.phosphor = false;
+        o.surface = 2;
+        o.bsdfFile = dir.filePath("none.csv");
+        il::Scene s;
+        long long n = 0;
+        check(std::strcmp(il::sceneFromOpts(o, &s, &n), "bsdf") == 0, "bsdf: an unreadable table is reported");
+        o.bsdfFile = put("a.csv", table({ 0, 30, 60, 90 }, 5, 15, 180, lambert));
+        check(il::sceneFromOpts(o, &s, &n) == nullptr && s.reflector.model == il::Scatter::Measured
+                  && s.diffuser.model == il::Scatter::Measured, "bsdf: the options load the table");
+        const il::Result m = il::trace(s, 100000);
+        s.reflector.model = s.diffuser.model = il::Scatter::Lambertian;
+        const il::Result l = il::trace(s, 100000);
+        check(std::fabs(m.efficiency / l.efficiency - 1) < 0.01
+                  && std::fabs(m.intensity_cd[30] / l.intensity_cd[30] - 1) < 0.08,
+              QStringLiteral("bsdf: a uniform table acts like a Lambertian surface (%1, %2)")
+                  .arg(m.efficiency / l.efficiency).arg(m.intensity_cd[30] / l.intensity_cd[30])
+                  .toUtf8().constData());
+
+        Project a, b;
+        a.illumination().flux_lm = 777;
+        const QString side = dir.filePath("p.ofdx");
+        const auto text = [&] { QFile f(side); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        OfdxIO::save(side, a);
+        check(!text().contains("bsdf_file"), "bsdf: no key without a file");
+        a.illumination().bsdfFile = "x.csv";
+        OfdxIO::save(side, a);
+        check(OfdxIO::load(side, b) && b.illumination().bsdfFile == "x.csv", "bsdf: the file name round-trips");
+    }
+    // 受け付けない表
+    const char *bad[] = {
+        "0 0 0 1\n0 45 0 1\n0 90 x 1\n",               // 数でない
+        "0 0 0 1\n0 45 0 1\n0 45 0 1\n",               // 重複
+        "0 0 0 1\n0 0 180 1\n0 90 0 1\n",              // 欠け
+        "30 0 0 1\n30 90 0 1\n",                         // 斜め入射なのに φs が 1 点
+        "0 0 0 1\n0 0 90 1\n0 90 0 1\n0 90 90 1\n",   // φs が 90° まで
+        "0 0 0 -1\n0 90 0 1\n",                          // 負
+        "0 0 0 0\n0 90 0 0\n",                           // 散乱が無い
+        "" };
+    for (const char *s : bad)
+        check(!ofd::BsdfCsv::read(put("bad.csv", s), &err) && !err.isEmpty(),
+              "bsdf: an incomplete table is refused");
+    check(ofd::BsdfCsv::read(put("n.csv", "0;0;0;1\n0;45;0;1\n0;90;0;1\n"), &err) != nullptr,
+          "bsdf: a rotationally symmetric cut at normal incidence");
+}
+
+// 蛍光体層 (optics/PhosphorLayer) と、それを光源にした追跡
+static void testPhosphorLayer()
+{
+    g_file = "phosphor";
+    {   // 層の値は既定から変えたときだけ .ofdx に書く
+        const QTemporaryDir dir;
+        const QString path = dir.path() + "/p.ofdx";
+        const auto saved = [&](const Project &p) {
+            OfdxIO::save(path, p);
+            QFile f(path);
+            f.open(QIODevice::ReadOnly);
+            return f.readAll();
+        };
+        Project a, b;
+        a.illumination().flux_lm = 777;
+        check(!saved(a).contains("phosphor_layer"), "phosphor: default layer writes no key");
+        ofd::IlluminationOpts &o = a.illumination();
+        o.phLayerIndex = 1.41; o.phThick_mm = 0.11; o.phScatter_mm = 12; o.phAniso = 0.5;
+        o.phAbsorb_mm = 7; o.phYield = 0.8; o.phFloorRefl = 0.7;
+        saved(a);
+        check(OfdxIO::load(path, b), "phosphor: load");
+        const ofd::IlluminationOpts &r = b.illumination();
+        check(r.phLayerIndex == 1.41 && r.phThick_mm == 0.11 && r.phScatter_mm == 12
+                  && r.phAniso == 0.5 && r.phAbsorb_mm == 7 && r.phYield == 0.8
+                  && r.phFloorRefl == 0.7, "phosphor: the layer round-trips");
+    }
+    namespace il = ofd::illum;
+    il::PhosphorLayer p;
+    p.blue = { 450, 20, 1 };
+    p.converted = { 570, 100, 1 };
+    const auto sum = [](const il::PhosphorEmission &e) {
+        return e.blue + e.converted + e.floorLoss + e.heat + e.trapped;
+    };
+
+    // 等方散乱だけの板: 透過率を平板の積分方程式の数値解と比べる
+    il::PhosphorLayer q = p;
+    q.index = 1; q.anisotropy = 0; q.absorb_per_mm = 0; q.floorReflectance = 0;
+    q.scatter_per_mm = 1;
+    const double ref[4][2] = { { 0.1, 0.91570 }, { 1, 0.55341 }, { 2, 0.39006 }, { 10, 0.11675 } };
+    for (const auto &r : ref) {
+        q.thickness_mm = r[0];
+        const auto e = il::phosphorEmission(q);
+        check(std::fabs(e.blue - r[1]) < 4.0 * std::sqrt(r[1] * (1 - r[1]) / 2e5) + 1e-5
+                  && std::fabs(sum(e) - 1) < 1e-9 && e.converted == 0,
+              "phosphor: transmission of an isotropically scattering slab");
+    }
+    // 前方散乱が強くても、床が全部返せば吸収の無い光はすべて出る
+    q = p; q.absorb_per_mm = 0; q.floorReflectance = 1;
+    {
+        const auto e = il::phosphorEmission(q, 20000);
+        check(std::fabs(e.blue + e.trapped - 1) < 1e-9 && e.trapped < 1e-4,
+              "phosphor: nothing is lost without absorption");
+    }
+    // 散乱の無い吸収: 上面を 1 回で抜ける光の積分 ∫ 2c T(c) exp(-αt/c) dc
+    q = p; q.scatter_per_mm = 0; q.floorReflectance = 0; q.quantumYield = 0;
+    {
+        double exact = 0;
+        const int n = 200000;
+        for (int i = 0; i < n; ++i) {
+            const double c = (i + 0.5) / n;
+            exact += 2 * c * (1 - il::fresnelUnpolarized(c, q.index, 1.0))
+                   * std::exp(-q.absorb_per_mm * q.thickness_mm / c) / n;
+        }
+        const auto e = il::phosphorEmission(q);
+        check(std::fabs(e.blue - exact) < 0.005 && e.converted == 0,
+              "phosphor: absorption alone follows the path length");
+    }
+    // 異方性: 光学的に厚い板では μs(1 - g) が同じなら透過率がほぼ同じ (相似則)
+    {
+        q = p; q.index = 1; q.absorb_per_mm = 0; q.floorReflectance = 0; q.thickness_mm = 1;
+        q.anisotropy = 0; q.scatter_per_mm = 10;
+        const double a = il::phosphorEmission(q).blue;
+        q.anisotropy = 0.8; q.scatter_per_mm = 50;
+        const double b = il::phosphorEmission(q).blue;
+        q.anisotropy = 0.8; q.scatter_per_mm = 10;
+        const double c = il::phosphorEmission(q).blue;
+        check(std::fabs(a - b) < 0.012 && c > 2.5 * a,
+              QStringLiteral("phosphor: similarity of anisotropic scattering (%1, %2, %3)")
+                  .arg(a).arg(b).arg(c).toUtf8().constData());
+    }
+    // 変換: 光子の数で量子効率、エネルギーでは波長の比が掛かる
+    q = p; q.index = 1; q.absorb_per_mm = 400; q.scatter_per_mm = 0; q.floorReflectance = 1;
+    {
+        const auto e = il::phosphorEmission(q, 20000);
+        check(e.blue < 1e-6 && std::fabs(e.converted - 0.9 * 450 / 570) < 2e-3
+                  && std::fabs(sum(e) - 1) < 1e-9,
+              "phosphor: quantum yield and Stokes shift");
+        check(!il::phosphorValid([&] { auto x = q; x.absorb_per_mm = 600; return x; }())
+                  && !il::phosphorValid([&] { auto x = q; x.converted.peak_nm = 400; return x; }()),
+              "phosphor: out-of-range layers are refused");
+    }
+    const auto e = il::phosphorEmission(p);
+    check(std::fabs(sum(e) - 1) < 1e-9
+              && std::fabs(std::accumulate(e.blueBin.begin(), e.blueBin.end(), 0.0) - e.blue) < 1e-9,
+          "phosphor: the energy balance and the angular bins");
+    {
+        ofd::IlluminationOpts o;
+        o.phosRatio = e.peakRatio();
+        const auto a = ofd::colorimetry::chromaticity(e.xyz());
+        check(ofd::colorimetry::deltaUV(a, ofd::optics::evaluateSource(o).chrom) < 1e-6,
+              "phosphor: the peak ratio reproduces the layer color in the spectrum model");
+    }
+
+    // 光源にした追跡: 光学系が無ければ、強度は層の分布そのもの
+    il::Scene s;
+    s.source.phosphor = e;
+    il::TraceOptions t;
+    const auto lum = [&](int k) { return e.xyz(k).Y / e.xyz().Y * il::PhosphorEmission::kBins; };
+    for (const il::Sampling m : { il::Sampling::Qmc, il::Sampling::Uniform, il::Sampling::Importance }) {
+        t.sampling = m;
+        const il::Result r = il::trace(s, 200000, t);
+        // 60° はランバートに近く、78° は全反射と層の厚みで 2 割ほど暗い
+        double ratio[2];
+        for (int j = 0; j < 2; ++j) {
+            const int deg = j ? 78 : 60;
+            const double a = (deg + 0.5) * 3.14159265358979 / 180;
+            ratio[j] = r.intensity_cd[deg] / (1000 / 3.14159265358979 * std::cos(a)
+                                              * lum(int(std::pow(std::sin(a), 2) * 32)));
+        }
+        check(std::fabs(r.fluxEmitted_lm / 1000 - 1) < 3e-3
+                  && std::fabs(ratio[0] - 1) < 0.05 && std::fabs(ratio[1] - 1) < 0.07,
+              QStringLiteral("phosphor: the traced source follows the layer (%1, %2, %3)")
+                  .arg(r.fluxEmitted_lm).arg(ratio[0]).arg(ratio[1]).toUtf8().constData());
+    }
+    // 色: ビームの内と外の平均は、角度のビンを自分で足したものと一致する
+    t.sampling = il::Sampling::Qmc;
+    const il::Result r = il::trace(s, 200000, t);
+    ofd::colorimetry::XYZ inside, outside;
+    const double edge = std::pow(std::sin(0.5 * r.beamAngleFwhm_deg * 3.14159265358979 / 180), 2);
+    for (int k = 0; k < 32; ++k) {
+        const double f = std::min(1.0, std::max(0.0, edge * 32 - k));
+        const auto c = e.xyz(k);
+        inside.X += f * c.X; inside.Y += f * c.Y; inside.Z += f * c.Z;
+        outside.X += (1 - f) * c.X; outside.Y += (1 - f) * c.Y; outside.Z += (1 - f) * c.Z;
+    }
+    const auto ci = ofd::colorimetry::chromaticity(inside), co = ofd::colorimetry::chromaticity(outside);
+    check(ofd::colorimetry::deltaUV(r.colorInside, ci) < 5e-4
+              && ofd::colorimetry::deltaUV(r.colorOutside, co) < 5e-4
+              && ofd::colorimetry::deltaUV(ci, co) > 3e-3,
+          "phosphor: the color inside and outside the beam");
+    // 波長を引く追跡でも同じ色になる
+    t.spectrum = [](double) { return 1.0; };
+    const il::Result w = il::trace(s, 200000, t);
+    check(std::fabs(w.fluxEmitted_lm / 1000 - 1) < 3e-3
+              && ofd::colorimetry::deltaUV(w.colorInside, ci) < 2e-3
+              && ofd::colorimetry::deltaUV(w.colorOutside, co) < 2e-3,
+          QStringLiteral("phosphor: the same color with sampled wavelengths (%1, %2)")
+              .arg(ofd::colorimetry::deltaUV(w.colorInside, ci))
+              .arg(ofd::colorimetry::deltaUV(w.colorOutside, co)).toUtf8().constData());
+}
+
 static void testIlluminationScene()
 {
     g_file = "illumscene";
@@ -32021,13 +36847,21 @@ static void testIlluminationScene()
     check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "bsdf") == 0,
           "illumscene: a measured BSDF is reported as bsdf");
     o.surface = 1;
-    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "elem") == 0,
-          "illumscene: phosphor scattering is reported as elem");
+    o.spectrum = 1;
+    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "phosphor_led") == 0,
+          "illumscene: the phosphor layer needs the white LED spectrum");
+    o.spectrum = 0;
+    o.phThick_mm = 0.0;
+    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "phosphor") == 0,
+          "illumscene: a phosphor layer without thickness is refused");
+    o.phThick_mm = 0.2;
+    check(il::sceneFromOpts(o, &sc, &n) == nullptr && sc.source.phosphor.valid,
+          "illumscene: a valid layer becomes the source");
     o.phosphor = false;
-    o.tirLens = true;
-    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "elem") == 0,
-          "illumscene: a TIR lens is reported the same way");
-    o.tirLens = false;
+    o.lightGuide = true;
+    check(std::strcmp(il::sceneFromOpts(o, &sc, &n), "overlap") == 0,
+          "illumscene: a light guide inside a reflector is refused");
+    o.lightGuide = false;
 
     // ここまで外すと追跡できる系になる
     const char *why = il::sceneFromOpts(o, &sc, &n);
@@ -34301,6 +39135,7 @@ int main(int argc, char *argv[])
     testFilmNotation();
     testOpticalModeSettings();
     testBellhop();
+    testBellhop3D();
     testUnderwaterBathymetry();
     testOceanPageScan();
     testArrivalIr();
@@ -34326,16 +39161,26 @@ int main(int argc, char *argv[])
     testFocusedField();
     testPlasmaDispersion();
     testSarMetrics();
+    testLayeredTissue();
+    testVoxelThermal();
+    testGeometryInside();
+    testFieldHeating();
+    testParabolicEquation();
+    testCrossSection();
     testSolverSelection();
     testRadioPropagation();
     testEmpiricalPropagation();
     testDispersionFit();
     testBendWaveguide();
     testMeshImporterFormats();
+    testMesh3mf(dir);
     testMeshDiagnostics();
     testMeshAxes();
     testRefineRegions();
+    testToleranceSources();
     testEmcStandards();
+    testClockEmission();
+    testConductedEmission();
     testLumpedRlc();
     testReflection();
     testRadiatedEmission();
@@ -34361,9 +39206,17 @@ int main(int argc, char *argv[])
     testBandSpectrumCsv();
     testTouchstoneToCsv();
     testOptimizer();
+    testAirAbsorption();
+    testUnitResize();
     testFlankingTransmission();
+    testImpactSound();
     testTransmissionLine();
     testReceiverNoise();
+    testPolarimetricRcs();
+    testCrossSections();
+    testMeshTargets();
+    testShielding();
+    testPeriodicTransmission();
     testTidy3dExportOptions();
     testFar1dRcs();
     testLensSurfacePersistence();
@@ -34386,6 +39239,8 @@ int main(int argc, char *argv[])
     testMeshProjection();
     testSlicePieces();
     testDxfOutline();
+    testFloorPlan();
+    testFloorPlanImport();
     testSliceLineIntegral();
     testNkCsv();
     testAbsorptionCsv();
@@ -34407,7 +39262,12 @@ int main(int argc, char *argv[])
     testRcwaEfficiency();
     testGaussianBeam();
     testParetoFront();
+    testPhosphorLayer();
+    testRayFile();
+    testMeasuredBsdf();
     testIlluminationScene();
+    testLightBody();
+    testLightPhysics();
     testRaySampling();
     testDensityField();
     testPostPrereq();

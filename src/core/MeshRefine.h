@@ -49,8 +49,25 @@ struct MeshRefineResult {
 // axis へ spans を適用する。spans が空 / 全て ratio = 1 / 全て範囲外なら
 // 入力をそのまま返す (cellsAfter == cellsBefore)。
 // axis が不正 (isValid() == false) なら valid = false。
+//
+// transitionCells > 0 なら、細かい所から粗い所へセル幅を等比で変える。隣の
+// セルとの比は (粗い幅 / 細かい幅)^(1/(transitionCells+1)) になる。元の節点と
+// 領域の端は残り、粗い側のセルは元の幅より大きくならない。
 MeshRefineResult refineAxis(const MeshAxis &axis,
-                            const QVector<RefineSpan> &spans);
+                            const QVector<RefineSpan> &spans,
+                            int transitionCells = 0);
+
+// .ofd の xmesh 行の長さの見積り [文字]。Windows の C の既定では、カーネルが
+// 1 行に読めるのは 511 文字まで (BUFSIZ = 512)
+int meshLineLength(const MeshAxis &axis);
+
+// 区間のセル幅が maxSpacing [m] を超えるところだけ分割数を増やす
+// (分割数 = max(元の分割数, ceil(区間長 / maxSpacing)))。節点は変えない。
+// **細かくするだけで粗くはしない** — 利用者が局所的に細かくした区間を
+// 消さないため。ソルバー設定タブの精度スライダ (1 波長の分割数) から
+// メッシュを作り直すのに使う。maxSpacing が正でない / axis が不正なら
+// valid = false。どの区間も既に十分細かければ入力をそのまま返す。
+MeshRefineResult refineToMaxSpacing(const MeshAxis &axis, double maxSpacing);
 
 } // namespace ofd
 

@@ -14,7 +14,7 @@
 // 素子は高さ h の連続線音源とみなし D(ψ) = sinc(π·h·sinψ/λ) (h = 0 で無指向性)。
 //
 // splay 角は「1 つ上の箱に対する相対角」で与える (EASE / ArrayCalc と同じ流儀)。
-// 箱は 1 つ前の箱の面に沿って下へ積むので、J カーブでは下の箱ほど前に出る。
+// 箱は 1 つ前の箱の面に沿って下へ積むので、J カーブでは下の箱ほど後ろへ下がる。
 #ifndef OFD_ACOUSTICS_ARRAYDIRECTIVITY_H
 #define OFD_ACOUSTICS_ARRAYDIRECTIVITY_H
 
@@ -69,7 +69,8 @@ BeamMetrics beamMetrics(const ArrayPattern &p);
 //   spacing_m : 箱の高さ (= 素子間隔)
 //   splayDeg  : 箱ごとの相対 splay 角 [deg] (足りない分は最後の値を繰り返す。
 //               空なら全て 0 = ストレート)
-//   steerDeg  : 電気ステアリング角 [deg] (下向き正)。遅延 τ_k = û_s·p_k/c
+//   steerDeg  : 電気ステアリング角 [deg] (下向き正)。箱 k の遅延は k·d·sinθ/c で、
+//               0 なら遅延なし (曲げたアレイは曲がったまま鳴る)
 std::vector<ArrayElement> buildLineArray(int n, double spacing_m,
                                          const std::vector<double> &splayDeg,
                                          double steerDeg, double soundSpeed);

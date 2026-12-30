@@ -203,15 +203,15 @@ const bool s_i18n = [] {
         "外部音響ソルバー連携 (実装: AcousticRunner — QProcess 疎結合)",
         "External acoustic solver (AcousticRunner — loosely-coupled QProcess)");
     I18n::reg("acs_backend", "RIRの取得元", "RIR source");
-    I18n::reg("acs_b_none", "None — RIR取得なし (統計推定のみ)",
+    I18n::reg("acs_b_none", "なし — RIR を取得しない (統計推定のみ)",
               "None — no RIR (statistical estimate only)");
-    I18n::reg("acs_b_measured", "MeasuredRir — 実測RIR (実測RIR分析タブの従来経路)",
+    I18n::reg("acs_b_measured", "実測 RIR — 実測 RIR 分析タブの従来経路",
               "MeasuredRir — measured RIR (RIR analysis tab)");
-    I18n::reg("acs_b_stat", "Statistical — 統計モデルからの合成RIR",
+    I18n::reg("acs_b_stat", "統計 — 統計モデルから合成した RIR",
               "Statistical — synthetic RIR from statistical model");
-    I18n::reg("acs_b_fdtd", "ExternalFDTD — 外部音響FDTDソルバー",
+    I18n::reg("acs_b_fdtd", "外部 FDTD — 音響 FDTD ソルバー",
               "ExternalFDTD — external acoustic FDTD solver");
-    I18n::reg("acs_b_geo", "ExternalGeometric — 外部幾何音響 (レイトレース系)",
+    I18n::reg("acs_b_geo", "外部の幾何音響 — 光線・音線追跡のソルバー",
               "ExternalGeometric — external geometric acoustics (ray tracing)");
     I18n::reg("acs_backend_note",
         "▸ 外部プロセスを起動するのは ExternalFDTD / ExternalGeometric のみ。"
@@ -239,8 +239,8 @@ const bool s_i18n = [] {
     I18n::reg("acs_binary_ph", "(空 = 自動解決)", "(empty = auto-resolve)");
     I18n::reg("acs_browse", "📁 参照…", "📁 Browse…");
     I18n::reg("acs_parallel", "並列", "Parallelism");
-    I18n::reg("acs_threads", "threads", "threads");
-    I18n::reg("acs_procs", "processes", "processes");
+    I18n::reg("acs_threads", "スレッド", "threads");
+    I18n::reg("acs_procs", "プロセス", "processes");
     I18n::reg("acs_procs_note", "(>1 で mpiexec -n)", "(>1 uses mpiexec -n)");
     I18n::reg("acs_multisrc",
         "複数音源: 全 feed を同時発火 (multi_source)",
@@ -319,7 +319,7 @@ const bool s_i18n = [] {
         "inverts polarity. The solve duration is extended by the largest "
         "delay. Directivity and aim go in the same row (ADR-0014 — nothing "
         "is written while omni).");
-    I18n::reg("acs_feeds_col_no", "feed", "Feed");
+    I18n::reg("acs_feeds_col_no", "波源", "Feed");
     I18n::reg("acs_feeds_col_pos", "位置 [m]", "Position [m]");
     I18n::reg("acs_feeds_col_gain", "ゲイン", "Gain");
     I18n::reg("acs_feeds_col_delay", "遅延 [ms]", "Delay [ms]");
@@ -535,7 +535,7 @@ const bool s_i18n = [] {
         "measured WAV (MeasuredRir) still enables RIR analysis and "
         "auralization.");
     I18n::reg("acs_sec_resolve",
-        "バイナリ探索順 / Solver resolution (ADR-0007 Decision 3)",
+        "ソルバーの探索順 (ADR-0007 Decision 3)",
         "Solver resolution order (ADR-0007 Decision 3)");
     I18n::reg("acs_col_order", "#", "#");
     I18n::reg("acs_col_where", "探索場所", "Location");
@@ -563,7 +563,7 @@ const bool s_i18n = [] {
               "Computed RIR (name configurable via outputRirFile)");
     I18n::reg("acs_c3", "ソルバー側算出の指標", "Solver-side metrics");
     I18n::reg("acs_c4", "実行ログ", "Run log");
-    I18n::reg("acs_sec_contract", "出力契約 / Output contract (docs/adr/0007)",
+    I18n::reg("acs_sec_contract", "出力契約 (docs/adr/0007)",
               "Output contract (docs/adr/0007)");
     I18n::reg("acs_col_file", "ファイル", "File");
     I18n::reg("acs_col_required", "必須", "Required");
@@ -623,6 +623,12 @@ const bool s_i18n = [] {
         "作業ディレクトリを作成できません: %1",
         "Cannot create the working directory: %1");
     I18n::reg("acs_log", "実行ログ", "Run log");
+    I18n::reg("acs_launch_form", "ソルバー <作業フォルダ> [<入力ファイル>]",
+              "solver <working_dir> [<input_file>]");
+    I18n::reg("acs_shape", "形状 %1", "shape %1");
+    I18n::reg("acs_shape_named", "%1 (形状 %2)", "%1 (shape %2)");
+    I18n::reg("acs_hy_low_err", "低域の RIR: %1", "low: %1");
+    I18n::reg("acs_hy_high_err", "高域の RIR: %1", "high: %1");
     return true;
 }();
 
@@ -747,7 +753,7 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
     auto *ev = new QVBoxLayout(m_extGroup);
     ev->setContentsMargins(0, 0, 0, 0);
     auto *launch = new QLabel(
-        QStringLiteral("solver <working_dir> [<input_file>]"), m_extGroup);
+        I18n::tr("acs_launch_form"), m_extGroup);
     launch->setStyleSheet("font-family:monospace;");
     auto *lr = new QHBoxLayout();
     lr->addWidget(new QLabel(I18n::tr("acs_launch"), m_extGroup));
@@ -1392,8 +1398,8 @@ void AcousticSolverTab::refreshObsTable()
 
         auto *shape = new QTableWidgetItem(
             gs[r].name.isEmpty()
-                ? QStringLiteral("shape %1").arg(gs[r].shape)
-                : QStringLiteral("%1 (shape %2)").arg(gs[r].name).arg(gs[r].shape));
+                ? I18n::tr("acs_shape").arg(gs[r].shape)
+                : I18n::tr("acs_shape_named").arg(gs[r].name).arg(gs[r].shape));
         shape->setFlags(shape->flags() & ~Qt::ItemIsEditable);   // .ofd 側が正
         m_obsTable->setItem(r, 1, shape);
 
@@ -1976,13 +1982,13 @@ void AcousticSolverTab::buildHybrid(bool assign)
 
     const AcousticResult<AudioBuffer> low = QtAcousticAdapter::readWav(lowPath);
     if (!low.success())
-        return fail(QStringLiteral("low: ") +
-                    QString::fromStdString(low.message()));
+        return fail(I18n::tr("acs_hy_low_err").arg(
+            QString::fromStdString(low.message())));
     const AcousticResult<AudioBuffer> high =
         QtAcousticAdapter::readWav(highPath);
     if (!high.success())
-        return fail(QStringLiteral("high: ") +
-                    QString::fromStdString(high.message()));
+        return fail(I18n::tr("acs_hy_high_err").arg(
+            QString::fromStdString(high.message())));
 
     // FDTD 側の metadata.json から有効帯域と音源パルスを取る (無ければ
     // 逆フィルタを行わず、その旨を warning として出す — 黙って進めない)

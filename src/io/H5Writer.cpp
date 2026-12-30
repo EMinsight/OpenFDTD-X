@@ -1,5 +1,6 @@
 // H5Writer.cpp
 #include "H5Writer.h"
+#include "H5Lock.h"
 #include "../core/Project.h"
 
 #ifdef OFD_USE_HDF5
@@ -41,6 +42,7 @@ bool H5Writer::write(const QString &path, const Project &project,
                      const QVector<double> &hAvg,
                      QString *err)
 {
+    const H5Lock lock(h5Mutex());
     hid_t file = H5Fcreate(path.toLocal8Bit().constData(),
                            H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
     if (file < 0) {
@@ -138,6 +140,7 @@ bool H5Writer::writeAntennaPattern(const QString &path,
                                    const QString &projectName,
                                    QString *err)
 {
+    const H5Lock lock(h5Mutex());
     if (feeds.isEmpty() && cuts.isEmpty()) {
         if (err) *err = "no feed sweep and no far-field pattern to write";
         return false;

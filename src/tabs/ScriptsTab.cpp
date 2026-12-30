@@ -35,7 +35,7 @@ const bool s_i18n = [] {
     I18n::reg("scr_title_fmt", "スクリプトエディタ (%1サンプル)",
               "Script editor (%1 sample)");
     I18n::reg("scr_python", "Python", "Python");
-    I18n::reg("scr_lsf", "Script (LSF風)", "Script (LSF-style)");
+    I18n::reg("scr_lsf", "スクリプト (LSF 風)", "Script (LSF-style)");
     I18n::reg("scr_load", "📁 読込", "📁 Load");
     I18n::reg("scr_save", "💾 保存", "💾 Save");
     I18n::reg("scr_examples", "📚 サンプル", "📚 Examples");
@@ -456,7 +456,7 @@ void ScriptsTab::rebuild()
     for (QPushButton *b : m_langBtns)
         b->setChecked(b->property("lang").toString() == m_lang);
 
-    m_editorSec->setTitle(I18n::tr("scr_title_fmt").arg(domainKey(d).toUpper()));
+    m_editorSec->setTitle(I18n::tr("scr_title_fmt").arg(I18n::tr("d_" + domainKey(d))));
     // サンプルコードはユーザーが編集していないときだけ差し替える
     // (setPlainText は modified フラグをリセットするので初回・未編集時のみ更新)
     if (!m_editor->document()->isModified())

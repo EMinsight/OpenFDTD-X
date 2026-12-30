@@ -1,5 +1,5 @@
 // ArrReader.h — BELLHOP の到達ファイル (<ケース名>.arr) の読み取りと、
-// そこからの受信インパルス応答 (IR) の合成。
+// 受信波形の計算 (acoustics/core/ArrivalChannel) への受け渡し。
 //
 // 「計算モード = 到達時間」(RunType 'A') で実行すると、bellhopcxx は受波器
 // ごとの到達を ASCII で書き出す (bellhopcuda src/mode/arr.cpp WriteOutArrivals)。
@@ -15,17 +15,12 @@
 //       到達ごと: a  phase[deg]  delay_re[s]  delay_im[s]
 //                 SrcDeclAngle  RcvrDeclAngle  NTopBnc  NBotBnc
 //
-// 到達は「振幅・位相・遅延」の組なので、そのまま **疎なインパルス応答**
-// として使える。合成した IR を WAV にすれば、既存の畳み込み
-// (acoustics/core/ConvolutionEngine) と可聴化タブがそのまま使える。
-//
-// **重要な制限**: 到達の振幅は .env の FREQ 1 波数で計算された値なので、
-// 合成した IR は **その周波数の近傍でしか正しくない**。広帯域の音を作るには
-// 周波数ごとに実行して合成する必要がある (未実装)。呼び出し側は必ずこの旨を
-// 利用者に表示すること。
+// 到達は「振幅・位相・遅延」の組なので、受信波形を作れる (acoustics/core/ArrivalChannel)。
 #pragma once
 #include <QString>
 #include <QVector>
+
+#include "../acoustics/core/ArrivalChannel.h"
 
 namespace ofd {
 
@@ -48,16 +43,6 @@ struct ArrHeader {
     QVector<double> rr;   // 受波器距離 [m]
 };
 
-// 合成した IR の付帯情報 (利用者への説明に使う)
-struct IrSynthInfo {
-    int    arrivals = 0;        // 使った到達の本数
-    double firstDelayS = 0.0;   // 最初の到達 (直接波) の時刻
-    double lastDelayS = 0.0;    // 最後の到達
-    double peak = 0.0;          // 波形の最大絶対値
-    int    length = 0;          // サンプル数
-    double dropped = 0;         // 範囲外で捨てた到達の本数
-};
-
 class ArrReader {
 public:
     // ヘッダ (周波数と受波器格子) だけを読む
@@ -70,14 +55,9 @@ public:
     static bool readArrivals(const QString &path, int iz, int ir,
                              ArrHeader &header, QVector<ArrArrival> &out,
                              QString *err = nullptr);
-};
 
-// 到達列 → 実数インパルス応答。
-// 到達を「振幅 a・位相 φ」の複素振幅 A = a·e^{iφ} とみなし、その実部
-// (a·cos φ) を遅延位置へ置く。サンプル格子に丸めると櫛形フィルタの
-// 位置がずれるので、**Hann 窓付き sinc の分数遅延** で補間する。
-// tailS は最後の到達の後に付ける余白 [s]。
-QVector<double> synthesizeIr(const QVector<ArrArrival> &arrivals, double fsHz,
-                             double tailS = 0.05, IrSynthInfo *info = nullptr);
+    // 受信波形の計算の入力にする。海水の吸収は、遅延の虚部から実行した周波数での値を求める
+    static acoustics::ChannelRun channelRun(const ArrHeader &header, const QVector<ArrArrival> &arrivals);
+};
 
 } // namespace ofd

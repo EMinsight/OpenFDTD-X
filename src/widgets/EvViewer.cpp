@@ -84,7 +84,7 @@ void EvViewer::open(bool threeD)
         }
         const QString exe = threeD ? "ev3d" : "ev2d";
         if (!QProcess::startDetached(exe, { ev }, dir.path()))
-            m_status->setText("error: cannot launch " + exe);
+            m_status->setText(I18n::tr("ev_nolaunch").arg(exe));
         break;
     }
     case EvBackend::Native: {

@@ -4,12 +4,19 @@
 // 入射波 (θ/φ/偏波) は Project::planewave() へ配線済み (SourceTab と同一モデル)。
 // 入射角スイープは kernel/SweepRunner が同じ入力の θ (φ) 違いを N 回まわす
 // (カーネルは 1 実行 1 planewave なので、スイープは GUI 側の役目)。
-// 円偏波と RCS/NTFF/その他散乱量はカーネル未対応のためローカル状態のまま
+// 偏波散乱行列は V / H の 2 回実行を束ねる (kernel/PolarimetricRcs)。
+// 円偏波と NTFF/その他散乱量 (Mie 以外) はカーネル未対応のためローカル状態のまま
 // (未実装表示あり)。
 #pragma once
 #include <QScrollArea>
 #include <QVector>
 
+#include "../kernel/PolarimetricRcs.h"
+#include "../kernel/ScatterCrossSections.h"
+#include "../kernel/PeriodicTransmission.h"
+#include "../kernel/ShieldingRun.h"
+#include "../core/Source.h"
+#include "../widgets/MiniPlot.h"
 #include "../kernel/SweepRunner.h"
 
 class QCheckBox;
@@ -48,6 +55,19 @@ private:
     void startSweep();
     void exportCsv();
     void updateSweepUi();
+    // 偏波散乱行列: V / H の 2 回実行 (kernel/PolarimetricRcs)
+    void startPolMatrix();
+    void refreshPolMatrix();
+    // 消散・散乱・吸収断面積 (kernel/ScatterCrossSections)
+    void startCrossSections();
+    void refreshCrossSections(const char *why);
+    // シールド効果 (kernel/ShieldingRun)
+    void startShielding();
+    void refreshShielding(const char *why);
+    // 周期構造の透過率・反射率 (kernel/PeriodicTransmission)
+    void startFss();
+    void refreshFss();
+    QString rcsText(double sigma, double freqHz) const;
 
     SectionBox *checkSection(QWidget *parent, const char *titleKey,
                              const char *const *keys, const bool *checked, int n,
@@ -79,6 +99,40 @@ private:
     QTableWidget *m_biTable = nullptr;     // バイスタティック RCS
     QLabel       *m_biNote = nullptr;
     QLabel       *m_mxNote = nullptr;      // 偏波散乱行列
+    QWidget      *m_mxBox = nullptr;
+    QPushButton  *m_mxRun = nullptr;
+    QLabel       *m_mxStatus = nullptr;
+    QTableWidget *m_mxTable = nullptr;     // σ_HH / σ_HV / σ_VH / σ_VV
+    SweepRunner  *m_mxRunner = nullptr;
+    QVector<PolMatrix> m_mxResult;
+    double m_mxTheta = 0, m_mxPhi = 0;     // 計算したときの入射方向
+    std::array<double, 3> m_mxCenter {};   // 計算したときの領域の中心
+    bool   m_mxFailed = false, m_mxStale = false, m_mxStopped = false;
+    QWidget      *m_csBox = nullptr;
+    QPushButton  *m_csRun = nullptr;
+    QLabel       *m_csStatus = nullptr;
+    QTableWidget *m_csTable = nullptr;     // 消散 / 散乱 / 吸収
+    SweepRunner  *m_csRunner = nullptr;
+    QVector<CrossSections> m_csResult;
+    CrossSectionSetup m_csSetup;
+    bool   m_csFailed = false, m_csStale = false, m_csStopped = false;
+    QWidget      *m_seBox = nullptr;
+    QPushButton  *m_seRun = nullptr;
+    QLabel       *m_seStatus = nullptr;
+    QTableWidget *m_seTable = nullptr;     // 観測点ごとの SE
+    SweepRunner  *m_seRunner = nullptr;
+    QVector<ShieldingPoint> m_seResult;
+    QVector<Probe> m_seProbes;             // 計算したときの観測点
+    bool   m_seFailed = false, m_seStale = false, m_seStopped = false;
+    QWidget      *m_fsBox = nullptr;
+    QPushButton  *m_fsRun = nullptr;
+    QLabel       *m_fsStatus = nullptr;
+    MiniPlot     *m_fsPlot = nullptr;
+    QTableWidget *m_fsTable = nullptr;     // 周波数ごとの T / R
+    SweepRunner  *m_fsRunner = nullptr;
+    QVector<FssPoint> m_fsResult;
+    FssSetup m_fsSetup;
+    bool   m_fsFailed = false, m_fsStale = false, m_fsStopped = false;
     QComboBox *m_rcsUnit;                   // m² / dBsm / σ/λ²
 
     // NTFF

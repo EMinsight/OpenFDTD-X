@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QLocale>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace ofd;
@@ -21,6 +22,12 @@ static QString joinNums(const double *v, int n) {
     QString s;
     for (int i = 0; i < n; ++i) { s += ' '; s += num(v[i]); }
     return s;
+}
+
+// 「obpm に渡す」の設定が受け持つキーの行か (コメント行は含まない)
+static bool isBpmMethodLine(const QString &line) {
+    static const QRegularExpression re("^\\s*(wideangle|polarization|refindex|launch|evdamp)\\s*=");
+    return re.match(line).hasMatch();
 }
 
 // 音源リスト 1 行の .ofdx 表現 (室内音響 / 水中音響で共用)。
@@ -204,6 +211,20 @@ static QString takeTrailingName(QString &line) {
 }
 
 // ── Serializer ──────────────────────────────────────────────────────────────
+QStringList ofd::bpmMethodLines(const OpticalOpts &o)
+{
+    QStringList l;
+    if (o.bpmAlgorithm >= 2) l << QStringLiteral("wideangle = %1").arg(o.bpmAlgorithm == 2 ? 1 : 2);
+    if (o.bpmPolarization == 1) l << QStringLiteral("polarization = x");
+    if (o.bpmPolarization == 2) l << QStringLiteral("polarization = y");
+    if (o.bpmPolarization == 3) l << "polarization = full " + num(o.bpmPolAngle_deg);
+    // 分離する広角との組み合わせは obpm が入力エラーにする
+    if (o.bpmEvdamp > 0.0 && o.bpmAlgorithm != 2) l << "evdamp = " + num(o.bpmEvdamp);
+    if (!o.bpmAutoIndex && o.bpmRefIndex > 0.0) l << "refindex = " + num(o.bpmRefIndex);
+    l << (o.bpmInputMode == 3 ? QStringLiteral("launch = gauss") : QStringLiteral("launch = mode %1").arg(o.bpmInputMode == 1 ? 1 : 0));
+    return l;
+}
+
 QString OfdIO::serialize(const Project &p)
 {
     QString text;
@@ -467,9 +488,15 @@ QString OfdIO::serialize(const Project &p)
         out << "powersweep = " << num(oo.psPmin_W) << " " << num(oo.psPmax_W)
             << " " << oo.psPoints << " " << (oo.psLog ? "log" : "lin") << "\n";
 
+    // ── BPM の解き方 (OpenBPM)。「obpm に渡す」を選んだときだけ書く ──
+    const bool bpmOut = oo.solver == OpticalSolver::BPM && oo.bpmToKernel;
+    if (bpmOut)
+        for (const QString &line : bpmMethodLines(oo)) out << line << "\n";
+
     // keys the GUI doesn't model — preserved from the loaded file
     for (const QString &line : p.extraLines())
-        out << line << "\n";
+        if (!bpmOut || !isBpmMethodLine(line))
+            out << line << "\n";
 
     out << "end\n";
     return text;
@@ -539,10 +566,13 @@ bool OfdIO::parse(const QString &text, Project &project, QString *err)
             // "OpenRCWA" は orcwa (RCWA コア) 入力のヘッダ — GUI が RCWA
             // 設定を書き出したファイルを読み戻せるように受け付ける。
             if (t.size() < 3 || (t[0] != "OpenFDTD" && t[0] != "OpenTHFD" &&
-                                 t[0] != "OpenRCWA")) {
-                if (err) *err = "not OpenFDTD/OpenTHFD data";
+                                 t[0] != "OpenRCWA" && t[0] != "OpenBPM")) {
+                if (err) *err = "not OpenFDTD/OpenTHFD/OpenRCWA/OpenBPM data";
                 return false;
             }
+            // OpenBPM のサンプルの見出し。キーは同じ書式で、GUI が知らないものは
+            // extraLines に残る。保存すると見出しは OpenFDTD になる (obpm はどちらも読む)
+            if (t[0] == "OpenBPM") project.optical().solver = OpticalSolver::BPM;
             header = true;
             continue;
         }
@@ -941,9 +971,12 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             {"layers", o.rcwaLayers},
             {"layer_list", rcwaLayerList} };
         if (o.rcwa2d) rcwaObj["two_d"] = true;
-        if (o.rcwaTheta_deg != 0.0 || o.rcwaPhi_deg != 0.0)
-            rcwaObj["incidence"] = QJsonObject{
+        if (o.rcwaTheta_deg != 0.0 || o.rcwaPhi_deg != 0.0 || o.rcwaPsi_deg != 0.0) {
+            QJsonObject incidence{
                 {"theta_deg", o.rcwaTheta_deg}, {"phi_deg", o.rcwaPhi_deg} };
+            if (o.rcwaPsi_deg != 0.0) incidence["psi_deg"] = o.rcwaPsi_deg;
+            rcwaObj["incidence"] = incidence;
+        }
         if (!o.rcwaPoles.isEmpty()) {
             QJsonArray poles;
             for (const RcwaPole &q : o.rcwaPoles)
@@ -991,6 +1024,15 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         opt["bpm"] = QJsonObject{
             {"algorithm", o.bpmAlgorithm}, {"dz_nm", o.bpmDz},
             {"ref_index", o.bpmRefIndex}, {"input_mode", o.bpmInputMode} };
+        {
+            QJsonObject b = opt["bpm"].toObject();
+            if (o.bpmToKernel) b["to_kernel"] = true;
+            if (!o.bpmAutoIndex) b["auto_index"] = false;
+            if (o.bpmPolarization != 0) b["polarization"] = o.bpmPolarization;
+            if (o.bpmPolAngle_deg != 0.0) b["polarization_deg"] = o.bpmPolAngle_deg;
+            if (o.bpmEvdamp != 0.0) b["evdamp"] = o.bpmEvdamp;
+            opt["bpm"] = b;
+        }
         opt["fmm"] = QJsonObject{
             {"harmonics", o.fmmHarmonics}, {"li_rules", o.fmmLiRules} };
         // BPF: il_db / stop_db (設計目標) は既存キーの後ろへの追加のみ。
@@ -1002,10 +1044,16 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             {"thru_port", o.ringThruPort}, {"drop_port", o.ringDropPort} };
         // ── 光解析モード別設定 (mock のモード別セクション) — 追加キーのみ。
         // .ofd (カーネル入力) には出力しない: 設計目標 / 解析対象の記録。
-        opt["waveguide"] = QJsonObject{
+        QJsonObject wgObj{
             {"te0", o.wgTE0}, {"te1", o.wgTE1},
             {"tm0", o.wgTM0}, {"tm1", o.wgTM1},
             {"loss_db_cm", o.wgLoss_dBcm} };
+        const OpticalOpts wgDef;
+        if (o.wgWidth_nm != wgDef.wgWidth_nm)   wgObj["width_nm"] = o.wgWidth_nm;
+        if (o.wgHeight_nm != wgDef.wgHeight_nm) wgObj["height_nm"] = o.wgHeight_nm;
+        if (o.wgCore != wgDef.wgCore)           wgObj["core"] = o.wgCore;
+        if (o.wgClad != wgDef.wgClad)           wgObj["cladding"] = o.wgClad;
+        opt["waveguide"] = wgObj;
         opt["mzi"] = QJsonObject{
             {"delta_l_um", o.mziDeltaL_um},
             {"thermo", o.mziThermo}, {"electro", o.mziElectro} };
@@ -1159,6 +1207,85 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             if (g.hasDiffractionRoom)
                 go["diffraction_room_edges"] = g.diffractionRoom;
             if (!go.isEmpty()) ac["ga"] = go;
+        }
+        if (!(a.imageSource == AcousticOpts::ImageSource())) {   // 鏡像法の RIR
+            const AcousticOpts::ImageSource &s = a.imageSource;
+            QJsonObject o{
+                { "format", s.format }, { "max_order", s.maxOrder }, { "duration_s", s.duration_s },
+                { "face_source", s.faceSource }, { "facing_deg", s.facing_deg }, { "probe", s.probe } };
+            if (!s.hrtf.isEmpty()) o["hrtf"] = s.hrtf;
+            ac["image_source"] = o;
+        }
+        if (!(a.sourceDirectivity == AcousticOpts::SourceDirectivity())) {
+            static const char *const kKind[5] = { "first_order", "piston", "coverage", "line_element", "measured" };
+            const AcousticOpts::SourceDirectivity &s = a.sourceDirectivity;
+            QJsonObject o{ { "kind", kKind[qBound(0, s.kind, 4)] }, { "pattern", s.pattern }, { "diameter_m", s.diameter_m },
+                           { "coverage_deg", QJsonArray{ s.coverageH, s.coverageV } }, { "height_m", s.height_m }, { "band", s.band } };
+            if (!s.model.isEmpty()) o["model"] = s.model;
+            ac["source_directivity"] = o;
+        }
+        if (!(a.roadTraffic == AcousticOpts::RoadTraffic())) {   // 屋外騒音の道路交通
+            const AcousticOpts::RoadTraffic &s = a.roadTraffic;
+            QJsonObject o{
+                { "enabled", s.use }, { "vehicles_per_day", s.perDay }, { "heavy_pct", s.heavyPct },
+                { "speed_kmh", s.speed_kmh }, { "daytime_pct", s.dayPct }, { "correction_db", s.correction_dB },
+                { "visible_length_m", QJsonArray{ s.left_m, s.right_m } } };
+            // 未入力の係数はキーを書かない
+            const auto put = [&o](const char *key, const std::optional<double> &v) {
+                if (v) o[QLatin1String(key)] = *v;
+            };
+            put("light_a", s.lightA);
+            put("light_b", s.lightB);
+            put("heavy_a", s.heavyA);
+            put("heavy_b", s.heavyB);
+            if (!s.source.isEmpty()) o["coefficient_source"] = s.source;
+            ac["road_traffic"] = o;
+        }
+        if (!(a.lineArray == AcousticOpts::LineArray())) {
+            const AcousticOpts::LineArray &s = a.lineArray;
+            QJsonArray splay;
+            for (double v : s.splay_deg) splay.append(v);
+            ac["line_array"] = QJsonObject{
+                { "elements", s.elements }, { "spacing_m", s.spacing_m }, { "curve", s.curve }, { "splay_deg", splay },
+                { "steer_auto", s.steerAuto }, { "steer_deg", s.steer_deg }, { "range_m", QJsonArray{ s.near_m, s.far_m } },
+                { "uniformity_db", s.uniform_dB }, { "grating_warning", s.gratingWarn },
+                { "air_compensation", s.airCompensation }, { "top_m", s.top_m },
+                { "ear_m", QJsonArray{ s.earNear_m, s.earFar_m } }, { "temperature_c", s.temperature_C },
+                { "humidity_pct", s.humidity_pct }, { "band", s.band }, { "sub_layout", s.subLayout },
+                { "sub_reverse", s.subReverse }, { "sub_delay_ms", s.subDelay_ms } };
+        }
+        if (!(a.pa == AcousticOpts::PaSettings())) {              // 拡声用スピーカー
+            QJsonObject speakers, models;
+            for (auto it = a.pa.speakers.constBegin(); it != a.pa.speakers.constEnd(); ++it) {
+                const AcousticOpts::PaSettings::Speaker &s = it.value(), d;
+                QJsonObject o;
+                if (s.on != d.on) o["on"] = s.on != 0;
+                if (s.gainDb != d.gainDb) o["gain_db"] = s.gainDb;
+                if (s.coverageH != d.coverageH || s.coverageV != d.coverageV)
+                    o["coverage_deg"] = QJsonArray{ s.coverageH, s.coverageV };
+                if (!s.model.isEmpty()) o["model"] = s.model;
+                if (s.aimed) o["aim_deg"] = QJsonArray{ s.az, s.el };
+                speakers[it.key()] = o;
+            }
+            const auto list = [](const std::vector<double> &v) {
+                QJsonArray out;
+                for (double x : v) out.append(x);
+                return out;
+            };
+            for (auto it = a.pa.models.constBegin(); it != a.pa.models.constEnd(); ++it) {
+                const acoustics::SpeakerPolar &m = it.value();
+                QJsonObject o{ { "freq_hz", list(m.freqHz) }, { "h_angle_deg", list(m.horizontal.angle_deg) },
+                               { "h_db", list(m.horizontal.db) } };
+                if (!m.vertical.angle_deg.empty()) {
+                    o["v_angle_deg"] = list(m.vertical.angle_deg);
+                    o["v_db"] = list(m.vertical.db);
+                }
+                models[it.key()] = o;
+            }
+            QJsonObject po;
+            if (!speakers.isEmpty()) po["speakers"] = speakers;
+            if (!models.isEmpty()) po["models"] = models;
+            ac["pa"] = po;
         }
         // 障害物の材質 (ADR-0012) — 行が無ければキー自体を書かない
         // (旧ファイルとバイト一致。絶対規則 2)。acoustic 直下 = 両ソルバーが
@@ -1350,6 +1477,35 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 uwObj["bathymetry"] =
                     QJsonObject{ {"source", u.bathySource}, {"points", bty} };
             }
+            if (!u.sspSections.isEmpty()) {
+                QJsonArray sections;
+                for (const SspSection &s : u.sspSections) {
+                    QJsonArray points;
+                    for (const SSPPoint &pt : s.points)
+                        points.append(QJsonObject{ {"depth_m", pt.depth_m}, {"c_mps", pt.c_mps} });
+                    sections.append(QJsonObject{ {"range_km", s.range_km}, {"points", points} });
+                }
+                uwObj["ssp_sections"] = sections;
+            }
+            if (u.propagation != d.propagation
+                || u.bearingHalf_deg != d.bearingHalf_deg
+                || u.numBearings != d.numBearings
+                || u.numBearingRays != d.numBearingRays) {
+                uwObj["bearing"] = QJsonObject{
+                    {"propagation", u.propagation},
+                    {"half_width_deg", u.bearingHalf_deg},
+                    {"num_bearings", u.numBearings},
+                    {"num_rays", u.numBearingRays} };
+            }
+            if (u.peAngle_deg != d.peAngle_deg || u.peFine != d.peFine)
+                uwObj["pe"] = QJsonObject{ {"max_angle_deg", u.peAngle_deg}, {"fine", u.peFine} };
+            if (u.bathyPlan.isValid()) {
+                QJsonArray z;
+                for (const double v : u.bathyPlan.depth_m) z.append(v);
+                uwObj["bathymetry_plan"] = QJsonObject{
+                    {"source", u.bathyPlan.source}, {"n", u.bathyPlan.n},
+                    {"half_km", u.bathyPlan.half_km}, {"depth_m", z} };
+            }
             if (u.runMode != d.runMode || u.beamType != d.beamType
                 || u.numRays != d.numRays || u.angleMin_deg != d.angleMin_deg
                 || u.angleMax_deg != d.angleMax_deg
@@ -1366,19 +1522,38 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     {"num_rcv_range", u.numRcvRange} };
             }
             // 海面 / 損失項 / 送信指向性 — 既定値のままなら書かない
+            const bool shape = u.surfShape != d.surfShape || u.swellLength_m != d.swellLength_m
+                || u.waveShortest_m != d.waveShortest_m || u.waveSeed != d.waveSeed;
             if (u.waveHeight_m != d.waveHeight_m
                 || u.surfSpecular != d.surfSpecular
-                || u.surfBragg != d.surfBragg) {
-                uwObj["surface"] = QJsonObject{
+                || u.surfBragg != d.surfBragg || shape) {
+                QJsonObject sf{
                     {"wave_height_m", u.waveHeight_m},
                     {"specular", u.surfSpecular},
                     {"bragg", u.surfBragg} };
+                if (shape) {       // 波の形 (追加キー)。使っていなければ書かない
+                    sf["shape"] = u.surfShape;
+                    sf["swell_length_m"] = u.swellLength_m;
+                    sf["shortest_wave_m"] = u.waveShortest_m;
+                    sf["seed"] = u.waveSeed;
+                }
+                uwObj["surface"] = sf;
             }
             if (u.tlAbsorb != d.tlAbsorb
                 || u.tlRangeMin_km != d.tlRangeMin_km) {
                 uwObj["tl"] = QJsonObject{
                     {"absorption", u.tlAbsorb},
                     {"range_min_km", u.tlRangeMin_km} };
+            }
+            if (u.rxDepth_m != d.rxDepth_m || u.rxRange_km != d.rxRange_km || u.rxLow_kHz != d.rxLow_kHz
+                || u.rxHigh_kHz != d.rxHigh_kHz || u.rxPulse != d.rxPulse || u.rxPulse_ms != d.rxPulse_ms
+                || u.rxRuns != d.rxRuns || u.rxSampleRate != d.rxSampleRate) {
+                static const char *const kPulse[] = { "impulse", "tone", "chirp" };
+                uwObj["reception"] = QJsonObject{
+                    {"depth_m", u.rxDepth_m}, {"range_km", u.rxRange_km},
+                    {"low_khz", u.rxLow_kHz}, {"high_khz", u.rxHigh_kHz},
+                    {"pulse", kPulse[qBound(0, u.rxPulse, 2)]}, {"pulse_ms", u.rxPulse_ms},
+                    {"runs", u.rxRuns}, {"sample_rate_hz", u.rxSampleRate} };
             }
             const bool sbpDefault = (u.sbpPattern == d.sbpPattern
                                      && u.sbpFloor_dB == d.sbpFloor_dB
@@ -1416,6 +1591,17 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
     }
     // ── 伝送線路 (.ofdx "transmission_line") — 既定値のままなら書かない ────
     {
+        auto sectionJson = [](const CrossSectionOpts &s) {
+            QJsonArray layers, conductors;
+            for (const CrossSectionOpts::Layer &l : s.layers)
+                layers.append(QJsonObject{ {"h_mm", l.h_mm}, {"epsr", l.epsr}, {"tan_d", l.tanD} });
+            for (const CrossSectionOpts::Conductor &c : s.conductors)
+                conductors.append(QJsonObject{ {"round", c.round}, {"x_mm", c.x_mm}, {"y_mm", c.y_mm},
+                                               {"w_mm", c.w_mm}, {"top_mm", c.top_mm}, {"t_mm", c.t_mm},
+                                               {"net", c.net} });
+            return QJsonObject{ {"show", s.show}, {"bottom_plane", s.bottomPlane}, {"top_plane", s.topPlane},
+                                {"layers", layers}, {"conductors", conductors} };
+        };
         auto toJson = [](const TransmissionLineOpts &t) {
             return QJsonObject{
                 {"kind", t.kind},
@@ -1450,6 +1636,13 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                                           {"bitrate_gbps", t.eyeBitRate_Gbps},
                                           {"prbs_order", t.eyePrbsOrder},
                                           {"rise_ps", t.eyeRise_ps} };
+            }
+            if (!t.arms.isEmpty() || t.isolation_ohm != de.isolation_ohm) {
+                QJsonArray arms;
+                for (const TransmissionLineOpts::Arm &a : t.arms)
+                    arms.append(QJsonObject{ {"w_mm", a.w_mm}, {"length_mm", a.length_mm} });
+                cur["junction"] = QJsonObject{ {"arms", arms},
+                                               {"isolation_ohm", t.isolation_ohm} };
             }
             if (t.xtalkShow != de.xtalkShow || t.xtalkGap_mm != de.xtalkGap_mm)
                 cur["coupled"] = QJsonObject{ {"show", t.xtalkShow},
@@ -1501,8 +1694,61 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 }
             }
         }
+        const QJsonObject section = sectionJson(p.tline().section);
+        if (section != sectionJson(CrossSectionOpts{})) cur["cross_section"] = section;
         if (cur != toJson(TransmissionLineOpts{}))
             root["transmission_line"] = cur;
+    }
+    // ── 電波伝搬タブ ("channel") — 追加キー。既定のままなら書かない ──────────
+    {
+        auto toJson = [](const ChannelOpts &c) {
+            const FloorPlanOpts &f = c.plan;
+            QJsonArray walls;
+            for (const FloorPlanOpts::Wall &w : f.walls)
+                walls.append(QJsonObject{ {"from_m", QJsonArray{ w.x1, w.y1 }}, {"to_m", QJsonArray{ w.x2, w.y2 }},
+                                          {"material", w.material}, {"thickness_mm", w.thickness_mm},
+                                          {"height_m", w.height_m} });
+            return QJsonObject{
+                {"environment", c.env}, {"band", c.band},
+                {"indoor_n", c.indoorN}, {"large_city", c.largeCity},
+                {"ap_count", c.apCount}, {"ap_layout", c.apLayout},
+                {"ap_radius_m", c.apRadius_m}, {"ap_coordinates", c.apCoords},
+                {"mimo", c.mimo}, {"beamforming", c.beamforming},
+                {"map_quantity", c.quantity}, {"threshold_dbm", c.threshold_dBm},
+                {"receivers", c.rxKind}, {"receiver_coordinates", c.rxCoords},
+                {"freq_ghz", c.freq_GHz}, {"distance_m", c.dist_m},
+                {"tx_height_m", c.hTx_m}, {"rx_height_m", c.hRx_m},
+                {"eirp_dbm", c.eirp_dBm}, {"rx_gain_dbi", c.gRx_dBi},
+                {"bandwidth_mhz", c.bw_MHz}, {"noise_figure_db", c.nf_dB},
+                {"ground_reflection", c.reflection},
+                {"floor_plan", QJsonObject{
+                    {"use", f.use}, {"walls", walls}, {"materials", f.materials},
+                    {"wall_loss_db", f.wallLoss_dB}, {"floor", f.floor}, {"ceiling", f.ceiling},
+                    {"ceiling_m", f.ceiling_m}, {"order", f.order}, {"coherent", f.coherent},
+                    {"link_m", QJsonArray{ f.linkX_m, f.linkY_m }} }} };
+        };
+        const QJsonObject cur = toJson(p.channel());
+        if (cur != toJson(ChannelOpts{})) root["channel"] = cur;
+    }
+    // ── 発熱・SAR・温度の計算 ("thermal") — 追加キー。既定のままなら書かない ──
+    {
+        const auto toJson = [](const ThermalOpts &t) {
+            return QJsonObject{ {"power_w", t.power_W}, {"available_power", t.available},
+                                {"power_density_wm2", t.density_Wm2}, {"film_wm2k", t.film_Wm2K},
+                                {"edge", t.edge}, {"time_min", t.time_min} };
+        };
+        QJsonObject cur = toJson(p.thermal());
+        QJsonArray mats;
+        const auto add = [&mats](int id, const MaterialThermal &m) {
+            if (m != MaterialThermal{})
+                mats.append(QJsonObject{ {"id", id}, {"role", m.role}, {"density_kgm3", m.density},
+                                         {"heat_jkgk", m.heat}, {"conductivity_wmk", m.conductivity},
+                                         {"perfusion_ml_min_kg", m.perfusion} });
+        };
+        add(1, p.thermal().conductor);
+        for (int i = 0; i < p.materials().size(); ++i) add(i + 2, p.materials()[i].thermal);
+        if (!mats.isEmpty()) cur["materials"] = mats;
+        if (cur != toJson(ThermalOpts{})) root["thermal"] = cur;
     }
     {
         // API key is NOT persisted here — it lives in QSettings
@@ -1531,6 +1777,17 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 {"max_m", QJsonArray{ r.max_m[0], r.max_m[1], r.max_m[2] }},
                 {"ratio", r.ratio} });
         root["geometry"] = QJsonObject{ {"refine_regions", regs} };
+    }
+
+    // ── 公差タブの要因表の編集 (.ofdx "tolerance") — 追加キーのみ ───────────
+    // 編集した行が無い既定状態では **キー自体を書かない** (出力はバイト一致)。
+    if (!p.toleranceSources().isEmpty()) {
+        QJsonArray rows;
+        for (const ToleranceSource &t : p.toleranceSources())
+            rows.append(QJsonObject{
+                {"domain", t.domain}, {"key", t.key}, {"enabled", t.enabled},
+                {"center", t.center}, {"spread", t.spread} });
+        root["tolerance"] = QJsonObject{ {"sources", rows} };
     }
 
     // ── 回路系電磁解析のポート定義 (.ofdx "circuit") — 追加キーのみ ──────────
@@ -1650,8 +1907,25 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             return a;
         };
         const QJsonArray cur = toJson(p.photonicNetlist());
-        if (cur != toJson(defaultPhotonicNetlist()))
-            root["schematic"] = QJsonObject{ {"netlist", cur} };
+        QJsonObject sj;
+        if (cur != toJson(defaultPhotonicNetlist())) sj["netlist"] = cur;
+        // 素子の種類と寸法。未入力 (NaN) の値はキーを書かない
+        QJsonArray el;
+        for (const PhotonicElementRow &r : p.photonicElements()) {
+            QJsonObject o{ {"name", r.name}, {"type", r.type} };
+            const auto num = [&o](const char *key, double v) {
+                if (std::isfinite(v)) o[QLatin1String(key)] = v;
+            };
+            num("length_um", r.length_um);
+            num("ratio", r.ratio);
+            num("loss_db", r.loss_dB);
+            num("phase_rad", r.phase_rad);
+            if (!r.ports.isEmpty()) o["ports"] = r.ports;
+            if (!r.file.isEmpty()) o["file"] = r.file;
+            el.append(o);
+        }
+        if (!el.isEmpty()) sj["elements"] = el;
+        if (!sj.isEmpty()) root["schematic"] = sj;
     }
 
     // ── モニター定義 (.ofdx "monitors") — 追加キーのみ ──────────────────────
@@ -1751,7 +2025,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
     // 同上: 既定値のままならキー自体を書かない。
     {
         auto toJson = [](const IlluminationOpts &i) {
-            return QJsonObject{
+            QJsonObject o{
                 {"app", i.app},
                 {"source_model", i.srcModel},
                 {"ray_file", i.rayFile},
@@ -1797,6 +2071,35 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     {"target_distance_mm", i.targetDist_mm},
                     {"target_half_mm", i.targetHalf_mm},
                     {"chip_size_mm", i.chipSize_mm} }} };
+            // 後から足した要素の寸法は、既定から変えたときだけ書く
+            const auto lens = [](const IlluminationOpts &p) {
+                return QJsonObject{
+                    {"index", p.tirIndex}, {"cavity_radius_mm", p.tirCavityR_mm},
+                    {"cavity_height_mm", p.tirCavityH_mm},
+                    {"base_radius_mm", p.tirBaseR_mm} };
+            };
+            const auto guide = [](const IlluminationOpts &p) {
+                return QJsonObject{
+                    {"index", p.lgIndex}, {"length_mm", p.lgLength_mm},
+                    {"width_mm", p.lgWidth_mm}, {"thickness_mm", p.lgThick_mm},
+                    {"gap_mm", p.lgGap_mm}, {"leds", p.lgLeds},
+                    {"dot_start", p.lgDotStart}, {"dot_end", p.lgDotEnd},
+                    {"dot_reflectance", p.lgDotRefl},
+                    {"sheet_reflectance", p.lgSheetRefl} };
+            };
+            const auto layer = [](const IlluminationOpts &p) {
+                return QJsonObject{
+                    {"index", p.phLayerIndex}, {"thickness_mm", p.phThick_mm},
+                    {"scatter_per_mm", p.phScatter_mm}, {"anisotropy", p.phAniso},
+                    {"absorb_per_mm", p.phAbsorb_mm}, {"quantum_yield", p.phYield},
+                    {"floor_reflectance", p.phFloorRefl} };
+            };
+            const IlluminationOpts def;
+            if (!i.bsdfFile.isEmpty()) o["bsdf_file"] = i.bsdfFile;
+            if (layer(i) != layer(def)) o["phosphor_layer"] = layer(i);
+            if (lens(i) != lens(def))   o["tir_lens"] = lens(i);
+            if (guide(i) != guide(def)) o["light_guide"] = guide(i);
+            return o;
         };
         const QJsonObject cur = toJson(p.illumination());
         if (cur != toJson(IlluminationOpts{})) root["illumination"] = cur;
@@ -1887,6 +2190,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             const QJsonObject io = rc.value("incidence").toObject();
             o.rcwaTheta_deg = io.value("theta_deg").toDouble(o.rcwaTheta_deg);
             o.rcwaPhi_deg = io.value("phi_deg").toDouble(o.rcwaPhi_deg);
+            o.rcwaPsi_deg = io.value("psi_deg").toDouble();
         }
         if (rc.contains("dispersion")) {
             o.rcwaPoles.clear();
@@ -1946,6 +2250,14 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.bpmDz = bp.value("dz_nm").toDouble(o.bpmDz);
         o.bpmRefIndex = bp.value("ref_index").toDouble(o.bpmRefIndex);
         o.bpmInputMode = bp.value("input_mode").toInt(o.bpmInputMode);
+        o.bpmToKernel = bp.value("to_kernel").toBool(false);
+        o.bpmAutoIndex = bp.value("auto_index").toBool(true);
+        o.bpmPolarization = qBound(0, bp.value("polarization").toInt(0), 3);
+        o.bpmPolAngle_deg = bp.value("polarization_deg").toDouble(0.0);
+        o.bpmEvdamp = qBound(0.0, bp.value("evdamp").toDouble(0.0), 1.0);
+        // GUI が .ofd に書いた行は設定の方が正。残すと「渡す」を切っても出続ける
+        if (o.solver == OpticalSolver::BPM && o.bpmToKernel)
+            p.extraLines().erase(std::remove_if(p.extraLines().begin(), p.extraLines().end(), isBpmMethodLine), p.extraLines().end());
         const QJsonObject fm = opt["fmm"].toObject();
         o.fmmHarmonics = fm.value("harmonics").toInt(o.fmmHarmonics);
         o.fmmLiRules = fm.value("li_rules").toBool(o.fmmLiRules);
@@ -1973,6 +2285,10 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.wgTM0 = wg.value("tm0").toBool(o.wgTM0);
         o.wgTM1 = wg.value("tm1").toBool(o.wgTM1);
         o.wgLoss_dBcm = wg.value("loss_db_cm").toDouble(o.wgLoss_dBcm);
+        o.wgWidth_nm = wg.value("width_nm").toDouble(o.wgWidth_nm);
+        o.wgHeight_nm = wg.value("height_nm").toDouble(o.wgHeight_nm);
+        o.wgCore = wg.value("core").toString(o.wgCore);
+        o.wgClad = wg.value("cladding").toString(o.wgClad);
         const QJsonObject mzi = opt["mzi"].toObject();
         o.mziDeltaL_um = mzi.value("delta_l_um").toDouble(o.mziDeltaL_um);
         o.mziThermo = mzi.value("thermo").toBool(o.mziThermo);
@@ -2073,6 +2389,133 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         a.frequencyDependentImpedance =
             ac.value("frequency_dependent_impedance")
                 .toBool(a.frequencyDependentImpedance);
+        if (ac.value("image_source").isObject()) {
+            const QJsonObject o = ac["image_source"].toObject();
+            AcousticOpts::ImageSource &s = a.imageSource;
+            s.format = qBound(0, o.value("format").toInt(s.format), 6);
+            s.maxOrder = qBound(0, o.value("max_order").toInt(s.maxOrder), 1000);
+            s.duration_s = qBound(0.0, o.value("duration_s").toDouble(s.duration_s), 10.0);
+            s.faceSource = o.value("face_source").toBool(s.faceSource);
+            s.facing_deg = qBound(-360.0, o.value("facing_deg").toDouble(s.facing_deg), 360.0);
+            s.probe = qMax(0, o.value("probe").toInt(s.probe));
+            s.hrtf = o.value("hrtf").toString();
+        }
+        if (ac.value("source_directivity").isObject()) {
+            static const char *const kKind[5] = { "first_order", "piston", "coverage", "line_element", "measured" };
+            const QJsonObject o = ac["source_directivity"].toObject();
+            AcousticOpts::SourceDirectivity &s = a.sourceDirectivity;
+            for (int k = 0; k < 5; ++k) if (o.value("kind").toString() == QLatin1String(kKind[k])) s.kind = k;
+            s.pattern = qBound(0, o.value("pattern").toInt(s.pattern), 4);
+            s.diameter_m = qBound(0.001, o.value("diameter_m").toDouble(s.diameter_m), 10.0);
+            const QJsonArray c = o.value("coverage_deg").toArray();
+            if (c.size() == 2) {
+                s.coverageH = qBound(1.0, c[0].toDouble(), 360.0);
+                s.coverageV = qBound(1.0, c[1].toDouble(), 360.0);
+            }
+            s.height_m = qBound(0.001, o.value("height_m").toDouble(s.height_m), 10.0);
+            s.model = o.value("model").toString();
+            s.band = qBound(0, o.value("band").toInt(s.band), 7);
+        }
+        if (ac.value("road_traffic").isObject()) {
+            const QJsonObject o = ac["road_traffic"].toObject();
+            AcousticOpts::RoadTraffic &s = a.roadTraffic;
+            const auto num = [&o](const char *key, double was, double lo, double hi) {
+                return qBound(lo, o.value(QLatin1String(key)).toDouble(was), hi);
+            };
+            const auto coef = [&o](const char *key) {
+                const QJsonValue v = o.value(QLatin1String(key));
+                return v.isDouble() ? std::optional<double>(qBound(-1000.0, v.toDouble(), 1000.0)) : std::nullopt;
+            };
+            s.use = o.value("enabled").toBool(s.use);
+            s.perDay = num("vehicles_per_day", s.perDay, 0.0, 1e7);
+            s.heavyPct = num("heavy_pct", s.heavyPct, 0.0, 100.0);
+            s.speed_kmh = num("speed_kmh", s.speed_kmh, 1.0, 300.0);
+            s.dayPct = num("daytime_pct", s.dayPct, 0.0, 100.0);
+            s.correction_dB = num("correction_db", s.correction_dB, -50.0, 50.0);
+            const QJsonArray len = o.value("visible_length_m").toArray();
+            if (len.size() == 2) {
+                s.left_m = qBound(0.0, len[0].toDouble(), 1e6);
+                s.right_m = qBound(0.0, len[1].toDouble(), 1e6);
+            }
+            s.lightA = coef("light_a");
+            s.lightB = coef("light_b");
+            s.heavyA = coef("heavy_a");
+            s.heavyB = coef("heavy_b");
+            s.source = o.value("coefficient_source").toString();
+        }
+        if (ac.value("line_array").isObject()) {
+            const QJsonObject o = ac["line_array"].toObject();
+            AcousticOpts::LineArray &s = a.lineArray;
+            const auto num = [&o](const char *key, double was, double lo, double hi) {
+                return qBound(lo, o.value(QLatin1String(key)).toDouble(was), hi);
+            };
+            s.elements = qBound(1, o.value("elements").toInt(s.elements), 128);
+            s.spacing_m = num("spacing_m", s.spacing_m, 0.01, 10.0);
+            s.curve = qBound(0, o.value("curve").toInt(s.curve), 3);
+            if (o.value("splay_deg").isArray()) {
+                s.splay_deg.clear();
+                for (const QJsonValue &v : o["splay_deg"].toArray())
+                    if (s.splay_deg.size() < 128) s.splay_deg.push_back(qBound(-180.0, v.toDouble(), 180.0));
+            }
+            s.steerAuto = o.value("steer_auto").toBool(s.steerAuto);
+            s.steer_deg = num("steer_deg", s.steer_deg, -90.0, 90.0);
+            const QJsonArray r = o.value("range_m").toArray(), e = o.value("ear_m").toArray();
+            if (r.size() == 2) {
+                s.near_m = qBound(0.5, r[0].toDouble(), 1000.0);
+                s.far_m = qBound(0.5, r[1].toDouble(), 1000.0);
+            }
+            if (e.size() == 2) {
+                s.earNear_m = qBound(-100.0, e[0].toDouble(), 100.0);
+                s.earFar_m = qBound(-100.0, e[1].toDouble(), 100.0);
+            }
+            s.uniform_dB = num("uniformity_db", s.uniform_dB, 0.1, 30.0);
+            s.gratingWarn = o.value("grating_warning").toBool(s.gratingWarn);
+            s.airCompensation = o.value("air_compensation").toBool(s.airCompensation);
+            s.top_m = num("top_m", s.top_m, 0.0, 100.0);
+            s.temperature_C = num("temperature_c", s.temperature_C, -20.0, 50.0);
+            s.humidity_pct = num("humidity_pct", s.humidity_pct, 10.0, 100.0);
+            s.band = qBound(0, o.value("band").toInt(s.band), 6);
+            s.subLayout = qBound(0, o.value("sub_layout").toInt(s.subLayout), 3);
+            s.subReverse = o.value("sub_reverse").toBool(s.subReverse);
+            s.subDelay_ms = num("sub_delay_ms", s.subDelay_ms, 0.0, 1000.0);
+        }
+        if (ac.value("pa").isObject()) {
+            const QJsonObject po = ac["pa"].toObject(), speakers = po.value("speakers").toObject(),
+                              models = po.value("models").toObject();
+            for (auto it = speakers.constBegin(); it != speakers.constEnd(); ++it) {
+                const QJsonObject o = it.value().toObject();
+                AcousticOpts::PaSettings::Speaker s;
+                if (o.value("on").isBool()) s.on = o.value("on").toBool() ? 1 : 0;
+                s.gainDb = qBound(-60.0, o.value("gain_db").toDouble(), 60.0);
+                const QJsonArray c = o.value("coverage_deg").toArray(), aim = o.value("aim_deg").toArray();
+                if (c.size() == 2) {
+                    s.coverageH = qBound(0.0, c[0].toDouble(), 360.0);
+                    s.coverageV = qBound(0.0, c[1].toDouble(), 360.0);
+                }
+                s.model = o.value("model").toString();
+                if (aim.size() == 2) {
+                    s.aimed = true;
+                    s.az = qBound(-180.0, aim[0].toDouble(), 180.0);
+                    s.el = qBound(-90.0, aim[1].toDouble(), 90.0);
+                }
+                a.pa.speakers.insert(it.key(), s);
+            }
+            const auto list = [](const QJsonValue &v) {
+                std::vector<double> out;
+                for (const QJsonValue &x : v.toArray()) out.push_back(x.toDouble());
+                return out;
+            };
+            for (auto it = models.constBegin(); it != models.constEnd(); ++it) {
+                const QJsonObject o = it.value().toObject();
+                acoustics::SpeakerPolar m;
+                m.freqHz = list(o.value("freq_hz"));
+                m.horizontal.angle_deg = list(o.value("h_angle_deg"));
+                m.horizontal.db = list(o.value("h_db"));
+                m.vertical.angle_deg = list(o.value("v_angle_deg"));
+                m.vertical.db = list(o.value("v_db"));
+                if (acoustics::polarProblem(m).empty()) a.pa.models.insert(it.key(), m);
+            }
+        }
         // 幾何音響ソルバーの設定 (ADR-0013) — 欠落キーは未設定 (ソルバー既定)。
         // scattering がバンド別の配列なら GUI では編集せず、未知キー保持で
         // そのまま書き戻す (scatteringIsArray)。
@@ -2415,6 +2858,37 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                                          o.value("depth_m").toDouble() });
             }
         }
+        u.sspSections.clear();
+        for (const QJsonValue &v : uw["ssp_sections"].toArray()) {
+            const QJsonObject o = v.toObject();
+            SspSection s;
+            s.range_km = o.value("range_km").toDouble();
+            for (const QJsonValue &q : o["points"].toArray())
+                s.points.push_back({ q["depth_m"].toDouble(), q["c_mps"].toDouble() });
+            if (s.range_km > 0.0 && !s.points.isEmpty()) u.sspSections.push_back(s);
+        }
+        if (uw.contains("bearing")) {
+            const QJsonObject b = uw["bearing"].toObject();
+            u.propagation = qBound(0, b.value("propagation").toInt(0), 2);
+            u.bearingHalf_deg = b.value("half_width_deg").toDouble(u.bearingHalf_deg);
+            u.numBearings = b.value("num_bearings").toInt(u.numBearings);
+            u.numBearingRays = b.value("num_rays").toInt(u.numBearingRays);
+        }
+        if (uw.contains("pe")) {
+            const QJsonObject b = uw["pe"].toObject();
+            u.peAngle_deg = qBound(5.0, b.value("max_angle_deg").toDouble(u.peAngle_deg), 80.0);
+            u.peFine = b.value("fine").toBool(u.peFine);
+        }
+        u.bathyPlan = {};
+        if (uw.contains("bathymetry_plan")) {
+            const QJsonObject b = uw["bathymetry_plan"].toObject();
+            u.bathyPlan.source = b.value("source").toString();
+            u.bathyPlan.n = b.value("n").toInt();
+            u.bathyPlan.half_km = b.value("half_km").toDouble();
+            for (const QJsonValue &v : b["depth_m"].toArray())
+                u.bathyPlan.depth_m.push_back(v.toDouble());
+            if (!u.bathyPlan.isValid()) u.bathyPlan = {};
+        }
         if (uw.contains("bellhop")) {
             const QJsonObject bh = uw["bellhop"].toObject();
             u.runMode = bh.value("run_mode").toString(u.runMode);
@@ -2431,11 +2905,27 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             u.waveHeight_m = sf.value("wave_height_m").toDouble(u.waveHeight_m);
             u.surfSpecular = sf.value("specular").toBool(u.surfSpecular);
             u.surfBragg = sf.value("bragg").toBool(u.surfBragg);
+            u.surfShape = sf.value("shape").toBool(u.surfShape);
+            u.swellLength_m = qBound(0.0, sf.value("swell_length_m").toDouble(u.swellLength_m), 5000.0);
+            u.waveShortest_m = qBound(0.0, sf.value("shortest_wave_m").toDouble(u.waveShortest_m), 100000.0);
+            u.waveSeed = qBound(1, sf.value("seed").toInt(u.waveSeed), 999999);
         }
         if (uw.contains("tl")) {
             const QJsonObject tl = uw["tl"].toObject();
             u.tlAbsorb = tl.value("absorption").toBool(u.tlAbsorb);
             u.tlRangeMin_km = tl.value("range_min_km").toDouble(u.tlRangeMin_km);
+        }
+        if (uw.contains("reception")) {
+            const QJsonObject rx = uw["reception"].toObject();
+            u.rxDepth_m = qMax(0.0, rx.value("depth_m").toDouble(u.rxDepth_m));
+            u.rxRange_km = qMax(0.0, rx.value("range_km").toDouble(u.rxRange_km));
+            u.rxLow_kHz = qMax(0.0, rx.value("low_khz").toDouble(u.rxLow_kHz));
+            u.rxHigh_kHz = qMax(0.0, rx.value("high_khz").toDouble(u.rxHigh_kHz));
+            const QString pulse = rx.value("pulse").toString();
+            u.rxPulse = pulse == QLatin1String("tone") ? 1 : pulse == QLatin1String("chirp") ? 2 : 0;
+            u.rxPulse_ms = rx.value("pulse_ms").toDouble(u.rxPulse_ms);
+            u.rxRuns = qBound(0, rx.value("runs").toInt(u.rxRuns), 33);
+            u.rxSampleRate = qMax(0, rx.value("sample_rate_hz").toInt(u.rxSampleRate));
         }
         if (uw.contains("beam")) {
             const QJsonObject bm = uw["beam"].toObject();
@@ -2472,6 +2962,11 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             t.eyeRise_ps = ej.value("rise_ps").toDouble(t.eyeRise_ps);
         }
         TransmissionLineOpts &t = p.tline();
+        const QJsonObject jj = tj["junction"].toObject();
+        t.isolation_ohm = jj.value("isolation_ohm").toDouble(t.isolation_ohm);
+        t.arms.clear();
+        for (const QJsonValue &a : jj["arms"].toArray())
+            t.arms.push_back({ a["w_mm"].toDouble(), a["length_mm"].toDouble() });
         const QJsonObject xj = tj["coupled"].toObject();
         t.xtalkShow = xj.value("show").toBool(t.xtalkShow);
         t.xtalkGap_mm = xj.value("gap_mm").toDouble(t.xtalkGap_mm);
@@ -2488,6 +2983,21 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         t.discTeeWb_mm = dj.value("tee_wb_mm").toDouble(t.discTeeWb_mm);
         t.discCross = dj.value("cross").toBool(t.discCross);
         t.discCrossW2_mm = dj.value("cross_w2_mm").toDouble(t.discCrossW2_mm);
+        if (tj.contains("cross_section")) {
+            const QJsonObject sj = tj["cross_section"].toObject();
+            CrossSectionOpts &s = t.section;
+            s.show = sj.value("show").toBool(s.show);
+            s.bottomPlane = sj.value("bottom_plane").toBool(s.bottomPlane);
+            s.topPlane = sj.value("top_plane").toBool(s.topPlane);
+            s.layers.clear();
+            s.conductors.clear();
+            for (const QJsonValue &l : sj["layers"].toArray())
+                s.layers.push_back({ l["h_mm"].toDouble(), l["epsr"].toDouble(1.0), l["tan_d"].toDouble() });
+            for (const QJsonValue &c : sj["conductors"].toArray())
+                s.conductors.push_back({ c["round"].toBool(), c["x_mm"].toDouble(), c["y_mm"].toDouble(),
+                                         c["w_mm"].toDouble(), c["top_mm"].toDouble(), c["t_mm"].toDouble(),
+                                         c["net"].toInt() });
+        }
         t.kind = qBound(0, tj.value("kind").toInt(t.kind), 4);
         t.w_mm = tj.value("w_mm").toDouble(t.w_mm);
         t.h_mm = tj.value("h_mm").toDouble(t.h_mm);
@@ -2516,6 +3026,75 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         t.showTouchstone = sh.value("touchstone").toBool(t.showTouchstone);
         t.z0FreqDep = sh.value("z0_freq_dep").toBool(t.z0FreqDep);
         t.z0ReIm = sh.value("z0_reim").toBool(t.z0ReIm);
+    }
+    // 発熱・SAR・温度の計算 — キーが無い旧ファイルは既定値のまま
+    if (root.contains("thermal")) {
+        const QJsonObject o = root["thermal"].toObject();
+        ThermalOpts &t = p.thermal();
+        t.power_W = o.value("power_w").toDouble(t.power_W);
+        t.available = o.value("available_power").toBool(t.available);
+        t.density_Wm2 = o.value("power_density_wm2").toDouble(t.density_Wm2);
+        t.film_Wm2K = o.value("film_wm2k").toDouble(t.film_Wm2K);
+        t.edge = qBound(0, o.value("edge").toInt(t.edge), 2);
+        t.time_min = o.value("time_min").toDouble(t.time_min);
+        for (const QJsonValue &v : o["materials"].toArray()) {
+            const QJsonObject mo = v.toObject();
+            const int id = mo.value("id").toInt(-1);
+            if (id != 1 && (id < 2 || id - 2 >= p.materials().size())) continue;
+            MaterialThermal &m = id == 1 ? t.conductor : p.materials()[id - 2].thermal;
+            m.role = qBound(0, mo.value("role").toInt(m.role), 3);
+            m.density = mo.value("density_kgm3").toDouble(m.density);
+            m.heat = mo.value("heat_jkgk").toDouble(m.heat);
+            m.conductivity = mo.value("conductivity_wmk").toDouble(m.conductivity);
+            m.perfusion = mo.value("perfusion_ml_min_kg").toDouble(m.perfusion);
+        }
+    }
+    // 電波伝搬タブ — キーが無い旧ファイルは既定値のまま
+    if (root.contains("channel")) {
+        const QJsonObject o = root["channel"].toObject();
+        ChannelOpts &c = p.channel();
+        c.env = qBound(0, o.value("environment").toInt(c.env), 3);
+        c.band = qBound(0, o.value("band").toInt(c.band), 3);
+        c.indoorN = o.value("indoor_n").toDouble(c.indoorN);
+        c.largeCity = o.value("large_city").toBool(c.largeCity);
+        c.apCount = o.value("ap_count").toInt(c.apCount);
+        c.apLayout = qBound(0, o.value("ap_layout").toInt(c.apLayout), 1);
+        c.apRadius_m = o.value("ap_radius_m").toDouble(c.apRadius_m);
+        c.apCoords = o.value("ap_coordinates").toString(c.apCoords);
+        c.mimo = o.value("mimo").toBool(c.mimo);
+        c.beamforming = o.value("beamforming").toBool(c.beamforming);
+        c.quantity = qBound(0, o.value("map_quantity").toInt(c.quantity), 1);
+        c.threshold_dBm = o.value("threshold_dbm").toDouble(c.threshold_dBm);
+        c.rxKind = qBound(0, o.value("receivers").toInt(c.rxKind), 2);
+        c.rxCoords = o.value("receiver_coordinates").toString(c.rxCoords);
+        c.freq_GHz = o.value("freq_ghz").toDouble(c.freq_GHz);
+        c.dist_m = o.value("distance_m").toDouble(c.dist_m);
+        c.hTx_m = o.value("tx_height_m").toDouble(c.hTx_m);
+        c.hRx_m = o.value("rx_height_m").toDouble(c.hRx_m);
+        c.eirp_dBm = o.value("eirp_dbm").toDouble(c.eirp_dBm);
+        c.gRx_dBi = o.value("rx_gain_dbi").toDouble(c.gRx_dBi);
+        c.bw_MHz = o.value("bandwidth_mhz").toDouble(c.bw_MHz);
+        c.nf_dB = o.value("noise_figure_db").toDouble(c.nf_dB);
+        c.reflection = o.value("ground_reflection").toDouble(c.reflection);
+        const QJsonObject fo = o["floor_plan"].toObject();
+        FloorPlanOpts &f = c.plan;
+        f.use = fo.value("use").toBool(f.use);
+        f.walls.clear();
+        for (const QJsonValue &v : fo["walls"].toArray()) {
+            const QJsonArray a = v["from_m"].toArray(), b = v["to_m"].toArray();
+            f.walls.push_back({ a.at(0).toDouble(), a.at(1).toDouble(), b.at(0).toDouble(), b.at(1).toDouble(),
+                                v["material"].toString(), v["thickness_mm"].toDouble(), v["height_m"].toDouble() });
+        }
+        f.materials = fo.value("materials").toBool(f.materials);
+        f.wallLoss_dB = fo.value("wall_loss_db").toDouble(f.wallLoss_dB);
+        f.floor = fo.value("floor").toString(f.floor);
+        f.ceiling = fo.value("ceiling").toString(f.ceiling);
+        f.ceiling_m = fo.value("ceiling_m").toDouble(f.ceiling_m);
+        f.order = qBound(0, fo.value("order").toInt(f.order), 5);
+        f.coherent = fo.value("coherent").toBool(f.coherent);
+        const QJsonArray link = fo["link_m"].toArray();
+        f.linkX_m = link.at(0).toDouble(f.linkX_m);
+        f.linkY_m = link.at(1).toDouble(f.linkY_m);
     }
     if (root.contains("tidy3d")) {
         const QJsonObject t3 = root["tidy3d"].toObject();
@@ -2547,6 +3126,23 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 r.ratio = o.value("ratio").toDouble(r.ratio);
                 regs.push_back(r);
             }
+        }
+    }
+    // 公差タブの要因表の編集 — キーが無い旧ファイルは既定値のまま
+    if (root.contains("tolerance")) {
+        const QJsonObject tj = root["tolerance"].toObject();
+        QVector<ToleranceSource> &rows = p.toleranceSources();
+        rows.clear();
+        for (const QJsonValue &v : tj["sources"].toArray()) {
+            const QJsonObject o = v.toObject();
+            ToleranceSource t;
+            t.domain = o.value("domain").toString();
+            t.key = o.value("key").toString();
+            if (t.domain.isEmpty() || t.key.isEmpty()) continue;
+            t.enabled = o.value("enabled").toBool(true);
+            t.center = o.value("center").toDouble(0.0);
+            t.spread = o.value("spread").toDouble(0.0);
+            rows.push_back(t);
         }
     }
     // 回路系電磁解析のポート定義 — キーが無い旧ファイルは既定 3 行のまま
@@ -2667,6 +3263,21 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 r.wavelength = o.value("wavelength").toString();
                 net.push_back(r);
             }
+        }
+        p.photonicElements().clear();
+        for (const QJsonValue &v : sj["elements"].toArray()) {
+            const QJsonObject o = v.toObject();
+            PhotonicElementRow r;
+            const double none = std::numeric_limits<double>::quiet_NaN();
+            r.name = o.value("name").toString();
+            r.type = o.value("type").toString();
+            r.length_um = o.value("length_um").toDouble(none);
+            r.ratio = o.value("ratio").toDouble(none);
+            r.loss_dB = o.value("loss_db").toDouble(none);
+            r.phase_rad = o.value("phase_rad").toDouble(none);
+            r.ports = o.value("ports").toString();
+            r.file = o.value("file").toString();
+            if (!r.name.isEmpty()) p.photonicElements().push_back(r);
         }
     }
     // モニター定義 — キーが無い旧ファイルは *読み込んだドメイン* の既定行。
@@ -2814,6 +3425,31 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         i.targetDist_mm = tr.value("target_distance_mm").toDouble(i.targetDist_mm);
         i.targetHalf_mm = tr.value("target_half_mm").toDouble(i.targetHalf_mm);
         i.chipSize_mm = tr.value("chip_size_mm").toDouble(i.chipSize_mm);
+        const QJsonObject tl = ij["tir_lens"].toObject();
+        i.tirIndex = tl.value("index").toDouble(i.tirIndex);
+        i.tirCavityR_mm = tl.value("cavity_radius_mm").toDouble(i.tirCavityR_mm);
+        i.tirCavityH_mm = tl.value("cavity_height_mm").toDouble(i.tirCavityH_mm);
+        i.tirBaseR_mm = tl.value("base_radius_mm").toDouble(i.tirBaseR_mm);
+        const QJsonObject lg = ij["light_guide"].toObject();
+        i.lgIndex = lg.value("index").toDouble(i.lgIndex);
+        i.lgLength_mm = lg.value("length_mm").toDouble(i.lgLength_mm);
+        i.lgWidth_mm = lg.value("width_mm").toDouble(i.lgWidth_mm);
+        i.lgThick_mm = lg.value("thickness_mm").toDouble(i.lgThick_mm);
+        i.lgGap_mm = lg.value("gap_mm").toDouble(i.lgGap_mm);
+        i.lgLeds = lg.value("leds").toInt(i.lgLeds);
+        i.lgDotStart = lg.value("dot_start").toDouble(i.lgDotStart);
+        i.lgDotEnd = lg.value("dot_end").toDouble(i.lgDotEnd);
+        i.lgDotRefl = lg.value("dot_reflectance").toDouble(i.lgDotRefl);
+        i.lgSheetRefl = lg.value("sheet_reflectance").toDouble(i.lgSheetRefl);
+        i.bsdfFile = ij.value("bsdf_file").toString(i.bsdfFile);
+        const QJsonObject pl = ij["phosphor_layer"].toObject();
+        i.phLayerIndex = pl.value("index").toDouble(i.phLayerIndex);
+        i.phThick_mm = pl.value("thickness_mm").toDouble(i.phThick_mm);
+        i.phScatter_mm = pl.value("scatter_per_mm").toDouble(i.phScatter_mm);
+        i.phAniso = pl.value("anisotropy").toDouble(i.phAniso);
+        i.phAbsorb_mm = pl.value("absorb_per_mm").toDouble(i.phAbsorb_mm);
+        i.phYield = pl.value("quantum_yield").toDouble(i.phYield);
+        i.phFloorRefl = pl.value("floor_reflectance").toDouble(i.phFloorRefl);
     }
 
     // 未知キーの保持 (ADR-0003 案B): 「ファイル − この版が書き戻すもの」の

@@ -13,7 +13,10 @@
 //            頂点は x,y,z プロパティを名前で拾い、他のプロパティは
 //            型のサイズぶん読み飛ばす。面はリストプロパティを同じ規則で三角形化
 //
-// **3MF は未対応** (ZIP の展開が要る)。STEP / IGES / BREP は CAD カーネルが
+//   - 3MF  : io/Mesh3mf (ZIP の展開は io/ZipReader)。長さの単位をファイルが持つ
+//            唯一の形式なので、m へ換算して返す (inMetres)
+//
+// STEP / IGES / BREP は CAD カーネルが
 // 要るので、外部ツールで OBJ に変換してからここで読む (io/CadConverter)。
 // 形状タブのバッジがこの対応状況を色分けして示す (対応済み = アクセント色)。
 //
@@ -46,6 +49,11 @@ struct ImportedMesh {
     // 埋まっていれば groupNames と同じ長さ
     QVector<QRgb>    groupColors;
 
+    // 頂点が m に換算済み (単位を持つ形式 = 3MF)。false なら単位は利用者が決める
+    bool             inMetres = false;
+    // 読み飛ばしたものなど、取り込めたが知らせるべきこと
+    QStringList      notes;
+
     bool hasGroups() const
     {
         return groupNames.size() >= 2 && triGroup.size() == numTriangles;
@@ -55,6 +63,9 @@ struct ImportedMesh {
 // group 番目のグループだけを取り出した新しいメッシュ (bbox / 面積は再計算)。
 // 範囲外や部品分けの無いメッシュには空メッシュ (numTriangles = 0) を返す。
 ImportedMesh subMeshOfGroup(const ImportedMesh &mesh, int group);
+
+// 三角形を 1 枚足す (頂点・bbox・面積・枚数を同時に更新する)
+void appendTriangle(ImportedMesh &mesh, const float v[9]);
 
 // 部品ごとの大きさ = 外接直方体の対角線 [mesh と同じ単位]。向きに依らず、
 // 部品の中のどの 2 点の距離よりも小さくならない (「小さい部品」の判定用)。
