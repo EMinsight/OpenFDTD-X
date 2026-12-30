@@ -1027,6 +1027,20 @@ if(BUILD_TESTS)
     )
     add_test(NAME roomac.fitzroy COMMAND ofdx_test_fitzroy)
 
+    # 三角柱・錐台の外接範囲と、それを使う表示・形状変換
+    qt_add_executable(ofdx_test_shape_bounds tests/test_shape_bounds.cpp)
+    target_include_directories(ofdx_test_shape_bounds PRIVATE src)
+    target_link_libraries(ofdx_test_shape_bounds PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_shape_bounds PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.shape_bounds COMMAND ofdx_test_shape_bounds)
+    if(UNIX)
+        set_tests_properties(gui.shape_bounds PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # EMC / 屋外騒音 / 遮音設計の計算書 (タブを実際に動かして書き出す)
     qt_add_executable(ofdx_test_tab_report tests/test_tab_report.cpp)
     target_include_directories(ofdx_test_tab_report PRIVATE src)
