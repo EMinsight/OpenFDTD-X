@@ -1171,6 +1171,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 公差タブの要因表の編集を .ofdx に保存する (Project::toleranceSources)
+    qt_add_executable(ofdx_test_tolerance_save tests/test_tolerance_save.cpp)
+    target_include_directories(ofdx_test_tolerance_save PRIVATE src)
+    target_link_libraries(ofdx_test_tolerance_save PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_tolerance_save PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.tolerance_save COMMAND ofdx_test_tolerance_save)
+    if(UNIX)
+        set_tests_properties(gui.tolerance_save PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 不連続部 (core/Discontinuity — マイクロストリップの直角ベンド / ステップ)
     qt_add_executable(ofdx_test_discontinuity tests/test_discontinuity.cpp)
     target_include_directories(ofdx_test_discontinuity PRIVATE src)
