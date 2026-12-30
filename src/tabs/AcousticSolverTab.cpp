@@ -470,8 +470,8 @@ const bool s_i18n = [] {
     I18n::reg("acs_ga_diffrroom_note",
         "オンで .ofdx に acoustic.ga.diffraction_room_edges を書き、三角形メッシュの"
         "室の、室の側へ出張った角 (L 字の角・バルコニーや舞台の縁など) でも回折する。"
-        "オフ (既定) では、回り込む音が出るのは障害物の稜線だけ。壁の吸音率に"
-        "よらず剛な角として計算するので、吸音の大きい壁の角では大きめに出る。"
+        "オフ (既定) では、回り込む音が出るのは障害物の稜線だけ。壁の吸音は、"
+        "「回折に面の吸音を入れる」がオンのときだけ入る。"
         "回折の次数が 2 以上だと、同じ形を障害物で置くより時間がかかる。曲がった面に"
         "沿って回り込む音は入らない。直方体の室では効かない (角は 90 度で回折しない)。"
         "稜線の回折がオンのときだけ効く。対応した幾何音響ソルバーが要る "
@@ -479,14 +479,37 @@ const bool s_i18n = [] {
         "On: writes acoustic.ga.diffraction_room_edges to the .ofdx, so the corners "
         "of a triangle-mesh room that stick out into the air (the corner of an L "
         "shape, the rim of a balcony or stage) diffract as well. Off (default): only "
-        "the edges of obstacles do. The corners count as rigid whatever the wall "
-        "absorption, so highly absorbing walls give somewhat too much. With "
+        "the edges of obstacles do. The absorption of the walls only counts while "
+        "surface absorption in diffraction is on. With "
         "diffraction order 2 or higher this takes longer than the same shape built "
         "from obstacles. Sound that creeps along a curved surface is not included. "
         "No effect in box-shaped rooms (90-degree corners do not diffract). Only "
         "effective while edge diffraction is on, and only with a geometric solver "
         "that knows this setting (older ones ignore it silently; solver.log lists "
         "the number of edges).");
+    I18n::reg("acs_ga_diffrabs", "回折に面の吸音を入れる",
+              "Include surface absorption in diffraction");
+    I18n::reg("acs_ga_diffrabs_note",
+        "オンで .ofdx に acoustic.ga.diffraction_absorption を書き、稜線の両側の面"
+        "(障害物・壁) の吸音率を、1 次〜4 次のすべての回折に入れる。オフ (既定) では"
+        "面を剛とみなすので、吸音の大きい面では回り込む音が大きめに出る。"
+        "「角度依存吸音」もオンにすると精度が上がる。オフのままだと、回り込む音を"
+        "小さめに見積もる。面に沿って進む間の減衰は経験式で、吸音率 0.9 の面を何度も"
+        "渡る経路では引きすぎる。計算時間は約 1.4〜1.7 倍になる。"
+        "稜線の回折がオンのときだけ効く。対応した幾何音響ソルバーが要る "
+        "(古いソルバーは黙って無視する。solver.log に absorbing wedges と出れば"
+        "効いている)。",
+        "On: writes acoustic.ga.diffraction_absorption to the .ofdx, so the "
+        "absorption of the faces beside each edge (obstacles and walls) enters "
+        "diffraction of all orders, first to fourth. Off (default): the faces count "
+        "as rigid, so sound bending around highly absorbing faces comes out too "
+        "strong. Turn on angle-dependent absorption as well for better accuracy; "
+        "without it the diffracted sound is somewhat underestimated. The loss along "
+        "a face is an empirical rule and is too large for paths that cross several "
+        "faces with absorption near 0.9. Takes about 1.4 to 1.7 times as long. Only "
+        "effective while edge diffraction is on, and only with a geometric solver "
+        "that knows this setting (older ones ignore it silently; solver.log says "
+        "absorbing wedges when it is in effect).");
     I18n::reg("acs_ga_temp", "温度 [°C]", "Temperature [°C]");
     I18n::reg("acs_ga_humid", "相対湿度 [%]", "Relative humidity [%]");
     I18n::reg("acs_ga_press", "気圧 [kPa]", "Pressure [kPa]");
@@ -886,6 +909,9 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
         m_gaDiffrRoom = new QCheckBox(I18n::tr("acs_ga_diffrroom"), m_extGroup);
         m_gaDiffrRoom->setToolTip(I18n::tr("acs_ga_diffrroom_note"));
         gf->addRow(QString(), m_gaDiffrRoom);
+        m_gaDiffrAbs = new QCheckBox(I18n::tr("acs_ga_diffrabs"), m_extGroup);
+        m_gaDiffrAbs->setToolTip(I18n::tr("acs_ga_diffrabs_note"));
+        gf->addRow(QString(), m_gaDiffrAbs);
         m_gaDiffrRefl = new QSpinBox(m_extGroup);
         m_gaDiffrRefl->setRange(0, 5);
         m_gaDiffrRefl->setToolTip(I18n::tr("acs_ga_diffrefl_note"));
@@ -923,6 +949,7 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
             connect(sp, &QDoubleSpinBox::valueChanged, this,
                     [this](double) { apply(); });
         for (QCheckBox *cb : { m_gaAir, m_gaDiffr, m_gaDiffrRoom, m_gaDiffrGap,
+                               m_gaDiffrAbs,
                                m_gaRadiusAuto, m_gaDurAuto })
             connect(cb, &QCheckBox::toggled, this, [this](bool) { apply(); });
     }
@@ -1347,6 +1374,11 @@ void AcousticSolverTab::apply()
             g.hasDiffractionRoom = g.diffractionRoom != d.diffractionRoom;
         }
         m_gaDiffrRoom->setEnabled(g.diffraction);
+        if (m_gaDiffrAbs->isChecked() != g.diffractionAbs) {
+            g.diffractionAbs = m_gaDiffrAbs->isChecked();
+            g.hasDiffractionAbs = g.diffractionAbs != d.diffractionAbs;
+        }
+        m_gaDiffrAbs->setEnabled(g.diffraction);
         m_gaDiffrGap->setEnabled(g.diffraction && g.diffractionOrder >= 2);
         m_gaDiffrRefl->setEnabled(g.diffraction && g.diffractionOrder >= 3);
         if (moved(m_gaTemp->value(), g.temperatureC, m_gaTemp->decimals())) {
@@ -1620,6 +1652,8 @@ void AcousticSolverTab::refresh()
         m_gaDiffrRefl->setEnabled(g.diffraction && g.diffractionOrder >= 3);
         m_gaDiffrRoom->setChecked(g.diffractionRoom);
         m_gaDiffrRoom->setEnabled(g.diffraction);
+        m_gaDiffrAbs->setChecked(g.diffractionAbs);
+        m_gaDiffrAbs->setEnabled(g.diffraction);
         m_gaDiffrGap->setChecked(g.diffractionGap);
         m_gaDiffrGap->setEnabled(g.diffraction && g.diffractionOrder >= 2);
         m_gaTemp->setValue(g.temperatureC);
