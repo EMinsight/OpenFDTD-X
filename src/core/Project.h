@@ -246,7 +246,9 @@ struct OpticalOpts {
     int     phcLattice = 0;          // 0=三角格子 1=正方格子 2=ハニカム
     double  phcA_nm = 430.0;         // 格子定数 a [nm]
     double  phcRoverA = 0.30;        // 穴半径 r/a (無次元)
-    bool    phcBand = true;          // バンド構造解析
+    double  phcNCircle = 1.0;        // 屈折率 (円の中 / 外)。バンド構造の計算に使う
+    double  phcNBack   = 3.4;
+    bool    phcBand = true;          // 以前のチェック。値はファイルの互換のためだけに持つ
     bool    phcDefect = false;       // 欠陥モード
     // 近接場/遠方場変換 (ofd_post 連携は未実装 — 設定の保存のみ)
     int     nfffSurface = 0;               // 変換面 0=直方体 1=球面

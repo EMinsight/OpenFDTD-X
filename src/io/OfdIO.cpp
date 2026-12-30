@@ -1083,10 +1083,13 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         if (o.metaCharge != metaDef.metaCharge)
             metaObj["charge"] = o.metaCharge;
         opt["metasurface"] = metaObj;
-        opt["phc"] = QJsonObject{
+        QJsonObject phcObj{
             {"lattice", o.phcLattice}, {"a_nm", o.phcA_nm},
             {"r_over_a", o.phcRoverA},
             {"band", o.phcBand}, {"defect", o.phcDefect} };
+        if (o.phcNCircle != metaDef.phcNCircle) phcObj["n_circle"] = o.phcNCircle;
+        if (o.phcNBack != metaDef.phcNBack) phcObj["n_back"] = o.phcNBack;
+        opt["phc"] = phcObj;
         opt["nf2ff"] = QJsonObject{
             {"surface", o.nfffSurface},
             {"distance_lambda", o.nfffDistance_lambda} };
@@ -2335,6 +2338,10 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.phcLattice = qBound(0, phc.value("lattice").toInt(o.phcLattice), 2);
         o.phcA_nm = phc.value("a_nm").toDouble(o.phcA_nm);
         o.phcRoverA = phc.value("r_over_a").toDouble(o.phcRoverA);
+        for (auto [key, to] : { std::pair<const char *, double *>{ "n_circle", &o.phcNCircle }, { "n_back", &o.phcNBack } }) {
+            const double n = phc.value(QLatin1String(key)).toDouble(*to);
+            if (n > 0.0) *to = n;
+        }
         o.phcBand = phc.value("band").toBool(o.phcBand);
         o.phcDefect = phc.value("defect").toBool(o.phcDefect);
         const QJsonObject nfff = opt["nf2ff"].toObject();
