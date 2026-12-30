@@ -191,6 +191,8 @@ set(CORE_SOURCES
     # 改善案の効果の計算実体で、selftest から合成則の恒等式と照合する
     src/core/FlankingTransmission.cpp
     src/core/FlankingTransmission.h
+    src/core/ImpactSound.cpp
+    src/core/ImpactSound.h
 
     # 伝送線路の準 TEM 解析 (閉形式の Z0 / eps_eff / γ / S パラメータ) —
     # Qt 非依存。TransmissionLineTab の計算実体で、selftest から厳密解
@@ -1124,6 +1126,20 @@ if(BUILD_TESTS)
     add_test(NAME import.circuit_files COMMAND ofdx_test_circuit_files)
     if(UNIX)
         set_tests_properties(import.circuit_files PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 遮音タブ「床衝撃音」の素床 Ln,w の予測 (core/ImpactSound — EN 12354-2 附属書 B)
+    qt_add_executable(ofdx_test_impact_sound tests/test_impact_sound.cpp)
+    target_include_directories(ofdx_test_impact_sound PRIVATE src)
+    target_link_libraries(ofdx_test_impact_sound PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_impact_sound PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.impact_sound COMMAND ofdx_test_impact_sound)
+    if(UNIX)
+        set_tests_properties(acoustics.impact_sound PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
