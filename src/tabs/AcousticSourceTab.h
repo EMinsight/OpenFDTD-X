@@ -189,7 +189,6 @@ private:
     QLabel       *m_baseSplUnit;
 
     // signal
-    QComboBox    *m_sigKind;
     QLineEdit    *m_wavFile;
     // 入力信号の前処理 (.ofdx acoustic.source_wav の View)
     QLineEdit    *m_wavTrim0 = nullptr, *m_wavTrim1 = nullptr;

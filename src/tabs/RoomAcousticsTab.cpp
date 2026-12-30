@@ -6,6 +6,7 @@
 #include "SpeakerSystemPanel.h"
 #include "TabHelpers.h"
 #include "../io/AbsorptionCsv.h"
+#include "MaterialAssign.h"
 #include "../io/MeshImporter.h"
 #include "../io/MeshDiagnostics.h"
 #include "../acoustics/core/AcousticMetrics.h"
@@ -374,7 +375,6 @@ const bool s_i18n = [] {
     I18n::reg("rah_alpha_section", "吸音率 α (オクターブバンド)",
               "Absorption α (octave bands)");
     I18n::reg("rah_col_material", "材質", "Material");
-    I18n::reg("rah_add_material", "＋ 材質を追加…", "＋ Add material…");
     I18n::reg("rah_model_unit", "取込モデルの単位", "Unit of the imported model");
     I18n::reg("rah_model_hint",
               "「3Dモデル取込」で室形状 (STL / OBJ / PLY / 3MF) を読むと、体積 V と "
@@ -475,19 +475,14 @@ const bool s_i18n = [] {
     I18n::reg("rah_scatter_section", "散乱係数 s",
               "Scattering coefficient s");
     I18n::reg("rah_scatter_hint",
-              "ISO 17497。0=完全鏡面反射、1=完全拡散。幾何音響の反射モデルに直結。",
-              "ISO 17497. 0 = fully specular, 1 = fully diffuse. Feeds the "
-              "geometrical-acoustics reflection model directly.");
+              "ISO 17497。0 = 完全な鏡面反射、1 = 完全な拡散。この表は目安です。計算に使う散乱係数は、"
+              "室全体で 1 つの値を「音響ソルバ連携」タブで設定します。",
+              "ISO 17497. 0 = fully specular, 1 = fully diffuse. This table is a guide; the calculation uses "
+              "one value for the whole room, set on the Acoustic Solver tab.");
     I18n::reg("rah_col_surface", "表面", "Surface");
     I18n::reg("rah_col_kind", "種別", "Kind");
-    I18n::reg("rah_scatter_assign", "表面ごとに散乱係数を割当 (面選択)",
-              "Assign scattering per surface (face pick)");
-    I18n::reg("rah_scatter_freq", "周波数依存散乱を有効化",
-              "Enable frequency-dependent scattering");
     I18n::reg("rah_assign_section", "面への割当", "Surface assignment");
     I18n::reg("rah_col_face", "面", "Face");
-    I18n::reg("rah_col_absorber", "吸音材", "Absorber");
-    I18n::reg("rah_col_scatterer", "散乱体", "Scatterer");
     // 電気音響設計
     I18n::reg("rah_sr_section", "電気音響設計 (EASE相当)",
               "Sound reinforcement (EASE-like)");
@@ -638,7 +633,6 @@ const bool s_i18n = [] {
     // 散乱体DB (表面名 / 種別)
     I18n::reg("rah_s_smooth", "平滑面 (ガラス・塗装)",
               "Smooth surface (glass/paint)");
-    I18n::reg("rah_s_smooth_short", "平滑面", "Smooth");
     I18n::reg("rah_s_slight", "軽微な凹凸", "Slight relief");
     I18n::reg("rah_s_qrd", "QRD拡散体", "QRD diffuser");
     I18n::reg("rah_s_poly", "多面体拡散体", "Polyhedral diffuser");
@@ -648,12 +642,6 @@ const bool s_i18n = [] {
     I18n::reg("rah_k_diffuse", "拡散", "Diffuse");
     I18n::reg("rah_k_high", "高拡散", "Highly diffuse");
     // 面への割当
-    I18n::reg("rah_f_ceiling", "天井", "Ceiling");
-    I18n::reg("rah_f_sidewall", "側壁", "Side wall");
-    I18n::reg("rah_f_rearwall", "後壁", "Rear wall");
-    I18n::reg("rah_f_floor", "床", "Floor");
-    I18n::reg("rah_a_panel_t15", "音響パネル T15", "Acoustic panel T15");
-    I18n::reg("rah_a_wood_panel", "木質パネル", "Wood panel");
     // 電気音響設計
     I18n::reg("rah_sp_line8", "ラインアレイ (8 連)", "Line array 8box");
     I18n::reg("rah_sp_point", "点音源 (CD ホーン)", "Point source CD");
@@ -1853,6 +1841,7 @@ QWidget *RoomAcousticsTab::buildReverbPage()
 
     auto *sb = new SectionBox(I18n::tr("ra_budget_section"), page);
     m_budget = new QTableWidget(0, 8, sb);
+    m_budget->setObjectName(QStringLiteral("ra_budget"));
     m_budget->setHorizontalHeaderLabels({
         "", I18n::tr("ra_element"), I18n::tr("ra_area"),
         "α125", "α500", "α1k", "α4k", "A@1k" });
@@ -1955,10 +1944,12 @@ QWidget *RoomAcousticsTab::buildReverbPage()
         m_p->touch();
         show(I18n::tr("ra_from_model_ok").arg(text), true);
     });
-    connect(m_budget, &QTableWidget::cellChanged, this, [this] {
+    connect(m_budget, &QTableWidget::cellChanged, this, [this](int r, int c) {
         if (m_updating) return;
-        applyBudgetTable();
+        applyBudgetCell(r, c);
         refreshBudgetDerived();
+        m_shownRows = m_p->acoustic().absorption;
+        m_assign->refresh();
         recomputeAll();
         m_p->touch();
     });
@@ -2231,10 +2222,9 @@ void RoomAcousticsTab::importMaterials()
         return;
     }
 
-    // 「＋ 材質を追加…」の行 (最終行) の手前へ挿し込む
-    int at = m_alphaTable->rowCount() - 1;
-    if (at < 0) at = 0;
+    int at = m_alphaTable->rowCount();
     for (const AbsorptionMaterial &m : t.materials) {
+        m_materials.push_back(m);
         m_alphaTable->insertRow(at);
         m_alphaTable->setItem(at, 0, new QTableWidgetItem(m.name));
         for (int b = 0; b < 6; ++b)
@@ -2248,6 +2238,8 @@ void RoomAcousticsTab::importMaterials()
         ++at;
     }
     m_alphaTable->setMinimumHeight(m_alphaTable->rowCount() * 30 + 42);
+
+    m_assign->setMaterials(m_materials);
 
     QString note = I18n::tr("rah_mat_import_ok")
                        .arg(QFileInfo(path).fileName())
@@ -2299,9 +2291,13 @@ QWidget *RoomAcousticsTab::buildMaterialsPage()
     };
     m_alphaTable = makeStaticTable(sa,
         { I18n::tr("rah_col_material"), "125", "250", "500", "1k", "2k", "4k",
-          "NRC" }, 10);
+          "NRC" }, 9);
     QTableWidget *alpha = m_alphaTable;
     for (int r = 0; r < 9; ++r) {
+        AbsorptionMaterial m;
+        m.name = I18n::tr(kMat[r].key);
+        std::copy(kMat[r].a, kMat[r].a + 6, m.alpha);
+        m_materials.push_back(m);
         alpha->setItem(r, 0, new QTableWidgetItem(I18n::tr(kMat[r].key)));
         for (int b = 0; b < 6; ++b)
             alpha->setItem(r, b + 1,
@@ -2316,12 +2312,6 @@ QWidget *RoomAcousticsTab::buildMaterialsPage()
         nrc->setFont(bold);
         alpha->setItem(r, 7, nrc);
     }
-    auto *addMat = new QTableWidgetItem(I18n::tr("rah_add_material"));
-    QFont ital = addMat->font();
-    ital.setItalic(true);
-    addMat->setFont(ital);
-    alpha->setItem(9, 0, addMat);
-    alpha->setSpan(9, 0, 1, 8);
     sa->vbox()->addWidget(alpha);
     // NRC が α から計算されていることと、その定義を画面に書く。
     // 書かないと丸めで 0.00 になった行が「値が無い」に見える。
@@ -2350,36 +2340,23 @@ QWidget *RoomAcousticsTab::buildMaterialsPage()
         scat->setItem(r, 5, new QTableWidgetItem(I18n::tr(kScat[r].kind)));
     }
     ss->vbox()->addWidget(scat);
-    ss->vbox()->addWidget(makeCheck(I18n::tr("rah_scatter_assign"), true, ss));
-    ss->vbox()->addWidget(makeCheck(I18n::tr("rah_scatter_freq"), true, ss));
     v->addWidget(ss);
 
     // ── 面への割当
     auto *sf = new SectionBox(I18n::tr("rah_assign_section"), page);
-    static const struct { const char *face, *absorber, *scat, *area; }
-    kAssign[4] = {
-        { "rah_f_ceiling",  "rah_a_panel_t15",  "rah_s_poly",         "300" },
-        { "rah_f_sidewall", "rah_a_wood_panel", "rah_s_qrd",          "180" },
-        { "rah_f_rearwall", "rah_m_gw50",       "rah_s_smooth_short", "60"  },
-        { "rah_f_floor",    "rah_m_wood_floor", "rah_s_smooth_short", "300" },
-    };
-    auto *assign = makeStaticTable(sf,
-        { I18n::tr("rah_col_face"), I18n::tr("rah_col_absorber"),
-          I18n::tr("rah_col_scatterer"), I18n::tr("ra_area") }, 4);
-    for (int r = 0; r < 4; ++r) {
-        assign->setItem(r, 0, new QTableWidgetItem(I18n::tr(kAssign[r].face)));
-        assign->setItem(r, 1,
-                        new QTableWidgetItem(I18n::tr(kAssign[r].absorber)));
-        assign->setItem(r, 2, new QTableWidgetItem(I18n::tr(kAssign[r].scat)));
-        assign->setItem(r, 3, numItem(QString::fromUtf8(kAssign[r].area)));
-    }
-    sf->vbox()->addWidget(assign);
+    m_assign = new MaterialAssign(m_p, sf);
+    m_assign->setMaterials(m_materials);
+    connect(m_assign, &MaterialAssign::assigned, this, [this] {
+        refresh();
+        m_p->touch();
+    });
+    sf->vbox()->addWidget(m_assign);
     v->addWidget(sf);
     v->addStretch(1);
 
-    // 材質名でのインクリメンタル絞り込み (末尾の「材質を追加」行は常に表示)
+    // 材質名でのインクリメンタル絞り込み
     connect(search, &QLineEdit::textChanged, this, [alpha](const QString &q) {
-        for (int r = 0; r < 9; ++r) {
+        for (int r = 0; r < alpha->rowCount(); ++r) {
             const QTableWidgetItem *it = alpha->item(r, 0);
             alpha->setRowHidden(r, !q.isEmpty() && it
                                 && !it->text().contains(q, Qt::CaseInsensitive));
@@ -2855,6 +2832,8 @@ void RoomAcousticsTab::refresh()
             QString::number(a.noiseLevels[b], 'f', 0)));
 
     m_updating = false;
+    m_shownRows = a.absorption;
+    m_assign->refresh();
     refreshNoiseSources();
     refreshHallDerived();
     recomputeAll();
@@ -3707,31 +3686,37 @@ void RoomAcousticsTab::refreshBudgetDerived()
     refreshVariableAcoustics();
 }
 
-void RoomAcousticsTab::applyBudgetTable()
+void RoomAcousticsTab::showEvent(QShowEvent *e)
+{
+    const auto same = [](const AbsorptionRow &a, const AbsorptionRow &b) {
+        return a.enabled == b.enabled && a.role == b.role && a.name == b.name && a.area == b.area
+            && a.airA == b.airA && std::equal(a.alpha, a.alpha + 6, b.alpha);
+    };
+    const QVector<AbsorptionRow> &now = m_p->acoustic().absorption;
+    if (!std::equal(now.begin(), now.end(), m_shownRows.begin(), m_shownRows.end(), same)) refresh();
+    QScrollArea::showEvent(e);
+}
+
+// 編集したセルだけをモデルへ書く。ほかの行・帯域は触らない — 以前は、どのセルを
+// 触っても全部の行の 250 Hz と 2 kHz を隣の帯域の平均で上書きし、材質の値を壊していた
+void RoomAcousticsTab::applyBudgetCell(int r, int c)
 {
     AcousticOpts &a = m_p->acoustic();
-    for (int r = 0; r < m_budget->rowCount() && r < a.absorption.size(); ++r) {
-        AbsorptionRow &row = a.absorption[r];
-        if (auto *en = m_budget->item(r, 0))
-            row.enabled = en->checkState() == Qt::Checked;
-        if (auto *nm = m_budget->item(r, 1))
-            row.name = nm->text();
-        auto cell = [this, r](int c) {
-            auto *it = m_budget->item(r, c);
-            return it ? it->text() : QString();
-        };
-        if (row.role == AbsorptionRow::Air) {
-            row.airA = cell(7).toDouble();
-        } else {
-            row.area = cell(2).toDouble();
-            row.alpha[0] = cell(3).toDouble();
-            row.alpha[2] = cell(4).toDouble();
-            row.alpha[3] = cell(5).toDouble();
-            row.alpha[5] = cell(6).toDouble();
-            // 未表示帯域 (250Hz, 2kHz) は隣接帯域の平均で補間
-            row.alpha[1] = (row.alpha[0] + row.alpha[2]) / 2.0;
-            row.alpha[4] = (row.alpha[3] + row.alpha[5]) / 2.0;
-        }
+    const QTableWidgetItem *it = m_budget->item(r, c);
+    if (!it || r >= a.absorption.size()) return;
+    AbsorptionRow &row = a.absorption[r];
+    const bool air = row.role == AbsorptionRow::Air;
+    const double v = it->text().toDouble();
+    if (c == 0) row.enabled = it->checkState() == Qt::Checked;
+    else if (c == 1) row.name = it->text();
+    else if (air) { if (c == 7) row.airA = v; }
+    else if (c == 2) row.area = v;
+    else if (c <= 6) {
+        static const int kBand[4] = { 0, 2, 3, 5 };
+        row.alpha[kBand[c - 3]] = v;
+        // 表に無い 250 Hz・2 kHz は、隣の帯域を編集したときだけ平均で補う
+        if (c <= 4) row.alpha[1] = (row.alpha[0] + row.alpha[2]) / 2.0;
+        else        row.alpha[4] = (row.alpha[3] + row.alpha[5]) / 2.0;
     }
 }
 
