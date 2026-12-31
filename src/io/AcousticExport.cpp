@@ -39,8 +39,15 @@ QString objName(const QString &wanted, QSet<QString> *used)
     return out;
 }
 
+// 立体の面の受け取り手。面は外から見て反時計回り
+struct FaceSink {
+    int round = kRound;                              // 円・楕円の角の数
+    virtual ~FaceSink() {}
+    virtual void face(const std::vector<V3> &points) = 0;
+};
+
 // 1 つの物体。同じ点は 1 つの頂点にまとめる (閉じた形のまま渡すため)
-class ObjWriter {
+class ObjWriter : public FaceSink {
 public:
     explicit ObjWriter(QString *out) : m_out(out) {}
 
@@ -53,8 +60,8 @@ public:
         return used;
     }
     void material(const QString &name) { *m_out += QStringLiteral("usemtl %1\n").arg(name); }
-    // 外から見て反時計回りの多角形。つぶれた辺は除く
-    void face(const std::vector<V3> &points)
+    // つぶれた辺は除く
+    void face(const std::vector<V3> &points) override
     {
         std::vector<int> id;
         for (const V3 &p : points) {
@@ -86,7 +93,7 @@ private:
 // 軸 own に沿った 2 つの断面 (同じ点数) をつないだ立体。断面は (own+1)%3, (own+2)%3 の座標
 typedef std::vector<std::array<double, 2>> Ring;
 
-void loft(ObjWriter *w, int own, double from, const Ring &a, double to, const Ring &b)
+void loft(FaceSink *w, int own, double from, const Ring &a, double to, const Ring &b)
 {
     const auto at = [own](double along, const std::array<double, 2> &q) {
         V3 p;
@@ -124,21 +131,21 @@ Ring rectangle(double u, double v, double width, double height)
     return { { { u - a, v - b } }, { { u + a, v - b } }, { { u + a, v + b } }, { { u - a, v + b } } };
 }
 
-Ring ellipse(double u, double v, double width, double height)
+Ring ellipse(int round, double u, double v, double width, double height)
 {
     Ring r;
-    for (int i = 0; i < kRound; ++i) {
-        const double t = 2.0 * M_PI * i / kRound;
+    for (int i = 0; i < round; ++i) {
+        const double t = 2.0 * M_PI * i / round;
         r.push_back({ { u + width / 2 * std::cos(t), v + height / 2 * std::sin(t) } });
     }
     return r;
 }
 
-void ellipsoid(ObjWriter *w, const double *q)
+void ellipsoid(FaceSink *w, const double *q)
 {
-    const int rows = kRound / 2;
-    const auto at = [q, rows](int i, int j) {
-        const double t = M_PI * i / rows, f = 2.0 * M_PI * (j % kRound) / kRound;
+    const int round = w->round, rows = round / 2;
+    const auto at = [q, rows, round](int i, int j) {
+        const double t = M_PI * i / rows, f = 2.0 * M_PI * (j % round) / round;
         const double s = i == 0 || i == rows ? 0.0 : std::sin(t);
         const double d[3] = { s * std::cos(f), s * std::sin(f), -std::cos(t) };
         V3 p;
@@ -147,19 +154,22 @@ void ellipsoid(ObjWriter *w, const double *q)
         return p;
     };
     for (int i = 0; i < rows; ++i)
-        for (int j = 0; j < kRound; ++j)
+        for (int j = 0; j < round; ++j)
             w->face({ at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j) });
 }
 
-bool writeGeometry(ObjWriter *w, const Geometry &g, const QString &name)
+bool knownShape(const Geometry &g)
 {
+    const int own = g.shape % 10 - 1;
+    return g.shape == 1 || g.shape == 2
+        || (own >= 0 && own < 3 && (g.shape / 10 == 1 || (g.shape / 10 >= 3 && g.shape / 10 <= 5)));
+}
+
+bool writeGeometry(FaceSink *w, const Geometry &g)
+{
+    if (!knownShape(g)) return false;
     const double *q = g.g;
     const int own = g.shape % 10 - 1;
-    const bool known = g.shape == 1 || g.shape == 2
-                    || (own >= 0 && own < 3 && (g.shape / 10 == 1 || (g.shape / 10 >= 3 && g.shape / 10 <= 5)));
-    if (!known) return false;
-    // OBJ の材料は次の物体へ引き継がれる。書かないと、室の最後の部位と同じ材料になる
-    w->material(w->begin(name));
     if (g.shape == 2) { ellipsoid(w, q); return true; }
     if (g.shape == 1) {
         const Ring r = rectangle((q[0] + q[1]) / 2, (q[2] + q[3]) / 2, q[1] - q[0], q[3] - q[2]);
@@ -168,7 +178,7 @@ bool writeGeometry(ObjWriter *w, const Geometry &g, const QString &name)
     }
     if (g.shape / 10 == 1) {
         const int u = (own + 1) % 3, v = (own + 2) % 3;
-        const Ring r = ellipse((q[2 * u] + q[2 * u + 1]) / 2, (q[2 * v] + q[2 * v + 1]) / 2,
+        const Ring r = ellipse(w->round, (q[2 * u] + q[2 * u + 1]) / 2, (q[2 * v] + q[2 * v + 1]) / 2,
                                q[2 * u + 1] - q[2 * u], q[2 * v + 1] - q[2 * v]);
         loft(w, own, q[2 * own], r, q[2 * own + 1], r);
         return true;
@@ -178,9 +188,49 @@ bool writeGeometry(ObjWriter *w, const Geometry &g, const QString &name)
         loft(w, own, q[0], r, q[1], r);
         return true;
     }
-    const auto ring = g.shape / 10 == 4 ? rectangle : ellipse;
-    loft(w, own, q[0], ring(q[2], q[3], q[4], q[5]), q[1], ring(q[2], q[3], q[6], q[7]));
+    const auto ring = [&](double width, double height) {
+        return g.shape / 10 == 4 ? rectangle(q[2], q[3], width, height)
+                                 : ellipse(w->round, q[2], q[3], width, height);
+    };
+    loft(w, own, q[0], ring(q[4], q[5]), q[1], ring(q[6], q[7]));
     return true;
+}
+
+// ADR-0014 の指向性 → D = a + (1 − a) cosθ の a。帯域ごとの値は平均する。読めなければ −1
+double directivity(const QJsonValue &v)
+{
+    if (v.isUndefined() || v.isNull()) return 1.0;
+    if (v.isString()) {
+        static const struct { const char *name; double a; } known[] = {
+            { "omni", 1.0 }, { "subcardioid", 0.7 }, { "cardioid", 0.5 },
+            { "supercardioid", 0.36602540378443865 }, { "hypercardioid", 0.25 }, { "figure8", 0.0 } };
+        for (const auto &k : known) if (v.toString() == QLatin1String(k.name)) return k.a;
+        return -1.0;
+    }
+    const QJsonArray q = v.isArray() ? v.toArray() : QJsonArray{ v };
+    if (q.isEmpty() || q.size() > 6) return -1.0;
+    double sum = 0.0;
+    for (int b = 0; b < 6; ++b) {                    // 足りない帯域は最後の値
+        const double x = q.at(std::min(b, int(q.size()) - 1)).toDouble(-1.0);
+        if (!(x >= 0.0 && x <= 1.0)) return -1.0;
+        sum += x;
+    }
+    return sum / 6.0;
+}
+
+// 障害物の吸音率。行が無ければ剛体。幾何音響だけの行 (acoustic.ga.obstacles) があればそちらを使う
+QJsonArray obstacleAlpha(const Project &p, int geometry)
+{
+    const QJsonArray own = p.ofdxExtra().value("acoustic").toObject().value("ga").toObject().value("obstacles").toArray();
+    for (const QJsonValue &v : own) {
+        const QJsonObject o = v.toObject();
+        const QJsonArray a = o.value("alpha").toArray();
+        if (o.value("geometry").toInt() == geometry && o.value("enabled").toBool(true) && a.size() == 6) return a;
+    }
+    const AcousticOpts::ObstacleMaterial *m = p.acoustic().obstacleRow(geometry);
+    QJsonArray out;
+    for (int b = 0; b < 6; ++b) out.append(m && m->extra.value("enabled").toBool(true) ? m->alpha[b] : 0.0);
+    return out;
 }
 
 bool roomBox(const Project &p, double lo[3], double hi[3])
@@ -217,29 +267,57 @@ def material(alpha):
                         scattering={"coeffs": SCATTERING, "center_freqs": BANDS})
 
 
+def wall(corners, m):
+    return pra.wall_factory(np.array(corners, dtype=float).T, m.energy_absorption["coeffs"],
+                            m.scattering["coeffs"])
+
+
+def resampled(alpha):
+    m = material(alpha)
+    m.resample(pra.acoustics.OctaveBandsFactory(fs=FS))
+    return m
+
+
+def box_walls():
+    x, y, z = BOX
+    faces = ([(0, 0, 0), (0, 0, z), (0, y, z), (0, y, 0)], [(x, 0, 0), (x, y, 0), (x, y, z), (x, 0, z)],
+             [(0, 0, 0), (x, 0, 0), (x, 0, z), (0, 0, z)], [(0, y, 0), (0, y, z), (x, y, z), (x, y, 0)],
+             [(0, 0, 0), (0, y, 0), (x, y, 0), (x, 0, 0)], [(0, 0, z), (x, 0, z), (x, y, z), (0, y, z)])
+    return [wall(f, resampled(a)) for f, a in zip(faces, ALPHA)]
+
+
+def mesh_walls():
+    v = np.array(VERTICES, dtype=float).reshape(-1, 3)
+    # 法線を室の外へ向ける
+    volume = sum(np.dot(v[t[0]], np.cross(v[t[1]], v[t[2]]))
+                 for part in PARTS for t in np.reshape(part, (-1, 3)))
+    walls = []
+    for part, alpha in zip(PARTS, ALPHA):
+        m = resampled(alpha)
+        for t in np.reshape(part, (-1, 3)):
+            walls.append(wall(v[t if volume > 0 else t[::-1]], m))
+    return walls
+
+
 def build(rays):
     options = dict(fs=FS, max_order=ORDER, ray_tracing=rays, air_absorption=AIR,
                    temperature=TEMPERATURE, humidity=HUMIDITY)
-    if BOX:
+    if BOX and not OBSTACLES:
         names = ("west", "east", "south", "north", "floor", "ceiling")
         room = pra.ShoeBox(BOX, materials={n: material(a) for n, a in zip(names, ALPHA)}, **options)
     else:
-        v = np.array(VERTICES, dtype=float).reshape(-1, 3)
-        # 法線を室の外へ向ける
-        volume = sum(np.dot(v[t[0]], np.cross(v[t[1]], v[t[2]]))
-                     for part in PARTS for t in np.reshape(part, (-1, 3)))
-        walls = []
-        for part, alpha in zip(PARTS, ALPHA):
-            m = material(alpha)
-            m.resample(pra.acoustics.OctaveBandsFactory(fs=FS))
-            for t in np.reshape(part, (-1, 3)):
-                t = t if volume > 0 else t[::-1]
-                walls.append(pra.wall_factory(v[t].T, m.energy_absorption["coeffs"],
-                                              m.scattering["coeffs"]))
+        walls = box_walls() if BOX else mesh_walls()
+        for o in OBSTACLES:
+            # 面は立体の外から見て反時計回り。室から見た外側は立体の中なので、逆に回す
+            m = resampled(o["alpha"])
+            walls += [wall(f[::-1], m) for f in o["faces"]]
         room = pra.Room(walls, **options)
     room.set_sound_speed(SOUND_SPEED)
     for s in SOURCES:
-        room.add_source(s["pos"])
+        pattern = None
+        if s["a"] < 1.0:                         # D = a + (1 - a) cos(theta)
+            pattern = pra.directivities.CardioidFamily(orientation=np.array(s["aim"], dtype=float), p=s["a"])
+        room.add_source(s["pos"], directivity=pattern)
     room.add_microphone_array(np.array(RECEIVERS, dtype=float).T)
     return room
 
@@ -315,7 +393,11 @@ Text roomObj(const Project &p)
     for (int i = 0; i < p.geometries().size(); ++i) {
         const Geometry &g = p.geometries().at(i);
         const QString name = g.name.trimmed().isEmpty() ? QStringLiteral("geometry_%1").arg(i + 1) : g.name;
-        if (writeGeometry(&w, g, name)) ++t.objects;
+        if (!knownShape(g)) { ++t.omitted; continue; }
+        // OBJ の材料は次の物体へ引き継がれる。書かないと、室の最後の部位と同じ材料になる
+        w.material(w.begin(name));
+        writeGeometry(&w, g);
+        ++t.objects;
     }
     return t;
 }
@@ -375,6 +457,11 @@ Text pyroomScript(const Project &p)
         s["pos"] = placed(v);
         s["gain"] = i < a.feedDrives.size() ? a.feedDrives.at(i).gain : 1.0;
         s["delay"] = i < a.feedDrives.size() ? a.feedDrives.at(i).delaySec : 0.0;
+        const AcousticOpts::FeedDrive drive = i < a.feedDrives.size() ? a.feedDrives.at(i) : AcousticOpts::FeedDrive();
+        const double pattern = directivity(drive.directivity);
+        if (pattern < 0.0 || (pattern < 1.0 && drive.aimIsZero())) return failed(Problem::BadDirectivity, i + 1);
+        s["a"] = pattern;
+        if (pattern < 1.0) s["aim"] = list(drive.aim, 3);
         sources.append(s);
     }
     for (int i = 0; i < p.probes().size(); ++i) {
@@ -385,7 +472,53 @@ Text pyroomScript(const Project &p)
     }
 
     Text t;
-    t.objects = int(p.geometries().size());
+    QJsonArray obstacles;
+    for (int i = 0; i < p.geometries().size(); ++i) {
+        struct Faces : FaceSink {
+            std::vector<std::vector<V3>> all;
+            void face(const std::vector<V3> &q) override { all.push_back(q); }
+        } w;
+        w.round = kRoundScript;
+        Geometry g = p.geometries().at(i);
+        bool fits = true;
+        if (!mesh && g.shape == 1)                   // 直方体は、室に入っている部分だけにする
+            for (int k = 0; k < 3; ++k) {
+                const double from = std::min(g.g[2 * k], g.g[2 * k + 1]), to = std::max(g.g[2 * k], g.g[2 * k + 1]);
+                g.g[2 * k] = std::max(from, lo[k]);
+                g.g[2 * k + 1] = std::min(to, hi[k]);
+                fits = fits && g.g[2 * k + 1] > g.g[2 * k];
+            }
+        fits = fits && writeGeometry(&w, g);
+        V3 mid = { { 0, 0, 0 } };
+        int count = 0;
+        for (const auto &f : w.all) for (const V3 &v : f) { ++count; for (std::size_t k = 0; k < 3; ++k) mid[k] += v[k]; }
+        const double eps = 1e-6;
+        QJsonArray faces;
+        for (const auto &f : w.all) {
+            QJsonArray face;
+            bool onWall[6] = { true, true, true, true, true, true };
+            for (const V3 &v : f) {
+                double q[3];                         // 壁に触れる角は中とみなす
+                for (std::size_t k = 0; k < 3; ++k) {
+                    q[k] = v[k] + 1e-4 * (mid[k] / count - v[k]);
+                    onWall[2 * k] = onWall[2 * k] && std::fabs(v[k] - lo[k]) < eps;
+                    onWall[2 * k + 1] = onWall[2 * k + 1] && std::fabs(v[k] - hi[k]) < eps;
+                }
+                fits = fits && inside(q);
+                const QJsonArray at = placed(v.data());
+                if (face.isEmpty() || (face.last() != at && face.first() != at)) face.append(at);
+            }
+            // 室の壁に重なる面は音が届かない。残すと、同じ平面に壁が 2 枚できる
+            const bool hidden = !mesh && std::any_of(onWall, onWall + 6, [](bool b) { return b; });
+            if (!hidden && face.size() >= 3) faces.append(face);
+        }
+        if (!fits) { ++t.omitted; continue; }
+        ++t.objects;
+        QJsonObject o;
+        o["alpha"] = obstacleAlpha(p, i + 1);
+        o["faces"] = faces;
+        obstacles.append(o);
+    }
     // 数と配列だけなので、JSON の書き方がそのまま Python の式になる
     const auto put = [&t](const char *name, const QJsonArray &v) {
         t.text += QLatin1String(name) + QStringLiteral(" = ")
@@ -406,8 +539,9 @@ Text pyroomScript(const Project &p)
         "# OpenFDTD-X が書いた、pyroomacoustics で RIR を計算する台本\n"
         "#   pip install pyroomacoustics scipy\n"
         "#   python <このファイル>      → 同じ場所に <名前>_R1.wav … (受音点ごと、32 bit 浮動小数点)\n"
-        "# 鏡像法と光線追跡。吸音率は入射角によらない扱い。次のものは入っていない :\n"
-        "#   障害物 (geometry)、音源の指向性、回折、面ごとの散乱係数 (室の値だけを使う)\n"
+        "# 鏡像法と光線追跡。吸音率は入射角によらない扱い。円や球の障害物は 16 角形の平らな面で表す。\n"
+        "# 音源の指向性の a は、帯域の平均。次のものは入っていない :\n"
+        "#   回折、面ごとの散乱係数 (室の値だけを使う)、室からはみ出す障害物\n"
         "import pathlib\n\n"
         "import numpy as np\n"
         "import pyroomacoustics as pra\n"
@@ -426,6 +560,7 @@ Text pyroomScript(const Project &p)
     put("BOX", mesh ? QJsonArray() : list(size, 3));
     put("VERTICES", mesh ? list(a.roomMesh.vertices.constData(), int(a.roomMesh.vertices.size())) : QJsonArray());
     put("PARTS", parts);
+    put("OBSTACLES", obstacles);
     t.text += QString::fromUtf8(kBody);
     return t;
 }

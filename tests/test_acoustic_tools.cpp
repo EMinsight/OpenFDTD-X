@@ -20,6 +20,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPushButton>
 #include <QSettings>
 #include <QTableWidget>
@@ -197,8 +200,54 @@ void testScript()
               same.arg(0.2), same.arg(0.3), same.arg(0.4) }.join(QLatin1Char(',')) + QStringLiteral("]"),
           "script: absorption goes to the right walls");
     check(value(t.text, "RECEIVERS") == QLatin1String("[[7,4,1.25]]")
-              && value(t.text, "SOURCES") == QLatin1String("[{\"delay\":0,\"gain\":1,\"pos\":[2,3,1.5]}]"),
+              && value(t.text, "SOURCES") == QLatin1String("[{\"a\":1,\"delay\":0,\"gain\":1,\"pos\":[2,3,1.5]}]"),
           "script: positions are measured from the corner");
+
+    // 指向性: 帯域の平均と、向きが無いときの断り
+    AcousticOpts::FeedDrive drive;
+    drive.directivity = QJsonArray{ 0.75, 0.5, 0.25 };             // 足りない帯域は最後の値
+    p.acoustic().feedDrives = { drive };
+    const acexport::Text blind = acexport::pyroomScript(p);
+    check(blind.problem == P::BadDirectivity && blind.number == 1, "script: a directional source needs a direction");
+    p.acoustic().feedDrives[0].hasAim = true;
+    p.acoustic().feedDrives[0].aim[1] = -2;
+    check(value(acexport::pyroomScript(p).text, "SOURCES")
+              == QLatin1String("[{\"a\":0.375,\"aim\":[0,-2,0],\"delay\":0,\"gain\":1,\"pos\":[2,3,1.5]}]"),
+          "script: directivity is the mean of the bands");
+    p.acoustic().feedDrives[0].directivity = QStringLiteral("trumpet");
+    check(acexport::pyroomScript(p).problem == P::BadDirectivity, "script: an unknown directivity");
+    p.acoustic().feedDrives.clear();
+
+    // 障害物: 床に置いた箱 (室からはみ出す分は切る)、円柱、はみ出す球。室は (1, 2, 0) から 10 x 8 x 5 m
+    p.geometries() << shape(1, { 4, 6, 3, 4, -1, 2 }) << shape(13, { 7, 8, 7, 8, 1, 3 }) << shape(2, { 0, 3, 3, 5, 1, 2 });
+    AcousticOpts::ObstacleMaterial m;
+    m.geometry = 2;
+    for (double &v : m.alpha) v = 0.5;
+    p.acoustic().obstacleMaterials << m;
+    const acexport::Text solid = acexport::pyroomScript(p);
+    check(solid.objects == 2 && solid.omitted == 1, "script: an object that sticks out is counted, not written");
+    const QJsonArray obs = QJsonDocument::fromJson(value(solid.text, "OBSTACLES").toUtf8()).array();
+    double volume[2] = { 0, 0 }, area[2] = { 0, 0 };
+    for (int i = 0; i < 2 && obs.size() == 2; ++i)
+        for (const QJsonValue &fv : obs[i].toObject()["faces"].toArray()) {
+            const QJsonArray f = fv.toArray();
+            const auto at = [&f](int j, int k) { return f[j].toArray()[k].toDouble(); };
+            for (int j = 1; j + 1 < f.size(); ++j) {
+                double u[3], w[3], n[3];
+                for (int k = 0; k < 3; ++k) { u[k] = at(j, k) - at(0, k); w[k] = at(j + 1, k) - at(0, k); }
+                for (int k = 0; k < 3; ++k) n[k] = u[(k + 1) % 3] * w[(k + 2) % 3] - u[(k + 2) % 3] * w[(k + 1) % 3];
+                volume[i] += (at(0, 0) * n[0] + at(0, 1) * n[1] + at(0, 2) * n[2]) / 6.0;
+                area[i] += std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) / 2.0;
+            }
+        }
+    check(near(volume[0], 4.0, 1e-9) && near(area[0], 14.0, 1e-9),
+          "script: a box on the floor has five faces, all outwards");
+    check(near(volume[1], 2.0 * 16 * 0.25 / 2 * std::sin(2 * M_PI / 16), 1e-9), "script: a cylinder is a 16-sided prism");
+    check(obs.size() == 2 && obs[0].toObject()["alpha"].toArray() == QJsonArray({ 0, 0, 0, 0, 0, 0 })
+              && obs[1].toObject()["alpha"].toArray()[3].toDouble() == 0.5, "script: rigid unless a material is given");
+    p.geometries().clear();
+    p.acoustic().obstacleMaterials.clear();
+
     p.probes()[0].z = 9;
     const acexport::Text out = acexport::pyroomScript(p);
     check(out.problem == P::ReceiverOutside && out.number == 1 && out.text.isEmpty(), "script: receiver outside");
