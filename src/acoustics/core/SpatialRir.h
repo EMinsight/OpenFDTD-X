@@ -47,6 +47,7 @@ struct SpatialRirConfig {
     SphericalHead head;           // 音速は室の値を使う
     std::shared_ptr<const MeasuredHead> measured;   // あれば head の代わりに使う (サンプリング周波数は同じこと)
     int    maxOrder;              // < 0 なら回数で切らない
+    int    skipOrder;             // この回数までの鏡面反射 (0 = 直接音) を入れない。散乱した分は入れる。既定 −1
     double durationSeconds;       // 0 なら、残響が 60 dB 落ちるまで
     std::size_t maxPaths;         // これを超えないように長さを縮める
     SpatialRirConfig();
@@ -115,6 +116,53 @@ private:
     std::vector<Vec>  m_dir;
     std::vector<bool> m_lfe;
     std::vector<Tri>  m_tri;      // 3 次元。5.1 では空
+};
+
+// 動く音源 (MovingSource) も使う部品 ───────────────────────────────────────
+// オクターブ帯域の重み (kIsmBands 個、和は 1)
+void spatialBandWeights(double hz, double *weight);
+
+// 小数の遅延。weights は、時刻 at [標本] のパルスを置く重み kTaps 個と、その最初の標本の番号
+class FractionalDelay {
+public:
+    enum { kTaps = 32 };
+    FractionalDelay();
+    long long weights(double at, double *out) const;
+private:
+    std::vector<double> m_v;
+};
+
+// 音の来る向き (受音点から見た単位ベクトル、室の座標) → チャネルの利得。両耳には使わない
+class ChannelPanner {
+public:
+    ChannelPanner(SpatialFormat f, double facing_deg);
+    void gains(const double from[3], double *out) const;
+private:
+    SpeakerPanner m_panner;
+    int    m_order, m_channels;
+    double m_facing;
+};
+
+// 両耳の応答を、波面の着く時刻と、それを除いた FIR (pre() 標本の遅れ) に分けたもの。
+// 着く時刻 = sphereArrival + measuredDelay (頭の中心に着く時刻が基準)。distance は音源との距離
+class EarModel {
+public:
+    EarModel(const SphericalHead &head, std::shared_ptr<const MeasuredHead> measured, double soundSpeed, double sampleRateHz,
+             double facing_deg);
+    int taps() const { return m_taps; }
+    int pre() const { return m_pre; }
+    bool isNear(double distance) const;                  // 点音源として扱う距離か
+    double sphereArrival(bool nearField, int ear, const double from[3], double distance) const;
+    double measuredDelay(int ear, const double from[3]) const;
+    void fir(int ear, const double from[3], double distance, double *out) const;
+private:
+    double cosine(int ear, const double from[3], double *turned = nullptr) const;
+    SphericalHead m_head;
+    std::shared_ptr<const MeasuredHead> m_measured;
+    std::shared_ptr<const void> m_table;
+    double m_fs, m_ear[2][3];                            // 耳の向き (室の座標)
+    double m_facing;
+    int m_taps, m_pre;
 };
 
 } // namespace acoustics

@@ -228,7 +228,7 @@ std::vector<std::string> spatialChannelNames(SpatialFormat f)
 }
 
 SpatialRirConfig::SpatialRirConfig()
-    : sampleRateHz(48000.0), format(SpatialFormat::Mono), facing_deg(0.0), head(), measured(), maxOrder(-1),
+    : sampleRateHz(48000.0), format(SpatialFormat::Mono), facing_deg(0.0), head(), measured(), maxOrder(-1), skipOrder(-1),
       durationSeconds(0.0), maxPaths(3000000)
 {
 }
@@ -613,8 +613,9 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
                 return false;
             }
             out.maxOrder = std::max(out.maxOrder, path.order);
+            const bool skip = path.order <= c.skipOrder;
             if (!scattered || path.order == 0) {
-                arrive(path.delaySeconds, path.from, path.gain, path.distance);
+                if (!skip) arrive(path.delaySeconds, path.from, path.gain, path.distance);
                 return true;
             }
             const double t = path.distance / room.soundSpeed, r2 = std::max(path.distance * path.distance, 1e-12);
@@ -646,7 +647,7 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
                 most2 = std::max(most2, left[b] * left[b]);
                 mean2 = std::max(mean2, field);
             }
-            if (most2 > 1e-5 * mean2) arrive(path.delaySeconds, path.from, left, path.distance);
+            if (!skip && most2 > 1e-5 * mean2) arrive(path.delaySeconds, path.from, left, path.distance);
             if (random.next() < keep) diffuse(path.delaySeconds + lag, moved);
             return true;
         });
@@ -796,6 +797,99 @@ AcousticResult<SpatialMetrics> spatialMetrics(const ShoeboxRoom &room, const std
     }
     m.valid = true;
     return R::ok(m);
+}
+
+// ── 動く音源の部品 ──────────────────────────────────────────────────────────
+
+void spatialBandWeights(double hz, double *weight) { bandWeights(hz, weight); }
+
+FractionalDelay::FractionalDelay() : m_v(sincTable().v) {}
+
+long long FractionalDelay::weights(double at, double *out) const
+{
+    const double whole = std::floor(at), ph = (at - whole) * kPhases;
+    const int p = std::min(int(ph), kPhases - 1);
+    const double u = ph - p, *a = &m_v[std::size_t(p * kTaps)], *b = a + kTaps;
+    for (int i = 0; i < kTaps; ++i) out[i] = a[i] + u * (b[i] - a[i]);
+    return (long long)whole - 15;
+}
+
+ChannelPanner::ChannelPanner(SpatialFormat f, double facing)
+    : m_panner(f), m_order(ambisonicOrder(f)), m_channels(channelCount(f)), m_facing(facing) {}
+
+void ChannelPanner::gains(const double from[3], double *out) const
+{
+    double d[3];
+    toHead(from, m_facing, d);
+    if (m_order > 0) ambisonicGains(d, m_order, out);
+    else if (m_channels > 1) m_panner.gains(d, out);
+    else out[0] = 1.0;
+}
+
+EarModel::EarModel(const SphericalHead &head, std::shared_ptr<const MeasuredHead> measured, double speed, double fs, double facing)
+    : m_head(head), m_measured(std::move(measured)), m_fs(fs), m_facing(facing)
+{
+    m_head.soundSpeed = speed;
+    for (int e = 0; e < 2; ++e) {
+        double d[3];
+        m_head.earDirection(e, d);
+        toHead(d, -facing, m_ear[e]);
+    }
+    if (m_measured) {
+        m_taps = m_measured->taps();
+        m_pre = m_measured->pre();
+    } else {
+        const std::shared_ptr<const KernelTable> t = sharedHeadTable(m_head, fs);
+        m_taps = t->taps;
+        m_pre = t->pre;
+        m_table = t;
+    }
+}
+
+bool EarModel::isNear(double r) const { return r < kNearMeters && r > m_head.radius * kNearestRadii; }
+
+double EarModel::cosine(int e, const double from[3], double *turned) const
+{
+    if (turned) toHead(from, m_facing, turned);
+    return std::min(std::max(from[0] * m_ear[e][0] + from[1] * m_ear[e][1] + from[2] * m_ear[e][2], -1.0), 1.0);
+}
+
+double EarModel::sphereArrival(bool near, int e, const double from[3], double r) const
+{
+    const double mu = cosine(e, from);
+    if (near) return m_head.arrival(mu, r);
+    const double away = m_measured ? m_measured->distance_m() : 0.0;
+    return away > m_head.radius ? m_head.arrival(mu, away) : m_head.arrival(mu);
+}
+
+double EarModel::measuredDelay(int e, const double from[3]) const
+{
+    if (!m_measured) return 0.0;
+    double d[3];
+    cosine(e, from, d);
+    return m_measured->arrival(m_measured->blend(d), e) - sphereArrival(false, e, from, 0.0);
+}
+
+void EarModel::fir(int e, const double from[3], double r, double *out) const
+{
+    double d[3];
+    const double mu = cosine(e, from, d);
+    std::vector<double> base;
+    if (m_measured) {
+        base.resize(std::size_t(m_taps));
+        m_measured->kernel(m_measured->blend(d), e, 0.0, base.data());
+    }
+    if (isNear(r)) {
+        nearKernel(m_head, m_fs, mu, r, 0.0, m_pre, m_taps, m_measured ? base.data() : nullptr,
+                   m_measured ? m_measured->distance_m() : 0.0, out);
+        return;
+    }
+    if (m_measured) { std::copy(base.begin(), base.end(), out); return; }
+    const KernelTable &t = *static_cast<const KernelTable *>(m_table.get());
+    const double deg = std::acos(mu) / kDeg;
+    const int a = std::min(int(deg), 179);
+    const double *p = t.at(a, 0), *q = t.at(a + 1, 0);
+    for (int i = 0; i < m_taps; ++i) out[i] = p[i] + (deg - a) * (q[i] - p[i]);
 }
 
 } // namespace acoustics

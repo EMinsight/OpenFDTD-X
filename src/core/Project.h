@@ -821,8 +821,25 @@ struct AcousticOpts {
         double facing_deg = 0.0;    // faceSource = false のときの方位 (+x から反時計回り)
         int    probe = 0;           // probes() の 0 起点
         QString hrtf;               // 測定した頭 (SOFA ファイル)。空なら剛な球。空でないときだけ書く
+        // 可聴化の書き出しで、1 番目の音源を動かす ("motion" — 既定のままなら書かない)。角度は受音点の正面から
+        struct Motion {
+            enum Kind { Still, Around, Swing, Points };
+            struct Point {                  // 音の始まりからの時刻と、プロジェクトの座標
+                double t_s = 0.0, pos[3] = { 0.0, 0.0, 0.0 };
+                bool operator==(const Point &o) const { return t_s == o.t_s && pos[0] == o.pos[0] && pos[1] == o.pos[1] && pos[2] == o.pos[2]; }
+            };
+            int    kind = Still;
+            double radius_m = 0.3, period_s = 8.0, height_m = 0.0;     // Around・Swing。height は受音点からの高さ
+            bool   clockwise = false;       // Around: 上から見て
+            QVector<Point> points;          // Points: 時刻の順。間は直線
+            bool operator==(const Motion &o) const {
+                return kind == o.kind && radius_m == o.radius_m && period_s == o.period_s && height_m == o.height_m
+                    && clockwise == o.clockwise && points == o.points;
+            }
+        };
+        Motion motion;
         bool operator==(const ImageSource &o) const {
-            return hrtf == o.hrtf && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
+            return hrtf == o.hrtf && motion == o.motion && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
                 && faceSource == o.faceSource && facing_deg == o.facing_deg && probe == o.probe;
         }
     };

@@ -454,7 +454,22 @@ QtAcousticAdapter::convolveBuffers(const AudioBuffer &dryBuf,
     if (!conv.success())
         return Result::error(conv.errorCode(), conv.message());
 
-    ConvolvedAudio &out = conv.value();
+    Result wr = writeRendered(&conv.value(), outputPath, gainMode, format);
+    if (!wr.success()) return wr;
+
+    const ConvolvedAudio &out = conv.value();
+    if (outDry) *outDry = selectChannel(dryBuf, 2);
+    if (outWet && out.audio.channelCount() > 0) *outWet = out.audio.channels[0];
+    if (outSampleRate) *outSampleRate = out.audio.sampleRateHz;
+    return wr;
+}
+
+AcousticResult<ConvolutionInfo>
+QtAcousticAdapter::writeRendered(ConvolvedAudio *rendered, const QString &outputPath,
+                                 int gainMode, WavSampleFormat format)
+{
+    typedef AcousticResult<ConvolutionInfo> Result;
+    ConvolvedAudio &out = *rendered;
     ConvolutionInfo info = out.info;
 
     // gainMode 1: 推奨ゲイン (ピーク→フルスケール) を書き出し値に適用する。
@@ -470,7 +485,7 @@ QtAcousticAdapter::convolveBuffers(const AudioBuffer &dryBuf,
         //  適用後の値を描くため、数値と波形の基準が食い違ったままになる。
         //  実測し直す方が UI 全体で基準が 1 つに揃う。)
         const bool wasClipped = info.clipped;
-        const double thr = engine.config().clipThreshold;
+        const double thr = ConvolutionEngineConfig().clipThreshold;
         double peak = 0.0;
         std::size_t clipped = 0;
         for (std::size_t ch = 0; ch < out.audio.channelCount(); ++ch) {
@@ -511,9 +526,5 @@ QtAcousticAdapter::convolveBuffers(const AudioBuffer &dryBuf,
         out.audio, format);
     if (!wr.success())
         return Result::error(wr.errorCode(), wr.message());
-
-    if (outDry) *outDry = selectChannel(dryBuf, 2);
-    if (outWet && out.audio.channelCount() > 0) *outWet = out.audio.channels[0];
-    if (outSampleRate) *outSampleRate = out.audio.sampleRateHz;
     return Result::ok(info);
 }
