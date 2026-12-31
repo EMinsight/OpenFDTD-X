@@ -106,6 +106,27 @@ acoustics::Trajectory motionPath(const AcousticOpts::ImageSource::Motion &m, con
     };
 }
 
+// 頭の動き → 室の座標での向き。動かなければ空
+std::function<acoustics::HeadPose(double)> headPath(const AcousticOpts::ImageSource::Motion &m, double front)
+{
+    typedef AcousticOpts::ImageSource::Motion Motion;
+    if (!m.headTurns || (m.headListed && m.headPoints.isEmpty())) return nullptr;
+    if (!m.headListed) {
+        const double wide = m.turn_deg, w = 2.0 * M_PI / m.turnPeriod_s;
+        return [=](double t) { return acoustics::HeadPose(front + wide * std::sin(w * t)); };
+    }
+    QVector<Motion::Pose> list = m.headPoints;
+    std::stable_sort(list.begin(), list.end(), [](const Motion::Pose &a, const Motion::Pose &b) { return a.t_s < b.t_s; });
+    return [list, front](double t) {
+        const auto after = std::upper_bound(list.begin(), list.end(), t, [](double v, const Motion::Pose &q) { return v < q.t_s; });
+        const Motion::Pose &b = after == list.end() ? list.last() : *after, &a = after == list.begin() ? b : *(after - 1);
+        const double u = b.t_s > a.t_s ? qBound(0.0, (t - a.t_s) / (b.t_s - a.t_s), 1.0) : 0.0;
+        // 179° の次が −179° のような記録でも、近い方へ回る
+        const auto mix = [u](double from, double to) { return from + u * std::remainder(to - from, 360.0); };
+        return acoustics::HeadPose(front + mix(a.yaw, b.yaw), mix(a.pitch, b.pitch), mix(a.roll, b.roll));
+    };
+}
+
 // 頭のファイルを読んで config に入れる。戻り値は SofaProblem (0 = 使える、またはファイルの指定なし)
 int loadHead(HeadChoice *h, acoustics::SpatialRirConfig *config)
 {
@@ -227,13 +248,10 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool mo
     if (moving) {
         job->path = motionPath(o.motion, job->receiver, lo, c.facing_deg);
         job->facesListener = job->path && o.motion.facesListener;
-        if (o.motion.headTurns) {
-            const double front = c.facing_deg, wide = o.motion.turn_deg, w = 2.0 * M_PI / o.motion.turnPeriod_s;
-            job->turn = [=](double t) { return front + wide * std::sin(w * t); };
-            if (!job->path) {
-                const std::array<double, 3> at = { job->sources[0].pos[0], job->sources[0].pos[1], job->sources[0].pos[2] };
-                job->path = [at](double, double *p) { std::copy(at.begin(), at.end(), p); };
-            }
+        job->turn = headPath(o.motion, c.facing_deg);
+        if (job->turn && !job->path) {
+            const std::array<double, 3> at = { job->sources[0].pos[0], job->sources[0].pos[1], job->sources[0].pos[2] };
+            job->path = [at](double, double *p) { std::copy(at.begin(), at.end(), p); };
         }
     }
     return St::Ok;

@@ -196,7 +196,7 @@ void turning()
             const std::size_t i0 = std::size_t(t * kFs);
             for (std::size_t i = 0; i < 192; ++i) sum += got.value().audio.channels[std::size_t(e)][i0 + i] * std::polar(1.0, -2 * kPi * 1000 * double(i0 + i) / kFs);
             // 頭から見た音源の方位 = −(音が届いた時の正面)
-            const double a = -c.facing(t + 0.002) * kPi / 180, mu = std::cos(a) * ear[e][0] + std::sin(a) * ear[e][1];
+            const double a = -c.facing(t + 0.002).yaw * kPi / 180, mu = std::cos(a) * ear[e][0] + std::sin(a) * ear[e][1];
             const double want = std::abs(dist < kNearMeters ? c.rir.head.response(1000, mu, dist) : c.rir.head.response(1000, mu)) / dist;
             worst = std::max(worst, std::fabs(20 * std::log10(std::abs(sum) / 96 / want)));
         }
@@ -229,6 +229,105 @@ void turning()
     }
     c.facing = [](double t) { return t > 0.5 ? std::nan("") : 0.0; };
     CHECK(!renderMovingSource(r, IsmSource(), [](double, double *p) { p[0] = p[1] = 2; p[2] = 4; }, at, x, c).success());
+}
+
+// 上下と傾き。期待値は、頭の 3 つの軸 (正面・左・上) を室の座標で書いた式との内積
+void nodding()
+{
+    // 頭の軸を、教科書の回転行列 Rz(yaw) Ry(−pitch) Rx(roll) の列で書いたもの
+    const auto axes = [](const HeadPose &h, double m[3][3]) {
+        const double a = h.yaw * kPi / 180, b = -h.pitch * kPi / 180, g = h.roll * kPi / 180;
+        const double r[3][3] = { { std::cos(a) * std::cos(b), std::cos(a) * std::sin(b) * std::sin(g) - std::sin(a) * std::cos(g), std::cos(a) * std::sin(b) * std::cos(g) + std::sin(a) * std::sin(g) },
+                                 { std::sin(a) * std::cos(b), std::sin(a) * std::sin(b) * std::sin(g) + std::cos(a) * std::cos(g), std::sin(a) * std::sin(b) * std::cos(g) - std::cos(a) * std::sin(g) },
+                                 { -std::sin(b), std::cos(b) * std::sin(g), std::cos(b) * std::cos(g) } };
+        for (int i = 0; i < 3; ++i) for (int k = 0; k < 3; ++k) m[i][k] = r[k][i];
+    };
+    // 符号: 上を向けば天井は正面、右の耳を下げれば天井は左
+    const double up[3] = { 0, 0, 1 };
+    double d[3];
+    toHead(up, HeadPose(30, 90, 0), d);
+    CHECK(std::fabs(d[0] - 1) < 1e-12);
+    toHead(up, HeadPose(30, 0, 90), d);
+    CHECK(std::fabs(d[1] - 1) < 1e-12);
+
+    const ShoeboxRoom r = box(8, 8, 8, 1.0);
+    const double at[3] = { 4, 4, 4 }, dir[3] = { 0.6, -0.48, 0.64 };
+    std::vector<double> x(std::size_t(1.5 * kFs));
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = std::sin(2 * kPi * 1000 * double(i) / kFs);
+    MovingConfig c;
+    c.rir.durationSeconds = 0.05;
+    c.facing = [](double t) { return HeadPose(150 + 60 * t, 50 * std::sin(5 * t), 40 * std::sin(3 * t)); };
+    for (SpatialFormat f : { SpatialFormat::Binaural, SpatialFormat::Ambisonics1 }) for (double dist : { 0.2, 3.0 }) {
+        c.rir.format = f;
+        const auto got = renderMovingSource(r, IsmSource(), [&](double, double *p) { for (int k = 0; k < 3; ++k) p[k] = 4 + dist * dir[k]; }, at, x, c);
+        CHECK(got.success());
+        if (!got.success()) return;
+        double worst = 0;
+        for (double t = 0.1; t < 1.4; t += 0.01) {
+            double m[3][3], v[3];
+            axes(c.facing(t + (f == SpatialFormat::Binaural ? 0.002 : 0.001)), m);
+            for (int k = 0; k < 3; ++k) v[k] = m[k][0] * dir[0] + m[k][1] * dir[1] + m[k][2] * dir[2];
+            const std::size_t i0 = std::size_t(t * kFs), n = f == SpatialFormat::Binaural ? 192 : 96;
+            const auto tone = [&](int ch) {
+                C sum = 0;
+                for (std::size_t i = 0; i < n; ++i) sum += got.value().audio.channels[std::size_t(ch)][i0 + i] * std::polar(1.0, -2 * kPi * 1000 * double(i0 + i) / kFs);
+                return sum / double(n / 2);
+            };
+            if (f == SpatialFormat::Binaural) {
+                for (int e = 0; e < 2; ++e) {
+                    double ear[3];
+                    c.rir.head.earDirection(e, ear);
+                    const double mu = v[0] * ear[0] + v[1] * ear[1] + v[2] * ear[2];
+                    const double want = std::abs(dist < kNearMeters ? c.rir.head.response(1000, mu, dist) : c.rir.head.response(1000, mu)) / dist;
+                    worst = std::max(worst, std::fabs(20 * std::log10(std::abs(tone(e)) / want)));
+                }
+            } else {                                                       // ACN 1, 2, 3 = Y, Z, X
+                const C w = tone(0);
+                for (int k = 0; k < 3; ++k) worst = std::max(worst, std::fabs((tone(k == 0 ? 3 : k) / w).real() - v[k]));
+            }
+        }
+        std::printf("nodding and tilting head, %s, source at %g m: worst %.4f\n", f == SpatialFormat::Binaural ? "ears [dB]" : "first order", dist, worst);
+        CHECK(worst < (f == SpatialFormat::Binaural ? 0.5 : 0.01));
+    }
+
+    // 散乱も入った響き全体。1 次の Ambisonics は、水平な頭で計算したものを後から回しても同じ
+    ShoeboxRoom live = box(3.1, 4.2, 2.6, 0.3);
+    for (auto &w : live.scatter) for (double &s : w) s = 0.3;
+    const double seat[3] = { 1.4, 2.0, 1.2 };
+    const std::vector<double> y = noise(24000);
+    const HeadPose pose(75, -35, 20);
+    const auto where = [](double t, double *p) { p[0] = 2.2 - t; p[1] = 3.1; p[2] = 1.4; };
+    MovingConfig a, b, s;
+    a.rir.format = b.rir.format = s.rir.format = SpatialFormat::Ambisonics1;
+    a.rir.durationSeconds = b.rir.durationSeconds = s.rir.durationSeconds = 0.3;
+    b.facing = [&](double) { return pose; };
+    s.rir.facing_deg = pose.yaw;                                               // 止まった頭の設定でも同じ
+    s.rir.pitch_deg = pose.pitch;
+    s.rir.roll_deg = pose.roll;
+    const auto p = renderMovingSource(live, IsmSource(), where, seat, y, a), q = renderMovingSource(live, IsmSource(), where, seat, y, b),
+               u = renderMovingSource(live, IsmSource(), where, seat, y, s);
+    CHECK(p.success() && q.success() && u.success());
+    if (!p.success() || !q.success() || !u.success()) return;
+    double m[3][3], off = 0, same = 0, all = 0;
+    axes(pose, m);
+    const auto &P = p.value().audio.channels, &Q = q.value().audio.channels, &U = u.value().audio.channels;
+    for (std::size_t i = 0; i < P[0].size(); ++i) {
+        off += std::pow(P[0][i] - Q[0][i], 2);
+        for (int k = 0; k < 3; ++k) {
+            const std::size_t ch = std::size_t(k == 0 ? 3 : k);
+            off += std::pow(m[k][0] * P[3][i] + m[k][1] * P[1][i] + m[k][2] * P[2][i] - Q[ch][i], 2);
+            same += std::pow(Q[ch][i] - U[ch][i], 2);
+            all += std::pow(Q[ch][i], 2);
+        }
+    }
+    std::printf("tilted head in a live room: residue %.1e, still head %.1e\n", std::sqrt(off / all), std::sqrt(same / all));
+    CHECK(off < 1e-10 * all && same < 1e-12 * all);
+    // 首をかしげて 1 周しても、残りの響きは 30° おきほど
+    b.facing = [](double t) { return HeadPose(0, 0, 720 * t); };
+    const auto w = renderMovingSource(live, IsmSource(), [](double, double *v) { v[0] = 2.2; v[1] = 3.1; v[2] = 1.4; }, seat, y, b);
+    CHECK(w.success() && w.value().points >= 9 && w.value().points <= 13);
+    b.facing = [](double) { return HeadPose(0, std::nan(""), 0); };
+    CHECK(!renderMovingSource(live, IsmSource(), where, seat, y, b).success());
 }
 
 // 指向性のある音源を回す。いつも受音点を向けば無指向と同じ大きさ、向きを変えなければ a + (1 − a) cosθ
@@ -323,6 +422,7 @@ int main()
     around(true);
     crossing();
     turning();
+    nodding();
     aiming();
     refused();
     return testutil::summary("moving_source");

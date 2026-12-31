@@ -1250,8 +1250,14 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 for (const Motion::Point &q : s.motion.points) list.append(QJsonArray{ q.t_s, q.pos[0], q.pos[1], q.pos[2] });
                 if (!list.isEmpty()) m["points"] = list;
                 if (s.motion.facesListener) m["faces_listener"] = true;
-                if (s.motion.headTurns != Motion().headTurns || s.motion.turn_deg != Motion().turn_deg || s.motion.turnPeriod_s != Motion().turnPeriod_s)
-                    m["head_turn"] = QJsonObject{ { "enabled", s.motion.headTurns }, { "angle_deg", s.motion.turn_deg }, { "period_s", s.motion.turnPeriod_s } };
+                QJsonObject head{ { "enabled", s.motion.headTurns }, { "angle_deg", s.motion.turn_deg }, { "period_s", s.motion.turnPeriod_s } };
+                if (s.motion.headListed) head["by_points"] = true;
+                QJsonArray poses;                                   // [時刻 s, 左右, 上下, 傾き °]
+                for (const Motion::Pose &q : s.motion.headPoints) poses.append(QJsonArray{ q.t_s, q.yaw, q.pitch, q.roll });
+                if (!poses.isEmpty()) head["points"] = poses;
+                if (s.motion.headTurns != Motion().headTurns || s.motion.turn_deg != Motion().turn_deg || s.motion.turnPeriod_s != Motion().turnPeriod_s
+                    || s.motion.headListed || !poses.isEmpty())
+                    m["head_turn"] = head;
                 o["motion"] = m;
             }
             ac["image_source"] = o;
@@ -2491,6 +2497,11 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 t.headTurns = head.value("enabled").toBool(t.headTurns);
                 t.turn_deg = qBound(0.0, head.value("angle_deg").toDouble(t.turn_deg), 180.0);
                 t.turnPeriod_s = qBound(0.5, head.value("period_s").toDouble(t.turnPeriod_s), 3600.0);
+                t.headListed = head.value("by_points").toBool(t.headListed);
+                for (const QJsonValue &v : head.value("points").toArray()) {
+                    const QJsonArray q = v.toArray();
+                    if (q.size() == 4) t.headPoints.append(Motion::Pose{ q[0].toDouble(), q[1].toDouble(), q[2].toDouble(), q[3].toDouble() });
+                }
                 for (const QJsonValue &v : m.value("points").toArray()) {
                     const QJsonArray q = v.toArray();
                     if (q.size() == 4) t.points.append(Motion::Point{ q[0].toDouble(), { q[1].toDouble(), q[2].toDouble(), q[3].toDouble() } });

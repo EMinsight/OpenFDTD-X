@@ -8,9 +8,13 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -45,9 +49,25 @@ void registerTexts()
     I18n::reg("smot_faces", "音源をいつも受音点に向ける", "Keep the source facing the receiver");
     I18n::reg("smot_faces_tip", "指向性のある音源だけに効きます。外すと、音源の向きは動いても変わりません。",
               "Matters only for a directional source. When off, the source keeps its own direction while it moves.");
-    I18n::reg("smot_turn", "頭を左右に振る", "Turn the head from side to side");
-    I18n::reg("smot_turn_tip", "正面から始めて、左、右の順に振ります。音源が止まっていても使えます。モノラルでは変わりません。",
-              "Starts at the front and turns left, then right. Works with a still source too. Makes no difference in mono.");
+    I18n::reg("smot_turn", "頭を動かす", "Move the head");
+    I18n::reg("smot_turn_tip", "頭の向きだけを動かします。音源が止まっていても使えます。モノラルでは変わりません。",
+              "Turns the head without moving it. Works with a still source too. Makes no difference in mono.");
+    I18n::reg("smot_turn_sweep", "左右に振る", "Side to side");
+    I18n::reg("smot_turn_list", "向きを順にたどる", "Follow a list of directions");
+    I18n::reg("smot_turn_kind_tip", "左右に振るときは、正面から左、右の順です。", "Side to side starts at the front and goes left, then right.");
+    I18n::reg("smot_head_file", "ファイルから読む…", "Read from file…");
+    I18n::reg("smot_head_pick", "頭の向きの記録を選ぶ", "Choose a head-tracking record");
+    I18n::reg("smot_head_filter", "テキスト (*.csv *.txt *.tsv);;すべてのファイル (*)", "Text (*.csv *.txt *.tsv);;All files (*)");
+    I18n::reg("smot_head_open", "ファイルを開けません: %1", "The file cannot be opened: %1");
+    I18n::reg("smot_head_big", "ファイルが大きすぎます (20 MB まで)。", "The file is too large (up to 20 MB).");
+    I18n::reg("smot_note_head",
+              "1 行に、時刻 [s]、左右、上下、傾き [°] を書きます (後ろの 2 つは省けます)。受音点の正面から、左・上・右の耳が"
+              "下がる向きが正です。間は近い方へ回り、最後の向きで止まります。",
+              "One direction per line: time [s], turn, nod and tilt [°] (the last two may be left out). Left of the front, up, "
+              "and right ear down are positive. In between, the head takes the shorter way; it stops at the last direction.");
+    I18n::reg("smot_head_line", "%1 行目を読めません。時刻 (前の行より後) と角度を 1〜3 つ書いてください。上下は ±90° までです。",
+              "Line %1 cannot be read. Write a time later than the line before, and one to three angles. The nod is limited to ±90°.");
+    I18n::reg("smot_head_none", "頭の向きを入れてください。", "Enter the directions of the head.");
     I18n::reg("smot_turn_angle", "片側", "Each side");
     I18n::reg("smot_turn_period", "1 往復", "Period");
     I18n::reg("smot_done_turn",
@@ -77,6 +97,43 @@ void registerTexts()
 QString line(const Motion::Point &q)
 {
     return QStringLiteral("%1 %2 %3 %4").arg(q.t_s, 0, 'g', 12).arg(q.pos[0], 0, 'g', 12).arg(q.pos[1], 0, 'g', 12).arg(q.pos[2], 0, 'g', 12);
+}
+
+QString line(const Motion::Pose &q)
+{
+    return QStringLiteral("%1 %2 %3 %4").arg(q.t_s, 0, 'g', 12).arg(q.yaw, 0, 'g', 12).arg(q.pitch, 0, 'g', 12).arg(q.roll, 0, 'g', 12);
+}
+
+// 頭の向き。header なら、数字で始まらない 1 行目 (列の名前) を飛ばす。読めない行があれば、その番号 (1 起点)
+int parseHead(const QString &text, bool header, QVector<Motion::Pose> *out)
+{
+    out->clear();
+    static const QRegularExpression gap(QStringLiteral("[\\s,;]+"));
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    bool first = true;
+    for (int i = 0; i < lines.size(); ++i) {
+        const QStringList w = lines[i].split(gap, Qt::SkipEmptyParts);
+        if (w.isEmpty() || w[0].startsWith(QLatin1Char('#'))) continue;
+        const bool title = header && first;
+        first = false;
+        double v[4] = { 0.0, 0.0, 0.0, 0.0 };
+        bool ok = false;
+        v[0] = w[0].toDouble(&ok);
+        if (!ok && title) continue;
+        ok = ok && w.size() >= 2 && w.size() <= 4;
+        for (int k = 1; ok && k < w.size(); ++k) v[k] = w[k].toDouble(&ok);
+        for (double q : v) ok = ok && std::isfinite(q);
+        if (!ok || v[0] < 0.0 || std::fabs(v[2]) > 90.0 || (!out->isEmpty() && v[0] <= out->last().t_s)) return i + 1;
+        out->append(Motion::Pose{ v[0], v[1], v[2], v[3] });
+    }
+    return 0;
+}
+
+QString textOf(const QVector<Motion::Pose> &list)
+{
+    QStringList s;
+    for (const Motion::Pose &q : list) s << line(q);
+    return s.join(QLatin1Char('\n'));
 }
 
 // 読めない行があれば、その番号 (1 起点)
@@ -167,11 +224,47 @@ SourceMotionBox::SourceMotionBox(Project *project, QWidget *parent) : QWidget(pa
     m_turn->setToolTip(I18n::tr("smot_turn_tip"));
     connect(m_turn, &QCheckBox::toggled, this, [this] { apply(); });
     hr->addWidget(m_turn);
-    m_turnAngle = spinIn(headRow, hr, "motionTurnAngle", "smot_turn_angle", 0.0, 180.0, 5.0, " deg");
-    m_turnPeriod = spinIn(headRow, hr, "motionTurnPeriod", "smot_turn_period", 0.5, 3600.0, 0.5, " s");
+    m_turnKind = new QComboBox(headRow);
+    m_turnKind->setObjectName(QStringLiteral("motionTurnKind"));
+    m_turnKind->addItems({ I18n::tr("smot_turn_sweep"), I18n::tr("smot_turn_list") });
+    m_turnKind->setToolTip(I18n::tr("smot_turn_kind_tip"));
+    connect(m_turnKind, &QComboBox::currentIndexChanged, this, [this] { apply(); });
+    hr->addWidget(m_turnKind);
+    m_sweep = new QWidget(headRow);
+    auto *sw = new QHBoxLayout(m_sweep);
+    sw->setContentsMargins(0, 0, 0, 0);
+    m_turnAngle = spinIn(m_sweep, sw, "motionTurnAngle", "smot_turn_angle", 0.0, 180.0, 5.0, " deg");
+    m_turnPeriod = spinIn(m_sweep, sw, "motionTurnPeriod", "smot_turn_period", 0.5, 3600.0, 0.5, " s");
     m_turnAngle->setSuffix(QStringLiteral("°"));
+    hr->addWidget(m_sweep);
+    m_headFile = new QPushButton(I18n::tr("smot_head_file"), headRow);
+    m_headFile->setObjectName(QStringLiteral("motionHeadFile"));
+    hr->addWidget(m_headFile);
     hr->addStretch(1);
     v->addWidget(headRow);
+
+    m_headPoints = new QPlainTextEdit(this);
+    m_headPoints->setObjectName(QStringLiteral("motionHeadPoints"));
+    m_headPoints->setPlaceholderText(QStringLiteral("0  0 0 0\n2  60 -10 0\n4  0 20 15"));
+    m_headPoints->setFixedHeight(m_headPoints->fontMetrics().lineSpacing() * 5 + 12);
+    connect(m_headPoints, &QPlainTextEdit::textChanged, this, [this] {
+        if (m_updating) return;
+        m_badHead = parseHead(m_headPoints->toPlainText(), false, &m_headRead);
+        apply();
+    });
+    v->addWidget(m_headPoints);
+    m_headNote = new QLabel(this);
+    m_headNote->setObjectName(QStringLiteral("motionHeadNote"));
+    m_headNote->setWordWrap(true);
+    m_headNote->setStyleSheet(m_note->styleSheet());
+    v->addWidget(m_headNote);
+    connect(m_headFile, &QPushButton::clicked, this, [this] {
+        const QString dir = m_p->filePath().isEmpty() ? QString() : QFileInfo(m_p->filePath()).absolutePath();
+        const QString path = QFileDialog::getOpenFileName(this, I18n::tr("smot_head_pick"), dir, I18n::tr("smot_head_filter"));
+        if (path.isEmpty()) return;
+        const QString why = readHead(path);
+        if (!why.isEmpty()) m_headNote->setText(why);
+    });
     connect(m_kind, &QComboBox::currentIndexChanged, this, [this] { apply(); });
     connect(m_p, &Project::changed, this, [this] { refresh(); });
     connect(m_p, &Project::loaded, this, [this] { refresh(); });
@@ -184,11 +277,37 @@ void SourceMotionBox::show(int kind)
     m_clockwise->setVisible(kind == Motion::Around);
     m_points->setVisible(kind == Motion::Points);
     m_faces->setVisible(kind != Motion::Still);
-    m_turnAngle->setEnabled(m_turn->isChecked());
-    m_turnPeriod->setEnabled(m_turn->isChecked());
+    showHead();
     m_note->setVisible(kind != Motion::Still);
     m_note->setText(kind != Motion::Points ? I18n::tr("smot_note_front")
                     : m_badLine > 0        ? I18n::tr("smot_line").arg(m_badLine) : I18n::tr("smot_note_points"));
+}
+
+void SourceMotionBox::showHead()
+{
+    const bool on = m_turn->isChecked(), listed = m_turnKind->currentIndex() == 1;
+    m_turnKind->setEnabled(on);
+    m_sweep->setVisible(!listed);
+    m_sweep->setEnabled(on);
+    m_headFile->setVisible(on && listed);
+    m_headPoints->setVisible(on && listed);
+    m_headNote->setVisible(on && listed);
+    m_headNote->setText(m_badHead > 0 ? I18n::tr("smot_head_line").arg(m_badHead) : I18n::tr("smot_note_head"));
+}
+
+QString SourceMotionBox::readHead(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return I18n::tr("smot_head_open").arg(f.errorString());
+    if (f.size() > 20 * 1024 * 1024) return I18n::tr("smot_head_big");
+    QString text = QString::fromUtf8(f.readAll());
+    if (text.startsWith(QChar(0xFEFF))) text.remove(0, 1);
+    QVector<Motion::Pose> list;
+    const int bad = parseHead(text, true, &list);
+    if (bad > 0) return I18n::tr("smot_head_line").arg(bad);
+    if (list.isEmpty()) return I18n::tr("smot_head_none");
+    m_headPoints->setPlainText(textOf(list));         // 設定へは textChanged から入る
+    return QString();
 }
 
 void SourceMotionBox::refresh()
@@ -205,6 +324,11 @@ void SourceMotionBox::refresh()
     m_turn->setChecked(m.headTurns);
     m_turnAngle->setValue(m.turn_deg);
     m_turnPeriod->setValue(m.turnPeriod_s);
+    m_turnKind->setCurrentIndex(m.headListed ? 1 : 0);
+    if (m_badHead == 0 && !(m_headRead == m.headPoints)) {
+        m_headPoints->setPlainText(textOf(m.headPoints));
+        m_headRead = m.headPoints;
+    }
     // 打ちかけの行を消さないよう、点が変わったときだけ書き直す
     QVector<Motion::Point> now;
     if (parse(m_points->toPlainText(), &now) == 0 ? !(now == m.points) : m_badLine == 0) {
@@ -233,6 +357,8 @@ void SourceMotionBox::apply()
     to.headTurns = m_turn->isChecked();
     take(m_turnAngle, &to.turn_deg);
     take(m_turnPeriod, &to.turnPeriod_s);
+    to.headListed = m_turnKind->currentIndex() == 1;
+    if (m_badHead == 0) to.headPoints = m_headRead;
     QVector<Motion::Point> read;
     m_badLine = parse(m_points->toPlainText(), &read);
     if (m_badLine == 0) to.points = read;
@@ -245,6 +371,10 @@ void SourceMotionBox::apply()
 QString SourceMotionBox::problem() const
 {
     const Motion &m = m_p->acoustic().imageSource.motion;
+    if (m.headTurns && m.headListed) {
+        if (m_badHead > 0) return I18n::tr("smot_head_line").arg(m_badHead);
+        if (m.headPoints.isEmpty()) return I18n::tr("smot_head_none");
+    }
     if (m.kind != Motion::Points) return QString();
     if (m_badLine > 0) return I18n::tr("smot_line").arg(m_badLine);
     return m.points.isEmpty() ? I18n::tr("smot_none") : QString();
