@@ -1835,6 +1835,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    qt_add_executable(ofdx_test_photonic_samples tests/test_photonic_samples.cpp)
+    target_include_directories(ofdx_test_photonic_samples PRIVATE src)
+    target_link_libraries(ofdx_test_photonic_samples PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_photonic_samples PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME optics.photonic_samples COMMAND ofdx_test_photonic_samples)
+    set_tests_properties(optics.photonic_samples PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(optics.photonic_samples PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # ABX 聴取テスト (acoustics/core/AbxTest・tabs/AbxPanel)
     qt_add_executable(ofdx_test_abx tests/test_abx.cpp)
     target_include_directories(ofdx_test_abx PRIVATE src)

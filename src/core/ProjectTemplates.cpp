@@ -3,6 +3,7 @@
 // materials() の先頭要素が ID 2 に対応する (Geometry::materialId 参照)。
 #include "ProjectTemplates.h"
 #include "Project.h"
+#include <cmath>
 
 namespace ofd {
 namespace templates {
@@ -1297,6 +1298,158 @@ void t3Ml(Project &p)
 }
 
 // ── レジストリ ──────────────────────────────────────────────────────────────
+// ── 光回路 (石英系の埋め込み導波路、BPM) ────────────────────────────────────
+// 光は z 方向へ進み、曲線や分岐は x-z 面に描く。斜めの側面は Y 三角柱
+// (shape 32) 2 枚で作った台形をつないで表すので、階段にならない。
+// 分配や位相の値は tools/check_photonic_samples.py が obpm の結果で確かめる。
+struct Pic {
+    Project &p;
+    int core;
+    double w = 4e-6, h = 4e-6;   // コアの幅と高さ
+
+    void tri(int mat, const QString &name, double za, double zb, double zc,
+             double xa, double xb, double xc)
+    {
+        Geometry g;
+        g.materialId = mat;
+        g.shape = 32;
+        const double v[8] = { -h / 2, h / 2, za, zb, zc, xa, xb, xc };
+        for (int i = 0; i < 8; ++i) g.g[i] = v[i];
+        g.name = name;
+        p.geometries().push_back(g);
+    }
+    // z0 で中心 c0・幅 w0、z1 で中心 c1・幅 w1 の台形
+    void taper(const QString &name, double z0, double z1, double c0, double c1,
+               double w0, double w1)
+    {
+        tri(core, name, z0, z0, z1, c0 - w0 / 2, c0 + w0 / 2, c1 - w1 / 2);
+        tri(core, QString(), z0, z1, z1, c0 + w0 / 2, c1 - w1 / 2, c1 + w1 / 2);
+    }
+    // 余弦の S 字 (両端で傾き 0)
+    void bend(const char *name, double z0, double z1, double x0, double x1)
+    {
+        const int n = 24;
+        const double pi = 3.14159265358979323846;
+        const auto at = [&](int i) { return x0 + (x1 - x0) * (1.0 - std::cos(pi * i / n)) / 2.0; };
+        for (int i = 0; i < n; ++i)
+            // 名前は最初の 1 枚だけ (全部に付けると 3D 表示の文字が重なる)
+            taper(i ? QString() : QString::fromUtf8(name),
+                  z0 + (z1 - z0) * i / n, z0 + (z1 - z0) * (i + 1) / n, at(i), at(i + 1), w, w);
+    }
+    void straight(const char *name, double x, double z0, double z1, int mat = 0)
+    {
+        box(p, mat ? mat : core, name, x - w / 2, x + w / 2, -h / 2, h / 2, z0, z1);
+    }
+    // 1 → 2 の分岐: 幅を 2 倍へ広げ、半分ずつの S 字で x ± d へ分ける
+    void split(double x, double z, double lt, double lb, double d)
+    {
+        taper(QString::fromUtf8("広がる部分"), z, z + lt, x, x, w, 2 * w);
+        bend("左の枝", z + lt, z + lt + lb, x - w / 2, x - d);
+        bend("右の枝", z + lt, z + lt + lb, x + w / 2, x + d);
+    }
+    // 2 → 1 の合流 (split の逆)
+    void join(double x, double z, double lt, double lb, double d)
+    {
+        bend("左の枝 (合流)", z, z + lb, x - d, x - w / 2);
+        bend("右の枝 (合流)", z, z + lb, x + d, x + w / 2);
+        taper(QString::fromUtf8("狭まる部分"), z + lb, z + lb + lt, x, x, 2 * w, w);
+    }
+};
+
+// 計算領域 (±X, ±12 µm, 0〜L)、材料、入射 (導波路の基本モード) と解き方
+Pic pic(Project &p, double X, double L, double inX)
+{
+    const double um = 1e-6;
+    axis(p, 0, -X, X, qRound(X / (0.125 * um)));      // 0.25 µm
+    axis(p, 1, -12 * um, 12 * um, 48);                // 0.5 µm
+    axis(p, 2, 0.0, L, qRound(L / (2 * um)));         // 2 µm (粗いと曲がりの段で光が漏れる)
+    const int clad = addMat(p, "クラッド 石英 n=1.444", 1.444 * 1.444);
+    const int core = addMat(p, "コア n=1.4657", 1.4657 * 1.4657);
+    box(p, clad, "クラッド", -X, X, -12 * um, 12 * um, 0.0, L);
+    feedZ(p, inX, 0, 0);
+    OpticalOpts &o = p.optical();
+    o.solver = OpticalSolver::BPM;
+    o.mode = OpticalMode::Waveguide;
+    o.lambdaMin = 1550; o.lambdaMax = 1550; o.lambdaDiv = 1;
+    o.bpmToKernel = true;
+    o.bpmAlgorithm = 1;
+    o.bpmInputMode = 0;
+    o.bpmAutoIndex = false;
+    o.bpmRefIndex = 1.45;
+    const double f = 2.99792458e8 / 1.55e-6;
+    freq(p, f, f, 1, f);
+    p.extraLines() << QStringLiteral("pml = 5e-6");   // 外へ出た光を端で吸収する
+    return Pic{ p, core };
+}
+
+void optYbranch(Project &p)
+{
+    const double um = 1e-6;
+    Pic c = pic(p, 28 * um, 1500 * um, 0);
+    c.straight("入力", 0, 0, 100 * um);
+    c.split(0, 100 * um, 300 * um, 1000 * um, 15 * um);
+    c.straight("左の出力", -15 * um, 1400 * um, 1500 * um);
+    c.straight("右の出力", 15 * um, 1400 * um, 1500 * um);
+}
+
+void optSplit4(Project &p)
+{
+    const double um = 1e-6;
+    Pic c = pic(p, 44 * um, 2600 * um, 0);
+    c.straight("入力", 0, 0, 100 * um);
+    c.split(0, 100 * um, 300 * um, 1000 * um, 20 * um);
+    for (const double x : { -20 * um, 20 * um }) {
+        c.split(x, 1400 * um, 300 * um, 800 * um, 10 * um);
+        c.straight("出力", x - 10 * um, 2500 * um, 2600 * um);
+        c.straight("出力", x + 10 * um, 2500 * um, 2600 * um);
+    }
+}
+
+void optCoupler(Project &p)
+{
+    // 結合長は 663 µm (偶奇モードの差)。S 字の部分でも光が移るので、
+    // 並走部 82 µm で半分ずつになる
+    const double um = 1e-6, a = 100 * um, b = 1000 * um, e = b + 82 * um;
+    Pic c = pic(p, 28 * um, e + 1000 * um, -15 * um);
+    // 右の入力は奥から始める。左右とも z = 0 にあると両方のモードを入れてしまう
+    c.straight("左の入力", -15 * um, 0, a);
+    c.straight("右の入力 (使わない側)", 15 * um, 40 * um, a);
+    for (const double s : { -1.0, 1.0 }) {
+        c.bend(s < 0 ? "左 近づく" : "右 近づく", a, b, s * 15 * um, s * 3 * um);
+        c.straight(s < 0 ? "左 並走部" : "右 並走部", s * 3 * um, b, e);
+        c.bend(s < 0 ? "左 離れる" : "右 離れる", e, e + 900 * um, s * 3 * um, s * 15 * um);
+        c.straight(s < 0 ? "左の出力" : "右の出力", s * 15 * um, e + 900 * um, e + 1000 * um);
+    }
+}
+
+void optMmi(Project &p)
+{
+    // 幅 20 µm の多モード部。長さは 3 Lπ/8 (Lπ = 616 µm は 0 次と 1 次のモードの差)
+    const double um = 1e-6, a = 200 * um, b = a + 231 * um;
+    Pic c = pic(p, 28 * um, b + 199 * um, 0);
+    c.straight("入力", 0, 0, a);
+    box(p, c.core, "多モード部", -10 * um, 10 * um, -2 * um, 2 * um, a, b);
+    c.straight("左の出力", -5 * um, b, b + 199 * um);
+    c.straight("右の出力", 5 * um, b, b + 199 * um);
+}
+
+void optMzi(Project &p)
+{
+    // 右の腕だけ屈折率を上げ、2 つの腕の光を半波長ずらして打ち消す。
+    // 「温めた腕」の比誘電率をコアと同じにすると、出力に光が戻る
+    const double um = 1e-6, a = 100 * um, b = a + 1000 * um, e = b + 1000 * um;
+    Pic c = pic(p, 28 * um, e + 1500 * um, 0);
+    const double n = 1.4657 + 0.000955;
+    const int hot = addMat(p, "温めた腕 (コア + 0.000955)", n * n);
+    c.straight("入力", 0, 0, a);
+    c.split(0, a, 200 * um, 800 * um, 12 * um);
+    c.straight("左の腕", -12 * um, b, e);
+    c.straight("右の腕 (温めた腕)", 12 * um, b, e, hot);
+    c.join(0, e, 200 * um, 800 * um, 12 * um);
+    c.straight("出力", 0, e + 1000 * um, e + 1500 * um);
+    p.extraLines() << QStringLiteral("modes = 1");    // 導波モードに残った割合も出す
+}
+
 struct Entry {
     const char *domain;
     const char *id;
@@ -1327,6 +1480,11 @@ const Entry kEntries[] = {
     { "optical", "opt_solar",     "太陽電池 — 薄膜 Si + AR", optSolar },
     { "optical", "opt_lidar",     "LiDAR — 905nm 後方散乱", optLidar },
     { "optical", "opt_raycast",   "マイクロレンズ集光 (FDTD)", optRaycast },
+    { "optical", "opt_ybranch",   "Y 分岐 1×2 (石英導波路, BPM)", optYbranch },
+    { "optical", "opt_split4",    "1×4 分岐 — Y 分岐 2 段 (BPM)", optSplit4 },
+    { "optical", "opt_coupler",   "方向性結合器 50:50 (BPM)", optCoupler },
+    { "optical", "opt_mmi",       "MMI 1×2 分岐 (BPM)", optMmi },
+    { "optical", "opt_mzi",       "マッハ・ツェンダー干渉計 (BPM)", optMzi },
     { "optical", "opt_hybrid",    "ナノ格子 + 外部レイ連携", optHybrid },
 
     { "acoustic", "ac_hall",        "コンサートホール 30×20×12m", acHall },

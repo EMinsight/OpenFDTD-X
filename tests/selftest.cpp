@@ -2758,8 +2758,8 @@ static void testProjectTemplates()
         }
     }
     g_file = "templates";
-    // 8 EM + 2 回路抽出 + 10 光 + 13 音響 + 7 水中 + 4 tidy3d
-    check(total == 44, "44 templates registered");
+    // 8 EM + 2 回路抽出 + 15 光 + 13 音響 + 7 水中 + 4 tidy3d
+    check(total == 49, "49 templates registered");
 
     // 室内音響テンプレートの障害物ジオメトリ (会場の実構成が入っていること)。
     // ac_imagesource だけは鏡像法の解析解が空の直方体でしか成立しないため
