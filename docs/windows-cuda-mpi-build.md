@@ -170,11 +170,19 @@ CUDA の対象アーキテクチャは同リポジトリの CMake が `native` (
 判定) にしているので、指定は要らない。glm サブモジュールの取得が必須。
 
 ```bat
+chcp 65001
 git clone https://github.com/Sirokujira/bellhopcuda.git
 cd bellhopcuda && git submodule update --init --recursive
-cmake -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DBHC_ENABLE_CUDA=ON -DBHC_BUILD_EXAMPLES=OFF
-cmake --build build-cuda -j --target bellhopcxx bellhopcuda   rem → bin\
+cmake -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DBHC_ENABLE_CUDA=ON -DBHC_BUILD_EXAMPLES=OFF ^
+  "-DCMAKE_PROJECT_bellhoptoplevel_INCLUDE:FILEPATH=%CD%\..\OpenFDTD-X\tools\bellhop-ninja.cmake"
+cmake --build build-cuda -j --target bellhopcxx bellhopcuda
 ```
+
+上の例では OpenFDTD-X と bellhopcuda を同じ親フォルダーに置く。
+`tools/bellhop-ninja.cmake` は最上位で C++ を有効にし、MSVC の `/showIncludes` の
+接頭辞を Ninja に渡す。旧構成で `ninja -C build-cuda -t deps` の C++ オブジェクトに
+`#deps 0` が残っている場合は、初回のみビルドに `--clean-first` を追加する。
+Windows の一括ビルドはこの処理を自動で行う。
 
 MPI 版は存在しない (GUI もエンジン選択でその旨を出す)。CUDA 版は
 テンプレート実体化が多く、ビルドに数分〜十数分かかる。
