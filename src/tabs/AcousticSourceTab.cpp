@@ -10,6 +10,7 @@
 #include "AbxPanel.h"
 #include "AuralRender.h"
 #include "RirPhase.h"
+#include "SourceMotionBox.h"
 #include "SpatialRirPanel.h"
 #include "SpeakerSystemPanel.h"
 #include "../audio/AudioEditEngine.h"
@@ -657,6 +658,8 @@ const bool s_i18n = [] {
               "%1 source(s) have a directivity this calculation cannot represent; they are treated as omnidirectional.");
     I18n::reg("asrc_mix_point", "位置ごとに RIR が要るので、受音点には「鏡像法で計算」と書いた観測点を選んでください。",
               "Each position needs its own RIR: choose an observation point marked as computed by the image-source method.");
+    I18n::reg("asrc_mix_still", "「音源の動き」は、音源リストを混ぜるときは使いません。どの音源も止まったまま鳴らします。",
+              "The source motion is not used while the source list is mixed; every source stays still.");
     I18n::reg("asrc_mix_aim", "音源リスト #%1 の向きを読めません。「+X」や「-Z 30°」の形で入れてください。",
               "The aim of source #%1 cannot be read. Enter it like +X or -Z 30°.");
     I18n::reg("asrc_mix_done", "%1 個の音源を混ぜました。大きさの基準は %2 です。", "%1 sources were mixed; %2 is the level reference.");
@@ -683,6 +686,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_p3", "P3_back  (後方)", "P3_back (rear)");
     I18n::reg("asrc_p4", "P4_balcony (バルコニー)", "P4_balcony (balcony)");
     I18n::reg("asrc_outch", "出力チャネル", "Output channels");
+    I18n::reg("smot_row", "音源の動き", "Source motion");
     I18n::reg("asrc_hrtf",
               "頭のモデル (HRTF)",
               "Head model (HRTF)");
@@ -2126,8 +2130,10 @@ void AcousticSourceTab::refreshConvBindings()
             if (!skipped.isEmpty()) text += QLatin1Char('\n') + I18n::tr("asrc_mix_skip").arg(skipped.join(QStringLiteral(" / ")));
             if (rep.unrepresentable > 0) text += QLatin1Char('\n') + I18n::tr("asrc_mix_omni").arg(rep.unrepresentable);
             if (!computed) text += QLatin1Char('\n') + I18n::tr("asrc_mix_point");
+            if (computed && s.motion.kind != AcousticOpts::ImageSource::Motion::Still) text += QLatin1Char('\n') + I18n::tr("asrc_mix_still");
             m_mixNote->setText(text);
         }
+        m_motion->setEnabled(computed && !mix);     // 動かせるのは 1 音源のときだけ
         m_updating = was;
     }
     if (m_convDry) {
@@ -2890,6 +2896,8 @@ QWidget *AcousticSourceTab::buildAuralPage()
         refreshConvBindings();
     });
     sc->form()->addRow(I18n::tr("asrc_hrtf"), m_headModel);
+    m_motion = new SourceMotionBox(m_p, sc);
+    sc->form()->addRow(I18n::tr("smot_row"), m_motion);
     // 畳み込みは FFT 重畳加算で固定 (差が出るのは実時間処理だけ)
     auto *conv = new QComboBox(sc);
     conv->addItem(I18n::tr("asrc_cv_direct"));
@@ -3091,7 +3099,9 @@ void AcousticSourceTab::renderAuralWav()
     job.outPath = QDir::cleanPath(base.absoluteDir().absoluteFilePath(name));
     const QVariant rir = m_convRecv->currentData();
     if (rir.userType() == QMetaType::Int || !rir.isValid()) {
-        const SpatialRirStatus s = prepareSpatialRir(*m_p, &job.spatial, voices);
+        const QString motion = mix ? QString() : m_motion->problem();
+        if (!motion.isEmpty()) { m_renderStatus->setText(motion); return; }
+        const SpatialRirStatus s = prepareSpatialRir(*m_p, &job.spatial, !mix, voices);
         if (s != SpatialRirStatus::Ok) {
             // 音源の番号は、音源リストの行番号で言う
             const bool source = s == SpatialRirStatus::SourceOutside || s == SpatialRirStatus::BadDirectivity;
@@ -3151,6 +3161,10 @@ void AcousticSourceTab::renderAuralWav()
         m_renderCancel.reset();
         m_renderBtn->setText(I18n::tr("asrc_btn_render"));
         const AuralRenderResult &r = *out;
+        if (r.moving && r.motion.problem != acoustics::MotionProblem::None) {
+            m_renderStatus->setText(SourceMotionBox::problemText(r.motion));
+            return;
+        }
         if (!r.ok) {
             m_renderStatus->setText(r.status != SpatialRirStatus::Ok ? SpatialRirPanel::statusText(r.status, r.rir.job.number)
                                                                     : I18n::tr("asrc_r_error").arg(r.error));
@@ -3168,6 +3182,7 @@ void AcousticSourceTab::renderAuralWav()
         if (job.rirPath.isEmpty()) {
             const QString w = SpatialRirPanel::warnings(r.rir);
             if (!w.isEmpty()) text += QLatin1Char('\n') + w;
+            if (r.moving) text += QLatin1Char('\n') + SourceMotionBox::resultText(r.motion, r.tailPoints);
         }
         m_renderStatus->setText(text);
         if (m_p->operaAcoustic().auralizationOutputFile != job.outPath) {

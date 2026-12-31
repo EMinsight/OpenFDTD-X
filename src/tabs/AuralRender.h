@@ -37,6 +37,9 @@ struct AuralRenderResult {
     QString error;                        // 空でなければ失敗の理由 (WAV の読み書き・畳み込み)
     SpatialRirStatus status = SpatialRirStatus::Ok;   // RIR の計算の結果
     SpatialRirResult rir;                 // 計算したとき
+    bool moving = false;                  // 動く音源 (spatial.path) として計算したか
+    acoustics::MotionCheck motion;        // その道筋の点検。問題があれば ok = false
+    int  tailPoints = 0;                  // MovingAudio::points
     acoustics::ConvolutionInfo info;
     int reference = 0;                    // voices のうち、大きさを変えなかったもの
     int channels = 0;

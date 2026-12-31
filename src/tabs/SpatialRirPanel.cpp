@@ -436,6 +436,7 @@ void SpatialRirPanel::apply()
     if (m_updating) return;
     AcousticOpts::ImageSource s;
     s.hrtf = m_p->acoustic().imageSource.hrtf;
+    s.motion = m_p->acoustic().imageSource.motion;
     s.format = m_format->currentIndex();
     s.maxOrder = m_order->value();
     s.duration_s = m_duration->value();

@@ -52,14 +52,14 @@ static const bool s_keys = [] {
     I18n::reg("phg_ng_none", "群屈折率は求まりません", "no group index");
     I18n::reg("phg_note", "偶・奇は、導波路の中心線に対する %1 の対称性です。導波路は 9 列ごとに繰り返すセルで計算しています。7 列にしたときと平面波を増やしたときの波長の差は最大 %2 %です。",
               "Even and odd refer to the symmetry of %1 about the centre line. The waveguide is repeated every 9 rows; the wavelength changes by at most %2 % with 7 rows or with more plane waves.");
-    I18n::reg("phg_plot_note", "結晶の中を進める波の範囲は波数ごとに違うので、上のギャップの外の波長でも、図の灰色の 2 本の線の間なら閉じ込められます。空気に浮いたスラブでは、緑の破線より左上の光は上下へ漏れます。",
-              "The range of waves the crystal carries depends on the wavenumber, so light outside the gap above is still guided between the two grey lines. In a slab in air, light above and to the left of the green dashed line leaks out vertically.");
+    I18n::reg("phg_plot_note", "結晶の中を進める波の範囲は波数ごとに違うので、上のギャップの外の波長でも、図の灰色の 2 本の線の間なら閉じ込められます。薄い板では、緑の破線より左上の光は上下へ漏れます (線の傾きは、実効屈折率の欄の上下の屈折率の大きいほうで決まります)。",
+              "The range of waves the crystal carries depends on the wavenumber, so light outside the gap above is still guided between the two grey lines. In a slab, light above and to the left of the green dashed line leaks out vertically (its slope follows the larger of the indices above and below the slab entered for the effective index).");
     I18n::reg("phg_limit", "高さ方向に一様な結晶の値です。スラブの上下への漏れと、作製誤差による損失は含みません。",
               "These are values for a crystal that is uniform in height. Leakage out of a slab and loss from fabrication errors are not included.");
     I18n::reg("phg_x", "導波路に沿った波数 ka/2π", "wavenumber along the guide ka/2π");
     I18n::reg("phg_y", "周波数 a/λ", "frequency a/λ");
     I18n::reg("phg_edge", "結晶の中を進む波との境", "edge of the waves in the crystal");
-    I18n::reg("phg_light", "空気の光の線", "light line of air");
+    I18n::reg("phg_light", "板の上下の光の線 (n = %1)", "light line outside the slab (n = %1)");
     I18n::reg("phg_write", "書き込めません: %1", "Cannot write: %1");
     return true;
 }();
@@ -319,12 +319,15 @@ void PhcGuidePanel::showPlot()
             s.label.clear();
         }
     }
-    if (bottom < 0.5) {
+    // 周波数 a/λ = (ka/2π)/n
+    const double clad = std::max(m_p->optical().phcSlabTop, m_p->optical().phcSlabBottom);
+    if (clad > 0.0 && bottom * clad < 0.5) {
         MiniSeries s;
         s.color = QColor("#107C10");
         s.dashed = true;
-        s.label = I18n::tr("phg_light");
-        s.pts = { { bottom, bottom }, { std::min(0.5, top), std::min(0.5, top) } };
+        s.label = I18n::tr("phg_light").arg(QString::number(clad, 'g', 4));
+        const double end = std::min(0.5, top * clad);
+        s.pts = { { bottom * clad, bottom }, { end, end / clad } };
         series.push_back(s);
     }
     m_plot->setLabels(I18n::tr("phg_x"), I18n::tr("phg_y"));

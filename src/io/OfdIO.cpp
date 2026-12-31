@@ -16,6 +16,11 @@
 
 using namespace ofd;
 
+// .ofdx の phc.slab (薄い板の実効屈折率)
+static const std::pair<const char *, double OpticalOpts::*> kPhcSlab[] = {
+    { "n_core", &OpticalOpts::phcSlabCore }, { "n_top", &OpticalOpts::phcSlabTop }, { "n_bottom", &OpticalOpts::phcSlabBottom },
+    { "thickness_nm", &OpticalOpts::phcSlabThick_nm }, { "lambda_nm", &OpticalOpts::phcSlabLambda_nm } };
+
 // ── helpers ─────────────────────────────────────────────────────────────────
 static QString num(double v)            { return QString::number(v, 'g', 10); }
 static QString joinNums(const double *v, int n) {
@@ -1091,6 +1096,11 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         if (o.phcNBack != metaDef.phcNBack) phcObj["n_back"] = o.phcNBack;
         if (o.phcDefectR != metaDef.phcDefectR) phcObj["defect_r_over_a"] = o.phcDefectR;
         if (o.phcLineR != metaDef.phcLineR) phcObj["line_r_over_a"] = o.phcLineR;
+        QJsonObject slab;
+        for (const auto &[key, field] : kPhcSlab)
+            if (o.*field != metaDef.*field) slab[QLatin1String(key)] = o.*field;
+        if (o.phcSlabPol != metaDef.phcSlabPol) slab["polarization"] = o.phcSlabPol;
+        if (!slab.isEmpty()) phcObj["slab"] = slab;
         opt["phc"] = phcObj;
         opt["nf2ff"] = QJsonObject{
             {"surface", o.nfffSurface},
@@ -1227,6 +1237,16 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 { "face_source", s.faceSource }, { "facing_deg", s.facing_deg }, { "probe", s.probe } };
             if (!s.hrtf.isEmpty()) o["hrtf"] = s.hrtf;
             if (s.mixSources) o["mix_sources"] = true;
+            typedef AcousticOpts::ImageSource::Motion Motion;
+            if (!(s.motion == Motion())) {
+                static const char *const kKind[4] = { "still", "around", "swing", "points" };
+                QJsonObject m{ { "kind", kKind[qBound(0, s.motion.kind, 3)] }, { "radius_m", s.motion.radius_m },
+                               { "period_s", s.motion.period_s }, { "height_m", s.motion.height_m }, { "clockwise", s.motion.clockwise } };
+                QJsonArray list;
+                for (const Motion::Point &q : s.motion.points) list.append(QJsonArray{ q.t_s, q.pos[0], q.pos[1], q.pos[2] });
+                if (!list.isEmpty()) m["points"] = list;
+                o["motion"] = m;
+            }
             ac["image_source"] = o;
         }
         if (!(a.sourceDirectivity == AcousticOpts::SourceDirectivity())) {
@@ -2354,6 +2374,12 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.phcDefect = phc.value("defect").toBool(o.phcDefect);
         o.phcDefectR = std::max(0.0, phc.value("defect_r_over_a").toDouble(o.phcDefectR));
         o.phcLineR = std::max(0.0, phc.value("line_r_over_a").toDouble(o.phcLineR));
+        const QJsonObject slab = phc.value("slab").toObject();
+        for (const auto &[key, field] : kPhcSlab) {
+            const double x = slab.value(QLatin1String(key)).toDouble(o.*field);
+            if (x > 0) o.*field = x;
+        }
+        o.phcSlabPol = qBound(0, slab.value("polarization").toInt(o.phcSlabPol), 1);
         const QJsonObject nfff = opt["nf2ff"].toObject();
         o.nfffSurface = qBound(0, nfff.value("surface").toInt(o.nfffSurface), 1);
         o.nfffDistance_lambda =
@@ -2441,6 +2467,21 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.probe = qMax(0, o.value("probe").toInt(s.probe));
             s.hrtf = o.value("hrtf").toString();
             s.mixSources = o.value("mix_sources").toBool(false);
+            if (o.value("motion").isObject()) {
+                typedef AcousticOpts::ImageSource::Motion Motion;
+                static const char *const kKind[4] = { "still", "around", "swing", "points" };
+                const QJsonObject m = o["motion"].toObject();
+                Motion &t = s.motion;
+                for (int k = 0; k < 4; ++k) if (m.value("kind").toString() == QLatin1String(kKind[k])) t.kind = k;
+                t.radius_m = qBound(0.01, m.value("radius_m").toDouble(t.radius_m), 100.0);
+                t.period_s = qBound(0.1, m.value("period_s").toDouble(t.period_s), 3600.0);
+                t.height_m = qBound(-100.0, m.value("height_m").toDouble(t.height_m), 100.0);
+                t.clockwise = m.value("clockwise").toBool(t.clockwise);
+                for (const QJsonValue &v : m.value("points").toArray()) {
+                    const QJsonArray q = v.toArray();
+                    if (q.size() == 4) t.points.append(Motion::Point{ q[0].toDouble(), { q[1].toDouble(), q[2].toDouble(), q[3].toDouble() } });
+                }
+            }
         }
         if (ac.value("source_directivity").isObject()) {
             static const char *const kKind[5] = { "first_order", "piston", "coverage", "line_element", "measured" };

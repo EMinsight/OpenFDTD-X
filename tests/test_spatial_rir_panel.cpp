@@ -21,10 +21,12 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QtMath>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -463,6 +465,111 @@ int main(int argc, char **argv)
         file.close();
         j.rirPath = dir.filePath("none.wav");
         check(!renderAural(j).ok && renderAural(j).error.startsWith("RIR"), "an RIR that is not there is reported");
+    }
+    // ── 動く音源 ──
+    {
+        typedef AcousticOpts::ImageSource::Motion Motion;
+        auto *kind = source.findChild<QComboBox *>("motionKind");
+        auto *points = source.findChild<QPlainTextEdit *>("motionPoints");
+        auto *note = source.findChild<QLabel *>("motionNote");
+        check(kind->currentIndex() == 0 && a.imageSource.motion == Motion() && points->isHidden() && kind->isEnabledTo(&source), "still by default");
+        dry.channels[0].assign(24000, 0.0);
+        for (std::size_t i = 0; i < 24000; ++i) dry.channels[0][i] = 0.05 * std::sin(2 * M_PI * 1000 * double(i) / 48000);
+        acoustics::writeWavFile(in.toStdString(), dry, acoustics::WavSampleFormat::Float32);
+        a.imageSource.format = int(acoustics::SpatialFormat::Binaural);
+        a.imageSource.faceSource = false;
+        a.imageSource.facing_deg = 90;
+        p.touch();
+        const Probe &at = p.probes().first();
+        // 正面 (+y) から右 (+x) へ。0.4 s で 1/4 周
+        kind->setCurrentIndex(Motion::Around);
+        source.findChild<QDoubleSpinBox *>("motionRadius")->setValue(0.2);
+        source.findChild<QDoubleSpinBox *>("motionPeriod")->setValue(1.6);
+        source.findChild<QCheckBox *>("motionClockwise")->setChecked(true);
+        check(a.imageSource.motion.kind == Motion::Around && a.imageSource.motion.radius_m == 0.2 && a.imageSource.motion.clockwise && points->isHidden(),
+              "the controls write to the project");
+        panel->findChild<QSpinBox *>("spatialOrder")->setValue(3);
+        check(a.imageSource.maxOrder == 3 && a.imageSource.motion.kind == Motion::Around, "the other controls keep the motion");
+        SpatialRirJob mj;
+        double q[3] = { 0, 0, 0 };
+        const bool ready = prepareSpatialRir(p, &mj, true) == St::Ok && mj.path;
+        if (ready) mj.path(0.4, q);
+        check(ready && near(q[0], mj.receiver[0] + 0.2, 1e-9) && near(q[1], mj.receiver[1], 1e-9) && near(q[2], mj.receiver[2], 1e-9),
+              "clockwise from the front is to the right");
+        check(prepareSpatialRir(p, &mj) == St::Ok && !mj.path, "the RIR itself stays still");
+        bits->setCurrentIndex(2);
+        render->click();
+        wait(rendering);
+        auto m = QtAcousticAdapter::readWav(wet);
+        const auto level = [&](int ch, double t0, double t1) {
+            double s = 0;
+            const double fs = m.value().sampleRateHz;
+            for (std::size_t i = std::size_t(t0 * fs); i < std::size_t(t1 * fs); ++i) s += std::pow(m.value().channels[std::size_t(ch)][i], 2);
+            return 10 * std::log10(s);
+        };
+        const bool two = m.success() && m.value().channelCount() == 2;
+        std::printf("     right - left: %.1f dB, then %.1f dB\n", two ? level(1, 0.01, 0.04) - level(0, 0.01, 0.04) : 0, two ? level(1, 0.38, 0.42) - level(0, 0.38, 0.42) : 0);
+        check(two && std::fabs(level(1, 0.01, 0.04) - level(0, 0.01, 0.04)) < 3 && level(1, 0.38, 0.42) - level(0, 0.38, 0.42) > 12,
+              "the sound goes from the front to the right ear");
+        check(said->text().contains(I18n::tr("smot_done").section("%1", 0, 0)), "and the message says what moved");
+        // 点を順に
+        kind->setCurrentIndex(Motion::Points);
+        check(!points->isHidden(), "points");
+        render->click();
+        check(said->text() == I18n::tr("smot_none"), "points are needed");
+        points->setPlainText("0 1 1\n");
+        check(note->text() == I18n::tr("smot_line").arg(1) && a.imageSource.motion.points.isEmpty(), "a bad line is named");
+        render->click();
+        check(said->text() == I18n::tr("smot_line").arg(1), "and not rendered");
+        points->setPlainText(QString("0 %1 %2 %3\n1, %4, %2, %3\n").arg(at.x - 0.5).arg(at.y).arg(at.z).arg(at.x + 0.5));
+        check(a.imageSource.motion.points.size() == 2 && note->text() == I18n::tr("smot_note_points"), "spaces or commas");
+        render->click();
+        wait(rendering);
+        check(said->text() == I18n::tr("smot_e_head").arg("0.41"), "a path through the head is refused");
+        points->setPlainText(QString("0 %1 %2 %3\n0.4 -99 %2 %3").arg(at.x - 0.5).arg(at.y).arg(at.z));
+        render->click();
+        wait(rendering);
+        check(said->text().startsWith(I18n::tr("smot_e_room").section("%1", 0, 0)) || said->text().startsWith(I18n::tr("smot_e_fast").section("%1", 0, 0)),
+              "a path out of the room is refused");
+        // 保存
+        const QString file2 = dir.filePath("motion.ofd");
+        QString err;
+        Project back;
+        const AcousticOpts::ImageSource set = a.imageSource;
+        check(p.save(file2, &err) && back.load(file2, &err) && back.acoustic().imageSource == set, "the motion survives a round trip");
+        // 1 番目が動き、2 番目は止まったまま: 別々に鳴らした和と同じ
+        kind->setCurrentIndex(Motion::Swing);
+        p.feeds().append(p.feeds().first());
+        p.feeds().last().x = p.probes().first().x * 0.5;
+        a.multiSource = true;
+        std::vector<double> x(9600);
+        for (std::size_t i = 0; i < x.size(); ++i) x[i] = std::sin(0.05 * double(i));
+        SpatialRirJob both;
+        bool ok = prepareSpatialRir(p, &both, true) == St::Ok && both.sources.size() == 2;
+        both.config.sampleRateHz = 48000;
+        both.config.durationSeconds = 0.1;
+        SpatialRirJob first = both, second = both;
+        first.sources.pop_back();
+        second.sources.erase(second.sources.begin());
+        const MovingRender b = runMovingSource(both, x), f = runMovingSource(first, x);
+        AudioBuffer in2;
+        in2.sampleRateHz = 48000;
+        in2.channels.assign(1, x);
+        const auto s2 = acoustics::ConvolutionEngine().convolve(in2, runSpatialRir(second, false).rir.rir);
+        ok = ok && b.rir.status == St::Ok && f.rir.status == St::Ok && s2.success();
+        for (std::size_t c = 0; ok && c < 2; ++c) for (std::size_t i = 0; i < b.moving.audio.sampleCount(); ++i) {
+            const auto get = [i](const std::vector<double> &v) { return i < v.size() ? v[i] : 0.0; };
+            ok = ok && near(b.moving.audio.channels[c][i], get(f.moving.audio.channels[c]) + get(s2.value().audio.channels[c]), 1e-12);
+        }
+        check(ok, "the other sources stay where they are");
+        p.feeds().removeLast();
+        a.multiSource = false;
+        a.imageSource = AcousticOpts::ImageSource();
+        p.touch();
+        check(kind->currentIndex() == 0, "back to still");
+        // ファイルの RIR を使うときは選べない
+        recv->setCurrentIndex(0);
+        check(recv->currentData().userType() == QMetaType::Int || !kind->isEnabledTo(&source), "not with an RIR from a file");
     }
     p.probes().clear();
     p.operaAcoustic().rirPath.clear();

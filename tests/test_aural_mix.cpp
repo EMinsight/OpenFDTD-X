@@ -155,7 +155,7 @@ int main(int argc, char **argv)
         SpatialRirJob spatial;
         SpatialVoice v;
         v.pos[0] = 0.5; v.pos[1] = 2.5; v.pos[2] = 1.5;
-        check(prepareSpatialRir(p, &spatial, { v }) == SpatialRirStatus::Ok && spatial.sources.size() == 1 && std::fabs(spatial.sources[0].pos[0] - 1.5) < 1e-12,
+        check(prepareSpatialRir(p, &spatial, false, { v }) == SpatialRirStatus::Ok && spatial.sources.size() == 1 && std::fabs(spatial.sources[0].pos[0] - 1.5) < 1e-12,
               "a place in the coordinates of the project");
         AuralRenderJob one, many;
         one.spatial = many.spatial = spatial;
@@ -187,6 +187,32 @@ int main(int argc, char **argv)
         const std::atomic<bool> stop(true);
         many.voices[1].path = w1;
         check(renderAural(many, &stop).status == SpatialRirStatus::Cancelled, "it can be stopped");
+    }
+
+    // ── 「音源の動き」は 1 音源のときだけ。混ぜるときは使わず、そう言う ──
+    {
+        const auto bytes = [&](const char *name) {
+            QFile f(dir.filePath(name));
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const QByteArray before = bytes("mix.wav");
+        auto *motion = tab.findChild<QComboBox *>("motionKind");
+        const QString still = I18n::tr("asrc_mix_still");
+        check(motion && !motion->isEnabled() && !note->text().contains(still), "the motion cannot be set while mixing");
+        a.imageSource.motion.kind = AcousticOpts::ImageSource::Motion::Points;   // 点が無いので、動かすなら断られる設定
+        p.touch();
+        check(note->text().contains(still), "a motion that is not used is mentioned");
+        run();
+        check(said->text().contains(I18n::tr("asrc_mix_done").arg(2).arg("right")) && !before.isEmpty() && bytes("mix.wav") == before,
+              "and the sound is the same as without it");
+        QString err;
+        Project q;
+        const QString file = dir.filePath("both.ofdx");
+        check(OfdxIO::save(file, p, &err) && OfdxIO::load(file, q, &err) && q.acoustic().imageSource == a.imageSource, "both settings are saved together");
+        mix->setChecked(false);
+        check(motion->isEnabled(), "it can be set again for one source");
+        a.imageSource.motion = AcousticOpts::ImageSource::Motion();
+        mix->setChecked(true);
     }
 
     // ── 断る理由は、音源リストの行番号で言う ──

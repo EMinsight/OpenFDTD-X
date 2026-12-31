@@ -2,6 +2,7 @@
 #include "SpatialRirJob.h"
 
 #include "../acoustics/core/AirAbsorption.h"
+#include "../acoustics/core/ConvolutionEngine.h"
 #include "../core/Project.h"
 #include "../core/RoomAcoustics.h"
 #include "../io/SofaIO.h"
@@ -76,6 +77,35 @@ double bearing_deg(const double from[3], const double to[3])
     return std::hypot(dx, dy) > 1e-9 ? qRadiansToDegrees(std::atan2(dy, dx)) : 0.0;
 }
 
+// 動きの設定 → 室の座標での位置
+acoustics::Trajectory motionPath(const AcousticOpts::ImageSource::Motion &m, const double at[3], const double lo[3], double facing_deg)
+{
+    typedef AcousticOpts::ImageSource::Motion Motion;
+    if (m.kind == Motion::Still || (m.kind == Motion::Points && m.points.isEmpty())) return nullptr;
+    if (m.kind == Motion::Points) {
+        QVector<Motion::Point> list = m.points;
+        std::stable_sort(list.begin(), list.end(), [](const Motion::Point &a, const Motion::Point &b) { return a.t_s < b.t_s; });
+        const std::array<double, 3> o = { lo[0], lo[1], lo[2] };
+        return [list, o](double t, double *p) {
+            int i = 0;
+            while (i + 1 < list.size() && list[i + 1].t_s <= t) ++i;
+            const Motion::Point &a = list[i], &b = list[std::min(i + 1, int(list.size()) - 1)];
+            const double u = b.t_s > a.t_s ? qBound(0.0, (t - a.t_s) / (b.t_s - a.t_s), 1.0) : 0.0;
+            for (int k = 0; k < 3; ++k) p[k] = a.pos[k] + u * (b.pos[k] - a.pos[k]) - o[std::size_t(k)];
+        };
+    }
+    const std::array<double, 3> o = { at[0], at[1], at[2] + m.height_m };
+    const double front = qDegreesToRadians(facing_deg), w = 2.0 * M_PI / m.period_s, r = m.radius_m;
+    const bool swing = m.kind == Motion::Swing;
+    const double sign = m.clockwise ? -1.0 : 1.0;
+    return [=](double t, double *p) {
+        const double a = front + (swing ? 0.5 * M_PI * std::sin(w * t) : sign * w * t);
+        p[0] = o[0] + r * std::cos(a);
+        p[1] = o[1] + r * std::sin(a);
+        p[2] = o[2];
+    };
+}
+
 // 頭のファイルを読んで config に入れる。戻り値は SofaProblem (0 = 使える、またはファイルの指定なし)
 int loadHead(HeadChoice *h, acoustics::SpatialRirConfig *config)
 {
@@ -110,7 +140,7 @@ QString spatialFormatTag(acoustics::SpatialFormat f)
     return QString();
 }
 
-SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, const std::vector<SpatialVoice> &voices)
+SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool moving, const std::vector<SpatialVoice> &voices)
 {
     using namespace acoustics;
     typedef SpatialRirStatus St;
@@ -173,7 +203,8 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, const s
     c.maxOrder = o.maxOrder > 0 ? o.maxOrder : -1;
     c.durationSeconds = o.duration_s;
     if (c.format == SpatialFormat::Binaural) {
-        for (std::size_t i = 0; i < job->sources.size(); ++i) {
+        const bool moves = moving && o.motion.kind != AcousticOpts::ImageSource::Motion::Still;
+        for (std::size_t i = moves ? 1 : 0; i < job->sources.size(); ++i) {
             double d2 = 0.0;
             for (int k = 0; k < 3; ++k) d2 += std::pow(job->sources[i].pos[k] - job->receiver[k], 2);
             if (std::sqrt(d2) > c.head.radius * kNearestRadii) continue;
@@ -182,6 +213,7 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, const s
         }
     }
     c.facing_deg = o.faceSource ? bearing_deg(job->receiver, job->sources[0].pos) : o.facing_deg;
+    if (moving) job->path = motionPath(o.motion, job->receiver, lo, c.facing_deg);
     return St::Ok;
 }
 
@@ -322,6 +354,64 @@ SpatialRirResult runSpatialRir(const SpatialRirJob &job, bool metrics, const std
     }
     if (progress) progress(1.0);
     out.status = St::Ok;
+    return out;
+}
+
+MovingRender runMovingSource(const SpatialRirJob &job, const std::vector<double> &dry, const std::atomic<bool> *cancel,
+                             const std::function<void(double)> &progress)
+{
+    using namespace acoustics;
+    typedef SpatialRirStatus St;
+    MovingRender out;
+    SpatialRirResult &r = out.rir;
+    r.job = job;
+    MovingConfig c;
+    const bool ears = job.config.format == SpatialFormat::Binaural;
+    // 道筋が使えなければ、計算の前にそう返す
+    const double seconds = double(dry.size()) / job.config.sampleRateHz;
+    out.moving.motion = checkMotion(job.room, job.receiver, job.path, seconds, ears ? job.config.head.radius : 0.0);
+    if (out.moving.motion.problem != MotionProblem::None || dry.empty() || dry.size() > kMovingMaxSamples) {
+        r.status = St::BadInput;
+        return out;
+    }
+    if (ears) {
+        r.job.number = loadHead(&r.job.head, &r.job.config);
+        if (r.job.number) { r.status = St::BadHead; return out; }
+    }
+    c.rir = r.job.config;
+    const std::vector<IsmSource> still(job.sources.begin() + 1, job.sources.end());
+    const auto part = [&](double from, double width) {
+        return [&, from, width](double q) {
+            if (progress) progress(from + width * q);
+            return !(cancel && *cancel);
+        };
+    };
+    const auto failed = [&] { r.status = cancel && *cancel ? St::Cancelled : St::BadInput; return out; };
+    const double share = still.empty() ? 1.0 : 0.8;
+    AcousticResult<MovingAudio> m = renderMovingSource(job.room, job.sources[0], job.path, job.receiver, dry, c, part(0.0, share));
+    if (!m.success()) return failed();
+    out.moving = std::move(m.value());
+    r.rir = out.moving.tail;
+    r.rir.nearestMeters = out.moving.motion.nearest;
+    if (!still.empty()) {
+        const AcousticResult<SpatialRir> h = renderSpatialRir(job.room, still, job.receiver, c.rir, part(share, 1.0 - share));
+        if (!h.success()) return failed();
+        AudioBuffer in;
+        in.sampleRateHz = c.rir.sampleRateHz;
+        in.channels.assign(1, dry);
+        const AcousticResult<ConvolvedAudio> y = ConvolutionEngine().convolve(in, h.value().rir);
+        if (!y.success()) return failed();
+        AudioBuffer &to = out.moving.audio;
+        const std::size_t n = std::max(to.sampleCount(), y.value().audio.sampleCount());
+        for (std::size_t ch = 0; ch < to.channelCount(); ++ch) {
+            to.channels[ch].resize(n, 0.0);
+            const std::vector<double> &add = y.value().audio.channels[ch];
+            for (std::size_t i = 0; i < add.size(); ++i) to.channels[ch][i] += add[i];
+        }
+        r.rir.shortened = r.rir.shortened || h.value().shortened;
+        r.rir.nearestMeters = std::min(r.rir.nearestMeters, h.value().nearestMeters);
+    }
+    r.status = St::Ok;
     return out;
 }
 

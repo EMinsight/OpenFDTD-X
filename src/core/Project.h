@@ -252,6 +252,10 @@ struct OpticalOpts {
     bool    phcDefect = false;       // 同上 (欠陥モード)
     double  phcDefectR = 0.0;        // 欠陥の円の半径 r/a (0 = 抜く)
     double  phcLineR = 0.0;          // 導波路にする 1 列の円の半径 r/a (0 = 抜く)
+    // 薄い板の実効屈折率を求めるための板 (結晶の計算には上の phcNCircle / phcNBack を使う)
+    double  phcSlabCore = 3.476, phcSlabTop = 1.0, phcSlabBottom = 1.0;   // 屈折率
+    double  phcSlabThick_nm = 220.0, phcSlabLambda_nm = 1550.0;
+    int     phcSlabPol = 0;          // 0 = H 偏光 (板の TE)、1 = E 偏光 (TM)
     // 近接場/遠方場変換 (ofd_post 連携は未実装 — 設定の保存のみ)
     int     nfffSurface = 0;               // 変換面 0=直方体 1=球面
     double  nfffDistance_lambda = 1000.0;  // 観測距離 [λ]
@@ -818,8 +822,25 @@ struct AcousticOpts {
         int    probe = 0;           // probes() の 0 起点
         bool   mixSources = false;  // 可聴化で、音源リストの信号をそれぞれの位置から同時に鳴らす。真のときだけ書く
         QString hrtf;               // 測定した頭 (SOFA ファイル)。空なら剛な球。空でないときだけ書く
+        // 可聴化の書き出しで、1 番目の音源を動かす ("motion" — 既定のままなら書かない)。角度は受音点の正面から
+        struct Motion {
+            enum Kind { Still, Around, Swing, Points };
+            struct Point {                  // 音の始まりからの時刻と、プロジェクトの座標
+                double t_s = 0.0, pos[3] = { 0.0, 0.0, 0.0 };
+                bool operator==(const Point &o) const { return t_s == o.t_s && pos[0] == o.pos[0] && pos[1] == o.pos[1] && pos[2] == o.pos[2]; }
+            };
+            int    kind = Still;
+            double radius_m = 0.3, period_s = 8.0, height_m = 0.0;     // Around・Swing。height は受音点からの高さ
+            bool   clockwise = false;       // Around: 上から見て
+            QVector<Point> points;          // Points: 時刻の順。間は直線
+            bool operator==(const Motion &o) const {
+                return kind == o.kind && radius_m == o.radius_m && period_s == o.period_s && height_m == o.height_m
+                    && clockwise == o.clockwise && points == o.points;
+            }
+        };
+        Motion motion;
         bool operator==(const ImageSource &o) const {
-            return mixSources == o.mixSources && hrtf == o.hrtf && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
+            return mixSources == o.mixSources && hrtf == o.hrtf && motion == o.motion && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
                 && faceSource == o.faceSource && facing_deg == o.facing_deg && probe == o.probe;
         }
     };

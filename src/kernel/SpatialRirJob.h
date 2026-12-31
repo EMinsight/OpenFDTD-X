@@ -10,6 +10,7 @@
 #include <functional>
 #include <vector>
 
+#include "../acoustics/core/MovingSource.h"
 #include "../acoustics/core/RirAnalyzer.h"
 #include "../acoustics/core/SpatialRir.h"
 #include "../core/Project.h"
@@ -32,6 +33,7 @@ struct SpatialRirJob {
     int    objects = 0;            // 計算に入らない室内の物の数
     int    number = 0;             // エラーになった音源・受音点の番号 (1 起点)。BadHead なら SofaProblem
     HeadChoice head;
+    acoustics::Trajectory path;    // 1 番目の音源の動き。空なら止まっている
     double predictedRt[6] = { 0, 0, 0, 0, 0, 0 };   // 面の吸音率から Eyring の式 [s]
 };
 
@@ -45,8 +47,10 @@ struct SpatialVoice {
     double pos[3] = { 0, 0, 0 };
     AcousticOpts::FeedDrive drive;
 };
+// moving = true なら、動きの設定 (image_source.motion) を path に入れる。
 // voices が空なら feeds() を使う。job->number は voices の並びの番号 (1 起点)
-SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, const std::vector<SpatialVoice> &voices = {});
+SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool moving = false,
+                                   const std::vector<SpatialVoice> &voices = {});
 
 struct SpatialRirResult {
     SpatialRirStatus status = SpatialRirStatus::Failed;
@@ -59,6 +63,14 @@ struct SpatialRirResult {
 };
 SpatialRirResult runSpatialRir(const SpatialRirJob &job, bool metrics, const std::atomic<bool> *cancel = nullptr,
                                const std::function<void(double)> &progress = nullptr);
+
+// job.path で動く 1 番目の音源と、止まっているほかの音源で、乾いた音 (job.config.sampleRateHz、1 チャネル) を鳴らす
+struct MovingRender {
+    SpatialRirResult rir;          // 状態・頭・残りの響き。nearestMeters は動きの中で最も近い距離
+    acoustics::MovingAudio moving;
+};
+MovingRender runMovingSource(const SpatialRirJob &job, const std::vector<double> &dry, const std::atomic<bool> *cancel = nullptr,
+                             const std::function<void(double)> &progress = nullptr);
 
 // 計算の入力を文字列にしたもの。変わったら結果は古い
 QString spatialInputKey(const acoustics::ShoeboxRoom &room, const std::vector<acoustics::IsmSource> &sources);
