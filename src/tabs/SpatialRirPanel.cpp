@@ -47,11 +47,14 @@ const bool s_i18n = [] {
     I18n::reg("srir_f_amb", "Ambisonics %1 次 (AmbiX、%2ch)", "Ambisonics order %1 (AmbiX, %2ch)");
     I18n::reg("srir_format_tip",
         "両耳は、下の「頭」で計算します。初めは半径 8.75 cm の剛な球です。球では、左右の時間差と音の大きさの差は入りますが、耳介が"
-        "無いので、上下と前後は聞き分けにくくなります。\n"
+        "無いので、上下と前後は聞き分けにくくなります。受音点は頭の中心です。2.5 m までの音源は、距離による左右の差の変化も"
+        "入ります (耳元の音など)。その場合は「1 番目の音源を向く」を外して、正面を決めてください。\n"
         "Ambisonics はチャネルの順が ACN、規格化が SN3D (AmbiX) です。\n"
         "5.1ch と 22.2ch は、隣り合うスピーカーで挟んで鳴らします (VBAP)。LFE は無音です。",
         "Binaural uses the head chosen below, at first a rigid sphere of 8.75 cm radius. The sphere gives the time and level differences "
-        "between the ears, but without the outer ear up/down and front/back are hard to tell apart.\n"
+        "between the ears, but without the outer ear up/down and front/back are hard to tell apart. The receiver is the centre of the head. "
+        "For sources up to 2.5 m the change of the difference between the ears with distance is included (whispering, for example); "
+        "then clear \"towards the first source\" and set the facing yourself.\n"
         "Ambisonics uses ACN channel order and SN3D normalisation (AmbiX).\n"
         "5.1 and 22.2 pan between neighbouring loudspeakers (VBAP). The LFE channels are silent.");
     I18n::reg("srir_head", "頭 (両耳と IACC)", "Head (binaural and IACC)");
@@ -128,6 +131,17 @@ const bool s_i18n = [] {
               "The absorption table has no usable row (enabled, with an area above 0).");
     I18n::reg("srir_e_dir", "音源 #%1 の指向性か向きが正しくありません。音響ソルバ連携タブの feed 表で直してください。",
               "The directivity or aim of source #%1 is not valid. Fix it in the feed table of the Acoustic Solver tab.");
+    I18n::reg("srir_e_inhead",
+              "音源 #%1 が頭の中にあります。受音点は頭の中心 (両耳の中央) です。中心から 9.2 cm より離してください。",
+              "Source #%1 is inside the head. The receiver is the centre of the head, between the ears. Keep the source more than "
+              "9.2 cm away from it.");
+    I18n::reg("srir_w_near",
+        "音源が頭の中心から %1 cm にあるので、近い音源の式で計算しました (近いほど左右の差が大きくなります)。"
+        "耳介に触れる音や、耳のすぐそばでの耳介の細かい影響は再現できません。",
+        "A source is %1 cm from the centre of the head, so the formula for near sources was used (the closer, the larger the difference "
+        "between the ears). Sounds touching the outer ear, and its fine effects at very short range, are not reproduced.");
+    I18n::reg("srir_w_near_m", "測定の距離 (%1 m) との差は、剛な球での比を掛けて補っています。",
+              "The difference from the measuring distance (%1 m) is made up with the ratio for a rigid sphere.");
     I18n::reg("srir_e_input", "計算できない設定です。", "These settings cannot be computed.");
     I18n::reg("srir_e_cancel", "中止しました。", "Stopped.");
     I18n::reg("srir_e_failed", "計算できませんでした (メモリ不足の可能性があります)。", "The calculation failed (possibly out of memory).");
@@ -204,6 +218,7 @@ QString SpatialRirPanel::statusText(SpatialRirStatus s, int number)
     case SpatialRirStatus::BadDirectivity:  return I18n::tr("srir_e_dir").arg(number);
     case SpatialRirStatus::BadInput:        return I18n::tr("srir_e_input");
     case SpatialRirStatus::BadHead:         return I18n::tr(("srir_h_e" + std::to_string(qBound(1, number, 7))).c_str());
+    case SpatialRirStatus::SourceInHead:    return I18n::tr("srir_e_inhead").arg(number);
     case SpatialRirStatus::Cancelled:       return I18n::tr("srir_e_cancel");
     case SpatialRirStatus::Failed:          return I18n::tr("srir_e_failed");
     }
@@ -216,6 +231,10 @@ QString SpatialRirPanel::warnings(const SpatialRirResult &r)
     if (r.rir.shortened) w << I18n::tr("srir_w_short").arg(num(r.rir.rir.durationSeconds(), 2));
     if (r.job.objects > 0) w << I18n::tr("srir_w_objects").arg(r.job.objects);
     w << headNotes(r.job.head);
+    if (r.job.config.format == acoustics::SpatialFormat::Binaural && r.rir.nearestMeters < 1.0) {
+        w << I18n::tr("srir_w_near").arg(num(100.0 * r.rir.nearestMeters, 1));
+        if (r.job.head.distance_m > 0.0) w << I18n::tr("srir_w_near_m").arg(num(r.job.head.distance_m, 2));
+    }
     return w.join(QLatin1Char('\n'));
 }
 

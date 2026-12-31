@@ -474,5 +474,35 @@ int main(int argc, char **argv)
     emit p.loaded();
     check(panel->findChild<QComboBox *>("spatialFormat")->currentIndex() == 1, "a new project resets the section");
     std::printf("%d failures\n", g_failures);
+    {   // 耳元の音源 (両耳)。正面は +x なので、+y の音源は左
+        Project n;
+        n.setActiveDomain(Domain::Acoustic);
+        for (int k = 0; k < 3; ++k) { n.mesh(k).nodes = { 0, 4 }; n.mesh(k).divs = { 10 }; }
+        Feed f;
+        f.x = 2; f.y = 2.15; f.z = 1.5;
+        Probe r;
+        r.x = 2; r.y = 2; r.z = 1.5;
+        n.feeds() = { f };
+        n.probes() = { r };
+        AcousticOpts &o = n.acoustic();
+        o.absorption = { row(AbsorptionRow::Other, 96, 0.5) };
+        o.imageSource.format = int(acoustics::SpatialFormat::Binaural);
+        o.imageSource.faceSource = false;
+        o.imageSource.facing_deg = 0;
+        o.imageSource.duration_s = 0.1;
+        SpatialRirJob j;
+        check(prepareSpatialRir(n, &j) == SpatialRirStatus::Ok, "a source 15 cm from the centre of the head");
+        const SpatialRirResult q = runSpatialRir(j, false);
+        double e[2] = { 0, 0 };
+        for (int c = 0; c < 2 && q.status == SpatialRirStatus::Ok; ++c)
+            for (std::size_t i = 0; i < 200; ++i) e[c] += std::pow(q.rir.rir.channels[std::size_t(c)][i], 2);
+        check(10 * std::log10(e[0] / e[1]) > 15.0, "is much louder in the near ear");
+        check(near(q.rir.nearestMeters, 0.15, 1e-9) && SpatialRirPanel::warnings(q).contains("15.0 cm"), "and the panel says how near it is");
+        n.feeds()[0].y = 2.05;
+        check(prepareSpatialRir(n, &j) == SpatialRirStatus::SourceInHead && j.number == 1
+              && !SpatialRirPanel::statusText(SpatialRirStatus::SourceInHead, 1).isEmpty(), "a source inside the head is refused");
+        o.imageSource.format = int(acoustics::SpatialFormat::Mono);
+        check(prepareSpatialRir(n, &j) == SpatialRirStatus::Ok, "but not without a head");
+    }
     return g_failures;
 }

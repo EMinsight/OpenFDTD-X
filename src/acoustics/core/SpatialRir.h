@@ -3,6 +3,8 @@
 //
 //   モノラル     全部の経路の和
 //   両耳         剛な球の頭 (SphericalHead) か、測定した頭 (MeasuredHead)。経路ごとに、耳への向きに応じた時間差と音色
+//                頭の中心から 2.5 m までの音源と鏡像は点音源の厳密解 (測定した頭には、球での比を掛ける)。
+//                それより遠ければ平面波とみなす。頭で跳ね返った音が壁へ戻る分は入らない
 //   Ambisonics   ACN の順・SN3D の規格化 (AmbiX)。1〜3 次
 //   5.1ch        ITU-R BS.775 の配置 (0, ±30, ±110°)。隣り合う 2 本で挟む (2 次元の VBAP)。
 //                上下の向きは水平に倒す。LFE は無音
@@ -35,6 +37,9 @@ enum class SpatialFormat { Mono, Binaural, Ambisonics1, Ambisonics2, Ambisonics3
 // ファイルに並ぶ順のチャネルの名前
 std::vector<std::string> spatialChannelNames(SpatialFormat f);
 
+// 音源は、頭の中心から半径のこの倍より離れていること (両耳のとき)。球なら表面から 4 mm
+constexpr double kNearestRadii = 1.05;
+
 struct SpatialRirConfig {
     double sampleRateHz;          // 32000 以上
     SpatialFormat format;
@@ -52,8 +57,9 @@ struct SpatialRir {
     std::size_t paths;
     int    maxOrder;              // 入った反射の最大の回数
     double directSeconds;         // 最初の音源の直接音の時刻 (受音点の中心)
+    double nearestMeters;         // 最も近い音源と受音点の距離
     bool   shortened;             // 経路の数か記憶の上限で、頼まれた長さより短くした
-    SpatialRir() : paths(0), maxOrder(0), directSeconds(0.0), shortened(false) {}
+    SpatialRir() : paths(0), maxOrder(0), directSeconds(0.0), nearestMeters(1e300), shortened(false) {}
 };
 
 // 壁の散乱 (room.scatter、面ごと) は、反射のたびにその面の 1 − s だけを鏡面反射に残し、減った分のエネルギーを

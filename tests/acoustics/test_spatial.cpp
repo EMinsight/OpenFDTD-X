@@ -208,6 +208,90 @@ void testHead()
     CHECK(l[1] > 0.9 && r[1] < -0.9 && l[0] < 0 && l[0] == r[0] && l[2] == 0);
 }
 
+// 近い点音源の、球の表面の音圧
+void testNearHead()
+{
+    const SphericalHead h;
+    const double a = h.radius;
+    double worst = 0;
+    // 遠ければ平面波
+    for (double f : { 100.0, 1000.0, 8000.0, 20000.0 }) for (double mu : { 1.0, 0.3, -0.6, -1.0 })
+        worst = std::max(worst, std::abs(h.response(f, mu, 5000.0) - h.response(f, mu)));
+    CHECK(worst < 2e-3);
+    // 0 Hz の極限は閉じた式 (t = a/r、s = √(1 − 2tμ + t²)): 2/s − ln((s + t − μ)/(1 − μ))/t
+    worst = 0;
+    for (double t : { 0.1, 0.5, 0.8, 0.95 }) for (double mu : { 0.99, 0.5, 0.0, -0.5, -1.0 }) {
+        const double s = std::sqrt(1 - 2 * t * mu + t * t), want = 2 / s - std::log((s + t - mu) / (1 - mu)) / t;
+        worst = std::max(worst, std::fabs(std::abs(h.response(0, mu, a / t)) / want - 1));
+    }
+    std::printf("near head, static: %.1e\n", worst);
+    CHECK(worst < 1e-6);
+    // 高い音で正面から: 距離 r − a の壁で 2 倍
+    CHECK_REL(std::abs(h.response(40000, 1, 2 * a)), 2 * 2.0, 0.02);
+    // 剛な表面の積分方程式: 球の中の点では、音源の音と表面の音圧が作る音が打ち消し合う。
+    // 音源と点を z 軸に置く。∮ p ∂G/∂n dS = −(音源の音)、G = e^{−jkR}/(4πR)
+    worst = 0;
+    for (double f : { 200.0, 1500.0, 5000.0 }) for (double r : { 1.15 * a, 2 * a, 6 * a }) for (double y : { 0.0, 0.5 * a, -0.6 * a }) {
+        const double k = 2 * kPi * f / h.soundSpeed;
+        const int n = 6000;
+        C sum(0, 0);
+        for (int i = 0; i < n; ++i) {
+            const double mu = -1 + (i + 0.5) * 2 / n, R = std::sqrt(a * a + y * y - 2 * a * y * mu);
+            const C p = h.response(f, mu, r) * std::polar(1 / r, -k * r);
+            const C slope = -(C(0, k) + 1 / R) * std::polar(1 / (4 * kPi * R), -k * R) * (a - y * mu) / R;
+            sum += p * slope * 2.0 * kPi * a * a * 2.0 / double(n);
+        }
+        const C direct = std::polar(1 / (r - y), -k * (r - y));
+        worst = std::max(worst, std::abs(sum + direct) / std::abs(direct));
+    }
+    std::printf("near head, null field inside: %.1e\n", worst);
+    CHECK(worst < 1e-3);
+    // 波面の時刻: 遠ければ平面波、見える所は直線、陰は接線と円弧。境目でつながる
+    CHECK_NEAR(h.arrival(0.4, 1e5), h.arrival(0.4), 1e-9);
+    CHECK_NEAR(h.arrival(-0.4, 1e5), h.arrival(-0.4), 1e-9);
+    CHECK_REL(h.arrival(1, 0.2), -a / 343, 1e-12);
+    CHECK_NEAR(h.arrival(a / 0.2 + 1e-9, 0.2), h.arrival(a / 0.2 - 1e-9, 0.2), 1e-10);
+    CHECK_REL(h.arrival(-1, 0.2), (std::sqrt(0.04 - a * a) + a * (kPi - std::acos(a / 0.2)) - 0.2) / 343, 1e-12);
+}
+
+// 耳元の音源を室の計算に通す
+void testNearRender()
+{
+    ShoeboxRoom dead;
+    for (int k = 0; k < 3; ++k) dead.size[k] = 10;
+    for (int w = 0; w < 6; ++w) for (int b = 0; b < kIsmBands; ++b) dead.alpha[w][b] = 1;
+    const double mid[3] = { 5, 5, 5 };
+    SpatialRirConfig q;
+    q.format = SpatialFormat::Binaural;
+    q.maxOrder = 0;
+    q.durationSeconds = 0.03;
+    q.facing_deg = 40;
+    double ear[2][3];
+    q.head.earDirection(0, ear[0]);
+    q.head.earDirection(1, ear[1]);
+    for (double r : { 0.095, 0.12, 0.2, 0.5, 1.5 }) for (double late : { 0.0, 0.002 }) {
+        double worst = 0;
+        for (double az = 0; az < 360; az += 30) {
+            std::vector<IsmSource> one(1);
+            const double rad = az * kPi / 180, turn = rad + 40 * kPi / 180, d[3] = { std::cos(rad) * 0.8, std::sin(rad) * 0.8, 0.6 };
+            one[0].delaySeconds = late;
+            one[0].pos[0] = 5 + r * 0.8 * std::cos(turn);
+            one[0].pos[1] = 5 + r * 0.8 * std::sin(turn);
+            one[0].pos[2] = 5 + r * 0.6;
+            const AcousticResult<SpatialRir> x = renderSpatialRir(dead, one, mid, q);
+            CHECK_NEAR(x.value().nearestMeters, r, 1e-9);
+            for (std::size_t e = 0; e < 2; ++e) for (double hz : { 125.0, 1000.0, 4000.0, 10000.0 }) {
+                const C want = q.head.response(hz, dot3(d, ear[e]), r) / r * std::polar(1.0, -2 * kPi * hz * (r / 343.0 + late));
+                const C other = q.head.response(hz, dot3(d, ear[1 - e]), r) / r;
+                worst = std::max(worst, std::abs(transfer(x.value().rir.channels[e], hz, 48000) - want) / std::max(std::abs(want), std::abs(other)));
+            }
+        }
+        std::printf("near source at %.3f m, delay %g s: %.4f\n", r, late, worst);
+        // 耳に数 cm では、時刻 0 より前にはみ出す波形の裾が切れる。発火を遅らせれば切れない
+        CHECK(worst < (late > 0 ? 0.005 : r < 0.1 ? 0.15 : r < 0.15 ? 0.04 : 0.01));
+    }
+}
+
 void testAmbisonics()
 {
     unsigned seed = 5;
@@ -682,6 +766,8 @@ int main()
     testModes();
     testReflections();
     testHead();
+    testNearHead();
+    testNearRender();
     testAmbisonics();
     testSpeakers();
     testRender();

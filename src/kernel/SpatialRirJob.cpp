@@ -88,6 +88,7 @@ int loadHead(HeadChoice *h, acoustics::SpatialRirConfig *config)
     config->measured = table.value();
     h->directions = int(table.value()->directions());
     h->skipped = head.skipped;
+    h->distance_m = head.distance_m;
     h->gap_deg = table.value()->widestGap_deg();
     return 0;
 }
@@ -165,6 +166,15 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job)
     c.format = SpatialFormat(qBound(0, o.format, int(SpatialFormat::Surround222)));
     c.maxOrder = o.maxOrder > 0 ? o.maxOrder : -1;
     c.durationSeconds = o.duration_s;
+    if (c.format == SpatialFormat::Binaural) {
+        for (std::size_t i = 0; i < job->sources.size(); ++i) {
+            double d2 = 0.0;
+            for (int k = 0; k < 3; ++k) d2 += std::pow(job->sources[i].pos[k] - job->receiver[k], 2);
+            if (std::sqrt(d2) > c.head.radius * kNearestRadii) continue;
+            job->number = int(i) + 1;
+            return St::SourceInHead;
+        }
+    }
     c.facing_deg = o.faceSource ? bearing_deg(job->receiver, job->sources[0].pos) : o.facing_deg;
     return St::Ok;
 }
