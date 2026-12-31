@@ -40,10 +40,19 @@ std::vector<std::string> spatialChannelNames(SpatialFormat f);
 // 音源は、頭の中心から半径のこの倍より離れていること (両耳のとき)。球なら表面から 4 mm
 constexpr double kNearestRadii = 1.05;
 
+// 頭の向き [°]。左右 (上から見て反時計回りが正)、上下 (上が正)、傾き (右の耳が下がる向きが正) の順に回す
+struct HeadPose {
+    double yaw, pitch, roll;
+    HeadPose(double yaw_deg = 0.0, double pitch_deg = 0.0, double roll_deg = 0.0) : yaw(yaw_deg), pitch(pitch_deg), roll(roll_deg) {}
+};
+// 室の座標の向き → 頭から見た向き (x = 正面、y = 左、z = 頭の上)
+void toHead(const double from[3], const HeadPose &pose, double out[3]);
+
 struct SpatialRirConfig {
     double sampleRateHz;          // 32000 以上
     SpatialFormat format;
-    double facing_deg;            // 正面の方位 (x 軸から反時計回り)。傾きは水平
+    double facing_deg;            // 正面の方位 (x 軸から反時計回り)
+    double pitch_deg, roll_deg;   // 上下の向きと傾き (HeadPose と同じ)。0 で水平
     SphericalHead head;           // 音速は室の値を使う
     std::shared_ptr<const MeasuredHead> measured;   // あれば head の代わりに使う (サンプリング周波数は同じこと)
     int    maxOrder;              // < 0 なら回数で切らない

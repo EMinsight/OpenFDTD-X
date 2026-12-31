@@ -238,6 +238,17 @@ void toHead(const double from[3], double facing_deg, double out[3])
 
 } // namespace
 
+void toHead(const double from[3], const HeadPose &p, double out[3])
+{
+    toHead(from, p.yaw, out);
+    if (p.pitch == 0.0 && p.roll == 0.0) return;
+    const double c = std::cos(p.pitch * kDeg), s = std::sin(p.pitch * kDeg), cr = std::cos(p.roll * kDeg), sr = std::sin(p.roll * kDeg);
+    const double x = out[0], y = out[1], z = c * out[2] - s * x;
+    out[0] = c * x + s * out[2];
+    out[1] = cr * y + sr * z;
+    out[2] = cr * z - sr * y;
+}
+
 std::vector<std::string> spatialChannelNames(SpatialFormat f)
 {
     if (f == SpatialFormat::Mono) return { "M" };
@@ -252,7 +263,7 @@ std::vector<std::string> spatialChannelNames(SpatialFormat f)
 }
 
 SpatialRirConfig::SpatialRirConfig()
-    : sampleRateHz(48000.0), format(SpatialFormat::Mono), facing_deg(0.0), head(), measured(), maxOrder(-1), skipOrder(-1),
+    : sampleRateHz(48000.0), format(SpatialFormat::Mono), facing_deg(0.0), pitch_deg(0.0), roll_deg(0.0), head(), measured(), maxOrder(-1), skipOrder(-1),
       durationSeconds(0.0), maxPaths(3000000)
 {
 }
@@ -454,7 +465,7 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
 {
     typedef AcousticResult<SpatialRir> R;
     const double fs = c.sampleRateHz;
-    if (!(fs >= 32000.0) || !(fs <= 400000.0) || sources.empty() || !std::isfinite(c.facing_deg)
+    if (!(fs >= 32000.0) || !(fs <= 400000.0) || sources.empty() || !std::isfinite(c.facing_deg) || !std::isfinite(c.pitch_deg) || !std::isfinite(c.roll_deg)
         || !(c.durationSeconds >= 0.0) || !(c.durationSeconds <= 60.0) || !(c.head.radius > 0.0)
         || !(c.head.radius < 1.0) || c.maxPaths == 0 || (c.measured && c.measured->sampleRateHz() != fs))
         return R::error(AcousticErrorCode::InvalidArgument, "spatial rir: bad settings");
@@ -587,7 +598,7 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
     // 受音点に時刻 t (その経路の音)・向き from で届く音を足す。distance = 点音源か鏡像の距離 (散乱した音は 0)
     const auto arrive = [&](double t, const double from[3], const double *g, double distance) {
         double d[3];
-        toHead(from, c.facing_deg, d);
+        toHead(from, HeadPose(c.facing_deg, c.pitch_deg, c.roll_deg), d);
         if (ears && distance < kNearMeters && distance > head.radius * kNearestRadii) {
             placeNear(t, d, distance, g);
             return;

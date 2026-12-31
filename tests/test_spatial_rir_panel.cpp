@@ -7,6 +7,7 @@
 #include "io/H5Reader.h"
 #include "io/SofaIO.h"
 #include "kernel/SpatialRirJob.h"
+#include "tabs/SourceMotionBox.h"
 #include "tabs/AcousticSourceTab.h"
 #include "tabs/AcousticTab.h"
 #include "tabs/AuralRender.h"
@@ -571,7 +572,7 @@ int main(int argc, char **argv)
         check(shaken.headTurns && shaken.turn_deg == 90 && shaken.turnPeriod_s == 2 && shaken.facesListener, "the head has its own controls");
         check(p.save(file2, &err) && back.load(file2, &err) && back.acoustic().imageSource.motion == shaken, "and they are saved");
         SpatialRirJob turned;
-        ok = prepareSpatialRir(p, &turned, true) == St::Ok && turned.turn && turned.facesListener && near(turned.turn(0.5), 180, 1e-9) && near(turned.turn(0), 90, 1e-9);
+        ok = prepareSpatialRir(p, &turned, true) == St::Ok && turned.turn && turned.facesListener && near(turned.turn(0.5).yaw, 180, 1e-9) && near(turned.turn(0).yaw, 90, 1e-9);
         check(ok, "first to the left");
         turned.config.sampleRateHz = 48000;
         turned.config.durationSeconds = 0.1;
@@ -595,6 +596,38 @@ int main(int argc, char **argv)
         wait(rendering);
         check(said->text().contains(I18n::tr("smot_done_turn").section("%1", 0, 0)) && !said->text().contains(I18n::tr("smot_done").section("%1", 0, 0)),
               "a still source can be rendered for a turning head");
+        // 向きを順にたどる。書いても、記録のファイルから読んでもよい
+        auto *how = source.findChild<QComboBox *>("motionTurnKind");
+        auto *poses = source.findChild<QPlainTextEdit *>("motionHeadPoints");
+        auto *headNote = source.findChild<QLabel *>("motionHeadNote");
+        auto *box = source.findChild<SourceMotionBox *>();
+        check(poses->isHidden() && !a.imageSource.motion.headListed, "a sweep by default");
+        how->setCurrentIndex(1);
+        check(!poses->isHidden() && box->problem() == I18n::tr("smot_head_none"), "a list has to be given");
+        render->click();
+        check(said->text() == I18n::tr("smot_head_none"), "and the render says so");
+        poses->setPlainText("0 10\n1 20 95");
+        check(headNote->text() == I18n::tr("smot_head_line").arg(2) && a.imageSource.motion.headPoints.isEmpty(), "a nod over 90 degrees is refused");
+        poses->setPlainText("0 170\n1, -170, 20, -30\n");
+        check(a.imageSource.motion.headPoints.size() == 2 && box->problem().isEmpty(), "two to four numbers");
+        SpatialRirJob led;
+        ok = prepareSpatialRir(p, &led, true) == St::Ok && led.turn;
+        const acoustics::HeadPose half = ok ? led.turn(0.5) : acoustics::HeadPose(), end = ok ? led.turn(9) : acoustics::HeadPose();
+        const double front = led.config.facing_deg;
+        check(ok && near(half.yaw, front + 180, 1e-9) && near(half.pitch, 10, 1e-9) && near(half.roll, -15, 1e-9), "the shorter way across the back");
+        check(ok && near(std::remainder(end.yaw - front + 170, 360), 0, 1e-9) && near(end.pitch, 20, 1e-9), "it stays at the last direction");
+        const Motion listed = a.imageSource.motion;
+        check(p.save(file2, &err) && back.load(file2, &err) && back.acoustic().imageSource.motion == listed, "the list is saved");
+        const QString track = dir.filePath("track.csv");
+        const auto put = [&](const QByteArray &text) { QFile f(track); return f.open(QIODevice::WriteOnly) && f.write(text) == text.size(); };
+        check(put("\xEF\xBB\xBFtime,yaw,pitch,roll\r\n0.00,1.5,0,0\r\n0.01,2.5,-3,4\r\n") && box->readHead(track).isEmpty() && a.imageSource.motion.headPoints.size() == 2
+                  && a.imageSource.motion.headPoints[1].roll == 4, "a record with column names");
+        const Motion kept = a.imageSource.motion;
+        check(put("time,yaw\n0,1\nx,2\n") && box->readHead(track) == I18n::tr("smot_head_line").arg(3) && a.imageSource.motion == kept, "a bad record changes nothing");
+        check(!box->readHead(dir.filePath("none.csv")).isEmpty() && a.imageSource.motion == kept, "nor does a missing one");
+        render->click();
+        wait(rendering);
+        check(said->text().contains(I18n::tr("smot_done_turn").section("%1", 0, 0)), "rendered with the record");
         a.imageSource = AcousticOpts::ImageSource();
         p.touch();
         check(kind->currentIndex() == 0, "back to still");
