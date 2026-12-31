@@ -79,6 +79,8 @@ public:
     void unreserve() { if (!isRunning()) m_dirLock.release(); }
 
     // 探索順どおりに実在するバイナリの絶対パスを返す。見つからなければ空。
+    // 明示の指定 (.ofdx / GUI の設定 / $OFDX_ACOUSTIC_SOLVER) は実行ファイルでも、
+    // 2 本が入ったフォルダーでもよい (フォルダーならバックエンドに合う方を選ぶ)。
     static QString resolveSolver(const AcousticRunConfig &cfg);
     // 名前だけで探す (② $OPENFDTD_ACOUSTICS_HOME → ③ kernel/ → ④ PATH)。
     // 幾何音響は ofdx_acoustic_ga → ofdx_acoustic_geom (旧称) の順に見る。
@@ -87,12 +89,15 @@ public:
     // そのバックエンドの候補と一致するときだけ採用する (FDTD 用の指定で
     // 幾何音響を起動してしまう事故を防ぐ)。
     static QString resolveSolverForHybrid(AcousticBackend backend);
+    // GUI の近く (from、空なら実行ファイルの場所から上へたどる) に並べて置かれた
+    // OpenAcoustics/bin。無ければ空。勝手には使わず、利用者が選んだときに
+    // setSolverPathSetting へ渡す。
+    static QString nearbySolverDir(const QString &from = QString());
 
     // 外部音響ソルバーの既定パス (GUI の「カーネルパスの設定」で保存する
     // グローバル設定)。プロジェクト側 (.ofdx solver.executable) が空のときに
     // 使う — 他のカーネル (Runner::kernelDirSetting) と同じ位置づけ。
-    // ディレクトリではなく実行ファイルのパスを保持する (探索名が
-    // バックエンドで変わるため)。
+    // 実行ファイルか、2 本が入ったフォルダーのパス。
     static QString solverPathSetting();
     static void    setSolverPathSetting(const QString &path);
 

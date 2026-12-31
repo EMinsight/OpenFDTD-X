@@ -1,0 +1,323 @@
+// test_acoustic_tools.cpp — 室内音響の、ほかのツールとの受け渡しと、ソルバーの場所の設定
+//
+// 期待値は形の公式 (体積) と、書いた値そのもの。Blender と pyroomacoustics は使わない
+// (実物での確認は docs/status/2026-12-31-acoustic-tools.md)。
+#include "I18n.h"
+#include "acoustics/qt/QtAcousticAdapter.h"
+#include "core/Project.h"
+#include "core/RoomMesh.h"
+#include "core/RoomTemplate.h"
+#include "io/AcousticExport.h"
+#include "io/MeshDiagnostics.h"
+#include "io/MeshImporter.h"
+#include "kernel/AcousticRunner.h"
+#include "kernel/ExternalTool.h"
+#include "tabs/AcousticSolverTab.h"
+#include "tabs/InteropTab.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QPushButton>
+#include <QSettings>
+#include <QTableWidget>
+#include <QTemporaryDir>
+#include <QtMath>
+#include <cmath>
+#include <cstdio>
+
+using namespace ofd;
+
+namespace {
+int g_failures = 0;
+void check(bool ok, const char *what)
+{
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+bool near(double a, double b, double tol) { return std::fabs(a - b) <= tol; }
+
+bool touchFile(const QString &path, const QByteArray &body = "#!/bin/sh\n")
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    f.write(body);
+    f.close();
+    return f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+}
+
+QString exe(const char *name)
+{
+#ifdef Q_OS_WIN
+    return QLatin1String(name) + QStringLiteral(".exe");
+#else
+    return QLatin1String(name);
+#endif
+}
+
+void setRoom(Project *p, double x0, double x1, double y0, double y1, double z0, double z1)
+{
+    const double at[3][2] = { { x0, x1 }, { y0, y1 }, { z0, z1 } };
+    for (int k = 0; k < 3; ++k) {
+        p->mesh(k).nodes = { at[k][0], at[k][1] };
+        p->mesh(k).divs = { 10 };
+    }
+}
+
+Geometry shape(int code, std::initializer_list<double> g, const QString &name = QString())
+{
+    Geometry q;
+    q.shape = code;
+    q.name = name;
+    int i = 0;
+    for (double v : g) q.g[i++] = v;
+    return q;
+}
+
+ImportedMesh reload(const QString &dir, const QString &text)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("m.obj"));
+    QFile f(path);
+    ImportedMesh m;
+    if (!f.open(QIODevice::WriteOnly)) return m;
+    f.write(text.toUtf8());
+    f.close();
+    QString err;
+    if (!MeshImporter::load(path, m, &err)) std::printf("# %s\n", qPrintable(err));
+    return m;
+}
+
+// 台本の中の "NAME = 値" の値
+QString value(const QString &script, const char *name)
+{
+    const QString head = QLatin1String(name) + QStringLiteral(" = ");
+    for (const QString &line : script.split(QLatin1Char('\n')))
+        if (line.startsWith(head)) return line.mid(head.size());
+    return QString();
+}
+
+void testObj()
+{
+    QTemporaryDir dir;
+    Project p;
+    p.setActiveDomain(Domain::Acoustic);
+    p.geometries().clear();
+    setRoom(&p, 1, 11, 2, 10, 0, 5);
+    // 円は 48 角形なので、面積は (n / 2π) sin(2π / n) 倍
+    const double round = acexport::kRound / (2 * M_PI) * std::sin(2 * M_PI / acexport::kRound);
+    const struct { Geometry g; double volume, tol; } kShapes[] = {
+        { shape(1, { 2, 4, 3, 6, 0, 1.5 }), 9.0, 1e-6 },
+        { shape(1, { 4, 2, 3, 6, 1.5, 0 }), 9.0, 1e-6 },                                    // 端の順が逆
+        { shape(2, { 0, 2, 0, 3, 0, 4 }), M_PI / 6 * 24, M_PI / 6 * 24 * 0.01 },
+        { shape(11, { 0, 5, 0, 2, 0, 3 }), M_PI / 4 * 6 * 5 * round, 1e-5 },
+        { shape(12, { 0, 2, 0, 5, 0, 3 }), M_PI / 4 * 6 * 5 * round, 1e-5 },
+        { shape(13, { 0, 2, 0, 3, 0, 5 }), M_PI / 4 * 6 * 5 * round, 1e-5 },
+        { shape(31, { 0, 2, 0, 3, 0, 0, 0, 4 }), 12.0, 1e-6 },
+        { shape(32, { 0, 2, 0, 0, 3, 0, 4, 0 }), 12.0, 1e-6 },                              // 回りが逆
+        { shape(43, { 0, 3, 5, 6, 4, 4, 2, 2 }), 28.0, 1e-5 },
+        { shape(41, { 3, 0, 5, 6, 4, 4, 0, 0 }), 16.0, 1e-5 },                              // 先がとがり、軸が逆
+        { shape(53, { 0, 3, 5, 6, 4, 4, 2, 2 }), M_PI / 4 * 28.0 * round, 1e-4 },
+        { shape(52, { 0, 3, 5, 6, 4, 4, 0, 0 }), M_PI / 4 * 16.0 * round, 1e-4 },
+    };
+    for (const auto &s : kShapes) p.geometries().push_back(s.g);
+    p.geometries()[0].name = QStringLiteral("客席 A");
+    const acexport::Text t = acexport::roomObj(p);
+    check(t.problem == acexport::Problem::None && t.objects == p.geometries().size(), "obj: every shape is written");
+    const ImportedMesh m = reload(dir.path(), t.text);
+    check(m.groupNames.size() == 6 + t.objects, "obj: six room faces and one part per object");
+    // Blender は材料で部位を分けるので、障害物は室の部位と別の材料でないと混ざる
+    check(t.text.contains(QStringLiteral("o 客席_A\nusemtl 客席_A\n")), "obj: an object has its own material");
+    ImportedMesh room;
+    for (int i = 0; i < m.numTriangles; ++i)
+        if (m.triGroup.value(i, 99) < 6) appendTriangle(room, m.vertices.constData() + 9 * i);
+    const MeshDiagnostics d = analyzeMesh(room);
+    check(d.watertight() && near(d.signedVolume, 400.0, 1e-3), "obj: the room box is closed, faces outward");
+    bool closed = true, size = true;
+    for (int i = 0; i < t.objects && 6 + i < m.groupNames.size(); ++i) {
+        const MeshDiagnostics q = analyzeMesh(subMeshOfGroup(m, 6 + i));
+        const bool ok = near(q.signedVolume, kShapes[i].volume, kShapes[i].tol + 2e-5 * kShapes[i].volume);
+        if (!ok || !q.watertight()) std::printf("# shape %d: %g (%g)\n", kShapes[i].g.shape, q.signedVolume, kShapes[i].volume);
+        closed = closed && q.watertight() && q.inconsistentEdges == 0;
+        size = size && ok;
+    }
+    check(closed, "obj: every object is closed");
+    check(size, "obj: every volume matches its formula and faces outward");
+
+    // 三角形メッシュの室は、部位ごとに書かれ、読み直すと同じ室になる
+    p.geometries().clear();
+    roommesh::Template spec;
+    spec.kind = roommesh::Template::Kind::Vault;
+    spec.rise = 1.0;
+    const double lo[3] = { 1, 2, 0 }, hi[3] = { 11, 10, 5 };
+    p.acoustic().roomMesh = roommesh::fromTemplate(spec, lo, hi);
+    const roommesh::Model model(p.acoustic().roomMesh);
+    const roommesh::Built b = roommesh::build(reload(dir.path(), acexport::roomObj(p).text), roommesh::Split::Part);
+    check(model.check().ok() && b.check.ok() && b.mesh.parts.size() == p.acoustic().roomMesh.parts.size()
+              && near(b.check.volume, model.check().volume, 1e-3),
+          "obj: a triangle-mesh room survives the round trip");
+}
+
+void testScript()
+{
+    Project p;
+    p.setActiveDomain(Domain::Acoustic);
+    p.geometries().clear();
+    p.feeds().clear();
+    p.probes().clear();
+    setRoom(&p, 1, 11, 2, 10, 0, 5);
+    typedef acexport::Problem P;
+    check(acexport::pyroomScript(p).problem == P::NoSource, "script: no source");
+    Feed f;
+    f.x = 3; f.y = 5; f.z = 1.5;
+    p.feeds() << f;
+    check(acexport::pyroomScript(p).problem == P::NoReceiver, "script: no receiver");
+    Probe r;
+    r.x = 8; r.y = 6; r.z = 1.25;
+    p.probes() << r;
+    p.acoustic().absorption.clear();
+    check(acexport::pyroomScript(p).problem == P::NoAbsorption, "script: no absorption");
+    const struct { int role; double alpha; } kRows[] = {
+        { AbsorptionRow::Ceiling, 0.4 }, { AbsorptionRow::Floor, 0.3 },
+        { AbsorptionRow::SideWall, 0.2 }, { AbsorptionRow::RearWall, 0.1 },
+    };
+    for (const auto &k : kRows) {
+        AbsorptionRow q;
+        q.role = k.role;
+        q.area = 10;
+        for (double &a : q.alpha) a = k.alpha;
+        p.acoustic().absorption << q;
+    }
+    const acexport::Text t = acexport::pyroomScript(p);
+    const QString same = QStringLiteral("[%1,%1,%1,%1,%1,%1]");
+    check(t.problem == P::None && value(t.text, "BOX") == QLatin1String("[10,8,5]"), "script: room size");
+    check(value(t.text, "ALPHA") == QStringLiteral("[") + QStringList{ same.arg(0.1), same.arg(0.1), same.arg(0.2),
+              same.arg(0.2), same.arg(0.3), same.arg(0.4) }.join(QLatin1Char(',')) + QStringLiteral("]"),
+          "script: absorption goes to the right walls");
+    check(value(t.text, "RECEIVERS") == QLatin1String("[[7,4,1.25]]")
+              && value(t.text, "SOURCES") == QLatin1String("[{\"delay\":0,\"gain\":1,\"pos\":[2,3,1.5]}]"),
+          "script: positions are measured from the corner");
+    p.probes()[0].z = 9;
+    const acexport::Text out = acexport::pyroomScript(p);
+    check(out.problem == P::ReceiverOutside && out.number == 1 && out.text.isEmpty(), "script: receiver outside");
+    p.probes()[0].z = 1.25;
+    AcousticOpts::RoomFill fill;
+    p.acoustic().roomFills << fill;
+    check(acexport::pyroomScript(p).problem == P::FilledRoom, "script: a filled room is refused");
+}
+
+void testFinder()
+{
+    QTemporaryDir d;
+    const auto at = [&d](const char *s) { return QDir(d.path()).filePath(QLatin1String(s)); };
+    for (const char *f : { "Blender Foundation/Blender 3.6/blender.exe", "Blender Foundation/Blender 4.2/blender.exe",
+                           "Blender Foundation/Blender 5.0/readme.txt", "vst/SPARTA/sparta_ambiBIN.vst3" })
+        touchFile(at(f));
+    check(exttool::findUnder({ at("none"), d.path() }, { QStringLiteral("Blender Foundation/Blender*/blender.exe") })
+              == QDir::cleanPath(at("Blender Foundation/Blender 4.2/blender.exe")),
+          "find: the newest version that has the program");
+    check(!exttool::findUnder({ at("vst") }, { QStringLiteral("sparta_*"), QStringLiteral("SPARTA*/sparta_*") }).isEmpty()
+              && exttool::findUnder({ d.path() }, { QStringLiteral("REW/roomeqwizard.exe") }).isEmpty(),
+          "find: plug-in in a subfolder, nothing when absent");
+}
+
+void testSolverPlace()
+{
+    QTemporaryDir d;
+    const QString build = QDir(d.path()).filePath(QStringLiteral("OpenFDTD-X/build/Release"));
+    const QString bin = QDir(d.path()).filePath(QStringLiteral("OpenAcoustics/bin"));
+    QDir().mkpath(build);
+    check(AcousticRunner::nearbySolverDir(build).isEmpty(), "solver: nothing nearby");
+    touchFile(bin + QLatin1Char('/') + exe("ofdx_acoustic_fdtd"));
+    touchFile(bin + QLatin1Char('/') + exe("ofdx_acoustic_ga"));
+    check(QFileInfo(AcousticRunner::nearbySolverDir(build)) == QFileInfo(bin), "solver: found next to the GUI folder");
+
+    Project p;
+    AcousticSolverTab tab(&p);
+    check(!tab.useSolverDir(build) && AcousticRunner::solverPathSetting().isEmpty(),
+          "solver: an empty folder is refused");
+    p.operaAcoustic().solverExecutable = QDir(d.path()).filePath(QStringLiteral("gone"));
+    emit p.loaded();
+    check(tab.useSolverDir(bin) && p.operaAcoustic().solverExecutable.isEmpty(),
+          "solver: a missing project path no longer blocks the setting");
+    const auto name = [](AcousticBackend b, bool pair) {
+        AcousticRunConfig cfg;
+        cfg.backend = b;
+        return QFileInfo(pair ? AcousticRunner::resolveSolverForHybrid(b) : AcousticRunner::resolveSolver(cfg)).fileName();
+    };
+    for (bool pair : { false, true })
+        check(name(AcousticBackend::ExternalFDTD, pair) == exe("ofdx_acoustic_fdtd")
+                  && name(AcousticBackend::ExternalGeometric, pair) == exe("ofdx_acoustic_ga"),
+              pair ? "solver: the folder serves a hybrid run" : "solver: the folder serves both backends");
+    AcousticRunner::setSolverPathSetting(QString());
+}
+
+void testTab()
+{
+    QTemporaryDir d;
+    Project p;
+    p.setActiveDomain(Domain::Acoustic);
+    InteropTab tab(&p);
+    tab.resize(620, 900);
+    tab.show();
+    for (int i = 0; i < 5; ++i) QCoreApplication::processEvents();
+    int live = 0, tall = 0, cut = 0, dumb = 0;
+    const auto scan = [&] {
+        for (QTableWidget *t : tab.findChildren<QTableWidget *>())
+            for (int r = 0; r < t->rowCount(); ++r) {
+                if (t->rowHeight(r) > 4 * t->fontMetrics().height() + 12) ++tall;
+                for (int c = 0; c < t->columnCount(); ++c) {
+                    if (auto *b = qobject_cast<QPushButton *>(t->cellWidget(r, c))) {
+                        if (b->width() < b->sizeHint().width() || b->height() < b->sizeHint().height()) ++cut;
+                        if (b->toolTip().isEmpty()) ++dumb;
+                        if (b->isEnabled() && t->columnCount() == 5 && c == 4 && t->horizontalHeaderItem(4)->text().isEmpty()) ++live;
+                    }
+                }
+            }
+    };
+    scan();
+    check(live == 3, "tab: three imports are live");
+    for (QPushButton *b : tab.findChildren<QPushButton *>()) if (b->text() == I18n::tr("iop_export")) b->click();
+    for (int i = 0; i < 5; ++i) QCoreApplication::processEvents();
+    live = 0;
+    scan();
+    check(live == 4, "tab: four exports are live");
+    check(tall == 0 && cut == 0, "tab: rows are not stretched and buttons are not cut");
+    check(dumb == 0, "tab: every button says what it does or why it cannot");
+
+    acoustics::AudioBuffer a;
+    a.sampleRateHz = 48000;
+    a.channels = { { 0.0, 0.25, -1.5, 0.125 } };
+    const QString in = d.filePath(QStringLiteral("in.wav")), out = d.filePath(QStringLiteral("out.wav"));
+    QtAcousticAdapter::writeWav(in, a, acoustics::WavSampleFormat::Float32);
+    QString told, info;
+    QObject::connect(&tab, &InteropTab::rirAssigned, [&told](const QString &s) { told = s; });
+    check(tab.setRir(in, &info) && told == in && p.operaAcoustic().rirPath == in && !info.isEmpty(), "tab: RIR import");
+    check(tab.saveRir(out, &info), "tab: RIR export");
+    const auto back = QtAcousticAdapter::readWav(out);
+    check(back.success() && back.value().channels == a.channels && back.value().sampleRateHz == 48000,
+          "tab: the exported RIR keeps its level, even above 1");
+    check(!tab.setRir(d.filePath(QStringLiteral("none.wav")), &info) && p.operaAcoustic().rirPath == in,
+          "tab: a bad file changes nothing");
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    // 開発者の設定に触らず、左右もされない
+    QTemporaryDir settings;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    for (QSettings::Scope s : { QSettings::UserScope, QSettings::SystemScope })
+        QSettings::setPath(QSettings::IniFormat, s, settings.path());
+    for (const char *v : { "OFDX_ACOUSTIC_SOLVER", "OPENFDTD_ACOUSTICS_HOME" }) qunsetenv(v);
+    testObj();
+    testScript();
+    testFinder();
+    testSolverPlace();
+    testTab();
+    std::printf("%d failure(s)\n", g_failures);
+    return g_failures ? 1 : 0;
+}
