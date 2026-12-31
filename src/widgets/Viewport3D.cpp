@@ -10,6 +10,7 @@
 #include "../I18n.h"
 #include "FieldHeatmap.h"     // jet カラーマップ (2D 断面表示と同じ配色)
 
+#include <QApplication>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
@@ -388,6 +389,8 @@ Viewport3D::Viewport3D(Project *project, QWidget *parent)
     setFocusPolicy(Qt::ClickFocus);
     connect(project, &Project::changed, this, qOverload<>(&QWidget::update));
     connect(project, &Project::loaded, this, qOverload<>(&QWidget::update));
+    // 別のプロジェクトの同じ番号のユニットを目立たせない
+    connect(project, &Project::loaded, this, [this] { setSelectedUnit(-1); });
     // Field は実データの静止断面を描くだけなのでアニメーション用タイマーは
     // 持たない (ヘッドレス/リモートで CPU を回さない)。
 }
@@ -853,7 +856,9 @@ void Viewport3D::paintEvent(QPaintEvent *)
         ++unit;
         QColor col = accent;
         col.setAlpha(solid ? 110 : 230);
-        const QPen pen(col.lighter(120), 1.4);
+        const bool chosen = unit - 1 == m_selectedUnit;
+        const QPen pen(chosen ? QColor(255, 255, 255, 240) : col.lighter(120),
+                       chosen ? 2.2 : 1.4);
 
         // all 6-parameter shapes are drawn from their bounding box; the
         // ellipsoid/cylinder shapes additionally show an inscribed outline
@@ -1412,15 +1417,43 @@ void Viewport3D::drawRayOverlay(QPainter &p)
     }
 }
 
+void Viewport3D::setSelectedUnit(int unit)
+{
+    if (m_selectedUnit == unit) return;
+    m_selectedUnit = unit;
+    update();
+}
+
 void Viewport3D::mousePressEvent(QMouseEvent *e)
 {
     m_lastPos = e->position();
     m_dragButton = e->button();
+    m_click = e->button() == Qt::LeftButton && e->modifiers() == Qt::NoModifier;
+}
+
+void Viewport3D::mouseReleaseEvent(QMouseEvent *e)
+{
+    if (e->button() != Qt::LeftButton || !m_click) return;
+    m_click = false;
+    const QPointF pos = e->position();
+    const QVector<int> hits = unitsAt(pos);
+    int unit = hits.isEmpty() ? -1 : hits.first();
+    // 同じ場所をもう一度クリックしたら、1 つ奥のユニットへ進む (最後の次は手前)
+    const int at = hits.indexOf(m_selectedUnit);
+    if (at >= 0 && (pos - m_pickPos).manhattanLength() <= 4)
+        unit = hits[(at + 1) % hits.size()];
+    m_pickPos = pos;
+    setSelectedUnit(unit);
+    emit unitPicked(unit);
 }
 
 void Viewport3D::mouseMoveEvent(QMouseEvent *e)
 {
     const QPointF d = e->position() - m_lastPos;
+    // 押した位置から少しずれただけならクリックとみなし、視点を動かさない。
+    // 超えたら、押した位置からの分をまとめて回す
+    if (m_click && d.manhattanLength() < QApplication::startDragDistance()) return;
+    m_click = false;
     m_lastPos = e->position();
     if (m_dragButton == Qt::LeftButton) {
         // 手前の点がマウスと同じ向きへ動くように回す。方位はスライダーの範囲
@@ -1458,6 +1491,7 @@ void Viewport3D::wheelEvent(QWheelEvent *e)
 
 void Viewport3D::mouseDoubleClickEvent(QMouseEvent *)
 {
+    m_click = false;            // 2 回目のボタンを離しても選び直さない
     fitView();
 }
 
@@ -1480,28 +1514,26 @@ void Viewport3D::drawWireBox(QPainter &p, const double a[3], const double b[3],
     for (auto &ed : e) p.drawLine(v[ed[0]], v[ed[1]]);
 }
 
-// 三角柱・角錐台・円錐台。軸の両端 (g[0], g[1]) の断面を、同じ番号の頂点どうしで
-// つないだ形として描く。g[] の並びは Geometry::coordIndices と同じで、錐台の
-// g[4], g[5] は g[0] 側、g[6], g[7] は g[1] 側の断面の全幅 (第 1 軸, 第 2 軸)。
-QPointF Viewport3D::drawLoft(QPainter &p, const Geometry &g, const QPen &pen,
-                             const QColor &fill) const
+// ユニットを、軸の両端の断面 v[端][頂点][x, y, z] を同じ番号の頂点どうしでつないだ形で
+// 表す。描画とクリックの判定で共用する。頂点の数を返す。6 パラメータの形状は、画面に
+// 描く外接直方体 (z の両端の矩形) にする。
+constexpr int kRound = 36;                          // 楕円の分割 (4 の倍数)
+static int unitRings(const Geometry &g, double v[2][kRound][3])
 {
-    constexpr int kRound = 36;                      // 楕円の分割 (4 の倍数)
-    const int  own = g.shape % 10 - 1, u = (own + 1) % 3, w = (own + 2) % 3;
-    const bool prism = g.shape < 40, cone = g.shape > 50;
+    const bool box = Geometry::paramCount(g.shape) == 6;
+    const int  own = box ? 2 : g.shape % 10 - 1, u = (own + 1) % 3, w = (own + 2) % 3;
+    const bool prism = !box && g.shape < 40, cone = g.shape > 50;
     const int  n = prism ? 3 : cone ? kRound : 4;
-
-    double  v[2][kRound][3];                        // [端][頂点][x, y, z]
-    QPointF s[2][kRound];                           // その画面座標
-    QPointF label;
-    double  best = -1e308;
     for (int e = 0; e < 2; ++e) {
         for (int i = 0; i < n; ++i) {
             double *q = v[e][i];
-            q[own] = g.g[e];
+            q[own] = g.g[box ? 4 + e : e];
             if (prism) {
                 q[u] = g.g[2 + i];
                 q[w] = g.g[5 + i];
+            } else if (box) {
+                q[u] = g.g[(i == 1 || i == 2) ? 1 : 0];
+                q[w] = g.g[(i >= 2) ? 3 : 2];
             } else {                                // 楕円の上の点か、矩形の 4 隅
                 const double t = 2 * M_PI * i / n;
                 const double cu = cone ? std::cos(t) : (i == 1 || i == 2) ? 1 : -1;
@@ -1509,6 +1541,113 @@ QPointF Viewport3D::drawLoft(QPainter &p, const Geometry &g, const QPen &pen,
                 q[u] = g.g[2] + cu * g.g[4 + 2 * e] / 2;
                 q[w] = g.g[3] + cw * g.g[5 + 2 * e] / 2;
             }
+        }
+    }
+    return n;
+}
+
+QVector<int> Viewport3D::unitsAt(const QPointF &pos) const
+{
+    constexpr double kThin = 6.0;       // これより細く見える物は [px]
+    constexpr double kNear = 5.0;       // この近さでも当たりにする [px]
+    constexpr double kSame = 1e-3;      // 奥行きを同じとみなす差 [px]
+    struct Hit { double depth; int unit; };
+    QVector<Hit> hits;
+    updateSceneTransform();
+
+    const auto &gs = m_project->geometries();
+    for (int k = 0; k < gs.size(); ++k) {
+        double  v[2][kRound][3];
+        const int n = unitRings(gs[k], v);
+        QPointF s[2][kRound];                       // pos から見た画面座標
+        double  d[2][kRound];
+        for (int e = 0; e < 2; ++e)
+            for (int i = 0; i < n; ++i) {
+                const double *q = v[e][i];
+                s[e][i] = projectPoint(q[0], q[1], q[2]) - pos;
+                d[e][i] = sceneDepth(q[0], q[1], q[2]);
+            }
+
+        double best = -1e308, area = 0, length = 0;
+        const auto cross = [](QPointF a, QPointF b) {
+            return a.x() * b.y() - a.y() * b.x();
+        };
+        const auto face = [&](int ea, int a, int eb, int b, int ec, int c) {
+            const QPointF A = s[ea][a], B = s[eb][b], C = s[ec][c];
+            const double t = cross(B - A, C - A);
+            area += std::fabs(t) / 4;               // 表と裏で 2 回数える
+            if (std::fabs(t) < 1e-9) return;
+            const double wa = cross(B, C) / t, wb = cross(C, A) / t,
+                         wc = cross(A, B) / t;
+            if (wa < 0 || wb < 0 || wc < 0) return;
+            best = std::max(best, wa * d[ea][a] + wb * d[eb][b] + wc * d[ec][c]);
+        };
+        for (int e = 0; e < 2; ++e)
+            for (int i = 1; i + 1 < n; ++i) face(e, 0, e, i, e, i + 1);
+        for (int i = 0; i < n; ++i) {
+            const int j = (i + 1) % n;
+            face(0, i, 0, j, 1, j);
+            face(0, i, 1, j, 1, i);
+        }
+
+        // 線や、真横から見た板は面では当たらないので、辺からの距離で見る
+        for (int e = 0; e < 2; ++e)
+            for (int i = 0; i < n; ++i)
+                for (int f = 0; f < 2; ++f) {
+                    const QPointF q = s[f][i] - s[e][0];
+                    length = std::max(length, std::hypot(q.x(), q.y()));
+                }
+        if (area <= kThin * std::max(length, 1.0)) {
+            const auto edge = [&](int ea, int a, int eb, int b) {
+                const QPointF A = s[ea][a], D = s[eb][b] - A;
+                const double len2 = QPointF::dotProduct(D, D);
+                const double t = len2 > 0
+                    ? std::clamp(-QPointF::dotProduct(A, D) / len2, 0.0, 1.0) : 0.0;
+                const QPointF q = A + t * D;
+                if (std::hypot(q.x(), q.y()) <= kNear)
+                    best = std::max(best, d[ea][a] + t * (d[eb][b] - d[ea][a]));
+            };
+            for (int i = 0; i < n; ++i) {
+                edge(0, i, 0, (i + 1) % n);
+                edge(1, i, 1, (i + 1) % n);
+                edge(0, i, 1, i);
+            }
+        }
+        if (best > -1e307) hits.push_back({ best, k });
+    }
+
+    // 手前から順に。基板の上面に載った厚さ 0 の導体のように同じ奥行きなら、
+    // 重なりで優先される後のユニットを先にする
+    std::sort(hits.begin(), hits.end(),
+              [](const Hit &a, const Hit &b) { return a.depth > b.depth; });
+    for (int i = 0; i < hits.size();) {
+        int j = i + 1;
+        while (j < hits.size() && hits[j - 1].depth - hits[j].depth < kSame) ++j;
+        std::sort(hits.begin() + i, hits.begin() + j,
+                  [](const Hit &a, const Hit &b) { return a.unit > b.unit; });
+        i = j;
+    }
+    QVector<int> units;
+    for (const Hit &h : hits) units << h.unit;
+    return units;
+}
+
+// 三角柱・角錐台・円錐台。軸の両端 (g[0], g[1]) の断面を、同じ番号の頂点どうしで
+// つないだ形として描く。g[] の並びは Geometry::coordIndices と同じで、錐台の
+// g[4], g[5] は g[0] 側、g[6], g[7] は g[1] 側の断面の全幅 (第 1 軸, 第 2 軸)。
+QPointF Viewport3D::drawLoft(QPainter &p, const Geometry &g, const QPen &pen,
+                             const QColor &fill) const
+{
+    const int  own = g.shape % 10 - 1;
+    const bool prism = g.shape < 40, cone = g.shape > 50;
+    double  v[2][kRound][3];                        // [端][頂点][x, y, z]
+    const int  n = unitRings(g, v);
+    QPointF s[2][kRound];                           // その画面座標
+    QPointF label;
+    double  best = -1e308;
+    for (int e = 0; e < 2; ++e) {
+        for (int i = 0; i < n; ++i) {
+            const double *q = v[e][i];
             s[e][i] = projectPoint(q[0], q[1], q[2]);
             // 名前は、直方体と同じく x・y・z の大きい側の頂点に置く
             if (q[0] + q[1] + q[2] > best) {

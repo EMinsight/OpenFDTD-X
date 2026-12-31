@@ -69,6 +69,12 @@ signals:
     void cadImportFinished(bool ok);
     // 「室をモデルから作る」の表で選んだ部位 (3D 表示で目立たせる。-1 = 無し)
     void roomPartSelected(int part);
+    // 表・番号の欄で選んだユニット (0 起点。3D 表示で目立たせる)
+    void unitSelected(int unit);
+
+public slots:
+    // 3D 表示で選んだユニットを、表と番号の欄でも選ぶ (範囲外なら何もしない)
+    void selectUnit(int unit);
 
 private slots:
     void runHealing();          // 取込メッシュを修復して検査し直す

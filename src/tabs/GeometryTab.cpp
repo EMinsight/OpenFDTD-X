@@ -126,7 +126,7 @@ const Tr kTr[] = {
 
     // ── マウス操作 / Mouse shortcuts ────────────────────────────────────────
     // 実装済みの操作のみ掲載する (Viewport3D の mouse*Event / wheelEvent / keyPressEvent 準拠)。
-    // モック由来の選択/ギズモ/スナップ等は未実装のため表から除外し注記に集約。
+    // モック由来のギズモ/スナップ等は未実装のため表から除外し注記に集約。
     { "geoc_mouse_section", "マウス操作", "Mouse shortcuts" },
     { "geoc_col_op", "操作", "Action" },
     { "geoc_col_key", "キー / マウス", "Key / mouse" },
@@ -141,15 +141,19 @@ const Tr kTr[] = {
     { "geoc_ms13_k", "ホイール (ダブルクリック=全体表示)",
       "Wheel (double-click = fit view)" },
     { "geoc_ms13_a", "拡大縮小", "Zoom in / out" },
+    { "geoc_ms14_o", "ユニットの選択", "Select a unit" },
+    { "geoc_ms14_k", "クリック (同じ場所でもう一度 = 1 つ奥)",
+      "Click (again at the same spot = the one behind)" },
+    { "geoc_ms14_a", "上の表でも選ばれる", "Also selected in the table above" },
     { "geoc_ms12_o", "正面ビュー", "Axis views" },
     { "geoc_ms12_k", "1 / 3 / 7 (3D 表示をクリックしてから)",
       "1 / 3 / 7 (after clicking the 3D view)" },
     { "geoc_ms12_a", "YZ / ZX / XY 平面を正面に", "Face the YZ / ZX / XY plane" },
     { "geoc_mouse_todo",
-      "▸ 3D ビュー内での選択・ギズモ移動/回転/スケール・軸ロック・スナップは"
+      "▸ 3D ビュー内でのギズモ移動/回転/スケール・軸ロック・スナップは"
       "未実装 (今後追加予定)。ユニットの編集は上の"
       "「ユニット編集」節を使用してください。",
-      "▸ In-viewport selection, gizmo translate/rotate/scale, axis lock "
+      "▸ In-viewport gizmo translate/rotate/scale, axis lock "
       "and snapping are not implemented yet (planned). "
       "Use the Unit transform section above to edit units." },
 
@@ -1287,6 +1291,7 @@ GeometryTab::GeometryTab(Project *project, QWidget *parent)
             // 消えた障害物の材質を捨て、後ろの番号を詰める (ADR-0012)
             m_p->geometryRemoved(r);
             refresh();
+            emit unitSelected(currentUnit());   // 番号が詰まるので付け直す
             m_p->touch();
         }
     });
@@ -1296,9 +1301,13 @@ GeometryTab::GeometryTab(Project *project, QWidget *parent)
         m_p->touch();
     });
     connect(m_table, &QTableWidget::currentCellChanged, this,
-            [this](int r, int, int, int) { m_nav->setCurrent(r); });
+            [this](int r, int, int, int) {
+        m_nav->setCurrent(r);
+        if (!m_updating) emit unitSelected(r);
+    });
     connect(m_nav, &UnitNav::currentChanged, this, [this](int i) {
         m_table->selectRow(i);
+        emit unitSelected(i);
     });
     connect(importBtn, &QPushButton::clicked, this, &GeometryTab::importStl);
     connect(m_voxBtn, &QPushButton::clicked, this, &GeometryTab::voxelizeImported);
@@ -1674,6 +1683,15 @@ int GeometryTab::currentUnit() const
     return cur;
 }
 
+void GeometryTab::selectUnit(int unit)
+{
+    if (unit < 0 || unit >= m_p->geometries().size()) return;
+    // 3D 表示へのドロップなど、ほかの所で増えたユニットは表にまだ無い
+    if (m_table->rowCount() != m_p->geometries().size()) refresh();
+    m_table->selectRow(unit);
+    m_nav->setCurrent(unit);
+}
+
 // 挿入/複製: 現在ユニットの直後へ入れて選択を移す (無選択時は末尾)
 void GeometryTab::insertUnitAfterCurrent(const Geometry &g)
 {
@@ -1690,16 +1708,16 @@ void GeometryTab::insertUnitAfterCurrent(const Geometry &g)
 }
 
 // ── マウス操作 / Mouse shortcuts ────────────────────────────────────────────
-// Viewport3D が実際に処理する 4 操作 (+ダブルクリック) だけを表にする。
-// モックにあった選択/ギズモ/スナップ等は未実装なので掲載せず、注記で明示。
+// Viewport3D が実際に処理する 5 操作 (+ダブルクリック) だけを表にする。
+// モックにあったギズモ/スナップ等は未実装なので掲載せず、注記で明示。
 QWidget *GeometryTab::buildMouseSection()
 {
     auto *s = new SectionBox(I18n::tr("geoc_mouse_section"));
-    static const char *kRows[4] = { "geoc_ms10_", "geoc_ms11_", "geoc_ms13_",
-                                    "geoc_ms12_" };
+    static const char *kRows[5] = { "geoc_ms14_", "geoc_ms10_", "geoc_ms11_",
+                                    "geoc_ms13_", "geoc_ms12_" };
     auto *t = makeTable({ I18n::tr("geoc_col_op"), I18n::tr("geoc_col_key"),
-                          I18n::tr("geoc_col_effect") }, 4, s);
-    for (int r = 0; r < 4; ++r) {
+                          I18n::tr("geoc_col_effect") }, 5, s);
+    for (int r = 0; r < 5; ++r) {
         const QString base = QLatin1String(kRows[r]);
         t->setItem(r, 0, textItem(I18n::tr(base + "o")));
         t->setItem(r, 1, textItem(I18n::tr(base + "k")));
