@@ -1588,7 +1588,7 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
-    # 3D 表示の視点 (鏡像にならない・視点ボタンの平面・ドロップとドラッグの向き)
+    # 3D 表示の視点 (鏡像にならない・視点ボタンと数字キーの平面・ドロップとドラッグの向き)
     qt_add_executable(ofdx_test_viewport_camera tests/test_viewport_camera.cpp)
     target_include_directories(ofdx_test_viewport_camera PRIVATE src)
     target_link_libraries(ofdx_test_viewport_camera PRIVATE ofdx_gui)
