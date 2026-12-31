@@ -1,7 +1,7 @@
 // test_photonic_samples.cpp — 光回路のサンプル (応用ギャラリー) の形と、obpm に渡すキー
 //
-// 引数にフォルダを渡すと、5 つのサンプルを .ofd で書き出す
-// (tools/check_photonic_samples.py が obpm で解いて分配を確かめるのに使う)。
+// 引数にフォルダを渡すと、サンプルを .ofd で書き出す
+// (tools/check_photonic_samples.py が obpm、tools/check_ring_sample.py が ofd で解いて値を確かめる)。
 #include <QCoreApplication>
 #include <QDir>
 #include <QTemporaryDir>
@@ -123,6 +123,44 @@ int main(int argc, char **argv)
         Project q;
         check(q.load(path, &err) && q.geometries().size() == p.geometries().size()
               && q.optical().solver == OpticalSolver::BPM && q.optical().bpmToKernel, "and read back");
+    }
+    // ── リング共振器 (ofd) ──
+    std::printf("-- opt_ring\n");
+    {
+        Project p;
+        check(templates::apply(p, "optical", "opt_ring"), "the sample exists");
+        check(p.mesh(2).totalCells() == 1 && p.general().pbcZ && p.general().abc == 0,
+              "uniform in z, without the PML the solver would drop");
+        // 縁が格子点に乗ると、丸めしだいで幅が変わる
+        const double d = (p.mesh(0).max() - p.mesh(0).min()) / p.mesh(0).totalCells();
+        bool mid = std::abs(d - (p.mesh(1).max() - p.mesh(1).min()) / p.mesh(1).totalCells()) < 1e-15;
+        int discs = 0;
+        double bus = 0, ring = 0;
+        for (const Geometry &g : p.geometries()) {
+            const auto half = [&](double v) { const double t = std::abs(v) / d; return std::abs(t - std::floor(t) - 0.5) < 1e-6; };
+            if (g.shape == 13) { ++discs; mid = mid && half(g.g[1]); ring = std::max(ring, g.g[1]); }
+            else if (g.materialId == 3) { mid = mid && half(g.g[2]) && half(g.g[3]); bus = std::max(bus, g.g[2]); }
+        }
+        check(discs == 2 && mid, "every edge lies halfway between two grid points");
+        check(std::abs(bus - ring - 0.12e-6) < 1e-12, "the gap is 0.12 um");
+        check(p.geometries().last().materialId == 2, "the inside of the ring is cladding");
+
+        double top = 0, tail = 0;
+        for (const Feed &f : p.feeds()) { top = std::max(top, f.volt); tail = std::abs(f.volt - 1) < 1e-9 ? tail : f.volt; }
+        check(p.feeds().size() == 13 && top == 1 && p.feeds().first().volt == p.feeds().last().volt
+              && tail > 0 && tail < 0.1, "the feeds have the shape of the guided mode");
+        const auto &m = p.probes();
+        check(m.size() == 4 && m[0].propagation == "+X" && m[0].y == m[1].y && m[2].y == m[3].y
+              && m[0].x > p.feeds().first().x && m[1].x > 0 && m[2].x < 0, "input, through, drop and add ports");
+
+        QString err;
+        const QString path = dir.filePath("opt_ring.ofd");
+        check(p.save(path, &err), "it is saved");
+        QFile f(path);
+        const bool open = f.open(QIODevice::ReadOnly | QIODevice::Text);
+        const QString text = QString::fromUtf8(open ? f.readAll() : QByteArray());
+        check(text.contains("\npbc = 0 0 1\n") && text.contains("\nplotspara = 1") && !text.contains("\nabc = 1"),
+              "the keys ofd needs are written");
     }
     std::printf("%d failures\n", g_fail);
     return g_fail ? 1 : 0;

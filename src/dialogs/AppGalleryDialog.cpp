@@ -60,7 +60,7 @@ const Item kEmItems[] = {
 };
 const Item kOpticalItems[] = {
     { "opt_bpf",       "BPF (バンドパスフィルタ)",  "DBR・FBG・薄膜多層" },
-    { "opt_ring",      "リング共振器・MZI",         "Si Photonics モジュレータ" },
+    { "opt_ring",      "光回路: リング共振器",     "共振する波長だけを取り出す (FDTD)" },
     { "opt_ybranch",   "光回路: Y 分岐 1×2",       "曲線の導波路で光を半分ずつに" },
     { "opt_split4",    "光回路: 1×4 分岐",         "Y 分岐を 2 段つないだ木" },
     { "opt_coupler",   "光回路: 方向性結合器",     "S 字で近づけて 50:50 に分ける" },

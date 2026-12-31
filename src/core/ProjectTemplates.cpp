@@ -419,7 +419,8 @@ void optBpf(Project &p)
     freq(p, 187e12, 200e12, 13, 193.4e12);     // 1500-1600nm / 1550nm
 }
 
-void optRing(Project &p)
+// 円板で近似したリング。tidy3d の掃引の例 (t3_sweep) だけが使う
+void ringDisc(Project &p)
 {
     // Si リング (ディスク近似 r=5μm) + バス導波路 450×220 nm
     axis(p, 0, -7e-6, 7e-6, 140);
@@ -440,6 +441,66 @@ void optRing(Project &p)
     o.ringRadius_um = 5.0;
     o.ringGap_nm = 200.0;
     freq(p, 187e12, 200e12, 13, 193.4e12);
+}
+
+// リング共振器 (アド・ドロップ形)。高さ方向 (z) に一様な 2 次元モデルで、コアは
+// 厚さ 220 nm の Si を石英で挟んだ板の TM0 モードの実効屈折率 2.0533。
+// 寸法は、導波路の縁が格子点の中間に来るように選んである (縁が格子点に乗ると、
+// 丸めしだいで幅が 1 格子変わる)。値は tools/check_ring_sample.py が確かめる。
+void optRing(Project &p)
+{
+    const double um = 1e-6, d = 0.04 * um;
+    const double R = 5 * um, w = 0.52 * um, gap = 0.12 * um;
+    const double X = 190 * d, Y = 186 * d, H = 0.2 * um;
+    const double bus = R + w + gap;               // バス導波路の中心
+    axis(p, 0, -X, X, 380);
+    axis(p, 1, -Y, Y, 372);
+    axis(p, 2, 0.0, H, 1);
+    p.general().pbcZ = true;                      // z に一様。PML とは併用できず、端は Mur になる
+    const int clad = addMat(p, "クラッド 石英 n=1.444", 1.444 * 1.444);
+    const int core = addMat(p, "Si 厚さ 220nm の実効屈折率 2.0533", 2.0533 * 2.0533);
+    box(p, clad, "クラッド", -X, X, -Y, Y, 0, H);
+    box(p, core, "下のバス導波路 (入力 → 透過)", -X, X, -bus - w / 2, -bus + w / 2, 0, H);
+    box(p, core, "上のバス導波路 (取り出し)", -X, X, bus - w / 2, bus + w / 2, 0, H);
+    const double ro = R + w / 2, ri = R - w / 2;
+    shape6(p, 13, core, "リング r=5μm", -ro, ro, -ro, ro, 0, H);
+    shape6(p, 13, clad, "リングの内側", -ri, ri, -ri, ri, 0, H);
+
+    // 導波モードの形 (コアの中は cos、外は exp) に重みを付けて入れる。
+    // 1 点だけで励振すると、導波路に入らない光が観測点まで届く
+    const double k0 = 2 * 3.14159265358979323846 / 1.55e-6, ne = 1.85609;   // 幅 w の基本モード
+    const double kx = k0 * std::sqrt(2.0533 * 2.0533 - ne * ne), kg = k0 * std::sqrt(ne * ne - 1.444 * 1.444);
+    for (int j = -6; j <= 6; ++j) {
+        const double y = j * 4 * d, a = std::abs(y);
+        Feed f;
+        f.dir = 'Z';
+        f.x = -X + 15 * d; f.y = -bus + y; f.z = H / 2;
+        f.volt = a < w / 2 ? std::cos(kx * a) : std::cos(kx * w / 2) * std::exp(-kg * (a - w / 2));
+        f.volt = std::round(f.volt * 1e4) / 1e4;
+        f.z0 = 50;
+        p.feeds().push_back(f);
+    }
+    // 1: 入力の基準、2: 透過 (S21)、3: 取り出し (S31)、4: 上の反対側 (S41、ほぼ 0)
+    probeZ(p, -X + 45 * d, -bus, H / 2);
+    probeZ(p, X - 20 * d, -bus, H / 2);
+    probeZ(p, -X + 20 * d, bus, H / 2);
+    probeZ(p, X - 20 * d, bus, H / 2);
+    p.probes()[0].propagation = "+X";
+
+    OpticalOpts &o = p.optical();
+    o.solver = OpticalSolver::FDTD;
+    o.mode = OpticalMode::Ring;
+    o.lambdaMin = 1490; o.lambdaMax = 1620; o.lambdaDiv = 161;
+    o.ringRadius_um = 5.0;
+    o.ringGap_nm = 120.0;
+    freq(p, 185e12, 201e12, 160, 1);
+    // 近傍界: 1 つ目は共振 (1543.7 nm)、2 つ目は共振の間 (1526 nm)
+    p.general().f2min = 194.2e12; p.general().f2max = 196.45e12; p.general().f2div = 1;
+    p.general().maxiter = 20000; p.general().nout = 1000; p.general().converg = 1e-4;
+    Near2d n2;
+    n2.cmp = "E"; n2.dir = 'Z'; n2.pos = 0;
+    p.post().near2d.push_back(n2);
+    p.post().spara.enabled = true;
 }
 
 void optPhc(Project &p)
@@ -1278,7 +1339,7 @@ void t3Large(Project &p)
 
 void t3Sweep(Project &p)
 {
-    optRing(p);
+    ringDisc(p);
     p.tidy3d().projectName = "param-sweep";
     p.tidy3d().resolution = "medium";
 }
@@ -1472,7 +1533,7 @@ const Entry kEntries[] = {
       cirFemMicrostrip },
 
     { "optical", "opt_bpf",       "BPF — DBR + キャビティ (RCWA)", optBpf },
-    { "optical", "opt_ring",      "リング共振器 (Si, r=5μm)", optRing },
+    { "optical", "opt_ring",      "リング共振器 r=5μm (アド・ドロップ, 2D FDTD)", optRing },
     { "optical", "opt_phc",       "フォトニック結晶 欠陥モード", optPhc },
     { "optical", "opt_meta",      "メタサーフェス (TiO2 ピラー)", optMeta },
     { "optical", "opt_plasmon",   "プラズモニクス — ナノロッド (PEC近似)", optPlasmon },
