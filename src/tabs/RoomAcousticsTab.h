@@ -121,7 +121,7 @@ private:
     void showMaterials();     // 内蔵の材質と、プロジェクトの取り込んだ材質を表と割当に出す
     void showMaterialRow(int row, const AbsorptionMaterial &m);
     void filterMaterials();
-    void importRoomModel();   // 室形状 (STL/OBJ/PLY/3MF) から V と S を数える
+    void importRoomModel();   // 室形状 (STL/OBJ/PLY/3MF/glTF) から V と S を数える
     void refreshBudgetDerived();
     void refreshIrPage();        // IR解析: 帯域別指標 / 減衰曲線 / 検証表
     void refreshSpatialPage();   // 空間印象: LF/LFC (幾何) / G_late / 未計算欄

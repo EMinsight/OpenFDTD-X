@@ -82,11 +82,11 @@ const Tr kTr[] = {
       "▸ STEP / IGES / BREP の取込には変換ツール ofdx_step2mesh が要りますが、"
       "見つかりません。cmake に -DBUILD_STEP2MESH=ON を付けてビルドするか "
       "(OpenCASCADE が必要)、環境変数 OFDX_STEP2MESH に実行ファイルのパスを"
-      "設定してください。STL / OBJ / PLY / 3MF はそのまま取り込めます。",
+      "設定してください。STL / OBJ / PLY / 3MF / glTF はそのまま取り込めます。",
       "▸ Importing STEP / IGES / BREP needs the ofdx_step2mesh converter, "
       "which was not found. Build with -DBUILD_STEP2MESH=ON (OpenCASCADE "
       "required) or point the OFDX_STEP2MESH environment variable at the "
-      "executable. STL / OBJ / PLY / 3MF can be imported as they are." },
+      "executable. STL / OBJ / PLY / 3MF / glTF can be imported as they are." },
     { "geoc_cad_running", "%1 を変換中…", "Converting %1…" },
     { "geoc_cad_cancel", "中止", "Cancel" },
     { "geoc_cad_cancelled", "変換を中止しました (取込済みのモデルは変えていません)。",
@@ -121,8 +121,8 @@ const Tr kTr[] = {
       "wavelength at the highest frequency. With curvature-adaptive "
       "refinement off, the angular deflection is ignored and only the linear "
       "deflection is used." },
-    { "geoc_file_ph", "例: antenna.step (STEP / IGES / STL / OBJ / PLY / 3MF)",
-      "e.g. antenna.step (STEP / IGES / STL / OBJ / PLY / 3MF)" },
+    { "geoc_file_ph", "例: antenna.step (STEP / IGES / STL / OBJ / PLY / 3MF / glTF)",
+      "e.g. antenna.step (STEP / IGES / STL / OBJ / PLY / 3MF / glTF)" },
 
     // ── マウス操作 / Mouse shortcuts ────────────────────────────────────────
     // 実装済みの操作のみ掲載する (Viewport3D の mouse*Event / wheelEvent / keyPressEvent 準拠)。
@@ -829,9 +829,9 @@ const Tr kTr[] = {
       "voxelized with the material number in this table (0 leaves it out); with “single "
       "material” the number in the voxelize row is used for everything." },
     { "geoc_map_bycolor_why",
-      "色の付いた部品が 2 つ以上ある STEP / IGES / 3MF を取り込むと選べます "
+      "色の付いた部品が 2 つ以上ある STEP / IGES / 3MF / glTF を取り込むと選べます "
       "(STL / OBJ / PLY の色は読みません)。",
-      "Available after importing a STEP / IGES / 3MF model with two or more coloured "
+      "Available after importing a STEP / IGES / 3MF / glTF model with two or more coloured "
       "parts (colours in STL / OBJ / PLY are not read)." },
     { "geoc_map_bycolor_tip",
       "材料番号を 1 つ変えると、同じ色の部品がまとめて変わります。"
@@ -1784,7 +1784,7 @@ void GeometryTab::addCadImportRows(SectionBox *s)
     meshRow->setSpacing(6);
     meshRow->addWidget(makeHint(I18n::tr("geoc_fmt_mesh"), s));
     // 対応済み (アクセント色) は自前パーサのある形式
-    for (const char *f : { "STL", "OBJ", "PLY", "3MF" })
+    for (const char *f : { "STL", "OBJ", "PLY", "3MF", "glTF" })
         meshRow->addWidget(makeBadge(QString::fromLatin1(f), kAcc, s));
     meshRow->addSpacing(8);
     meshRow->addWidget(makeHint(I18n::tr("geoc_fmt_eda"), s));

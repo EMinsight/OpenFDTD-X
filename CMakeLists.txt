@@ -418,6 +418,8 @@ set(CORE_SOURCES
     src/io/ZipReader.h
     src/io/Mesh3mf.cpp
     src/io/Mesh3mf.h
+    src/io/MeshGltf.cpp
+    src/io/MeshGltf.h
     src/io/MeshImporter.cpp
     src/io/MeshImporter.h
     # STEP / IGES の変換ツール (外部プロセス) の引数・報告・探索
@@ -1381,6 +1383,22 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.tools COMMAND ofdx_test_acoustic_tools)
     if(UNIX)
         set_tests_properties(acoustics.tools PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # glTF (.glb / .gltf) の取込
+    qt_add_executable(ofdx_test_gltf_import tests/test_gltf_import.cpp)
+    target_include_directories(ofdx_test_gltf_import PRIVATE src)
+    target_link_libraries(ofdx_test_gltf_import PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_gltf_import PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    target_compile_definitions(ofdx_test_gltf_import PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    add_test(NAME io.gltf_import COMMAND ofdx_test_gltf_import)
+    if(UNIX)
+        set_tests_properties(io.gltf_import PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
