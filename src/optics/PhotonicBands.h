@@ -51,6 +51,26 @@ int phcPlaneWaves(int lattice, double cutoff);
 // threads 本で並列に解く。結果は本数によらない。扱えない入力では空
 PhcBandSet phcBands(const PhotonicCrystal &c, const PhcPath &path, int bands, double cutoff, int threads = 1);
 
+// 点欠陥: 中央の円の半径だけが違う結晶。cells×cells の単位セルを周期的に並べて解く。
+// 三角と正方の格子だけ (ハニカムは円を 1 つ変えると反転の中心が無くなる)
+struct PhcMode {
+    bool   e = true;                      // E 偏光か
+    bool   oddX = false, oddY = false;    // 中心を通る x = 0 / y = 0 の鏡に対して奇か
+    double freq = 0.0;                    // a/λ
+    double inside = 0.0;                  // |場|² のうち、中心から 1.5a の中にある割合
+    std::vector<double> field;            // Ez か Hz。grid×grid (y が行、下から上)、最大の絶対値が 1
+};
+struct PhcDefect {
+    bool   valid = false;
+    PhcGap gapE, gapH;                    // 欠陥が無いときの最も低いギャップ (無ければ below = 0)
+    std::vector<PhcMode> modes;           // そのギャップの中の、周波数の低い順
+    int    waves = 0;                     // 平面波の数 (大きなセル全体)
+};
+// ギャップの端から幅の 2 % 以内は、結晶全体に広がった波と区別できないので数えない。
+// field は −half〜+half [a] の正方形 (grid = 0 なら計算しない)
+PhcDefect phcDefectModes(const PhotonicCrystal &c, double defectROverA, int cells, double cutoff,
+                         int threads = 1, int grid = 0, double half = 3.0);
+
 // n×n の実対称行列 (行優先。破壊される) の固有値を小さい順に
 std::vector<double> symmetricEigenvalues(std::vector<double> &a, int n);
 

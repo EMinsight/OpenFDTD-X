@@ -5,9 +5,12 @@
 #include "optics/PhotonicBands.h"
 #include "tabs/OpticalTab.h"
 #include "tabs/PhcBandPanel.h"
+#include "tabs/PhcDefectPanel.h"
+#include "widgets/FieldHeatmap.h"
 #include "tabs/Worker.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLabel>
@@ -38,13 +41,13 @@ double worst(const std::vector<double> &got, std::initializer_list<double> want)
     return w;
 }
 
-QString run(PhcBandPanel &w)
+template <class W> QString run(W &w, const char *status = "phbStatus")
 {
     w.compute();
     QElapsedTimer t;
     t.start();
     while (w.running() && t.elapsed() < 120000) QApplication::processEvents(QEventLoop::AllEvents, 20);
-    return w.findChild<QLabel *>("phbStatus")->text();
+    return w.template findChild<QLabel *>(status)->text();
 }
 
 QByteArray saved(const Project &p, const QString &dir)
@@ -145,11 +148,68 @@ int main(int argc, char **argv)
               && !isValidCrystal({ 0, std::nan(""), 1.0, 12.0 }), "overlapping circles and metals are refused");
     }
 
+    {   // 欠陥モード。比べる値は、独立に作った有限差分 (1a に 20 点と 40 点) を格子の極限へ外挿したもの
+        clearVectorState();
+        const PhcDefect gone = phcDefectModes({ 1, 0.2, 8.9, 1.0 }, 0.0, 5, 6.0, 4);
+        check(gone.modes.size() == 1 && gone.modes[0].e && !gone.modes[0].oddX && !gone.modes[0].oddY && near(gone.modes[0].freq, 0.39294, 5e-4)
+              && gone.modes[0].inside > 0.9, "a removed rod traps one monopole mode at the finite-difference frequency");
+        const PhcDefect wide = phcDefectModes({ 1, 0.2, 8.9, 1.0 }, 0.3, 5, 6.0, 4);
+        check(wide.modes.size() == 2 && near(wide.modes[0].freq, 0.40315, 1e-3) && near(wide.modes[1].freq, wide.modes[0].freq, 1e-9)
+              && wide.modes[0].oddX != wide.modes[1].oddX && wide.modes[0].oddY != wide.modes[1].oddY, "a wider rod traps a pair of dipole modes");
+        const PhcDefect hole = phcDefectModes({ 1, 0.48, 1.0, 12.0 }, 0.3, 3, 8.0, 4);
+        std::vector<double> h;
+        for (const PhcMode &m : hole.modes) if (!m.e) h.push_back(m.freq);
+        check(h.size() == 4 && worst(h, { 0.46871, 0.46871, 0.49025, 0.49756 }) < 2e-3, "H polarisation: a smaller hole agrees with finite differences");
+        // 三角格子の孔を 1 つ抜く。6 回対称なので 2 重に縮退する (2 つは鏡に対する偶奇が違う組で解いている)
+        const PhcDefect tri = phcDefectModes({ 0, 0.3, 1.0, 11.56 }, 0.0, 5, 4.0, 1, 41, 2.0), again = phcDefectModes({ 0, 0.3, 1.0, 11.56 }, 0.0, 5, 4.0, 4);
+        check(tri.modes.size() == 2 && !tri.modes[0].e && near(tri.modes[1].freq, tri.modes[0].freq, 1e-6), "triangular lattice: a removed hole traps a degenerate pair");
+        check(again.modes.size() == 2 && again.modes[0].freq == tri.modes[0].freq, "the result does not depend on the number of threads");
+        bool parity = true;
+        for (const PhcMode &m : tri.modes)
+            for (int j = 0; j < 41; ++j)
+                for (int i = 0; i < 41; ++i)
+                    parity = parity && m.field[size_t(j) * 41 + i] == (m.oddX ? -1 : 1) * m.field[size_t(j) * 41 + (40 - i)]
+                          && std::fabs(m.field[size_t(j) * 41 + i]) <= 1.0;
+        check(parity, "the field has the parity of its mode");
+        check(phcDefectModes({ 0, 0.3, 1.0, 11.56 }, 0.3, 5, 3.0, 4).modes.empty(), "an unchanged circle traps nothing");
+        check(!phcDefectModes({ 2, 0.2, 12.0, 1.0 }, 0.0, 5, 3.0).valid && !phcDefectModes({ 0, 0.3, 1.0, 12.0 }, 0.6, 5, 3.0).valid
+              && !phcDefectModes({ 0, 0.3, 1.0, 12.0 }, -0.1, 5, 3.0).valid, "honeycomb and overlapping defects are refused");
+    }
+
+    {   // 欠陥モードの画面
+        Project p;
+        PhcDefectPanel w(&p);
+        auto *status = w.findChild<QLabel *>("phdStatus");
+        auto *pick = w.findChild<QComboBox *>("phdPick");
+        auto *map = w.findChild<FieldHeatmap *>();
+        const QString text = run(w, "phdStatus");
+        clearVectorState();
+        const PhcDefect d = phcDefectModes({ 0, 0.3, 1.0, 3.4 * 3.4 }, 0.0, 7, 4.0, 4);
+        check(d.modes.size() == 2 && text.contains(QString::number(430.0 / d.modes[0].freq, 'f', 1)) && text.contains(I18n::tr("phd_pair"))
+              && text.count(QString::fromUtf8("　λ =")) == 1 && !text.contains(I18n::tr("phd_unknown")), "defect panel: the pair is shown once, in nm");
+        check(pick->count() == 2 && map->hasRealData() && !map->isHidden(), "defect panel: the field of each mode can be chosen");
+        p.optical().phcA_nm = 860.0;
+        p.touch();
+        check(status->text().contains(QString::number(860.0 / d.modes[0].freq, 'f', 1)), "defect panel: a new lattice constant only rescales");
+        p.optical().phcDefectR = 0.2;
+        p.touch();
+        check(status->text() == I18n::tr("phd_idle") && map->isHidden(), "defect panel: a changed structure drops the old result");
+        p.optical().phcDefectR = 0.3;
+        check(run(w, "phdStatus") == I18n::tr("phd_e_same"), "defect panel: an unchanged radius is explained");
+        p.optical().phcDefectR = 0.6;
+        check(run(w, "phdStatus").contains("0.5"), "defect panel: overlap is explained");
+        p.optical().phcDefectR = 0.1;
+        p.optical().phcNBack = 1.2;
+        check(run(w, "phdStatus").startsWith(I18n::tr("phd_nogap")) && map->isHidden(), "defect panel: a crystal without a gap");
+        p.optical().phcLattice = 2;
+        check(run(w, "phdStatus") == I18n::tr("phd_e_honey"), "defect panel: honeycomb is refused");
+    }
+
     {   // 画面
         QTemporaryDir dir;
         Project p;
         const QByteArray before = saved(p, dir.path());
-        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back"), "default project file is unchanged");
+        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back") && !before.contains("defect_r"), "default project file is unchanged");
         PhcBandPanel w(&p);
         auto *status = w.findChild<QLabel *>("phbStatus");
         const QString text = run(w);
@@ -189,11 +249,12 @@ int main(int argc, char **argv)
         check(p.optical().phcNBack == 3.4 && status->text().contains(QString::fromUtf8("損失")), "panel: a lossy layer is refused");
 
         p.optical().phcNBack = 2.9;
+        p.optical().phcDefectR = 0.15;
         saved(p, dir.path());
         Project r;
-        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9, "indices survive save and load");
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15, "indices survive save and load");
         OpticalTab tab(&p);
-        check(tab.findChild<PhcBandPanel *>() != nullptr, "the panel is on the optical tab");
+        check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>(), "the panels are on the optical tab");
     }
     std::printf("%d failures\n", g_failures);
     return g_failures;

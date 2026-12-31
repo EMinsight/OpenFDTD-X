@@ -701,6 +701,8 @@ set(GUI_SOURCES
     src/tabs/GratingPolarizationPanel.h
     src/tabs/PhcBandPanel.cpp
     src/tabs/PhcBandPanel.h
+    src/tabs/PhcDefectPanel.cpp
+    src/tabs/PhcDefectPanel.h
     src/tabs/WaveguideDevicePanel.cpp
     src/tabs/WaveguideDevicePanel.h
     src/tabs/PhotonicsSolversTab.h

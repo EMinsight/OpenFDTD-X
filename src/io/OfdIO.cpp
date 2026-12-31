@@ -1089,6 +1089,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             {"band", o.phcBand}, {"defect", o.phcDefect} };
         if (o.phcNCircle != metaDef.phcNCircle) phcObj["n_circle"] = o.phcNCircle;
         if (o.phcNBack != metaDef.phcNBack) phcObj["n_back"] = o.phcNBack;
+        if (o.phcDefectR != metaDef.phcDefectR) phcObj["defect_r_over_a"] = o.phcDefectR;
         opt["phc"] = phcObj;
         opt["nf2ff"] = QJsonObject{
             {"surface", o.nfffSurface},
@@ -2344,6 +2345,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         }
         o.phcBand = phc.value("band").toBool(o.phcBand);
         o.phcDefect = phc.value("defect").toBool(o.phcDefect);
+        o.phcDefectR = std::max(0.0, phc.value("defect_r_over_a").toDouble(o.phcDefectR));
         const QJsonObject nfff = opt["nf2ff"].toObject();
         o.nfffSurface = qBound(0, nfff.value("surface").toInt(o.nfffSurface), 1);
         o.nfffDistance_lambda =
