@@ -17,6 +17,7 @@ namespace ofd {
 struct AuralVoice {
     QString path, name;
     double  level_dB = 0.0;               // 1 m での音圧レベル。音源どうしの差だけを使う
+    double  start_s = 0.0;                // 鳴り始める時刻
 };
 
 struct AuralRenderJob {

@@ -520,6 +520,8 @@ struct AcousticSourceRow {
     QString aim;
     QString signal;
     double  level_dB = 94.0;
+    static constexpr double kMaxStart_s = 600.0;
+    double  start_s = 0.0;       // 音源を混ぜる可聴化で、鳴り始める時刻 (0..kMaxStart_s)。0 でないときだけ書く
 };
 
 // 新規プロジェクト / .ofdx 欠落時の既定音源。値は「初期値」であり測定結果では

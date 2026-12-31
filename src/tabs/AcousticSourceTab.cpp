@@ -229,6 +229,10 @@ const bool s_i18n = [] {
               "and are not passed to the solver (level [dB] is not converted "
               "to an amplitude because there is no calibration).");
     I18n::reg("asrc_col_solver", "ソルバ", "Solver");
+    I18n::reg("asrc_col_start", "開始 [s]", "Start [s]");
+    I18n::reg("asrc_col_start_tip",
+              "鳴り始める時刻です (0〜%1 s)。可聴化で「音源リストの音源を、それぞれの位置から同時に鳴らす」を入れたときだけ使います。",
+              "When the source starts playing (0 to %1 s). Used only when the auralization plays the listed sources together.");
     I18n::reg("asrc_solver_feed", "ソルバ波源 #%1", "Solver feed #%1");
     I18n::reg("asrc_preset_sonar", "ソナー", "Sonar");
     I18n::reg("asrc_preset_speaker", "スピーカー", "Speakers");
@@ -653,6 +657,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_mix_none", "信号に WAV を選んだ有効な音源がありません。「音源一覧」で設定してください。",
               "No enabled source has a WAV signal. Set one in the source list.");
     I18n::reg("asrc_mix_use", "鳴らす音源: %1", "Sources played: %1");
+    I18n::reg("asrc_mix_from", ", %1 s から", ", from %1 s");
     I18n::reg("asrc_mix_skip", "鳴らさない音源 (信号が WAV でない): %1", "Not played (no WAV signal): %1");
     I18n::reg("asrc_mix_omni", "%1 個の音源は、この計算で表せない指向性なので無指向とします。",
               "%1 source(s) have a directivity this calculation cannot represent; they are treated as omnidirectional.");
@@ -1102,7 +1107,7 @@ QWidget *AcousticSourceTab::buildSourcesPage()
     m_srcHint->setWordWrap(true);
     s->vbox()->addWidget(m_srcHint);
 
-    m_srcTable = new QTableWidget(0, 9, s);   // 末尾列 = ソルバ波源マーカー
+    m_srcTable = new QTableWidget(0, 10, s);   // 8 = ソルバ波源マーカー、9 = 開始
     m_srcTable->setObjectName(QStringLiteral("asrcSourceTable"));
     m_srcTable->horizontalHeader()->setSectionResizeMode(
         QHeaderView::ResizeToContents);
@@ -1450,12 +1455,18 @@ void AcousticSourceTab::applySourceCell(int row, int col)
         if (ok) r.level_dB = v; else restore = true;
         break;
     }
+    case 9: {
+        bool ok = false;
+        const double v = it->text().toDouble(&ok);
+        if (ok && v >= 0.0 && v <= AcousticSourceRow::kMaxStart_s) r.start_s = v; else restore = true;
+        break;
+    }
     default: return;   // 3 = 種別 (QComboBox セルウィジェット)
     }
     if (restore) {
         m_updating = true;
         it->setText(col == 4 ? posText(r)
-                             : QString::number(r.level_dB, 'g', 6));
+                             : QString::number(col == 9 ? r.start_s : r.level_dB, 'g', 6));
         m_updating = false;
         return;   // モデルは変わっていない
     }
@@ -1547,6 +1558,10 @@ void AcousticSourceTab::refreshSourceTable()
         sv->setFlags(Qt::ItemIsEnabled);   // 読取専用 (表示のみ)
         if (fi > 0) sv->setForeground(QBrush(kAcc));
         m_srcTable->setItem(i, 8, sv);
+        auto *start = new QTableWidgetItem(QString::number(r.start_s, 'g', 6));
+        start->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        start->setToolTip(I18n::tr("asrc_col_start_tip").arg(AcousticSourceRow::kMaxStart_s));
+        m_srcTable->setItem(i, 9, start);
     }
     // 追加行 (＋ 音源を追加…) — クリックで 1 行増える
     m_srcTable->setCellWidget(n, 3, nullptr);
@@ -1560,7 +1575,7 @@ void AcousticSourceTab::refreshSourceTable()
     add->setForeground(palette().mid());
     add->setFlags(Qt::ItemIsEnabled);
     m_srcTable->setItem(n, 1, add);
-    m_srcTable->setSpan(n, 1, 1, 8);
+    m_srcTable->setSpan(n, 1, 1, 9);
     m_updating = prevUpdating;
 }
 
@@ -2125,7 +2140,8 @@ void AcousticSourceTab::refreshConvBindings()
             SyncReport rep;
             collectVoices(&job, &used, &skipped, &rep);
             for (const AuralVoice &v : job.voices)
-                names << QStringLiteral("%1 (%2, %3 dB)").arg(v.name, QFileInfo(v.path).fileName()).arg(v.level_dB);
+                names << QStringLiteral("%1 (%2, %3 dB%4)").arg(v.name, QFileInfo(v.path).fileName()).arg(v.level_dB)
+                             .arg(v.start_s > 0.0 ? I18n::tr("asrc_mix_from").arg(v.start_s) : QString());
             QString text = names.isEmpty() ? I18n::tr("asrc_mix_none") : I18n::tr("asrc_mix_use").arg(names.join(QStringLiteral(" / ")));
             if (!skipped.isEmpty()) text += QLatin1Char('\n') + I18n::tr("asrc_mix_skip").arg(skipped.join(QStringLiteral(" / ")));
             if (rep.unrepresentable > 0) text += QLatin1Char('\n') + I18n::tr("asrc_mix_omni").arg(rep.unrepresentable);
@@ -3061,6 +3077,7 @@ std::vector<SpatialVoice> AcousticSourceTab::collectVoices(AuralRenderJob *job, 
         a.path = r.signal.trimmed();
         a.name = name;
         a.level_dB = r.level_dB;
+        a.start_s = r.start_s;
         job->voices.push_back(a);
         used->push_back(i);
     }
@@ -3398,7 +3415,9 @@ void AcousticSourceTab::onDomainChanged()
         I18n::tr("asrc_col_pos"), I18n::tr("asrc_col_dir"),
         I18n::tr("asrc_col_sig"),
         I18n::tr(uw ? "asrc_col_spl_uw" : "asrc_col_spl_room"),
-        I18n::tr("asrc_col_solver") });
+        I18n::tr("asrc_col_solver"), I18n::tr("asrc_col_start") });
+    m_srcTable->horizontalHeaderItem(9)->setToolTip(I18n::tr("asrc_col_start_tip").arg(AcousticSourceRow::kMaxStart_s));
+    m_srcTable->setColumnHidden(9, uw);
     // 反映導線は室内音響のみ (水中は BELLHOP — .ofd の feed を使わない)
     m_syncBtn->setVisible(!uw);
     m_syncNote->setVisible(!uw);

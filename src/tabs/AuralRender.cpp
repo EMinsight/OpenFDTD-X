@@ -49,6 +49,11 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
         SpatialRirJob s = job.spatial;
         s.config.sampleRateHz = job.rate;
         s.sources = { job.spatial.sources[i] };
+        // 整数サンプルの分は足す位置をずらし、端数だけを RIR の遅れに入れる
+        const double start = std::max(0.0, job.voices[i].start_s) * job.rate;
+        const std::size_t shift = std::size_t(start + 1e-6);
+        const double rest = start - double(shift);
+        if (rest > 1e-6) s.sources[0].delaySeconds += rest / job.rate;
         SpatialRirResult r = runSpatialRir(s, false, cancel, [&](double q) { if (progress) progress((double(i) + q) / double(n)); });
         out->status = r.status;
         if (r.status != SpatialRirStatus::Ok) { out->rir = std::move(r); return Result::error(AcousticErrorCode::InvalidArgument, "rir"); }
@@ -58,8 +63,8 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
         const AudioBuffer &w = wet.value().audio;
         sum.channels.resize(w.channelCount());
         for (std::size_t c = 0; c < w.channelCount(); ++c) {
-            sum.channels[c].resize(std::max(sum.channels[c].size(), w.sampleCount()), 0.0);
-            for (std::size_t k = 0; k < w.sampleCount(); ++k) sum.channels[c][k] += gain * w.channels[c][k];
+            sum.channels[c].resize(std::max(sum.channels[c].size(), shift + w.sampleCount()), 0.0);
+            for (std::size_t k = 0; k < w.sampleCount(); ++k) sum.channels[c][shift + k] += gain * w.channels[c][k];
         }
         // 画面に出す注意 (短くした・頭の情報) は、どれか 1 つの音源で起きたら残す
         const bool cut = i > 0 && out->rir.rir.shortened;

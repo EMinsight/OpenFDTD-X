@@ -38,10 +38,12 @@ static bool isBpmMethodLine(const QString &line) {
 // 音源リスト 1 行の .ofdx 表現 (室内音響 / 水中音響で共用)。
 // 追加キーのみ — 既存キーの改名・削除・型変更は禁止。
 static QJsonObject sourceRowToJson(const AcousticSourceRow &r) {
-    return QJsonObject{
+    QJsonObject o{
         {"enabled", r.enabled}, {"name", r.name}, {"kind", r.kind},
         {"pos_m", QJsonArray{ r.x_m, r.y_m, r.z_m }},
         {"aim", r.aim}, {"signal", r.signal}, {"level_db", r.level_dB} };
+    if (r.start_s != 0.0) o["start_s"] = r.start_s;
+    return o;
 }
 
 static AcousticSourceRow sourceRowFromJson(const QJsonObject &o) {
@@ -61,6 +63,7 @@ static AcousticSourceRow sourceRowFromJson(const QJsonObject &o) {
     r.aim      = o.value("aim").toString(r.aim);
     r.signal   = o.value("signal").toString(r.signal);
     r.level_dB = o.value("level_db").toDouble(r.level_dB);
+    r.start_s  = qBound(0.0, o.value("start_s").toDouble(r.start_s), AcousticSourceRow::kMaxStart_s);
     return r;
 }
 

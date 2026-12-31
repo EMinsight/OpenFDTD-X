@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
@@ -187,6 +188,73 @@ int main(int argc, char **argv)
         const std::atomic<bool> stop(true);
         many.voices[1].path = w1;
         check(renderAural(many, &stop).status == SpatialRirStatus::Cancelled, "it can be stopped");
+    }
+
+    // ── 音源ごとの開始時刻 ──
+    {
+        auto *table = tab.findChild<QTableWidget *>("asrcSourceTable");
+        check(table && table->columnCount() == 10 && table->item(2, 9)->text() == "0" && !plain.contains("start_s"), "every source starts at zero");
+        for (const char *bad : { "x", "-1", "601", "nan" }) table->item(2, 9)->setText(bad);
+        check(a.sources[2].start_s == 0 && table->item(2, 9)->text() == "0", "a time that cannot be used is put back");
+        const auto old = QtAcousticAdapter::readWav(dir.filePath("mix.wav"));
+        a.imageSource.faceSource = false;             // 正面が、最初に鳴らす音源で変わらないように
+        a.sources[1].enabled = false;                 // right だけを鳴らして、ずれを見る
+        const auto alone = [&](const char *text) {
+            table->item(2, 9)->setText(text);
+            run();
+            const auto w = QtAcousticAdapter::readWav(dir.filePath("mix.wav"));
+            return w.success() ? w.value() : AudioBuffer();
+        };
+        const AudioBuffer zero = alone("0"), late = alone("0.25");
+        check(note->text().contains(I18n::tr("asrc_mix_from").arg(0.25)), "the start is listed");
+        double off = zero.sampleCount() > 0 && late.sampleCount() == zero.sampleCount() + 12000 ? 0.0 : 1.0;
+        for (std::size_t c = 0; off < 1.0 && c < 6; ++c)
+            for (std::size_t i = 0; i < late.sampleCount(); ++i)
+                off = std::max(off, std::fabs(late.channels[c][i] - (i < 12000 ? 0.0 : zero.channels[c][i - 12000])));
+        std::printf("moved by 12000 samples: %.2e\n", off);
+        check(off < 1e-7, "0.25 s later is the same sound 12000 samples later");
+        // 1 サンプルの半分のずれ: 低い周波数の位相が、時刻どおりに遅れる
+        const AudioBuffer half = alone(qPrintable(QString::number(0.25 + 0.5 / 48000, 'g', 6)));
+        const auto phase = [](const AudioBuffer &b) {
+            double re = 0, im = 0;
+            for (std::size_t i = 0; i < b.sampleCount(); ++i) {
+                const double w = 2 * 3.14159265358979 * 1000 * double(i) / 48000;
+                re += b.channels[0][i] * std::cos(w); im -= b.channels[0][i] * std::sin(w);
+            }
+            return std::atan2(im, re);
+        };
+        const double want = -2 * 3.14159265358979 * 1000 * (a.sources[2].start_s - 0.25);
+        const double shift = std::remainder(phase(half) - phase(late) - want, 2 * 3.14159265358979);
+        std::printf("start %.9f s, phase error at 1 kHz %.2e rad\n", a.sources[2].start_s, shift);
+        check(a.sources[2].start_s > 0.25 && std::fabs(shift) < 1e-3, "a fraction of a sample counts too");
+        // 2 つの和でも、それぞれの時刻で鳴る
+        a.sources[1].enabled = true;
+        const AudioBuffer both = alone("0.25");
+        a.sources[2].enabled = false;
+        p.touch();
+        run();
+        const auto first = QtAcousticAdapter::readWav(dir.filePath("mix.wav"));
+        a.sources[2].enabled = true;
+        double worst = first.success() && both.sampleCount() == late.sampleCount() ? 0.0 : 1.0;
+        // left だけのときは left が大きさの基準になるので、その分を戻す
+        const double back = left / 0.1;
+        for (std::size_t i = 0; worst < 1.0 && i < both.sampleCount(); ++i) {
+            const double l = i < first.value().sampleCount() ? first.value().channels[0][i] * back : 0.0;
+            worst = std::max(worst, std::fabs(both.channels[0][i] - l - late.channels[0][i]));
+        }
+        std::printf("two sources: %.2e\n", worst);
+        check(worst < 1e-7, "with two sources, only the later one is moved");
+        QString err;
+        Project q;
+        const QString file = dir.filePath("start.ofdx");
+        check(OfdxIO::save(file, p, &err) && OfdxIO::load(file, q, &err) && q.acoustic().sources[2].start_s == 0.25 && q.acoustic().sources[1].start_s == 0,
+              "the start is saved");
+        a.imageSource.faceSource = true;
+        table->item(2, 9)->setText("0");
+        check(!OfdxIO::serialize(p).contains("start_s"), "and zero leaves nothing behind");
+        run();
+        const auto again = QtAcousticAdapter::readWav(dir.filePath("mix.wav"));
+        check(old.success() && again.success() && again.value().channels == old.value().channels, "back to where it was");
     }
 
     // ── 「音源の動き」は 1 音源のときだけ。混ぜるときは使わず、そう言う ──
