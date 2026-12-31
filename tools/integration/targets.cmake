@@ -1,0 +1,8 @@
+function(ofdx_add_windows_checks)
+    foreach(kernel IN ITEMS bpm acoustics)
+        add_executable(${kernel}_check "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/${kernel}_check.cpp")
+        target_link_libraries(${kernel}_check PRIVATE ofdx_gui)
+        target_compile_options(${kernel}_check PRIVATE /utf-8)
+    endforeach()
+endfunction()
+cmake_language(DEFER CALL ofdx_add_windows_checks)
