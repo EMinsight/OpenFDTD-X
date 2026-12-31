@@ -171,6 +171,97 @@ void around(bool measured)
     CHECK(jump < 1.0);
 }
 
+// 頭を回す。止まった音源の左右の大きさが、その瞬間の向きの厳密解になる。頭の向きを止めた関数なら、向きの設定と同じ
+void turning()
+{
+    const ShoeboxRoom r = box(8, 8, 8, 1.0);
+    const double at[3] = { 4, 4, 4 };
+    MovingConfig c;
+    c.rir.format = SpatialFormat::Binaural;
+    c.rir.durationSeconds = 0.05;
+    std::vector<double> x(std::size_t(1.5 * kFs));
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = std::sin(2 * kPi * 1000 * double(i) / kFs);
+    double ear[2][3];
+    c.rir.head.earDirection(0, ear[0]);
+    c.rir.head.earDirection(1, ear[1]);
+    for (double dist : { 0.2, 3.0 }) {
+        const auto still = [&](double, double *p) { p[0] = 4 + dist; p[1] = 4; p[2] = 4; };
+        c.facing = [](double t) { return 40 + 70 * std::sin(4 * t); };
+        const auto got = renderMovingSource(r, IsmSource(), still, at, x, c);
+        CHECK(got.success());
+        if (!got.success()) return;
+        double worst = 0;
+        for (int e = 0; e < 2; ++e) for (double t = 0.1; t < 1.4; t += 0.01) {
+            C sum = 0;
+            const std::size_t i0 = std::size_t(t * kFs);
+            for (std::size_t i = 0; i < 192; ++i) sum += got.value().audio.channels[std::size_t(e)][i0 + i] * std::polar(1.0, -2 * kPi * 1000 * double(i0 + i) / kFs);
+            // 頭から見た音源の方位 = −(音が届いた時の正面)
+            const double a = -c.facing(t + 0.002) * kPi / 180, mu = std::cos(a) * ear[e][0] + std::sin(a) * ear[e][1];
+            const double want = std::abs(dist < kNearMeters ? c.rir.head.response(1000, mu, dist) : c.rir.head.response(1000, mu)) / dist;
+            worst = std::max(worst, std::fabs(20 * std::log10(std::abs(sum) / 96 / want)));
+        }
+        std::printf("turning head, source at %g m: worst %.2f dB\n", dist, worst);
+        CHECK(worst < 0.5);
+    }
+    // 響きのある室で、どの形式でも
+    const ShoeboxRoom live = box(3.1, 4.2, 2.6, 0.3);
+    const double seat[3] = { 1.4, 2.0, 1.2 };
+    const std::vector<double> y = noise(24000);
+    for (SpatialFormat f : { SpatialFormat::Binaural, SpatialFormat::Ambisonics2, SpatialFormat::Surround51 }) {
+        MovingConfig a, b;
+        a.rir.format = b.rir.format = f;
+        a.rir.durationSeconds = b.rir.durationSeconds = 0.3;
+        a.rir.facing_deg = 75;
+        b.facing = [](double) { return 75.0; };
+        const auto where = [](double t, double *p) { p[0] = 2.2 - t; p[1] = 3.1; p[2] = 1.4; };
+        const auto p = renderMovingSource(live, IsmSource(), where, seat, y, a), q = renderMovingSource(live, IsmSource(), where, seat, y, b);
+        CHECK(p.success() && q.success() && p.value().points == q.value().points);
+        double off = 0, all = 0;
+        for (std::size_t ch = 0; ch < p.value().audio.channelCount(); ++ch) for (std::size_t i = 0; i < p.value().audio.channels[ch].size(); ++i) {
+            off += std::pow(p.value().audio.channels[ch][i] - q.value().audio.channels[ch][i], 2);
+            all += std::pow(p.value().audio.channels[ch][i], 2);
+        }
+        CHECK(off < 1e-12 * all);
+        // 1 周すると、残りの響きは 30° おきほどの向きで計算する
+        b.facing = [](double t) { return 720 * t; };
+        const auto w = renderMovingSource(live, IsmSource(), [](double, double *v) { v[0] = 2.2; v[1] = 3.1; v[2] = 1.4; }, seat, y, b);
+        CHECK(w.success() && w.value().points >= 9 && w.value().points <= 13);
+    }
+    c.facing = [](double t) { return t > 0.5 ? std::nan("") : 0.0; };
+    CHECK(!renderMovingSource(r, IsmSource(), [](double, double *p) { p[0] = p[1] = 2; p[2] = 4; }, at, x, c).success());
+}
+
+// 指向性のある音源を回す。いつも受音点を向けば無指向と同じ大きさ、向きを変えなければ a + (1 − a) cosθ
+void aiming()
+{
+    const ShoeboxRoom r = box(6, 6, 6, 1.0);
+    const double at[3] = { 3, 3, 3 };
+    MovingConfig c;
+    c.rir.durationSeconds = 0.05;
+    std::vector<double> x(std::size_t(1.0 * kFs));
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = std::sin(2 * kPi * 1000 * double(i) / kFs);
+    const auto where = [](double t, double *p) { p[0] = 3 + std::cos(2 * kPi * t); p[1] = 3 + std::sin(2 * kPi * t); p[2] = 3; };
+    IsmSource s;
+    for (double &a : s.a) a = 0.5;
+    s.aim[0] = -1;                                                     // はじめは受音点を向いている
+    for (bool follow : { false, true }) {
+        c.aimAtReceiver = follow;
+        const auto got = renderMovingSource(r, s, where, at, x, c);
+        CHECK(got.success());
+        if (!got.success()) return;
+        double worst = 0;
+        for (double t = 0.05; t < 0.95; t += 0.01) {
+            C sum = 0;
+            const std::size_t i0 = std::size_t(t * kFs);
+            for (std::size_t i = 0; i < 96; ++i) sum += got.value().audio.channels[0][i0 + i] * std::polar(1.0, -2 * kPi * 1000 * double(i0 + i) / kFs);
+            const double want = follow ? 1.0 : 0.5 + 0.5 * std::cos(2 * kPi * (t + 0.001 - 1 / 343.0));
+            worst = std::max(worst, std::fabs(std::abs(sum) / 48 - want));
+        }
+        std::printf("cardioid circling, %s: worst %.4f\n", follow ? "facing the receiver" : "keeping its direction", worst);
+        CHECK(worst < 0.01);
+    }
+}
+
 // 近い音源の式と遠い音源の式の境 (2.5 m) を、雑音の出ない滑らかさで越える
 void crossing()
 {
@@ -231,6 +322,8 @@ int main()
     around(false);
     around(true);
     crossing();
+    turning();
+    aiming();
     refused();
     return testutil::summary("moving_source");
 }
