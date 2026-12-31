@@ -54,8 +54,8 @@ static const bool s_keys = [] {
     I18n::reg("phb_error", "平面波 %1 個。%2 個の計算との差は最大 %3 %。幅 0.5 % 以下のギャップは数えません。",
               "%1 plane waves; the largest change from %2 is %3 %. Gaps narrower than 0.5 % are not counted.");
     I18n::reg("phb_limit",
-        "高さ方向に一様な結晶の値です。薄い板 (スラブ) に作るときは、円の外に材料の屈折率ではなくスラブの実効屈折率を入れると目安になります。板の上下への漏れは入っていません。",
-        "These are values for a crystal that is uniform in height. For a slab, entering its effective index instead of the material index gives an "
+        "高さ方向に一様な結晶の値です。薄い板 (スラブ) に作るときは、材料の屈折率ではなくスラブの実効屈折率 (上の欄で求まります) を入れると目安になります。板の上下への漏れは入っていません。",
+        "These are values for a crystal that is uniform in height. For a slab, entering its effective index (found above) instead of the material index gives an "
         "estimate. Leakage above and below the slab is not included.");
     I18n::reg("phb_x", "波数 k の経路: %1", "path of the wavevector k: %1");
     I18n::reg("phb_y", "周波数 a/λ", "frequency a/λ");

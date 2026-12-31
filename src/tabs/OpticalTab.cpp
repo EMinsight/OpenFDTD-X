@@ -18,6 +18,7 @@
 #include "PhcBandPanel.h"
 #include "PhcDefectPanel.h"
 #include "PhcGuidePanel.h"
+#include "PhcSlabPanel.h"
 #include "WaveguideDevicePanel.h"
 
 #include <cstring>
@@ -1024,6 +1025,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
         apply();                       // 編集中の層を取り込んでから読む
         return m_phcRcwaLayer->value();
     });
+    sph->vbox()->addWidget(new PhcSlabPanel(m_p, sph));
     sph->vbox()->addWidget(bands);
     sph->vbox()->addWidget(new PhcDefectPanel(m_p, sph));
     sph->vbox()->addWidget(new PhcGuidePanel(m_p, sph));
