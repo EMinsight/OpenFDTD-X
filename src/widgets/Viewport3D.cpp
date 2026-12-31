@@ -5,6 +5,7 @@
 #include "../core/RoomMesh.h"
 #include "../io/BellhopIO.h"
 #include "../io/H5Reader.h"    // seriesSliceAxes (面内 2 軸の対応の唯一の出所)
+#include "../io/NodeImage.h"
 #include "../io/SlicePieces.h" // 直交断面を互いの交線で切り分ける
 #include "../core/AimDirection.h"
 #include "../I18n.h"
@@ -50,6 +51,9 @@ const bool s_i18n = [] {
     ofd::I18n::reg("vp_fld_norm",
         "正規化 |値| (最大 %1)",
         "normalised |value| (max %1)");
+    ofd::I18n::reg("vp_fld_norm_signed",
+        "正規化 値 (青 = 負 / 赤 = 正、±1 = %1)",
+        "normalised value (blue = negative / red = positive, ±1 = %1)");
     ofd::I18n::reg("vp_fld_decim",
         "表示のみ %1 セル毎に間引き",
         "display decimated: every %1 cells");
@@ -156,6 +160,14 @@ const bool s_i18n = [] {
               "%1   cells: %L2   az %3°  el %4°");
     return true;
 }();
+
+// 符号つきの値 (-1..1) の色。負 = 青 / 0 = 白 / 正 = 赤 (H5アニメの Seismic)
+QColor signedColor(double t)
+{
+    t = qBound(-1.0, t, 1.0);
+    const int k = int(std::lround(255.0 * (1.0 - std::fabs(t))));
+    return (t < 0.0) ? QColor(k, k, 255) : QColor(255, k, k);
+}
 
 // 断面の固定軸 (0=X, 1=Y, 2=Z) → 表示用の軸名
 const char *sliceAxisName(int axis)
@@ -429,7 +441,7 @@ void Viewport3D::setResultSlices(const QVector<SliceSpec> &specs)
     // **複数断面では全断面で 1 つの値に揃える** (カラーバーが 1 本しかない
     // ので、面ごとに違う尺度で塗ると同じ色が違う強さを意味してしまう)。
     double smax = 0.0;
-    bool given = false;
+    bool given = false, anySigned = false;
     for (const SliceSpec &sp : specs) {
         const qint64 need = qint64(sp.rows) * qint64(sp.cols);
         if (sp.rows <= 0 || sp.cols <= 0 || qint64(sp.cells.size()) < need)
@@ -445,6 +457,8 @@ void Viewport3D::setResultSlices(const QVector<SliceSpec> &specs)
         s.pos = sp.pos_m;
         s.u0 = sp.u0; s.u1 = sp.u1; s.v0 = sp.v0; s.v1 = sp.v1;
         s.label = sp.label;
+        s.uNodes = sp.uNodes; s.vNodes = sp.vNodes;
+        anySigned = anySigned || sp.signedValues;
         keep.push_back(s);
         if (!sp.label.isEmpty()) labels << sp.label;
     }
@@ -461,6 +475,7 @@ void Viewport3D::setResultSlices(const QVector<SliceSpec> &specs)
     }
     m_slices = keep;
     m_sliceMax = smax;
+    m_sliceSigned = anySigned;
     m_sliceLabel = labels.join(QStringLiteral(" / "));
     rebuildSliceImages();
     update();
@@ -1234,12 +1249,17 @@ void Viewport3D::rebuildSliceImages()
                     const int base = rr * cols;
                     for (int cc = c * step; cc < c1; ++cc) {
                         const double v = s.cells[base + cc];
-                        if (std::isfinite(v)) { sum += std::fabs(v); ++n; }
+                        if (std::isfinite(v)) {
+                            sum += m_sliceSigned ? v : std::fabs(v);
+                            ++n;
+                        }
                     }
                 }
                 if (n == 0) { line[c] = qRgba(0, 0, 0, 0); continue; } // 値なし
-                const double t = qBound(0.0, sum / n * inv, 1.0);
-                const QColor col = FieldHeatmap::jet(t);
+                const double sv = qBound(-1.0, sum / n * inv, 1.0);
+                const double t = std::fabs(sv);
+                const QColor col = m_sliceSigned ? signedColor(sv)
+                                                 : FieldHeatmap::jet(t);
                 // ── 弱いところほど透かす ────────────────────────────────
                 // 場がほぼ 0 の一帯 (jet の濃い青) を不透明のまま塗ると、
                 // 奥の断面も物体形状も完全に隠れてしまう。3D に重ねる意味が
@@ -1254,6 +1274,12 @@ void Viewport3D::rebuildSliceImages()
                                 int(qBound(0.0, a, 1.0) * 255.0 + 0.5));
             }
         }
+        // 刻みが一様でない格子では、行列をそのまま貼ると場の位置がずれる
+        if (s.uNodes.size() == cols && s.vNodes.size() == rows
+            && nodeAxisValid(s.uNodes) && nodeAxisValid(s.vNodes))
+            img = nodeImage(img, s.uNodes, s.vNodes,
+                            QSize(nodePixels(s.uNodes, maxDim),
+                                  nodePixels(s.vNodes, maxDim)), step);
         s.img = img;
     }
 }
@@ -1283,7 +1309,7 @@ void Viewport3D::drawSliceLegend(QPainter &p, int decim)
         dims << QStringLiteral("%1 x %2").arg(s.cols).arg(s.rows);
     lines << dims.join(QStringLiteral("  /  "))
              + QStringLiteral("   ")
-             + I18n::tr("vp_fld_norm")
+             + I18n::tr(m_sliceSigned ? "vp_fld_norm_signed" : "vp_fld_norm")
                    .arg(QString::number(m_sliceMax, 'g', 4));
     if (decim > 1)
         lines << I18n::tr("vp_fld_decim").arg(decim);
@@ -1334,7 +1360,8 @@ void Viewport3D::drawSliceLegend(QPainter &p, int decim)
     if (bx <= 0 || bh <= 0) return;
     for (int i = 0; i < bh; ++i) {
         const double t = 1.0 - double(i) / double(bh - 1);
-        p.setPen(FieldHeatmap::jet(t));
+        p.setPen(m_sliceSigned ? signedColor(2.0 * t - 1.0)
+                               : FieldHeatmap::jet(t));
         p.drawLine(bx, by + i, bx + bw, by + i);
     }
     p.setPen(QColor(255, 255, 255, 150));
@@ -1343,7 +1370,8 @@ void Viewport3D::drawSliceLegend(QPainter &p, int decim)
                Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("1.0"));
     p.drawText(QRectF(bx + bw + 3, by + bh - fm.height() / 2.0, 40,
                       fm.height()),
-               Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("0.0"));
+               Qt::AlignLeft | Qt::AlignVCenter,
+               m_sliceSigned ? QStringLiteral("-1.0") : QStringLiteral("0.0"));
 }
 
 // レイトレースオーバーレイ — モックと同じ 24本 × 最大4反射。

@@ -26,6 +26,7 @@ class QSlider;
 class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
+class QVBoxLayout;
 
 namespace ofd {
 
@@ -56,16 +57,32 @@ public:
     void setShowAxes(bool on)  { m_axes = on; update(); }
     void setDatasetName(const QString &n) { m_name = n; update(); }
     bool hasData() const { return !m_img.isNull(); }
+    // 節点の座標 [m] と軸の名前 (列 = u、行 0 = v の + 側)。渡すと刻みが
+    // 一様でない格子も実際の位置に描き、縁に座標を書く。空で行列のまま
+    void setNodes(const QVector<double> &u, const QVector<double> &v,
+                  const QString &uName, const QString &vName);
+    void setTrueAspect(bool on) { m_aspect = on; update(); }
+    // 場を描いている範囲 (実寸の縦横比のときはキャンバスより狭い)
+    QRect fieldRect() const;
+    // 選んだ節点の印。row < 0 で消す
+    void setMark(int row, int col) { m_markRow = row; m_markCol = col; update(); }
 
     // エクスポート用: 行列を指定スケールで画像化する (1 セル = cellPx px、
     // ニアレスト拡大)。表示中のカラーマップを使う
     QImage renderImage(const QVector<double> &d, int rows, int cols,
-                       int cellPx, double lo, double hi);
+                       int cellPx, double lo, double hi,
+                       const QVector<double> &u = {},
+                       const QVector<double> &v = {});
+
+signals:
+    void nodePicked(int row, int col);       // 場の上をクリックした
 
 protected:
     void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
 
 private:
+    bool hasNodes() const;             // 座標が行列の大きさと合っているか
     QColor mapColor(double v) const;   // mock の colormap_fn を転記 (正規化付き)
     void rebuildImage();               // m_data → m_img (1 セル = 1 ピクセル)
 
@@ -79,6 +96,10 @@ private:
     // 重ね描き (0..1 の正規化座標。断面と交わるものだけが入っている)
     QVector<QRectF> m_ovBoxes;
     QVector<QPointF> m_ovPoints;
+    QVector<double> m_nu, m_nv;        // 節点の座標 [m] (無ければ空)
+    QString m_uName, m_vName;
+    bool    m_aspect = true;           // 実寸の縦横比で描く
+    int     m_markRow = -1, m_markCol = -1;
     QString m_name;                    // 左上オーバーレイ (データセット名)
 };
 
@@ -106,6 +127,9 @@ struct H5SliceForScene {
     // 正規化に使う最大値 (0 = このフレームの最大値)。手動スケール指定時は
     // その値を入れて、フレーム間で明るさが比較できるようにする
     double scaleMax = 0.0;
+    // 節点の座標 [m] (刻みが一様でない格子を実際の位置に描くため)
+    QVector<double> uNodes, vNodes;
+    bool signedValues = false;   // 符号つきの値 (Ex などの瞬時値)
     // 再生コントロールの状況。3D 側だけ見ても「今どのコマか / 再生中か」が
     // 分かるようにする (2D と 3D で別々のコマを見ている誤解を防ぐ)
     int  frame = 0;            // 現在フレーム (0 起点)
@@ -131,6 +155,9 @@ signals:
     // 重ねるのをやめた / 座標が分からず流せない
     void sceneSliceCleared();
 
+protected:
+    void showEvent(QShowEvent *e) override;
+
 private slots:
     void applyTimeRange();   // 時間範囲 → 再生対象フレームの絞り込み
 
@@ -155,6 +182,36 @@ private:
     void loadMultiFrames();           // 3 断面を読み込み、共通スケールで描画
     void loadSliceCoords();           // /metadata/Xn|Yn|Zn (あれば) を読む
     QString sliceCaption(int axis) const;   // 軸名 + ノード番号 (+ 座標)
+    // ── 時系列の見せ方 (tabs/H5ViewerSeries.cpp) ──
+    // 選んでいる成分・周波数で断面を読む。magnitude = true なら常に大きさ
+    bool readSeries(int frame, int axis, QVector<double> &d, int &rows,
+                    int &cols, QString *label = nullptr,
+                    QString *err = nullptr, bool magnitude = false) const;
+    void setupSeriesUi(QVBoxLayout *layout, QWidget *parent);  // 成分・周波数
+    void setupPickUi(QVBoxLayout *layout, QWidget *parent);    // 点の時刻歴
+    void updatePartChoices();         // 選択中のデータに合わせて選択肢を作る
+    void selectPart();                // 成分・周波数を変えた
+    int  part() const;                // -1 = 大きさ / 0,1,2 = x,y,z
+    int  freqIndex() const;           // 旧レイアウトの周波数の番号
+    QString compLabel() const;        // "|E|" / "Ex" / "|Ex|"
+    bool signedNow() const;           // 表示中の値に符号があるか
+    void applyColormap();             // 符号の有無に合わせた配色
+    void symmetrize(double *lo, double *hi) const;  // 符号つきなら 0 を中央に
+    double sceneScaleMax() const;     // 3D の明るさの基準 (0 = コマごと)
+    bool buildStackSlice(H5SliceForScene *out) const;   // BPM のコマ → 3D
+    void loadStack();                 // BPM の /field/frames (z 方向のコマ)
+    QString frameCaption(int f) const;  // コマの時刻 / z 位置
+    void applyNodes();                // キャンバスへ節点の座標を渡す
+    // 全コマ共通の目盛。1 コマずつイベントループの合間に調べる
+    void restartScan();
+    void scanStep();
+    bool commonRange(double *lo, double *hi, int only = -1) const;
+    void updateScaleNote();
+    // 点の時刻歴
+    void pickNode(int axis, int row, int col);
+    void showNodeHistory();
+    void clearPick();
+
     // 全フレーム走査 (自動スケール / 書き出し) 用の断面読み出し。
     // 3 面ビュー時は 3 面を連結した 1 本の配列を返す
     bool scanFrameValues(int frame, QVector<double> &out);
@@ -171,7 +228,7 @@ private:
     // 表示中の断面を全フレームぶん読む (全体時系列と Schroeder で共用)
     bool readSliceSeries(QVector<double> &maxOut, QVector<double> &rmsOut,
                          QVector<double> &timeOut, int &step, int &cells,
-                         QString *err);
+                         QString *err, bool magnitude = false);
     // 線積分 — 入力欄を出す / 実際に積分して描く
     void showLineIntegral();
     void runLineIntegral();
@@ -257,6 +314,24 @@ private:
     // 軸ごとの断面位置 (0=X/1=Y/2=Z のノード番号。-1 = 未設定 → 中央)。
     // 位置スライダは planeBox で選んだ面 (主断面) の軸を編集する
     int          m_secPos[3] = { -1, -1, -1 };
+    // 成分・周波数の選択と、全コマ共通の目盛
+    QComboBox   *m_partBox = nullptr, *m_freqBox = nullptr;
+    QLabel      *m_freqLabel = nullptr;
+    QCheckBox   *m_commonScale = nullptr, *m_aspectChk = nullptr;
+    QLabel      *m_scaleNote = nullptr;
+    int          m_cmapFor[2] = { 0, 2 };     // 配色 [大きさ, 符号つき]
+    struct FrameRange { QVector<double> lo[3], hi[3]; };  // 断面ごとの範囲
+    QVector<FrameRange> m_scan;               // 調べ終えたコマ
+    QTimer      *m_scanTimer = nullptr;
+    // BPM のコマ (時刻ではなく z 位置ごとの断面)
+    QVector<double> m_stackZ, m_stackU, m_stackV;
+    // 絵にする向き (行 0 = y の + 側) へ直す。BPM のコマ以外はそのまま返す
+    QVector<double> stackUp(const QVector<double> &d, int rows, int cols) const;
+    // 点の時刻歴
+    int          m_pick[3] = { -1, -1, -1 };
+    QLabel      *m_pickNote = nullptr;
+    QPushButton *m_pickBtn = nullptr;
+    MiniPlot    *m_pickPlot = nullptr;
     QVector<double> m_coord[3];       // /metadata/Xn|Yn|Zn [m] (無ければ空)
 
     // 3 面ビュー (XY/XZ/YZ 同時表示)

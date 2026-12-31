@@ -130,6 +130,11 @@ public:
         double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
         QString label;
         double scaleMax = 0.0;
+        // 節点の座標 [m] (列 = u、行 0 = v の + 側)。刻みが一様でない格子を
+        // 実際の位置に描くために使う。空なら u0..u1 / v0..v1 を等分する
+        QVector<double> uNodes, vNodes;
+        // 符号つきの値 (Ex などの瞬時値)。負 = 青 / 正 = 赤で塗る
+        bool   signedValues = false;
     };
     void setResultSlices(const QVector<SliceSpec> &specs);
 
@@ -236,6 +241,7 @@ private:
         double pos = 0.0;
         double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
         QString label;
+        QVector<double> uNodes, vNodes;
         QImage img;
         int    decim = 1;
     };
@@ -260,6 +266,7 @@ private:
     QVector<Slice> m_slices;
     double   m_sliceMax = 0.0;       // 全断面で共通の正規化最大値 (絶対値)
     QString  m_sliceLabel;           // 凡例の説明 (複数なら " / " で連結)
+    bool     m_sliceSigned = false;  // 符号つきの値 (色は負 = 青 / 正 = 赤)
     int      m_sliceDecim = 1;       // 画像化で束ねたセル数 (1 = 等倍)
     // 再生コントロールの状況 (凡例のコマ表示。frameCount <= 0 で非表示)
     int      m_sliceFrame = 0;

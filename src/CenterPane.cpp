@@ -741,9 +741,15 @@ bool CenterPane::applyResultSliceTo3D(const QString &h5Path, QString *why)
     const QString label = I18n::tr("vp_slice3d_label")
                               .arg(QFileInfo(h5Path).fileName(), group);
     // axis=2 (XY 面): 面内 第1軸 = x (列)、第2軸 = y (行、行 0 = +y 側)
-    m_viewport->setResultSlice(cells, rows, cols, 2, zmid,
-                               xs.first(), xs.last(),
-                               ys.first(), ys.last(), label);
+    Viewport3D::SliceSpec sp;
+    sp.cells = cells;
+    sp.rows = rows; sp.cols = cols;
+    sp.axis = 2; sp.pos_m = zmid;
+    sp.u0 = xs.first(); sp.u1 = xs.last();
+    sp.v0 = ys.first(); sp.v1 = ys.last();
+    sp.uNodes = xs; sp.vNodes = ys;
+    sp.label = label;
+    m_viewport->setResultSlices({ sp });
     if (why) why->clear();
     updateOverlayUi();
     return m_viewport->hasResultSlice();
@@ -787,6 +793,8 @@ void CenterPane::showAnimationSlice(const QVector<H5SliceForScene> &slices)
         sp.u0 = sl.u0; sp.u1 = sl.u1; sp.v0 = sl.v0; sp.v1 = sl.v1;
         sp.label = sl.label;
         sp.scaleMax = sl.scaleMax;
+        sp.uNodes = sl.uNodes; sp.vNodes = sl.vNodes;
+        sp.signedValues = sl.signedValues;
         specs.push_back(sp);
     }
     if (specs.isEmpty()) {

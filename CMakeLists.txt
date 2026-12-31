@@ -326,6 +326,7 @@ set(CORE_SOURCES
     # 形状・観測点を断面へ投影する (H5アニメの重ね描きの計算側)。
     # 断面と交わらないものは描かない判断もここに持つ
     src/io/SliceOverlay.cpp
+    src/io/NodeImage.cpp
     src/io/SliceOverlay.h
     # 取込メッシュの 3D プレビューの投影 (どこに写るかを決める側)
     src/io/MeshProjection.cpp
@@ -752,6 +753,7 @@ set(GUI_SOURCES
     src/tabs/DatasetsTab.cpp
     src/tabs/DatasetsTab.h
     src/tabs/H5ViewerTab.cpp
+    src/tabs/H5ViewerSeries.cpp
     src/tabs/H5ViewerTab.h
     src/tabs/InteropTab.cpp
     src/tabs/InteropTab.h
@@ -1436,6 +1438,34 @@ if(BUILD_TESTS)
     add_test(NAME underwater.ocean_export COMMAND ofdx_test_ocean_export)
     if(UNIX)
         set_tests_properties(underwater.ocean_export PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 海洋データの取得画面の URL の既定値
+    qt_add_executable(ofdx_test_ocean_urls tests/test_ocean_urls.cpp)
+    target_include_directories(ofdx_test_ocean_urls PRIVATE src)
+    target_link_libraries(ofdx_test_ocean_urls PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_ocean_urls PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.ocean_urls COMMAND ofdx_test_ocean_urls)
+    if(UNIX)
+        set_tests_properties(underwater.ocean_urls PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # H5アニメタブの 3 次元の時系列 (タブを実際に動かす)
+    qt_add_executable(ofdx_test_h5_series tests/test_h5_series.cpp)
+    target_include_directories(ofdx_test_h5_series PRIVATE src)
+    target_link_libraries(ofdx_test_h5_series PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_h5_series PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.h5_series COMMAND ofdx_test_h5_series)
+    if(UNIX)
+        set_tests_properties(gui.h5_series PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

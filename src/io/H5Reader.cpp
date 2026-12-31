@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <vector>
 
 #ifdef OFD_USE_HDF5
 #include <hdf5.h>
@@ -475,26 +477,72 @@ qlonglong clampSliceIndex(int index, qlonglong nNodes)
     return qBound<qlonglong>(0, qlonglong(index), nNodes - 1);
 }
 
-// {1,F,NN,6} のノード場 → axis/index の断面 (成分 RSS)。行 0 = 上側
-bool oldSliceFrom(const QString &path, const QString &dset, const OldGrid &g,
-                  int axis, int index, QVector<double> &cells,
-                  int &rows, int &cols, QString *err)
+// 1 ノードの値。v は成分ごとの実部 3 つ (+ 虚部 3 つ = nc 6)
+template <typename T>
+double nodeValue(const T *v, int nc, int part)
 {
-    QVector<double> e;
-    QVector<qlonglong> dims;
-    if (!H5Reader::readAll(path, dset, e, dims, err)) return false;
-    if (dims.size() != 4 || dims[2] != g.nn || dims[3] != 6) {
+    if (part >= 0 && nc == 3) return double(v[part]);       // 符号つきの瞬時値
+    double s = 0.0;
+    for (int c = 0; c < nc; ++c)
+        if (part < 0 || c % 3 == part) s += double(v[c]) * double(v[c]);
+    return std::sqrt(s);
+}
+
+// {1,F,NN,6} のうち 1 周波数ぶんだけを読む (全周波数を展開しない)
+bool readOldField(const QString &path, const QString &dset, const OldGrid &g,
+                  int freq, std::vector<double> &e, QString *err)
+{
+    Ids id;
+    id.file = openRead(path, err);
+    if (id.file < 0) return false;
+    id.dset = H5Dopen2(id.file, dset.toUtf8().constData(), H5P_DEFAULT);
+    if (id.dset < 0) {
+        setErr(err, QStringLiteral("cannot open %1").arg(dset));
+        return false;
+    }
+    id.space = H5Dget_space(id.dset);
+    hsize_t d[4];
+    if (H5Sget_simple_extent_ndims(id.space) != 4 ||
+        H5Sget_simple_extent_dims(id.space, d, nullptr) != 4 ||
+        d[0] < 1 || qlonglong(d[2]) != g.nn || d[3] != 6) {
         setErr(err, QStringLiteral("%1: unexpected shape").arg(dset));
         return false;
     }
+    if (freq < 0 || hsize_t(freq) >= d[1]) {
+        setErr(err, QStringLiteral("frequency %1 out of range").arg(freq));
+        return false;
+    }
+    const hsize_t start[4] = { 0, hsize_t(freq), 0, 0 };
+    const hsize_t count[4] = { 1, 1, d[2], 6 };
+    H5Sselect_hyperslab(id.space, H5S_SELECT_SET, start, nullptr, count,
+                        nullptr);
+    const hsize_t md[1] = { d[2] * 6 };
+    id.mem = H5Screate_simple(1, md, nullptr);
+    e.assign(std::size_t(md[0]), 0.0);
+    if (H5Dread(id.dset, H5T_NATIVE_DOUBLE, id.mem, id.space, H5P_DEFAULT,
+                e.data()) < 0) {
+        setErr(err, QStringLiteral("read failed: %1").arg(dset));
+        return false;
+    }
+    return true;
+}
+
+// {1,F,NN,6} のノード場 → axis/index の断面。行 0 = 上側
+bool oldSliceFrom(const QString &path, const QString &dset, const OldGrid &g,
+                  int axis, int index, QVector<double> &cells,
+                  int &rows, int &cols, QString *err,
+                  int part = -1, int freq = 0)
+{
+    std::vector<double> e;
+    if (!readOldField(path, dset, g, freq, e, err)) return false;
     // 断面の 2 軸 (列方向 u, 行方向 v) と固定軸のノード位置
     const qlonglong nNodes[3] = { g.nx + 1, g.ny + 1, g.nz + 1 };
-    const int uAxis = (axis == 0) ? 1 : 0;   // YZ 面は Y, それ以外は X が列
-    const int vAxis = (axis == 2) ? 1 : 2;   // XY 面は Y, それ以外は Z が行
+    int uAxis = 0, vAxis = 1;
+    H5Reader::seriesSliceAxes(axis, &uAxis, &vAxis);
     const qlonglong fixed = clampSliceIndex(index, nNodes[axis]);
     cols = int(nNodes[uAxis]);
     rows = int(nNodes[vAxis]);
-    cells.resize(cols * rows);
+    cells.resize(qsizetype(cols) * rows);
     for (qlonglong v = 0; v < nNodes[vAxis]; ++v) {
         for (qlonglong u = 0; u < nNodes[uAxis]; ++u) {
             qlonglong ijk[3];
@@ -509,15 +557,9 @@ bool oldSliceFrom(const QString &path, const QString &dset, const OldGrid &g,
                 rows = cols = 0;
                 return false;
             }
-            const qlonglong base = node * 6;
-            double s = 0.0;
-            for (int c = 0; c < 6; ++c) {
-                const double val = e[int(base + c)];
-                s += val * val;
-            }
             // 行 0 = 行方向軸の + 側 (画面上側)
-            cells[int((nNodes[vAxis] - 1 - v) * nNodes[uAxis] + u)] =
-                std::sqrt(s);
+            cells[qsizetype((nNodes[vAxis] - 1 - v) * nNodes[uAxis] + u)] =
+                nodeValue(e.data() + node * 6, 6, part);
         }
     }
     return true;
@@ -698,6 +740,10 @@ bool H5Reader::ofdSeriesInfo(const QString &path, const QString &comp,
     out.ny1 = int(g.ny + 1);
     out.nz1 = int(g.nz + 1);
     out.instantaneous = false;
+    QVector<H5DatasetInfo> infos;
+    if (listDatasets(path, infos))
+        for (const H5DatasetInfo &di : infos)
+            if (di.path == groups.first()) out.freqs = int(di.dims.value(1));
     return true;
 }
 
@@ -705,8 +751,9 @@ bool H5Reader::readOfdSeriesFrame(const QString &path, const QString &comp,
                                   int frame, int axis, int index,
                                   QVector<double> &cells,
                                   int &rows, int &cols, QString *label,
-                                  QString *err)
+                                  QString *err, int part, int freq)
 {
+    part = qBound(-1, part, 2);
     const H5Lock lock(h5Mutex());
     cells.clear();
     rows = cols = 0;
@@ -751,7 +798,7 @@ bool H5Reader::readOfdSeriesFrame(const QString &path, const QString &comp,
                     // v 内側) の順になる
                     const hsize_t md[3] = { nu, nv, 3 };
                     id.mem = H5Screate_simple(3, md, nullptr);
-                    QVector<double> buf(int(nu * nv * 3));
+                    std::vector<double> buf(std::size_t(nu) * std::size_t(nv) * 3);
                     if (H5Dread(id.dset, H5T_NATIVE_DOUBLE, id.mem, id.space,
                                 H5P_DEFAULT, buf.data()) < 0) {
                         setErr(err, QStringLiteral("read failed: %1")
@@ -765,18 +812,14 @@ bool H5Reader::readOfdSeriesFrame(const QString &path, const QString &comp,
                     //   ただし axis=0 のときは外側 j = uAxis, 内側 k = vAxis
                     cols = int(nu);
                     rows = int(nv);
-                    cells.resize(cols * rows);
+                    cells.resize(qsizetype(cols) * rows);
                     for (hsize_t u = 0; u < nu; ++u) {
                         for (hsize_t v = 0; v < nv; ++v) {
                             const qlonglong base =
                                 (qlonglong(u) * qlonglong(nv) +
                                  qlonglong(v)) * 3;
-                            double s = 0.0;
-                            for (int c = 0; c < 3; ++c) {
-                                const double val = buf[int(base + c)];
-                                s += val * val;
-                            }
-                            cells[int((nv - 1 - v) * nu + u)] = std::sqrt(s);
+                            cells[qsizetype((nv - 1 - v) * nu + u)] =
+                                nodeValue(buf.data() + base, 3, part);
                         }
                     }
                     if (label) {
@@ -814,10 +857,156 @@ bool H5Reader::readOfdSeriesFrame(const QString &path, const QString &comp,
         return false;
     }
     if (!oldSliceFrom(path, groups[frame], g, axis, index, cells, rows, cols,
-                      err))
+                      err, part, freq))
         return false;
     if (label)
         *label = groups[frame].section(QLatin1Char('/'), 1, 1);
+    return true;
+}
+
+bool H5Reader::ofdFramePlaneRange(const QString &path, const QString &comp,
+                                  int frame, int part, int freq,
+                                  QVector<double> lo[3], QVector<double> hi[3],
+                                  QString *err)
+{
+    const H5Lock lock(h5Mutex());
+    part = qBound(-1, part, 2);
+    for (int a = 0; a < 3; ++a) { lo[a].clear(); hi[a].clear(); }
+
+    const auto begin = [&](const qlonglong n[3]) {
+        for (int a = 0; a < 3; ++a) {
+            lo[a].fill(std::numeric_limits<double>::infinity(), qsizetype(n[a]));
+            hi[a].fill(-std::numeric_limits<double>::infinity(),
+                       qsizetype(n[a]));
+        }
+    };
+    const auto put = [&](qlonglong i, qlonglong j, qlonglong k, double v) {
+        if (!std::isfinite(v)) return;
+        const qlonglong at[3] = { i, j, k };
+        for (int a = 0; a < 3; ++a) {
+            double &l = lo[a][qsizetype(at[a])], &h = hi[a][qsizetype(at[a])];
+            if (v < l) l = v;
+            if (v > h) h = v;
+        }
+    };
+
+    // ── 新: /timeseries/<comp> の 1 コマ ────────────────────────────────────
+    {
+        Ids id;
+        id.file = openRead(path, err);
+        if (id.file < 0) return false;
+        const QByteArray ds = (QStringLiteral("/timeseries/") + comp).toUtf8();
+        if (H5Lexists(id.file, "/timeseries", H5P_DEFAULT) > 0 &&
+            H5Lexists(id.file, ds.constData(), H5P_DEFAULT) > 0 &&
+            (id.dset = H5Dopen2(id.file, ds.constData(), H5P_DEFAULT)) >= 0) {
+            id.space = H5Dget_space(id.dset);
+            hsize_t d[5];
+            if (H5Sget_simple_extent_ndims(id.space) == 5 &&
+                H5Sget_simple_extent_dims(id.space, d, nullptr) == 5 &&
+                d[4] == 3) {
+                if (frame < 0 || hsize_t(frame) >= d[0]) {
+                    setErr(err, QStringLiteral("frame %1 out of range")
+                                    .arg(frame));
+                    return false;
+                }
+                const hsize_t start[5] = { hsize_t(frame), 0, 0, 0, 0 };
+                const hsize_t count[5] = { 1, d[1], d[2], d[3], 3 };
+                H5Sselect_hyperslab(id.space, H5S_SELECT_SET, start, nullptr,
+                                    count, nullptr);
+                const hsize_t md[1] = { d[1] * d[2] * d[3] * 3 };
+                id.mem = H5Screate_simple(1, md, nullptr);
+                std::vector<float> buf(std::size_t(md[0]), 0.0f);
+                if (H5Dread(id.dset, H5T_NATIVE_FLOAT, id.mem, id.space,
+                            H5P_DEFAULT, buf.data()) < 0) {
+                    setErr(err, QStringLiteral("read failed: %1")
+                                    .arg(QString::fromUtf8(ds)));
+                    return false;
+                }
+                const qlonglong n[3] = { qlonglong(d[1]), qlonglong(d[2]),
+                                         qlonglong(d[3]) };
+                begin(n);
+                const float *p = buf.data();
+                for (qlonglong i = 0; i < n[0]; ++i)
+                    for (qlonglong j = 0; j < n[1]; ++j)
+                        for (qlonglong k = 0; k < n[2]; ++k, p += 3)
+                            put(i, j, k, nodeValue(p, 3, part));
+                return true;
+            }
+        }
+    }
+
+    // ── 旧: frame 番目の /data%06d/<comp> ───────────────────────────────────
+    const QStringList groups = oldGroupSeries(path, comp);
+    if (frame < 0 || frame >= groups.size()) {
+        setErr(err, QStringLiteral("frame %1 out of range").arg(frame));
+        return false;
+    }
+    OldGrid g;
+    if (!readOldGrid(path, g)) {
+        setErr(err, QStringLiteral("missing /metadata grid constants"));
+        return false;
+    }
+    std::vector<double> e;
+    if (!readOldField(path, groups[frame], g, freq, e, err)) return false;
+    const qlonglong n[3] = { g.nx + 1, g.ny + 1, g.nz + 1 };
+    begin(n);
+    for (qlonglong i = 0; i < n[0]; ++i)
+        for (qlonglong j = 0; j < n[1]; ++j)
+            for (qlonglong k = 0; k < n[2]; ++k) {
+                const qlonglong node = g.ni * i + g.nj * j + g.nk * k + g.n0;
+                if (node < 0 || node >= g.nn) {
+                    setErr(err, QStringLiteral("node index out of range"));
+                    return false;
+                }
+                put(i, j, k, nodeValue(e.data() + node * 6, 6, part));
+            }
+    return true;
+}
+
+bool H5Reader::readOfdNodeSeries(const QString &path, const QString &comp,
+                                 const int node[3], QVector<double> out[3],
+                                 QString *err)
+{
+    const H5Lock lock(h5Mutex());
+    for (int c = 0; c < 3; ++c) out[c].clear();
+    Ids id;
+    id.file = openRead(path, err);
+    if (id.file < 0) return false;
+    const QByteArray ds = (QStringLiteral("/timeseries/") + comp).toUtf8();
+    if (H5Lexists(id.file, "/timeseries", H5P_DEFAULT) <= 0 ||
+        H5Lexists(id.file, ds.constData(), H5P_DEFAULT) <= 0 ||
+        (id.dset = H5Dopen2(id.file, ds.constData(), H5P_DEFAULT)) < 0) {
+        setErr(err, QStringLiteral("no time series for %1").arg(comp));
+        return false;
+    }
+    id.space = H5Dget_space(id.dset);
+    hsize_t d[5];
+    if (H5Sget_simple_extent_ndims(id.space) != 5 ||
+        H5Sget_simple_extent_dims(id.space, d, nullptr) != 5 || d[4] != 3) {
+        setErr(err, QStringLiteral("unexpected shape"));
+        return false;
+    }
+    for (int a = 0; a < 3; ++a)
+        if (node[a] < 0 || hsize_t(node[a]) >= d[1 + a]) {
+            setErr(err, QStringLiteral("node index out of range"));
+            return false;
+        }
+    const hsize_t start[5] = { 0, hsize_t(node[0]), hsize_t(node[1]),
+                               hsize_t(node[2]), 0 };
+    const hsize_t count[5] = { d[0], 1, 1, 1, 3 };
+    H5Sselect_hyperslab(id.space, H5S_SELECT_SET, start, nullptr, count,
+                        nullptr);
+    const hsize_t md[1] = { d[0] * 3 };
+    id.mem = H5Screate_simple(1, md, nullptr);
+    std::vector<double> buf(std::size_t(md[0]), 0.0);
+    if (H5Dread(id.dset, H5T_NATIVE_DOUBLE, id.mem, id.space, H5P_DEFAULT,
+                buf.data()) < 0) {
+        setErr(err, QStringLiteral("read failed: %1")
+                        .arg(QString::fromUtf8(ds)));
+        return false;
+    }
+    for (std::size_t i = 0; i < buf.size(); ++i)
+        out[i % 3].push_back(buf[i]);
     return true;
 }
 
@@ -955,7 +1144,23 @@ bool H5Reader::ofdSeriesInfo(const QString &, const QString &,
 
 bool H5Reader::readOfdSeriesFrame(const QString &, const QString &, int,
                                   int, int, QVector<double> &, int &, int &,
-                                  QString *, QString *err)
+                                  QString *, QString *err, int, int)
+{
+    if (err) *err = QStringLiteral("built without HDF5 (USE_HDF5=OFF)");
+    return false;
+}
+
+bool H5Reader::ofdFramePlaneRange(const QString &, const QString &, int, int,
+                                  int, QVector<double>[3], QVector<double>[3],
+                                  QString *err)
+{
+    if (err) *err = QStringLiteral("built without HDF5 (USE_HDF5=OFF)");
+    return false;
+}
+
+bool H5Reader::readOfdNodeSeries(const QString &, const QString &,
+                                 const int[3], QVector<double>[3],
+                                 QString *err)
 {
     if (err) *err = QStringLiteral("built without HDF5 (USE_HDF5=OFF)");
     return false;
