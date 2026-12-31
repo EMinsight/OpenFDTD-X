@@ -796,11 +796,13 @@ set(GUI_SOURCES
     src/tabs/AbxPanel.cpp
     src/tabs/ReceivedSoundPanel.cpp
     src/tabs/MaterialAssign.cpp
+    src/tabs/ImpactRatingPanel.cpp
     src/tabs/AuralRender.h
     src/tabs/RirPhase.h
     src/tabs/AbxPanel.h
     src/tabs/ReceivedSoundPanel.h
     src/tabs/MaterialAssign.h
+    src/tabs/ImpactRatingPanel.h
     src/tabs/ThinFilmTab.cpp
     src/tabs/ThinFilmTab.h
     src/tabs/IlluminationTab.cpp

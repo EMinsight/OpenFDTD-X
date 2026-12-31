@@ -144,6 +144,14 @@ RatingResult weightedReduction(const double *R21);
 RatingResult soundTransmissionClass(const double *R21);
 // Ln,w (ISO 717-2)。Ln21 は同じ 21 帯域の規準化床衝撃音レベル。
 RatingResult weightedImpact(const double *Ln21);
+// その基準曲線の、ずらす前の値 (i = 0..15、100..3150 Hz)
+double impactReference(int i);
+// IIC (ASTM E989)。Ln,w と同じ曲線・同じ合計 32 dB に、1 帯域 8 dB までの制限が加わり、
+// 110 からあてはめた曲線の 500 Hz の値を引く。大きいほど静か。
+RatingResult impactInsulationClass(const double *Ln21);
+// スペクトル適応項 CI = Ln,sum − 15 − Ln,w (ISO 717-2)。Ln,sum は 100〜2500 Hz の
+// エネルギー和で、extended なら 50〜2500 Hz (CI,50-2500)。ok が false のとき戻り値は無意味。
+int impactAdaptation(const double *Ln21, bool extended, int lnwValue, bool *ok);
 
 // ISO 717-1 のスペクトル (No.1 = ピンクノイズ A 特性、No.2 = 都市交通騒音)
 enum SpectrumKind { SpectrumPink = 0, SpectrumTraffic = 1 };

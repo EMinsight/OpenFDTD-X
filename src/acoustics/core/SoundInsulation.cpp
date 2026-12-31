@@ -332,6 +332,35 @@ RatingResult weightedImpact(const double *Ln21)
                          32.0, 0.0, false);
 }
 
+double impactReference(int i)
+{
+    return (i >= 0 && i < kIsoCount) ? kIsoRefLn[i] : 0.0;
+}
+
+RatingResult impactInsulationClass(const double *Ln21)
+{
+    if (!Ln21) return RatingResult();
+    RatingResult r = contourRating(Ln21 + kIsoFirst, kIsoRefLn, kIsoCount,
+                                   kIndex500Iso, 32.0, 8.0, false);
+    if (r.valid) r.value = 110 - r.value;
+    return r;
+}
+
+int impactAdaptation(const double *Ln21, bool extended, int lnwValue, bool *ok)
+{
+    if (ok) *ok = false;
+    if (!Ln21) return 0;
+    double sum = 0;
+    // 2500 Hz まで (3150 Hz は入らない)
+    for (int i = extended ? 0 : kIsoFirst; i < kIsoFirst + kIsoCount - 1; ++i) {
+        if (!isFinite(Ln21[i])) return 0;
+        sum += std::pow(10.0, Ln21[i] / 10.0);
+    }
+    if (!(sum > 0) || !isFinite(sum)) return 0;
+    if (ok) *ok = true;
+    return static_cast<int>(std::floor(10.0 * std::log10(sum) - 15.0 + 0.5)) - lnwValue;
+}
+
 int spectrumAdaptation(const double *R21, int spectrumKind, int rwValue,
                        bool *ok)
 {

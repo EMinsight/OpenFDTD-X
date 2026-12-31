@@ -1,5 +1,6 @@
 // SoundproofTab.cpp
 #include "SoundproofTab.h"
+#include "ImpactRatingPanel.h"
 #include "../core/FlankingTransmission.h"
 #include "../core/ImpactSound.h"
 #include "../core/Project.h"
@@ -428,12 +429,13 @@ const bool s_i18n = [] {
               "correction K is not included (the field L'n,w can be a few dB "
               "higher depending on the flanking walls' mass).");
     I18n::reg("sp_floor_iic_none",
-              "IIC (ASTM E989) / JIS A 1419-2 の等級は未計算 — いずれも 1/3 "
-              "オクターブの衝撃音レベルスペクトルが必要で、単一数値からは"
-              "決められません。",
-              "IIC (ASTM E989) and the JIS A 1419-2 grade are not computed — "
-              "both need the one-third-octave impact level spectrum and cannot "
-              "be derived from a single number.");
+              "仕上げを替えたあとの IIC と JIS A 1419-2 の等級は、単一数値からは"
+              "決められません。測定値があれば、下の欄で Ln,w・CI・IIC を求められます "
+              "(JIS の等級は未計算)。",
+              "The IIC and the JIS A 1419-2 grade with another covering cannot be "
+              "derived from a single number. With measured levels, the section "
+              "below gives Ln,w, CI and IIC (the JIS grade is not computed).");
+    I18n::reg("sp_impact_measured", "測定値から求める", "From measured levels");
     I18n::reg("sp_jis_grade", "JIS 等級:", "JIS grade:");
     // 側路伝搬
     I18n::reg("sp_flank_section", "伝達経路", "Transmission paths");
@@ -1759,7 +1761,6 @@ QWidget *SoundproofTab::buildFloorPage()
     auto *hb = new QHBoxLayout();
     auto *lnwBadge = makeBadge(QString(), kAcc, sr, true);
     hb->addWidget(lnwBadge);
-    hb->addWidget(makeBadge("IIC —", kWarn, sr, true));
     hb->addStretch(1);
     sr->vbox()->addLayout(hb);
     auto *calcLbl = makeHint(QString(), sr);
@@ -1812,6 +1813,13 @@ QWidget *SoundproofTab::buildFloorPage()
     connect(fin, &QComboBox::currentIndexChanged, this,
             [recompute](int) { recompute(); });
     recompute();
+
+    auto *sm = new SectionBox(I18n::tr("sp_impact_measured"), page);
+    auto *rating = new ImpactRatingPanel(sm);
+    connect(rating, &ImpactRatingPanel::useAsBare, bareEdit,
+            [bareEdit](double lnw) { bareEdit->setText(QString::number(lnw, 'f', 0)); });
+    sm->vbox()->addWidget(rating);
+    v->addWidget(sm);
 
     v->addStretch(1);
     return page;
