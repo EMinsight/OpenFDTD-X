@@ -161,16 +161,16 @@ const bool s_i18n = [] {
     ofd::I18n::reg("iop_room_out_open", "\n\nBlender で開きますか。", "\n\nOpen it in Blender?");
     ofd::I18n::reg("iop_py_out", "pyroomacoustics の台本", "pyroomacoustics script");
     ofd::I18n::reg("iop_py_out_tip",
-        "同じ室・吸音率・音源・受音点で RIR を計算する Python の台本を書きます。"
+        "同じ室・障害物・吸音率・音源・受音点で RIR を計算する Python の台本を書きます。"
         "pyroomacoustics と scipy が入っていれば、続けて計算もできます。",
-        "Writes a Python script that computes the RIR for the same room, absorption, "
-        "sources and receivers. With pyroomacoustics and scipy installed it can also be "
+        "Writes a Python script that computes the RIR for the same room, objects, "
+        "absorption, sources and receivers. With pyroomacoustics and scipy installed it can also be "
         "run right away.");
     ofd::I18n::reg("iop_py_out_ok",
-        "書き出しました: %1\n\n台本に入らないもの: 障害物 (この計算では %2 個)、音源の指向性、"
-        "回折、面ごとの散乱係数。",
-        "Written: %1\n\nNot in the script: objects (%2 here), source directivity, "
-        "diffraction and per-surface scattering.");
+        "書き出しました: %1 (障害物 %2 個)\n\n台本に入らないもの: 回折、面ごとの散乱係数、"
+        "室からはみ出す障害物 (この計算では %3 個)。",
+        "Written: %1 (%2 object(s))\n\nNot in the script: diffraction, per-surface scattering "
+        "and objects that stick out of the room (%3 here).");
     ofd::I18n::reg("iop_py_run", "\n\n続けて計算しますか。", "\n\nRun it now?");
     ofd::I18n::reg("iop_py_busy", "pyroomacoustics で計算しています…", "Running pyroomacoustics…");
     ofd::I18n::reg("iop_py_stop", "■ 中止", "■ Stop");
@@ -192,6 +192,8 @@ const bool s_i18n = [] {
     ofd::I18n::reg("iop_e_norcv", "観測点 (point) がありません", "there is no observation point");
     ofd::I18n::reg("iop_e_srcout", "波源 %1 が室の外にあります", "feed %1 is outside the room");
     ofd::I18n::reg("iop_e_rcvout", "観測点 %1 が室の外にあります", "observation point %1 is outside the room");
+    ofd::I18n::reg("iop_e_dir", "波源 %1 の指向性が読めないか、向きがありません (音響ソルバ連携タブ)",
+        "the directivity of feed %1 cannot be read or has no direction (acoustic solver tab)");
     ofd::I18n::reg("iop_e_abs", "使える吸音率がありません (ホール解析タブの吸音表)",
                    "there is no usable absorption (table on the hall analysis tab)");
     ofd::I18n::reg("iop_h_launch", "起動", "Launch");
@@ -1027,6 +1029,7 @@ QString problemText(const acexport::Text &t)
     case P::SourceOutside:   return I18n::tr("iop_e_srcout").arg(t.number);
     case P::ReceiverOutside: return I18n::tr("iop_e_rcvout").arg(t.number);
     case P::NoAbsorption:    return I18n::tr("iop_e_abs");
+    case P::BadDirectivity:  return I18n::tr("iop_e_dir").arg(t.number);
     }
     return QString();
 }
@@ -1134,7 +1137,7 @@ void InteropTab::exportPyroom()
     const QString path = tabhelp::saveTextFile(this, title, baseName(*m_p) + QStringLiteral("_pyroom.py"),
                                                QStringLiteral("Python (*.py)"), t.text);
     if (path.isEmpty()) return;
-    const QString note = I18n::tr("iop_py_out_ok").arg(QFileInfo(path).fileName()).arg(t.objects);
+    const QString note = I18n::tr("iop_py_out_ok").arg(QFileInfo(path).fileName()).arg(t.objects).arg(t.omitted);
     if (!g_toolScan.pymods.contains(QStringLiteral("pyroomacoustics"))) {
         QMessageBox::information(this, title, note);
         return;

@@ -448,6 +448,9 @@ set(CORE_SOURCES
     # LayoutGDSTab の「FDTD へ渡す」の実体で、selftest から面積保存を検証する
     src/io/GdsGeometry.cpp
     src/io/GdsGeometry.h
+    # レイアウトの最小線幅・最小間隔 (階段にした直方体を図形にまとめて測る)
+    src/io/LayoutDrc.cpp
+    src/io/LayoutDrc.h
 
     src/kernel/Runner.cpp
     src/kernel/Runner.h
@@ -1751,6 +1754,22 @@ if(BUILD_TESTS)
     add_test(NAME import.circuit_files COMMAND ofdx_test_circuit_files)
     if(UNIX)
         set_tests_properties(import.circuit_files PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # レイアウトの最小線幅・最小間隔 (io/LayoutDrc)
+    qt_add_executable(ofdx_test_layout_drc tests/test_layout_drc.cpp)
+    target_include_directories(ofdx_test_layout_drc PRIVATE src)
+    target_link_libraries(ofdx_test_layout_drc PRIVATE ofdx_gui)
+    target_compile_definitions(ofdx_test_layout_drc PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    set_target_properties(ofdx_test_layout_drc PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME layout.drc COMMAND ofdx_test_layout_drc)
+    if(UNIX)
+        set_tests_properties(layout.drc PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

@@ -2,7 +2,7 @@
 //   - PDK 選択 / チップサイズ / グリッド
 //   - レイヤー表 (GDS 番号・用途・色見本)
 //   - 配置済みセル一覧 = プロジェクトの形状ユニットの XY 投影 (実データ)
-//   - DRC: 線幅・間隔・密度を投影フットプリントから実計算する
+//   - DRC: 線幅・間隔 (io/LayoutDrc)・密度を投影フットプリントから実計算する
 //     (曲率半径・パッド間隔は対応データがモデルに無いので「対象外」)
 //   - FDTD-IC 連携 (選択領域のみ FDTD、残りは S パラメータライブラリ)
 //   - GDS の取込 (セルの階層・配列・パスを展開) → 選択レイヤーを直方体ユニットへ変換 (io/GdsGeometry)
@@ -29,16 +29,18 @@ class Project;
 struct Footprint {
     QString name;
     double  x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    double  z0 = 0, z1 = 0;        // 同じ層かどうかの判定に使う
+    int     materialId = 0;
     double  width()  const { return x1 - x0; }
     double  height() const { return y1 - y0; }
-    double  minDim() const { return width() < height() ? width() : height(); }
     double  area()   const { return width() * height(); }
 };
 
 inline bool operator==(const Footprint &a, const Footprint &b)
 {
     return a.name == b.name && a.x0 == b.x0 && a.x1 == b.x1
-        && a.y0 == b.y0 && a.y1 == b.y1;
+        && a.y0 == b.y0 && a.y1 == b.y1 && a.z0 == b.z0 && a.z1 == b.z1
+        && a.materialId == b.materialId;
 }
 
 class LayoutGDSTab : public QScrollArea {

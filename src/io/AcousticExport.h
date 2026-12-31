@@ -19,23 +19,26 @@ enum class Problem {
     BadRoom,           // 三角形メッシュの室が閉じていない
     FilledRoom,        // 「室の一部」で形を作った室 (pyroomacoustics には渡せない)
     NoSource, NoReceiver, SourceOutside, ReceiverOutside,
-    NoAbsorption       // 使える吸音表の行が無い
+    NoAbsorption,      // 使える吸音表の行が無い
+    BadDirectivity     // 音源の指向性が読めない、または向きが無い
 };
 
 struct Text {
     Problem problem = Problem::None;
-    int     number = 0;      // SourceOutside / ReceiverOutside : 1 起点の番号
+    int     number = 0;      // SourceOutside / ReceiverOutside / BadDirectivity : 1 起点の番号
     QString text;            // 失敗なら空
-    int     objects = 0;     // 障害物の数 (OBJ = 書いた数、Python = 書けずに省いた数)
+    int     objects = 0;     // 書いた障害物の数
+    int     omitted = 0;     // 書けなかった障害物の数 (室からはみ出す・形を読めない)
 };
 
-// 円・楕円は 48 角形にする
-constexpr int kRound = 48;
+// 円・楕円は 48 角形にする。台本では面の数だけ計算が重くなるので 16 角形
+constexpr int kRound = 48, kRoundScript = 16;
 
 Text roomObj(const Project &p);
 
 // 台本は自分の隣に <台本の名前>_R1.wav … を書く。振幅は直接音が 1/(4πr)、t = 0 が発音
-// (この GUI と外部ソルバーの RIR と同じ)。複数音源・ゲイン・遅延は入れ、指向性は入れない
+// (この GUI と外部ソルバーの RIR と同じ)。複数音源のゲイン・遅延・
+// 指向性 (a は帯域の平均) と、障害物 (材質つき) も入れる
 Text pyroomScript(const Project &p);
 
 } // namespace acexport
