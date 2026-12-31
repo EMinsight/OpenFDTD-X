@@ -847,10 +847,17 @@ struct AcousticOpts {
             bool   facesListener = false;   // 音源の指向性の軸を、いつも受音点へ
             bool   headTurns = false;       // 受音点の正面を左右に振る (音源が止まっていても)
             double turn_deg = 45.0, turnPeriod_s = 4.0;                // 片側の角度、1 往復
+            bool   headListed = false;      // 振る代わりに、headPoints の向きを順にたどる
+            struct Pose {                   // 時刻と頭の向き [°]。左 (受音点の正面から)・上・右への傾きが正
+                double t_s = 0.0, yaw = 0.0, pitch = 0.0, roll = 0.0;
+                bool operator==(const Pose &o) const { return t_s == o.t_s && yaw == o.yaw && pitch == o.pitch && roll == o.roll; }
+            };
+            QVector<Pose> headPoints;       // 時刻の順。間は近い方へまっすぐ
             bool operator==(const Motion &o) const {
                 return kind == o.kind && radius_m == o.radius_m && period_s == o.period_s && height_m == o.height_m
                     && clockwise == o.clockwise && points == o.points && facesListener == o.facesListener
-                    && headTurns == o.headTurns && turn_deg == o.turn_deg && turnPeriod_s == o.turnPeriod_s;
+                    && headTurns == o.headTurns && turn_deg == o.turn_deg && turnPeriod_s == o.turnPeriod_s
+                    && headListed == o.headListed && headPoints == o.headPoints;
             }
         };
         Motion motion;
