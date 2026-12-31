@@ -222,7 +222,7 @@ double specularDecayTime(const ShoeboxRoom &r, int b, double drop_dB)
                 const double c = dir[w / 2], q = zeta[w] * c;
                 const double left = !r.angleDependent ? 1.0 - r.alpha[w][b]
                                   : r.alpha[w][b] > 0.0 ? std::pow((q - 1.0) / (q + 1.0), 2.0) : 1.0;
-                k -= c / (2.0 * r.size[w / 2]) * std::log(std::max(left * (1.0 - r.scatter[b]), 1e-30));
+                k -= c / (2.0 * r.size[w / 2]) * std::log(std::max(left * (1.0 - r.scatter[w][b]), 1e-30));
             }
             rate.push_back(std::max(k * r.soundSpeed, 1e-3));
         }
@@ -412,15 +412,25 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
     double seconds = c.durationSeconds;
     if (!(seconds > 0.0)) {
         double t = 0.0;
-        for (int b = 0; b < 6; ++b)
-            t = std::max(t, std::max(specularDecayTime(room, b, 60.0), room.scatter[b] > 0.0 ? eyringTime(room, b) : 0.0));
+        for (int b = 0; b < 6; ++b) {
+            double most = 0.0;
+            for (int w = 0; w < 6; ++w) most = std::max(most, room.scatter[w][b]);
+            t = std::max(t, std::max(specularDecayTime(room, b, 60.0), most > 0.0 ? eyringTime(room, b) : 0.0));
+        }
         seconds = std::min(std::max(t, 0.2) + last, 10.0);
     }
     const double cap = std::cbrt(3.0 * room.size[0] * room.size[1] * room.size[2] * double(c.maxPaths)
                                  / (4.0 * kPi * double(sources.size()))) / room.soundSpeed;
     // 散乱があれば、鏡像を並べるのは鏡面反射が 1e-4 に減るまで (か経路の上限まで) でよい
     double fade = 1e300, least = 1.0, sq = 0.0;
-    for (int b = 0; b < kIsmBands; ++b) least = std::min(least, room.scatter[b]);
+    bool scattered = false, uneven = false;                                         // どこかで散乱する / 面で違う
+    for (int b = 0; b < kIsmBands; ++b) {
+        for (int w = 0; w < 6; ++w) {
+            least = std::min(least, room.scatter[w][b]);
+            scattered = scattered || room.scatter[w][b] > 0.0;
+            uneven = uneven || room.scatter[w][b] != room.scatter[0][b];
+        }
+    }
     const double volume = room.size[0] * room.size[1] * room.size[2];
     for (int k = 0; k < 3; ++k) sq += 2.0 * volume / room.size[k];
     const double freeTime = 4.0 * volume / sq / room.soundSpeed;              // 平均自由行程の時間
@@ -528,7 +538,6 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
         for (int b = 0; b < kIsmBands; ++b) h[b] = sign * g[b];
         arrive(t, from, h);
     };
-    const bool scattered = *std::max_element(room.scatter, room.scatter + kIsmBands) > 0.0;
     for (const IsmSource &s : sources) {
         const double reach = std::min(seconds - s.delaySeconds, fade) * room.soundSpeed;
         double rms2[kIsmBands];                                                    // 全方向で平均した音源の強さ
@@ -547,11 +556,25 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
             const double density = 4.0 * kPi * r2 * room.soundSpeed / volume;      // 届く鏡像の数 [1/s]
             const double keep = std::min(1.0, kDiffuseRate / density);
             const double lag = random.next() * freeTime;                           // 散乱した音は遠回りする
+            // 最後に当たった面: 受音点から、音の来た向きへ戻って最初に出会う面
+            int at = 0;
+            while (uneven && at < 5 && path.hit[at] == 0) ++at;
+            double nearest = 1e300;
+            for (int w = 0; uneven && w < 6; ++w) {
+                const double d = path.from[w / 2];
+                if (path.hit[w] == 0 || (w % 2 ? d <= 0.0 : d >= 0.0)) continue;
+                const double go = ((w % 2 ? room.size[w / 2] : 0.0) - receiver[w / 2]) / d;
+                if (go < nearest) { nearest = go; at = w; }
+            }
             double left[kIsmBands], moved[kIsmBands], most2 = 0.0, mean2 = 0.0;
             for (int b = 0; b < kIsmBands; ++b) {
                 // last = 最後の反射で初めて散乱した割合。そこまでは元の経路の吸音を受けている
-                const double early = std::pow(1.0 - room.scatter[b], path.order - 1), own = path.gain[b] * path.gain[b];
-                const double stay = early * (1.0 - room.scatter[b]), last = early * room.scatter[b];
+                const double own = path.gain[b] * path.gain[b], sc = room.scatter[at][b];
+                double early = 1.0;
+                if (!uneven) early = std::pow(1.0 - sc, path.order - 1);
+                for (int w = 0; uneven && w < 6; ++w)
+                    early *= std::pow(1.0 - room.scatter[w][b], path.hit[w] - (w == at ? 1 : 0));
+                const double stay = early * (1.0 - sc), last = early * sc;
                 const double field = rms2[b] / r2 * std::exp(-2.0 * slope[b] * (t + lag));
                 left[b] = path.gain[b] * std::sqrt(stay);
                 moved[b] = std::sqrt((last * own + (1.0 - early) * field) / keep);

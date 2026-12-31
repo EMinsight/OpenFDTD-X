@@ -1120,9 +1120,14 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         for (const AbsorptionRow &r : a.absorption) {
             QJsonArray alpha;
             for (double v : r.alpha) alpha.append(v);
-            budget.append(QJsonObject{
-                {"enabled", r.enabled}, {"role", r.role}, {"name", r.name},
-                {"area", r.area}, {"alpha", alpha}, {"air_a", r.airA} });
+            QJsonObject o = r.extra;
+            o["enabled"] = r.enabled;
+            o["role"] = r.role;
+            o["name"] = r.name;
+            o["area"] = r.area;
+            o["alpha"] = alpha;
+            o["air_a"] = r.airA;
+            budget.append(o);
         }
         QJsonArray noise;
         for (double v : a.noiseLevels) noise.append(v);
@@ -2711,6 +2716,9 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 for (int i = 0; i < 6 && i < alpha.size(); ++i)
                     r.alpha[i] = alpha[i].toDouble();
                 r.airA = o.value("air_a").toDouble();
+                r.extra = o;
+                for (const char *k : { "enabled", "role", "name", "area", "alpha", "air_a" })
+                    r.extra.remove(QLatin1String(k));
                 a.absorption.push_back(r);
             }
         }

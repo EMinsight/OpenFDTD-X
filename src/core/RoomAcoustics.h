@@ -20,6 +20,7 @@
 
 namespace ofd {
 
+struct AbsorptionRow;
 struct AcousticOpts;
 
 namespace roomac {
@@ -152,6 +153,20 @@ double itdgMs(const QVector<Reflection> &refl);   // 初期時間遅れ間隙
 //   - どの面にも行があるときの「その他」は、吸音力を室の表面積に均等に足す
 // 使える行が 1 つも無ければ false
 bool faceAbsorption(const AcousticOpts &a, const double size[3], double alpha[6][6]);
+
+// 吸音表の行に書いた散乱係数 (125 Hz〜4 kHz。足りない帯域は最後の値)。読み方は外部の幾何音響
+// ソルバーと同じ。書いていない・読めないときは false で、s はそのまま
+bool rowScattering(const AbsorptionRow &r, double s[6]);
+// 6 面の散乱係数。面と行の対応は faceAbsorption と同じで、書いていない行は室の既定 (fallback)。
+// 同じ面に複数の行があれば面積の重みで平均する
+void faceScattering(const AcousticOpts &a, const double fallback[6], double s[6][6]);
+
+// 散乱係数の目安 (125・500・1k・4k Hz)
+struct ScatterPreset { const char *key; double s[4]; const char *kind; };
+constexpr int kScatterPresets = 5;
+extern const ScatterPreset kScatterPreset[kScatterPresets];
+// 6 帯域にした値。250 Hz と 2 kHz は両隣の平均
+void presetScattering(int preset, double s[6]);
 
 // ── 可変音響 (反射板・吸音バナー・ピット蓋・電子残響) ──────────────────────
 // 機構の状態を吸音バジェットの変化として扱い、rt60 で帯域別 RT を求める。

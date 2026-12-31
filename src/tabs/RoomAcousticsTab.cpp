@@ -475,10 +475,10 @@ const bool s_i18n = [] {
     I18n::reg("rah_scatter_section", "散乱係数 s",
               "Scattering coefficient s");
     I18n::reg("rah_scatter_hint",
-              "ISO 17497。0 = 完全な鏡面反射、1 = 完全な拡散。この表は目安です。計算に使う散乱係数は、"
-              "室全体で 1 つの値を「音響ソルバ連携」タブで設定します。",
-              "ISO 17497. 0 = fully specular, 1 = fully diffuse. This table is a guide; the calculation uses "
-              "one value for the whole room, set on the Acoustic Solver tab.");
+              "ISO 17497。0 = 完全な鏡面反射、1 = 完全な拡散。この表は目安です。計算に使う値は、下の「面への割当」で"
+              "面ごとに選びます。選ばない面は、「音響ソルバ連携」タブの室の既定の値を使います。",
+              "ISO 17497. 0 = fully specular, 1 = fully diffuse. This table is a guide. Choose the value of each surface "
+              "under \"Surface assignment\" below; the others use the room default of the Acoustic Solver tab.");
     I18n::reg("rah_col_surface", "表面", "Surface");
     I18n::reg("rah_col_kind", "種別", "Kind");
     I18n::reg("rah_assign_section", "面への割当", "Surface assignment");
@@ -2321,23 +2321,16 @@ QWidget *RoomAcousticsTab::buildMaterialsPage()
     // ── 散乱係数 s
     auto *ss = new SectionBox(I18n::tr("rah_scatter_section"), page);
     ss->vbox()->addWidget(makeHint(I18n::tr("rah_scatter_hint"), ss));
-    static const struct { const char *key; double s[4]; const char *kind; }
-    kScat[5] = {
-        { "rah_s_smooth", { 0.05, 0.05, 0.05, 0.10 }, "rah_k_specular" },
-        { "rah_s_slight", { 0.05, 0.10, 0.15, 0.25 }, "rah_k_semi" },
-        { "rah_s_qrd",    { 0.10, 0.45, 0.70, 0.85 }, "rah_k_diffuse" },
-        { "rah_s_poly",   { 0.15, 0.50, 0.75, 0.90 }, "rah_k_diffuse" },
-        { "rah_s_seats",  { 0.30, 0.60, 0.70, 0.80 }, "rah_k_high" },
-    };
     auto *scat = makeStaticTable(ss,
         { I18n::tr("rah_col_surface"), "125", "500", "1k", "4k",
-          I18n::tr("rah_col_kind") }, 5);
-    for (int r = 0; r < 5; ++r) {
-        scat->setItem(r, 0, new QTableWidgetItem(I18n::tr(kScat[r].key)));
+          I18n::tr("rah_col_kind") }, roomac::kScatterPresets);
+    for (int r = 0; r < roomac::kScatterPresets; ++r) {
+        const roomac::ScatterPreset &q = roomac::kScatterPreset[r];
+        scat->setItem(r, 0, new QTableWidgetItem(I18n::tr(q.key)));
         for (int b = 0; b < 4; ++b)
             scat->setItem(r, b + 1,
-                          numItem(QString::number(kScat[r].s[b], 'f', 2)));
-        scat->setItem(r, 5, new QTableWidgetItem(I18n::tr(kScat[r].kind)));
+                          numItem(QString::number(q.s[b], 'f', 2)));
+        scat->setItem(r, 5, new QTableWidgetItem(I18n::tr(q.kind)));
     }
     ss->vbox()->addWidget(scat);
     v->addWidget(ss);
@@ -2350,6 +2343,7 @@ QWidget *RoomAcousticsTab::buildMaterialsPage()
         refresh();
         m_p->touch();
     });
+    connect(m_assign, &MaterialAssign::scatteringChanged, m_p, &Project::touch);   // 残響時間の式には入らない
     sf->vbox()->addWidget(m_assign);
     v->addWidget(sf);
     v->addStretch(1);
@@ -3694,6 +3688,7 @@ void RoomAcousticsTab::showEvent(QShowEvent *e)
     };
     const QVector<AbsorptionRow> &now = m_p->acoustic().absorption;
     if (!std::equal(now.begin(), now.end(), m_shownRows.begin(), m_shownRows.end(), same)) refresh();
+    else m_assign->refresh();   // 室の既定の散乱係数は、音響ソルバ連携タブで変わる
     QScrollArea::showEvent(e);
 }
 

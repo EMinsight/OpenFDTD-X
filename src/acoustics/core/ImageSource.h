@@ -31,10 +31,11 @@ struct ShoeboxRoom {
     double size[3];                    // [m]。室は 0..size
     double alpha[6][kIsmBands];        // x=0, x=L, y=0, y=W, z=0, z=H の面
     double airDbPerM[kIsmBands];
-    double scatter[kIsmBands];         // 壁の散乱係数 0〜1。鏡像の gain には入らない (SpatialRir が使う)
+    double scatter[6][kIsmBands];      // 面ごとの散乱係数 0〜1。鏡像の gain には入らない (SpatialRir が使う)
     bool   angleDependent;
     double soundSpeed;                 // [m/s]
     ShoeboxRoom();
+    void setScatter(int band, double s);   // 6 面とも同じ値
 };
 
 // 1 次の指向性 D = a + (1 − a) cosθ (ADR-0014 と同じ)。a = 1 で無指向
@@ -52,6 +53,7 @@ struct ImagePath {
     double delaySeconds;               // 音源の遅延を含む
     double from[3];                    // 受音点から見た、音の来る向き (単位ベクトル)
     int    order;                      // 反射の回数
+    int    hit[6];                     // 面ごとの反射の回数 (alpha と同じ並び)
     double gain[kIsmBands];            // 音圧の振幅 (1/r を含む。符号つき)
 };
 

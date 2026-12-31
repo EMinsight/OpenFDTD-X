@@ -7,10 +7,16 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFile>
 #include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QTableWidget>
+#include <QTemporaryDir>
 #include <QWheelEvent>
 #include <cmath>
 #include <cstdio>
@@ -122,11 +128,90 @@ static void testAssign()
           "measured values above 1 are capped, and it says so");
 }
 
+// 面ごとの散乱係数: 画面 → モデル → ファイル → 鏡像法の計算
+static void testScattering()
+{
+    QScopedPointer<Project> p(room());
+    RoomAcousticsTab tab(p.data());
+    auto *t = tab.findChild<MaterialAssign *>()->findChild<QTableWidget *>("mas_table");
+    QVector<AbsorptionRow> &rows = p->acoustic().absorption;
+    const auto combo = [&](int r) { return qobject_cast<QComboBox *>(t->cellWidget(r, 7)); };
+    const auto value = [&](int r) { return qobject_cast<QDoubleSpinBox *>(t->cellWidget(r, 8)); };
+    const auto pick = [&](int r, int k) {
+        combo(r)->setCurrentIndex(k);
+        emit combo(r)->activated(k);
+        QApplication::processEvents();
+    };
+    QTemporaryDir dir;
+    QString err;
+    const QString file = dir.filePath("a.ofd");
+    const auto saved = [&] {
+        p->save(file, &err);
+        QFile f(dir.filePath("a.ofdx"));
+        f.open(QIODevice::ReadOnly);
+        return f.readAll();
+    };
+    const auto savedRow = [&](int i) {
+        return QJsonDocument::fromJson(saved()).object()["acoustic"].toObject()["absorption"].toArray().at(i).toObject();
+    };
+    const QByteArray plain = saved();
+    check(!plain.contains("\"scattering\"") && combo(0)->currentIndex() == 0 && near(value(0)->value(), 0.1)
+          && !value(0)->isEnabled(), "by default every surface uses the room value, and no key is written");
+
+    p->setModified(false);
+    pick(1, 5);   // 天井 → 客席 (モデルでは空気の行の次)
+    const double seats[6] = { 0.30, 0.45, 0.60, 0.70, 0.75, 0.80 };
+    double s[6];
+    bool ok = roomac::rowScattering(rows[2], s);
+    for (int b = 0; b < 6; ++b) ok = ok && near(s[b], seats[b]);
+    check(ok && !rows[0].extra.contains("scattering") && p->isModified() && combo(1)->currentIndex() == 5
+          && near(value(1)->value(), 0.6) && !value(1)->isEnabled(), "a preset goes to that surface in six bands");
+    pick(0, 6);
+    value(0)->setValue(0.35);
+    check(rows[0].extra["scattering"].toDouble() == 0.35 && value(0)->isEnabled(), "a number for all bands");
+    check(savedRow(0)["scattering"].toDouble() == 0.35 && savedRow(2)["scattering"].toArray().size() == 6
+          && !savedRow(1).contains("scattering"), "both are written the way the solver reads them");
+
+    // 6 面 : 床 z=0、天井 z=H、行の無い壁は全部の行の面積平均
+    const double usual[6] = { 0.1, 0.1, 0.1, 0.1, 0.1, 0.1 };
+    double f[6][6];
+    roomac::faceScattering(p->acoustic(), usual, f);
+    check(near(f[4][0], 0.35) && near(f[5][2], 0.6) && near(f[0][2], (50 * 0.35 + 60 * 0.6) / 110)
+          && near(f[3][2], f[0][2]), "faces of the image-source room");
+    rows[2].extra.remove("scattering");
+    roomac::faceScattering(p->acoustic(), usual, f);
+    check(near(f[4][5], 0.35) && near(f[5][5], 0.1), "a surface without a value takes the room default");
+
+    // 開き直しても同じ。手書きの配列と、知らないキーも残る
+    rows[2].extra["scattering"] = QJsonArray{ 0.2, 0.4 };
+    rows[2].extra["note"] = "hand";
+    const QByteArray mine = saved();
+    Project q;
+    check(q.load(file, &err) && q.save(dir.filePath("b.ofd"), &err), "load and save");
+    QFile again(dir.filePath("b.ofdx"));
+    again.open(QIODevice::ReadOnly);
+    check(again.readAll() == mine, "every key of the row survives the round trip");
+    check(roomac::rowScattering(q.acoustic().absorption[2], s) && near(s[0], 0.2) && near(s[1], 0.4) && near(s[5], 0.4),
+          "missing bands take the last value, as in the solver");
+    tab.findChild<MaterialAssign *>()->refresh();
+    check(combo(1)->currentIndex() == 7 && combo(1)->count() == 8 && combo(0)->count() == 7, "bands from the file have their own entry");
+    pick(1, 7);
+    check(rows[2].extra["scattering"].toArray().size() == 2, "choosing it again changes nothing");
+    rows[2].extra["scattering"] = 1.5;
+    tab.findChild<MaterialAssign *>()->refresh();
+    check(!roomac::rowScattering(rows[2], s) && combo(1)->currentIndex() == 7, "a value out of range is shown as unreadable, not replaced");
+    pick(1, 0);
+    pick(0, 0);
+    rows[2].extra.remove("note");
+    check(saved() == plain, "back to the room default: the file is as before");
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     testBudget();
     testAssign();
+    testScattering();
     std::printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }
