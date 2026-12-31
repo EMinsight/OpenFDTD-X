@@ -115,7 +115,7 @@ int main(int argc, char **argv)
         QString err;
         check(p.save(path, &err), "it is saved");
         QFile f(path);
-        const bool open = f.open(QIODevice::ReadOnly);
+        const bool open = f.open(QIODevice::ReadOnly | QIODevice::Text);   // Windows では CRLF
         const QStringList lines = QString::fromUtf8(open ? f.readAll() : QByteArray()).split('\n');
         check(lines.contains("launch = mode 0") && lines.contains("refindex = 1.45")
               && lines.contains("pml = 5e-6"), "the keys obpm needs are written");
