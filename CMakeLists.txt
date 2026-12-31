@@ -1864,6 +1864,21 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 音響ソルバーが読み飛ばした設定を画面に出す (metadata.json との照合)
+    qt_add_executable(ofdx_test_solver_ignored tests/test_solver_ignored.cpp)
+    target_include_directories(ofdx_test_solver_ignored PRIVATE src)
+    target_link_libraries(ofdx_test_solver_ignored PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_solver_ignored PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.solver_ignored COMMAND ofdx_test_solver_ignored
+        $<TARGET_FILE:ofdx_mock_acoustic_solver>)
+    if(UNIX)
+        set_tests_properties(acoustics.solver_ignored PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # STEP / IGES の変換を通しで見る: 体積が閉形式で分かる CAD を作り、
     # ツールで変換し、GUI と同じ MeshImporter / MeshDiagnostics で読んで比べる
     if(BUILD_STEP2MESH)
