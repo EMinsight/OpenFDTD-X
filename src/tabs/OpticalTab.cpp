@@ -18,6 +18,7 @@
 #include "PhcBandPanel.h"
 #include "PhcDefectPanel.h"
 #include "PhcGuidePanel.h"
+#include "PhcFdtdPanel.h"
 #include "PhcSlabPanel.h"
 #include "WaveguideDevicePanel.h"
 
@@ -1029,6 +1030,9 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     sph->vbox()->addWidget(bands);
     sph->vbox()->addWidget(new PhcDefectPanel(m_p, sph));
     sph->vbox()->addWidget(new PhcGuidePanel(m_p, sph));
+    auto *model = new PhcFdtdPanel(m_p, sph);
+    model->setCommit([this] { apply(); });
+    sph->vbox()->addWidget(model);
     v->addWidget(sph);
 
     // ── 近接場/遠方場変換 (mode = NF2FF) ──────────────────────────────────
