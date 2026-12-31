@@ -3,6 +3,8 @@
 #include "Project.h"
 #include "../acoustics/core/TransferPath.h"
 
+#include <QJsonArray>
+#include <algorithm>
 #include <cmath>
 
 using namespace ofd;
@@ -303,6 +305,59 @@ bool faceAbsorption(const AcousticOpts &a, const double size[3], double alpha[6]
         }
     }
     return true;
+}
+
+bool rowScattering(const AbsorptionRow &r, double s[6])
+{
+    const QJsonValue v = r.extra.value(QLatin1String("scattering"));
+    const QJsonArray list = v.isArray() ? v.toArray() : v.isDouble() ? QJsonArray{ v } : QJsonArray();
+    if (list.isEmpty()) return false;
+    for (const QJsonValue &q : list)
+        if (!(q.toDouble(-1.0) >= 0.0 && q.toDouble() <= 1.0)) return false;
+    for (int b = 0; b < 6; ++b) s[b] = list.at(std::min(b, int(list.size()) - 1)).toDouble();
+    return true;
+}
+
+void faceScattering(const AcousticOpts &a, const double fallback[6], double s[6][6])
+{
+    enum { Ends, Sides, Bottom, Top, Rest, All, Groups };
+    double area[Groups] = { 0 }, sum[Groups][6] = { { 0 } };
+    bool own = false;
+    for (const AbsorptionRow &r : a.absorption) {
+        if (!r.enabled || r.role == AbsorptionRow::Air || !(r.area > 0.0)) continue;
+        const int g = r.role == AbsorptionRow::RearWall ? Ends : r.role == AbsorptionRow::SideWall ? Sides
+                    : r.role == AbsorptionRow::Ceiling ? Top
+                    : r.role == AbsorptionRow::Floor || r.role == AbsorptionRow::Audience ? Bottom : Rest;
+        double v[6];
+        std::copy(fallback, fallback + 6, v);
+        own = rowScattering(r, v) || own;
+        for (int q : { g, int(All) }) {
+            area[q] += r.area;
+            for (int b = 0; b < 6; ++b) sum[q][b] += r.area * v[b];
+        }
+    }
+    static const int face[6] = { Ends, Ends, Sides, Sides, Bottom, Top };
+    for (int f = 0; f < 6; ++f) {
+        const int g = area[face[f]] > 0 ? face[f] : area[Rest] > 0 ? int(Rest) : int(All);
+        // 面ごとの値が 1 つも無ければ、平均を取らずに既定の値そのもの (丸めも変えない)
+        for (int b = 0; b < 6; ++b)
+            s[f][b] = own && area[g] > 0 ? qBound(0.0, sum[g][b] / area[g], 1.0) : fallback[b];
+    }
+}
+
+const ScatterPreset kScatterPreset[kScatterPresets] = {
+    { "rah_s_smooth", { 0.05, 0.05, 0.05, 0.10 }, "rah_k_specular" },
+    { "rah_s_slight", { 0.05, 0.10, 0.15, 0.25 }, "rah_k_semi" },
+    { "rah_s_qrd",    { 0.10, 0.45, 0.70, 0.85 }, "rah_k_diffuse" },
+    { "rah_s_poly",   { 0.15, 0.50, 0.75, 0.90 }, "rah_k_diffuse" },
+    { "rah_s_seats",  { 0.30, 0.60, 0.70, 0.80 }, "rah_k_high" },
+};
+
+void presetScattering(int preset, double s[6])
+{
+    const double *p = kScatterPreset[preset].s;
+    const double v[6] = { p[0], 0.5 * (p[0] + p[1]), p[1], p[2], 0.5 * (p[2] + p[3]), p[3] };
+    for (int b = 0; b < 6; ++b) s[b] = std::round(v[b] * 1000.0) / 1000.0;
 }
 
 QVector<Reflection> echogram(const AcousticOpts &a,

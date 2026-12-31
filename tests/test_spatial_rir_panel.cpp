@@ -196,10 +196,23 @@ int main(int argc, char **argv)
               && job.sources[1].a[0] == 1.0 && job.sources[1].a[1] == 0.7 && job.sources[1].a[7] == 0.5 && job.sources[1].aim[1] == -1
               && job.room.airDbPerM[7] == 0.0,
           "all sources with their gain, delay, pattern and aim; air absorption can be off");
-    check(job.room.scatter[0] == 0.1 && job.room.scatter[7] == 0.1, "the scattering of the external solver, 0.1 by default");
+    check(job.room.scatter[0][0] == 0.1 && job.room.scatter[0][7] == 0.1, "the scattering of the external solver, 0.1 by default");
+    {   // 面ごとの散乱係数は、その面だけに効く。結果の古さの判定にも入る
+        const QVector<AbsorptionRow> keep = a.absorption;
+        const QString was = spatialInputKey(job.room, job.sources);
+        a.absorption << row(AbsorptionRow::Ceiling, 80, 0.4) << row(AbsorptionRow::Floor, 80, 0.4);
+        const bool plain = prepareSpatialRir(p, &job) == St::Ok && job.room.scatter[5][3] == 0.1;
+        const QString before = spatialInputKey(job.room, job.sources);
+        a.absorption[a.absorption.size() - 2].extra["scattering"] = 0.6;
+        check(plain && prepareSpatialRir(p, &job) == St::Ok && job.room.scatter[5][3] == 0.6
+              && job.room.scatter[4][3] == 0.1 && spatialInputKey(job.room, job.sources) != before,
+              "a value of the ceiling acts on the ceiling only");
+        a.absorption = keep;
+        check(prepareSpatialRir(p, &job) == St::Ok && spatialInputKey(job.room, job.sources) == was, "and the room value is back");
+    }
     a.ga.scatteringIsArray = true;
     p.ofdxExtra()["acoustic"] = QJsonObject{ { "ga", QJsonObject{ { "scattering", QJsonArray{ 0.1, 0.2, 0.3, 0.4, 0.5, 0.6 } } } } };
-    check(prepareSpatialRir(p, &job) == St::Ok && job.room.scatter[1] == 0.2 && job.room.scatter[5] == 0.6 && job.room.scatter[7] == 0.6,
+    check(prepareSpatialRir(p, &job) == St::Ok && job.room.scatter[0][1] == 0.2 && job.room.scatter[0][5] == 0.6 && job.room.scatter[0][7] == 0.6,
           "or the values per band in the file");
     p.touch();
     auto *scatter = panel->findChild<QDoubleSpinBox *>("spatialScatter");
@@ -461,5 +474,35 @@ int main(int argc, char **argv)
     emit p.loaded();
     check(panel->findChild<QComboBox *>("spatialFormat")->currentIndex() == 1, "a new project resets the section");
     std::printf("%d failures\n", g_failures);
+    {   // 耳元の音源 (両耳)。正面は +x なので、+y の音源は左
+        Project n;
+        n.setActiveDomain(Domain::Acoustic);
+        for (int k = 0; k < 3; ++k) { n.mesh(k).nodes = { 0, 4 }; n.mesh(k).divs = { 10 }; }
+        Feed f;
+        f.x = 2; f.y = 2.15; f.z = 1.5;
+        Probe r;
+        r.x = 2; r.y = 2; r.z = 1.5;
+        n.feeds() = { f };
+        n.probes() = { r };
+        AcousticOpts &o = n.acoustic();
+        o.absorption = { row(AbsorptionRow::Other, 96, 0.5) };
+        o.imageSource.format = int(acoustics::SpatialFormat::Binaural);
+        o.imageSource.faceSource = false;
+        o.imageSource.facing_deg = 0;
+        o.imageSource.duration_s = 0.1;
+        SpatialRirJob j;
+        check(prepareSpatialRir(n, &j) == SpatialRirStatus::Ok, "a source 15 cm from the centre of the head");
+        const SpatialRirResult q = runSpatialRir(j, false);
+        double e[2] = { 0, 0 };
+        for (int c = 0; c < 2 && q.status == SpatialRirStatus::Ok; ++c)
+            for (std::size_t i = 0; i < 200; ++i) e[c] += std::pow(q.rir.rir.channels[std::size_t(c)][i], 2);
+        check(10 * std::log10(e[0] / e[1]) > 15.0, "is much louder in the near ear");
+        check(near(q.rir.nearestMeters, 0.15, 1e-9) && SpatialRirPanel::warnings(q).contains("15.0 cm"), "and the panel says how near it is");
+        n.feeds()[0].y = 2.05;
+        check(prepareSpatialRir(n, &j) == SpatialRirStatus::SourceInHead && j.number == 1
+              && !SpatialRirPanel::statusText(SpatialRirStatus::SourceInHead, 1).isEmpty(), "a source inside the head is refused");
+        o.imageSource.format = int(acoustics::SpatialFormat::Mono);
+        check(prepareSpatialRir(n, &j) == SpatialRirStatus::Ok, "but not without a head");
+    }
     return g_failures;
 }

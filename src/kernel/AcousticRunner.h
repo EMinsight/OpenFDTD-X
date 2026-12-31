@@ -14,6 +14,7 @@
 // → PATH。見つからなければ起動せず finished(false)。
 #pragma once
 #include "WorkDirLock.h"
+#include <QJsonObject>
 #include <QObject>
 #include <QProcess>
 #include <QString>
@@ -59,6 +60,15 @@ public:
     bool roomMeshIgnored() const { return m_roomMeshIgnored; }
     // 直前の実行が solver.log に書いた注意 ("warning:" の行)。正常終了のときだけ
     QStringList warnings() const { return m_warnings; }
+    // 直前の実行で、.ofdx に書いたのに結果に入っていない設定 (ignoredSettings)
+    QStringList ignored() const { return m_ignored; }
+
+    // ソルバーは知らないキーを黙って読み飛ばす (前方互換)。渡した .ofdx の
+    // acoustic と metadata.json を比べ、計算に入ったと確かめられない設定を返す。
+    // 値は画面の名前の翻訳キー。効かない設定 (回折がオフのときの次数など) は数えない
+    static QStringList ignoredSettings(const QJsonObject &acoustic,
+                                       const QJsonObject &metadata,
+                                       AcousticBackend backend);
 
     // ソルバーを解決して起動する。失敗は logLine + finished(false) で通知。
     void start(const AcousticRunConfig &cfg);
@@ -107,6 +117,7 @@ private:
     AcousticRunConfig m_cfg;
     bool              m_roomMeshIgnored = false;
     QStringList       m_warnings;
+    QStringList       m_ignored;
 };
 
 } // namespace ofd

@@ -25,7 +25,8 @@ struct HeadImpulses {
     std::vector<double> direction;         // 向き × 3
     std::vector<float>  impulse;           // 向き × 2 (左、右) × taps
     std::vector<double> delaySamples;      // 向き × 2。空なら 0
-    HeadImpulses() : sampleRateHz(0.0), taps(0) {}
+    double distance_m;                     // 測ったときの音源の距離。0 なら不明 (十分に遠いとみなす)
+    HeadImpulses() : sampleRateHz(0.0), taps(0), distance_m(0.0) {}
 };
 
 class MeasuredHead {
@@ -45,10 +46,11 @@ public:
     int pre() const { return m_pre; }
     double earliest() const { return m_earliest; }         // 最も早い arrival [s]
     std::size_t directions() const { return m_dir.size() / 3; }
+    double distance_m() const { return m_distance; }       // 測定の距離。0 なら不明
     double widestGap_deg() const { return m_gap; }         // 測った向きから最も離れた向きまでの角度
 
 private:
-    double m_fs = 0.0, m_earliest = 0.0, m_gap = 0.0;
+    double m_fs = 0.0, m_earliest = 0.0, m_gap = 0.0, m_distance = 0.0;
     int m_taps = 0, m_pre = 0;
     std::vector<double> m_dir, m_arrival;                  // 向き × 3、向き × 2
     std::vector<float> m_kernel;                           // 向き × 2 × (位相 + 1) × taps

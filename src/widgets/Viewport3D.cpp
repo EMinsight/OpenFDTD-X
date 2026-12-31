@@ -16,6 +16,7 @@
 #include <QDropEvent>
 #include <QFontMetrics>
 #include <QMimeData>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -383,6 +384,8 @@ Viewport3D::Viewport3D(Project *project, QWidget *parent)
     setAutoFillBackground(false);
     // コンポーネントライブラリのカードを受け取る (ComponentDrop の MIME)
     setAcceptDrops(true);
+    // 数字キーの視点切り替えは、3D 表示をクリックした後だけ効く (入力欄の数字を奪わない)
+    setFocusPolicy(Qt::ClickFocus);
     connect(project, &Project::changed, this, qOverload<>(&QWidget::update));
     connect(project, &Project::loaded, this, qOverload<>(&QWidget::update));
     // Field は実データの静止断面を描くだけなのでアニメーション用タイマーは
@@ -1439,6 +1442,20 @@ void Viewport3D::mouseMoveEvent(QMouseEvent *e)
         m_panPx += d;
         update();
     }
+}
+
+void Viewport3D::keyPressEvent(QKeyEvent *e)
+{
+    // 1 / 3 / 7 = X / Y / Z 軸の向きに見る (デザインのモックの割り当て)。修飾キー付きは使わない
+    if ((e->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier) {
+        switch (e->key()) {
+        case Qt::Key_1: setViewPlane(1); return;
+        case Qt::Key_3: setViewPlane(2); return;
+        case Qt::Key_7: setViewPlane(0); return;
+        default: break;
+        }
+    }
+    QWidget::keyPressEvent(e);
 }
 
 void Viewport3D::wheelEvent(QWheelEvent *e)

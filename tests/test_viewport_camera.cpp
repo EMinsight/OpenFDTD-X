@@ -1,4 +1,4 @@
-// test_viewport_camera.cpp — 3D 表示の視点。鏡像にならないこと、視点ボタンが名前どおりの
+// test_viewport_camera.cpp — 3D 表示の視点。鏡像にならないこと、視点ボタンと数字キーが名前どおりの
 // 平面を見せること、ドロップした位置とドラッグの向きが画面と合うこと。
 //
 // 位置は描かれた画素から測る。小さな箱を原点から 1 つの軸の + 側へ動かし、画面で動いた
@@ -8,7 +8,9 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QSettings>
@@ -217,7 +219,34 @@ int main(int argc, char **argv)
         check(hits == 2, QString("%1: the sliders show the view").arg(pl.name));
     }
 
-    // 6) 水中音響に入ったときの視点 : 距離 x が右、深さ (−z) が下
+    // 6) 数字キー : 3D 表示をクリックすると、1 / 3 / 7 で YZ / ZX / XY。スライダーも動く
+    pane.activateWindow();
+    QApplication::processEvents();
+    check(own->focusPolicy() & Qt::ClickFocus, "clicking the 3D view gives it the keyboard");
+    const auto press = [](QWidget *to, int key, Qt::KeyboardModifiers mods) {
+        QKeyEvent e(QEvent::KeyPress, key, mods, QString(QChar(key)));
+        QApplication::sendEvent(to, &e);
+    };
+    const struct { int key; const Plane *plane; } keys[3] = {
+        { Qt::Key_1, &planes[1] }, { Qt::Key_3, &planes[2] }, { Qt::Key_7, &planes[0] } };
+    for (Qt::KeyboardModifiers mods : { Qt::KeyboardModifiers(Qt::NoModifier),
+                                        Qt::KeyboardModifiers(Qt::KeypadModifier) })
+        for (const auto &k : keys) {
+            own->setAzimuth(12);
+            own->setElevation(34);
+            press(own, k.key, mods);
+            shows(p, *own, *k.plane, QString("key %1: ").arg(QChar(k.key)));
+        }
+    own->setAzimuth(12);
+    own->setElevation(34);
+    press(own, Qt::Key_1, Qt::ControlModifier);
+    press(own, Qt::Key_5, Qt::NoModifier);
+    QLineEdit field(&pane);
+    press(&field, Qt::Key_7, Qt::NoModifier);
+    check(own->azimuth() == 12 && own->elevation() == 34 && field.text() == "7",
+          "other keys, and digits typed in a field, leave the view alone");
+
+    // 7) 水中音響に入ったときの視点 : 距離 x が右、深さ (−z) が下
     Project sea;
     Viewport3D under(&sea);
     under.setDomain(Domain::Underwater);

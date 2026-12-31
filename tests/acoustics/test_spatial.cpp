@@ -208,6 +208,90 @@ void testHead()
     CHECK(l[1] > 0.9 && r[1] < -0.9 && l[0] < 0 && l[0] == r[0] && l[2] == 0);
 }
 
+// 近い点音源の、球の表面の音圧
+void testNearHead()
+{
+    const SphericalHead h;
+    const double a = h.radius;
+    double worst = 0;
+    // 遠ければ平面波
+    for (double f : { 100.0, 1000.0, 8000.0, 20000.0 }) for (double mu : { 1.0, 0.3, -0.6, -1.0 })
+        worst = std::max(worst, std::abs(h.response(f, mu, 5000.0) - h.response(f, mu)));
+    CHECK(worst < 2e-3);
+    // 0 Hz の極限は閉じた式 (t = a/r、s = √(1 − 2tμ + t²)): 2/s − ln((s + t − μ)/(1 − μ))/t
+    worst = 0;
+    for (double t : { 0.1, 0.5, 0.8, 0.95 }) for (double mu : { 0.99, 0.5, 0.0, -0.5, -1.0 }) {
+        const double s = std::sqrt(1 - 2 * t * mu + t * t), want = 2 / s - std::log((s + t - mu) / (1 - mu)) / t;
+        worst = std::max(worst, std::fabs(std::abs(h.response(0, mu, a / t)) / want - 1));
+    }
+    std::printf("near head, static: %.1e\n", worst);
+    CHECK(worst < 1e-6);
+    // 高い音で正面から: 距離 r − a の壁で 2 倍
+    CHECK_REL(std::abs(h.response(40000, 1, 2 * a)), 2 * 2.0, 0.02);
+    // 剛な表面の積分方程式: 球の中の点では、音源の音と表面の音圧が作る音が打ち消し合う。
+    // 音源と点を z 軸に置く。∮ p ∂G/∂n dS = −(音源の音)、G = e^{−jkR}/(4πR)
+    worst = 0;
+    for (double f : { 200.0, 1500.0, 5000.0 }) for (double r : { 1.15 * a, 2 * a, 6 * a }) for (double y : { 0.0, 0.5 * a, -0.6 * a }) {
+        const double k = 2 * kPi * f / h.soundSpeed;
+        const int n = 6000;
+        C sum(0, 0);
+        for (int i = 0; i < n; ++i) {
+            const double mu = -1 + (i + 0.5) * 2 / n, R = std::sqrt(a * a + y * y - 2 * a * y * mu);
+            const C p = h.response(f, mu, r) * std::polar(1 / r, -k * r);
+            const C slope = -(C(0, k) + 1 / R) * std::polar(1 / (4 * kPi * R), -k * R) * (a - y * mu) / R;
+            sum += p * slope * 2.0 * kPi * a * a * 2.0 / double(n);
+        }
+        const C direct = std::polar(1 / (r - y), -k * (r - y));
+        worst = std::max(worst, std::abs(sum + direct) / std::abs(direct));
+    }
+    std::printf("near head, null field inside: %.1e\n", worst);
+    CHECK(worst < 1e-3);
+    // 波面の時刻: 遠ければ平面波、見える所は直線、陰は接線と円弧。境目でつながる
+    CHECK_NEAR(h.arrival(0.4, 1e5), h.arrival(0.4), 1e-9);
+    CHECK_NEAR(h.arrival(-0.4, 1e5), h.arrival(-0.4), 1e-9);
+    CHECK_REL(h.arrival(1, 0.2), -a / 343, 1e-12);
+    CHECK_NEAR(h.arrival(a / 0.2 + 1e-9, 0.2), h.arrival(a / 0.2 - 1e-9, 0.2), 1e-10);
+    CHECK_REL(h.arrival(-1, 0.2), (std::sqrt(0.04 - a * a) + a * (kPi - std::acos(a / 0.2)) - 0.2) / 343, 1e-12);
+}
+
+// 耳元の音源を室の計算に通す
+void testNearRender()
+{
+    ShoeboxRoom dead;
+    for (int k = 0; k < 3; ++k) dead.size[k] = 10;
+    for (int w = 0; w < 6; ++w) for (int b = 0; b < kIsmBands; ++b) dead.alpha[w][b] = 1;
+    const double mid[3] = { 5, 5, 5 };
+    SpatialRirConfig q;
+    q.format = SpatialFormat::Binaural;
+    q.maxOrder = 0;
+    q.durationSeconds = 0.03;
+    q.facing_deg = 40;
+    double ear[2][3];
+    q.head.earDirection(0, ear[0]);
+    q.head.earDirection(1, ear[1]);
+    for (double r : { 0.095, 0.12, 0.2, 0.5, 1.5 }) for (double late : { 0.0, 0.002 }) {
+        double worst = 0;
+        for (double az = 0; az < 360; az += 30) {
+            std::vector<IsmSource> one(1);
+            const double rad = az * kPi / 180, turn = rad + 40 * kPi / 180, d[3] = { std::cos(rad) * 0.8, std::sin(rad) * 0.8, 0.6 };
+            one[0].delaySeconds = late;
+            one[0].pos[0] = 5 + r * 0.8 * std::cos(turn);
+            one[0].pos[1] = 5 + r * 0.8 * std::sin(turn);
+            one[0].pos[2] = 5 + r * 0.6;
+            const AcousticResult<SpatialRir> x = renderSpatialRir(dead, one, mid, q);
+            CHECK_NEAR(x.value().nearestMeters, r, 1e-9);
+            for (std::size_t e = 0; e < 2; ++e) for (double hz : { 125.0, 1000.0, 4000.0, 10000.0 }) {
+                const C want = q.head.response(hz, dot3(d, ear[e]), r) / r * std::polar(1.0, -2 * kPi * hz * (r / 343.0 + late));
+                const C other = q.head.response(hz, dot3(d, ear[1 - e]), r) / r;
+                worst = std::max(worst, std::abs(transfer(x.value().rir.channels[e], hz, 48000) - want) / std::max(std::abs(want), std::abs(other)));
+            }
+        }
+        std::printf("near source at %.3f m, delay %g s: %.4f\n", r, late, worst);
+        // 耳に数 cm では、時刻 0 より前にはみ出す波形の裾が切れる。発火を遅らせれば切れない
+        CHECK(worst < (late > 0 ? 0.005 : r < 0.1 ? 0.15 : r < 0.15 ? 0.04 : 0.01));
+    }
+}
+
 void testAmbisonics()
 {
     unsigned seed = 5;
@@ -467,7 +551,7 @@ void testScattering()
     const AcousticResult<SpatialRir> none = renderSpatialRir(r, s, at, c);
     const double t0 = decay(none.value().rir, 0.4 * T, 1.2 * T);
     ShoeboxRoom u = r;
-    for (int b = 0; b < kIsmBands; ++b) u.scatter[b] = 0.4;
+    for (int b = 0; b < kIsmBands; ++b) u.setScatter(b, 0.4);
     const AcousticResult<SpatialRir> some = renderSpatialRir(u, s, at, c);
     const AudioBuffer &x = some.value().rir;
     const double t1 = decay(x, 0.6 * T, 1.6 * T);
@@ -527,7 +611,7 @@ void testScattering()
     c.maxOrder = 1;
     c.durationSeconds = 4;
     const AcousticResult<SpatialRir> a = renderSpatialRir(one, s, far, c);
-    for (int b = 0; b < kIsmBands; ++b) one.scatter[b] = 0.25;
+    for (int b = 0; b < kIsmBands; ++b) one.setScatter(b, 0.25);
     const AcousticResult<SpatialRir> q = renderSpatialRir(one, s, far, c);
     CHECK_REL(energy(q.value().rir, 0, 0, 4), energy(a.value().rir, 0, 0, 4), 0.01);
     double peak[2] = { 0, 0 };
@@ -542,7 +626,7 @@ void testScattering()
     });
     CHECK_REL(peak[1] / peak[0], 0.75, 0.01);
     // 全部散乱すると、鏡面反射は残らない。散乱係数の範囲
-    for (int b = 0; b < kIsmBands; ++b) u.scatter[b] = 1.0;
+    for (int b = 0; b < kIsmBands; ++b) u.setScatter(b, 1.0);
     s[0].pos[0] = 2.3; s[0].pos[1] = 1.7; s[0].pos[2] = 1.4;
     c.maxOrder = -1;
     c.durationSeconds = 0;
@@ -553,10 +637,78 @@ void testScattering()
     c.format = SpatialFormat::Ambisonics1;
     const AcousticResult<SpatialRir> again = renderSpatialRir(u, s, at, c);
     CHECK(again.value().rir.channels[0] == full.value().rir.channels[0]);
-    u.scatter[2] = 1.2;
+    u.setScatter(2, 1.2);
     CHECK(!renderSpatialRir(u, s, at, c).success());
-    u.scatter[2] = -0.1;
+    u.setScatter(2, -0.1);
     CHECK(!renderSpatialRir(u, s, at, c).success());
+}
+
+// 面ごとに違う散乱係数
+void testScatterPerWall()
+{
+    const double sc[6] = { 0.0, 0.1, 0.2, 0.3, 0.4, 0.5 };
+    ShoeboxRoom r;
+    r.size[0] = 400; r.size[1] = 370; r.size[2] = 330;                             // 反射が離れて届く
+    for (int w = 0; w < 6; ++w) for (int b = 0; b < kIsmBands; ++b) r.alpha[w][b] = 0.2;
+    std::vector<IsmSource> s(1);
+    s[0].pos[0] = 100; s[0].pos[1] = 143; s[0].pos[2] = 177;   // 同じ時刻に届く反射が無い位置
+    const double at[3] = { 210, 250, 260 };
+    SpatialRirConfig c;
+    c.format = SpatialFormat::Mono;
+    c.maxOrder = 2;
+    c.durationSeconds = 5;
+    const AcousticResult<SpatialRir> a = renderSpatialRir(r, s, at, c);
+    for (int w = 0; w < 6; ++w) for (int b = 0; b < kIsmBands; ++b) r.scatter[w][b] = sc[w];
+    const AcousticResult<SpatialRir> q = renderSpatialRir(r, s, at, c);
+    // 鏡面反射として残るエネルギーは、当たった面の 1 − s の積
+    int seen = 0, good = 0;
+    forEachImage(r, s[0], at, 2, 1e4, [&](const ImagePath &p) {
+        const std::size_t i = std::size_t(std::floor(p.delaySeconds * 48000 + 0.5));
+        double e[2] = { 0, 0 }, want = 1;
+        for (std::size_t j = i - 3; j < i + 4; ++j) {
+            e[0] += std::pow(a.value().rir.channels[0][j], 2);
+            e[1] += std::pow(q.value().rir.channels[0][j], 2);
+        }
+        int hits = 0;
+        for (int w = 0; w < 6; ++w) { want *= std::pow(1 - sc[w], p.hit[w]); hits += p.hit[w]; }
+        CHECK(hits == p.order);
+        ++seen;
+        if (std::fabs(e[1] / e[0] / want - 1) < 0.02) ++good;
+        else std::printf("  order %d: %.3f, expected %.3f\n", p.order, e[1] / e[0], want);
+        return true;
+    });
+    std::printf("per wall: %d of %d paths\n", good, seen);
+    CHECK(seen == 25 && good == seen);
+
+    // 鏡面反射だけの減り方では、散乱は同じ面の吸音と区別がつかない: 1 − α' = (1 − α)(1 − s)
+    r.size[0] = 9.7; r.size[1] = 7.1; r.size[2] = 4.3;
+    ShoeboxRoom same = r;
+    for (int w = 0; w < 6; ++w) {
+        for (int b = 0; b < kIsmBands; ++b) {
+            same.alpha[w][b] = 1 - (1 - r.alpha[w][b]) * (1 - sc[w]);
+            same.scatter[w][b] = 0;
+        }
+    }
+    CHECK_REL(specularDecayTime(r, 3, 60), specularDecayTime(same, 3, 60), 1e-9);
+
+    // 散乱した音の減り方は、面で違っても Eyring の式
+    s[0].pos[0] = 2.3; s[0].pos[1] = 1.7; s[0].pos[2] = 1.4;
+    const double in[3] = { 6.9, 4.4, 1.9 };
+    for (int w = 0; w < 6; ++w) {
+        for (int b = 0; b < kIsmBands; ++b) { r.alpha[w][b] = 0.12; r.scatter[w][b] = sc[w] + 0.2; }
+    }
+    const double T = eyringTime(r, 3);
+    c.maxOrder = -1;
+    c.durationSeconds = 2 * T;
+    const AcousticResult<SpatialRir> t = renderSpatialRir(r, s, in, c);
+    const auto energy = [&](double from, double to) {
+        double e = 0;
+        for (std::size_t i = std::size_t(from * 48000); i < std::size_t(to * 48000); ++i) e += std::pow(t.value().rir.channels[0][i], 2);
+        return e;
+    };
+    CHECK_REL(6.0 * 0.5 * T / std::log10(energy(0.5 * T, T) / energy(T, 1.5 * T)), T, 0.06);
+    r.scatter[4][0] = 1.5;
+    CHECK(!renderSpatialRir(r, s, in, c).success());
 }
 
 void testMetrics()
@@ -614,10 +766,13 @@ int main()
     testModes();
     testReflections();
     testHead();
+    testNearHead();
+    testNearRender();
     testAmbisonics();
     testSpeakers();
     testRender();
     testScattering();
+    testScatterPerWall();
     testMetrics();
     return testutil::summary("spatial");
 }

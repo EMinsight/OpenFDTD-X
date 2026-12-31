@@ -134,6 +134,46 @@ KernelTable headTable(const SphericalHead &h, double fs)
     return t;
 }
 
+// この距離までの経路は、点音源の式で 1 本ずつ計算する。ここでの平面波との差は低い音で 0.5 dB ほど
+const double kNearMeters = 2.5;
+
+// 近い点音源の耳の FIR。波面の着く時刻を除いて pre + phase サンプル遅らせる (表と同じ形)。
+// measured (測定した頭の FIR、taps 点) があれば、それに「球の近い音源 ÷ 球の測定の距離」を掛ける
+// (distance variation function: Kan, Jin, van Schaik, J. Acoust. Soc. Am. 125(4), 2233 (2009))
+void nearKernel(const SphericalHead &h, double fs, double mu, double r, double phase, int pre, int taps,
+                const double *measured, double measuredAt, double *out)
+{
+    const std::size_t n = nextPowerOfTwo(std::size_t(measured ? taps + taps / 2 : 4 * taps));
+    std::vector<C> x(n), spectrum;
+    if (measured) {
+        spectrum.assign(n, C(0.0, 0.0));
+        for (int i = 0; i < taps; ++i) spectrum[std::size_t(i)] = measured[i];
+        fftForward(spectrum);
+    }
+    const bool far = !(measuredAt > h.radius);
+    const double at = h.arrival(mu, r), was = far ? h.arrival(mu) : h.arrival(mu, measuredAt);
+    for (std::size_t i = 0; i <= n / 2; ++i) {
+        const double f = double(i) * fs / double(n), edge = f / (0.5 * fs);
+        C v = h.response(f, mu, r) * std::polar(1.0, 2.0 * kPi * f * at);
+        if (measured) {
+            // 陰の側の谷で割って大きくなり過ぎないように、分母を 0.05 より小さくしない
+            const C d = (far ? h.response(f, mu) : h.response(f, mu, measuredAt)) * std::polar(1.0, 2.0 * kPi * f * was);
+            v *= std::conj(d) / std::max(std::norm(d), 0.0025) * spectrum[i];
+        } else {
+            v *= (edge < 0.9 ? 1.0 : 0.5 * (1.0 + std::cos(kPi * std::min((edge - 0.9) / 0.1, 1.0))))
+                 * std::polar(1.0, -2.0 * kPi * double(i) / double(n) * (pre + phase));
+        }
+        x[i] = v;
+        if (i > 0 && i < n / 2) x[n - i] = std::conj(v);
+    }
+    x[n / 2] = x[n / 2].real();
+    fftInverse(x);
+    for (int i = 0; i < taps; ++i) {
+        const int left = taps - 1 - i, fade = taps / 8;
+        out[i] = x[std::size_t(i)].real() * (!measured && left < fade ? 0.5 - 0.5 * std::cos(kPi * (left + 0.5) / fade) : 1.0);
+    }
+}
+
 // 直前に作った表を使い回す (席ごとの計算では、同じ頭の表を何百回も使う)
 std::shared_ptr<const KernelTable> sharedHeadTable(const SphericalHead &h, double fs)
 {
@@ -222,7 +262,7 @@ double specularDecayTime(const ShoeboxRoom &r, int b, double drop_dB)
                 const double c = dir[w / 2], q = zeta[w] * c;
                 const double left = !r.angleDependent ? 1.0 - r.alpha[w][b]
                                   : r.alpha[w][b] > 0.0 ? std::pow((q - 1.0) / (q + 1.0), 2.0) : 1.0;
-                k -= c / (2.0 * r.size[w / 2]) * std::log(std::max(left * (1.0 - r.scatter[b]), 1e-30));
+                k -= c / (2.0 * r.size[w / 2]) * std::log(std::max(left * (1.0 - r.scatter[w][b]), 1e-30));
             }
             rate.push_back(std::max(k * r.soundSpeed, 1e-3));
         }
@@ -407,20 +447,31 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
             return R::error(AcousticErrorCode::InvalidArgument, "spatial rir: bad source");
         first = std::min(first, t);
         last = std::max(last, t);
+        out.nearestMeters = std::min(out.nearestMeters, (t - s.delaySeconds) * room.soundSpeed);
     }
     out.directSeconds = first;
     double seconds = c.durationSeconds;
     if (!(seconds > 0.0)) {
         double t = 0.0;
-        for (int b = 0; b < 6; ++b)
-            t = std::max(t, std::max(specularDecayTime(room, b, 60.0), room.scatter[b] > 0.0 ? eyringTime(room, b) : 0.0));
+        for (int b = 0; b < 6; ++b) {
+            double most = 0.0;
+            for (int w = 0; w < 6; ++w) most = std::max(most, room.scatter[w][b]);
+            t = std::max(t, std::max(specularDecayTime(room, b, 60.0), most > 0.0 ? eyringTime(room, b) : 0.0));
+        }
         seconds = std::min(std::max(t, 0.2) + last, 10.0);
     }
     const double cap = std::cbrt(3.0 * room.size[0] * room.size[1] * room.size[2] * double(c.maxPaths)
                                  / (4.0 * kPi * double(sources.size()))) / room.soundSpeed;
     // 散乱があれば、鏡像を並べるのは鏡面反射が 1e-4 に減るまで (か経路の上限まで) でよい
     double fade = 1e300, least = 1.0, sq = 0.0;
-    for (int b = 0; b < kIsmBands; ++b) least = std::min(least, room.scatter[b]);
+    bool scattered = false, uneven = false;                                         // どこかで散乱する / 面で違う
+    for (int b = 0; b < kIsmBands; ++b) {
+        for (int w = 0; w < 6; ++w) {
+            least = std::min(least, room.scatter[w][b]);
+            scattered = scattered || room.scatter[w][b] > 0.0;
+            uneven = uneven || room.scatter[w][b] != room.scatter[0][b];
+        }
+    }
     const double volume = room.size[0] * room.size[1] * room.size[2];
     for (int k = 0; k < 3; ++k) sq += 2.0 * volume / room.size[k];
     const double freeTime = 4.0 * volume / sq / room.soundSpeed;              // 平均自由行程の時間
@@ -444,7 +495,8 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
     head.earDirection(1, ear[1]);
     // 先頭側の余白は、耳への先回りと FIR の前の部分
     const int width = real ? real->taps() : table.taps, before = real ? real->pre() : table.pre;
-    const double ahead = real ? std::max(-real->earliest(), 0.0) : head.radius / room.soundSpeed;
+    const double ahead = real ? std::max(-real->earliest(), 0.0) + (out.nearestMeters < kNearMeters ? head.radius / room.soundSpeed : 0.0)
+                             : head.radius / room.soundSpeed;
     const std::size_t lead = std::size_t(before + std::ceil(ahead * fs) + 2);
     const std::size_t total = lead + frames + std::size_t(width) + 2;
     std::vector<std::vector<float>> buf(std::size_t(nch * kIsmBands), std::vector<float>(total, 0.0f));
@@ -491,10 +543,33 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
             for (int i = 0; i < width; ++i) o[i] += gw * float(kernel[std::size_t(i)]);
         }
     };
-    // 受音点に時刻 t (その経路の音)・向き from で届く音を足す
-    const auto arrive = [&](double t, const double from[3], const double *g) {
+    // 頭の近くの点音源 (鏡像も)。頭の中に入った音源は、遠い音源として扱う
+    std::vector<double> base(kernel.size());
+    const auto placeNear = [&](double t, const double d[3], double r, const double *g) {
+        const MeasuredHead::Blend b = real ? real->blend(d) : MeasuredHead::Blend();
+        for (int e = 0; e < 2; ++e) {
+            const double mu = d[0] * ear[e][0] + d[1] * ear[e][1] + d[2] * ear[e][2], at0 = head.arrival(mu, r);
+            const double away = real ? real->distance_m() : 0.0;
+            const double shift = !real ? at0 : real->arrival(b, e) + at0 - (away > head.radius ? head.arrival(mu, away) : head.arrival(mu));
+            const double at = (t + shift) * fs, whole = std::floor(at);
+            const long long start = (long long)whole + (long long)(lead) - before;
+            if (start < 0 || std::size_t(start) + std::size_t(width) > total) continue;
+            if (real) real->kernel(b, e, at - whole, base.data());
+            nearKernel(head, fs, mu, r, at - whole, before, width, real ? base.data() : nullptr, away, kernel.data());
+            for (int q = 0; q < kIsmBands; ++q) {
+                float *o = &buf[std::size_t(e * kIsmBands + q)][std::size_t(start)];
+                for (int i = 0; i < width; ++i) o[i] += float(g[q] * kernel[std::size_t(i)]);
+            }
+        }
+    };
+    // 受音点に時刻 t (その経路の音)・向き from で届く音を足す。distance = 点音源か鏡像の距離 (散乱した音は 0)
+    const auto arrive = [&](double t, const double from[3], const double *g, double distance) {
         double d[3];
         toHead(from, c.facing_deg, d);
+        if (ears && distance < kNearMeters && distance > head.radius * kNearestRadii) {
+            placeNear(t, d, distance, g);
+            return;
+        }
         if (real) {
             const MeasuredHead::Blend b = real->blend(d);
             for (int e = 0; e < 2; ++e) placeMeasured(t + real->arrival(b, e), e, b, g);
@@ -526,9 +601,8 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
         const double sign = random.next() < 0.5 ? -1.0 : 1.0;
         double h[kIsmBands];
         for (int b = 0; b < kIsmBands; ++b) h[b] = sign * g[b];
-        arrive(t, from, h);
+        arrive(t, from, h, 0.0);
     };
-    const bool scattered = *std::max_element(room.scatter, room.scatter + kIsmBands) > 0.0;
     for (const IsmSource &s : sources) {
         const double reach = std::min(seconds - s.delaySeconds, fade) * room.soundSpeed;
         double rms2[kIsmBands];                                                    // 全方向で平均した音源の強さ
@@ -540,25 +614,39 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
             }
             out.maxOrder = std::max(out.maxOrder, path.order);
             if (!scattered || path.order == 0) {
-                arrive(path.delaySeconds, path.from, path.gain);
+                arrive(path.delaySeconds, path.from, path.gain, path.distance);
                 return true;
             }
             const double t = path.distance / room.soundSpeed, r2 = std::max(path.distance * path.distance, 1e-12);
             const double density = 4.0 * kPi * r2 * room.soundSpeed / volume;      // 届く鏡像の数 [1/s]
             const double keep = std::min(1.0, kDiffuseRate / density);
             const double lag = random.next() * freeTime;                           // 散乱した音は遠回りする
+            // 最後に当たった面: 受音点から、音の来た向きへ戻って最初に出会う面
+            int at = 0;
+            while (uneven && at < 5 && path.hit[at] == 0) ++at;
+            double nearest = 1e300;
+            for (int w = 0; uneven && w < 6; ++w) {
+                const double d = path.from[w / 2];
+                if (path.hit[w] == 0 || (w % 2 ? d <= 0.0 : d >= 0.0)) continue;
+                const double go = ((w % 2 ? room.size[w / 2] : 0.0) - receiver[w / 2]) / d;
+                if (go < nearest) { nearest = go; at = w; }
+            }
             double left[kIsmBands], moved[kIsmBands], most2 = 0.0, mean2 = 0.0;
             for (int b = 0; b < kIsmBands; ++b) {
                 // last = 最後の反射で初めて散乱した割合。そこまでは元の経路の吸音を受けている
-                const double early = std::pow(1.0 - room.scatter[b], path.order - 1), own = path.gain[b] * path.gain[b];
-                const double stay = early * (1.0 - room.scatter[b]), last = early * room.scatter[b];
+                const double own = path.gain[b] * path.gain[b], sc = room.scatter[at][b];
+                double early = 1.0;
+                if (!uneven) early = std::pow(1.0 - sc, path.order - 1);
+                for (int w = 0; uneven && w < 6; ++w)
+                    early *= std::pow(1.0 - room.scatter[w][b], path.hit[w] - (w == at ? 1 : 0));
+                const double stay = early * (1.0 - sc), last = early * sc;
                 const double field = rms2[b] / r2 * std::exp(-2.0 * slope[b] * (t + lag));
                 left[b] = path.gain[b] * std::sqrt(stay);
                 moved[b] = std::sqrt((last * own + (1.0 - early) * field) / keep);
                 most2 = std::max(most2, left[b] * left[b]);
                 mean2 = std::max(mean2, field);
             }
-            if (most2 > 1e-5 * mean2) arrive(path.delaySeconds, path.from, left);
+            if (most2 > 1e-5 * mean2) arrive(path.delaySeconds, path.from, left, path.distance);
             if (random.next() < keep) diffuse(path.delaySeconds + lag, moved);
             return true;
         });

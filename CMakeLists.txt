@@ -701,6 +701,10 @@ set(GUI_SOURCES
     src/tabs/GratingPolarizationPanel.h
     src/tabs/PhcBandPanel.cpp
     src/tabs/PhcBandPanel.h
+    src/tabs/PhcDefectPanel.cpp
+    src/tabs/PhcDefectPanel.h
+    src/tabs/PhcGuidePanel.cpp
+    src/tabs/PhcGuidePanel.h
     src/tabs/WaveguideDevicePanel.cpp
     src/tabs/WaveguideDevicePanel.h
     src/tabs/PhotonicsSolversTab.h
@@ -1606,7 +1610,7 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
-    # 3D 表示の視点 (鏡像にならない・視点ボタンの平面・ドロップとドラッグの向き)
+    # 3D 表示の視点 (鏡像にならない・視点ボタンと数字キーの平面・ドロップとドラッグの向き)
     qt_add_executable(ofdx_test_viewport_camera tests/test_viewport_camera.cpp)
     target_include_directories(ofdx_test_viewport_camera PRIVATE src)
     target_link_libraries(ofdx_test_viewport_camera PRIVATE ofdx_gui)
@@ -1908,6 +1912,21 @@ if(BUILD_TESTS)
         $<TARGET_FILE:ofdx_mock_acoustic_solver>)
     if(UNIX)
         set_tests_properties(geometry.room_mesh PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 音響ソルバーが読み飛ばした設定を画面に出す (metadata.json との照合)
+    qt_add_executable(ofdx_test_solver_ignored tests/test_solver_ignored.cpp)
+    target_include_directories(ofdx_test_solver_ignored PRIVATE src)
+    target_link_libraries(ofdx_test_solver_ignored PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_solver_ignored PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.solver_ignored COMMAND ofdx_test_solver_ignored
+        $<TARGET_FILE:ofdx_mock_acoustic_solver>)
+    if(UNIX)
+        set_tests_properties(acoustics.solver_ignored PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

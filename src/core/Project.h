@@ -249,7 +249,9 @@ struct OpticalOpts {
     double  phcNCircle = 1.0;        // 屈折率 (円の中 / 外)。バンド構造の計算に使う
     double  phcNBack   = 3.4;
     bool    phcBand = true;          // 以前のチェック。値はファイルの互換のためだけに持つ
-    bool    phcDefect = false;       // 欠陥モード
+    bool    phcDefect = false;       // 同上 (欠陥モード)
+    double  phcDefectR = 0.0;        // 欠陥の円の半径 r/a (0 = 抜く)
+    double  phcLineR = 0.0;          // 導波路にする 1 列の円の半径 r/a (0 = 抜く)
     // 近接場/遠方場変換 (ofd_post 連携は未実装 — 設定の保存のみ)
     int     nfffSurface = 0;               // 変換面 0=直方体 1=球面
     double  nfffDistance_lambda = 1000.0;  // 観測距離 [λ]
@@ -484,6 +486,9 @@ struct AbsorptionRow {
     double  area = 0;                            // m² (Air 行は未使用)
     double  alpha[6] = { 0.1, 0.1, 0.1, 0.1, 0.1, 0.1 };
     double  airA = 0;                            // Air 行: 吸音力 A [Sabin] 直接指定
+    // 他のキーは保持して書き戻す。scattering (面ごとの散乱係数。数値か、125 Hz からの
+    // 帯域別の配列。無ければ室の既定) もここに持つ — core/RoomAcoustics の rowScattering
+    QJsonObject extra;
 };
 
 // 騒音源内訳の1行 (room-acoustics.jsx の騒音源テーブル)。

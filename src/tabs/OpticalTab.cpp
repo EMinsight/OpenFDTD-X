@@ -16,6 +16,8 @@
 #include "MetaPhasePanel.h"
 #include "TabHelpers.h"
 #include "PhcBandPanel.h"
+#include "PhcDefectPanel.h"
+#include "PhcGuidePanel.h"
 #include "WaveguideDevicePanel.h"
 
 #include <cstring>
@@ -425,7 +427,6 @@ const bool s_i18nOptModes = [] {
     I18n::reg("optm_phc_honey", "ハニカム", "Honeycomb");
     I18n::reg("optm_phc_a", "格子定数 a", "Lattice constant a");
     I18n::reg("optm_phc_ra", "穴半径 r/a", "Hole radius r/a");
-    I18n::reg("optm_phc_defect", "欠陥モード", "Defect mode");
     I18n::reg("optm_phc_rcwa_layer", "RCWA の対象層", "RCWA target layer");
     I18n::reg("optm_phc_to_rcwa", "RCWA の形状表へ反映",
               "Apply to RCWA shape table");
@@ -491,10 +492,6 @@ const bool s_i18nOptModes = [] {
     I18n::reg("optm_uw_nf", "変換面の形と観測距離", "the shape of the transform surface and the observation distance");
     I18n::reg("optm_uw_nf_ok", "遠方界そのもの (「ポスト処理(2)」タブの遠方界の設定で、ofd_post が直方体の面から無限遠の値を計算します)",
               "the far field itself (the far-field settings on the Post-Proc (2) tab: ofd_post computes it at infinity from a box surface)");
-    I18n::reg("optm_uw_phc", "「欠陥モード」のチェック (欠陥を入れた大きなセルの計算が要ります)",
-              "the defect-mode check box (it needs a calculation on a large cell containing the defect)");
-    I18n::reg("optm_uw_phc_ok", "格子・a・r/a (下のボタンで RCWA の周期と形状に直し、バンド構造も計算します)",
-              "the lattice, a and r/a (the buttons below turn them into the RCWA period and shapes, and compute the band structure)");
     // S パラメータ
     I18n::reg("optm_sp_ports", "ポート数", "# ports");
     I18n::reg("optm_sp_s11", "S11 (反射)", "S11 (reflection)");
@@ -1010,9 +1007,6 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
                         hrow({ m_phcA, mutedLabel("nm", sph) }));
     m_phcRa = numEdit("0.30", sph);
     sph->form()->addRow(I18n::tr("optm_phc_ra"), m_phcRa);
-    m_phcDefect = makeCheck(I18n::tr("optm_phc_defect"), false, sph);
-    sph->vbox()->addLayout(hrow({ m_phcDefect }));
-    sph->vbox()->addWidget(tabhelp::unwiredNote(sph, I18n::tr("optm_uw_phc"), I18n::tr("optm_uw_phc_ok")));
     m_phcRcwaLayer = new QSpinBox(sph);
     m_phcRcwaLayer->setRange(2, 1000);
     m_phcRcwaLayer->setValue(2);
@@ -1031,6 +1025,8 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
         return m_phcRcwaLayer->value();
     });
     sph->vbox()->addWidget(bands);
+    sph->vbox()->addWidget(new PhcDefectPanel(m_p, sph));
+    sph->vbox()->addWidget(new PhcGuidePanel(m_p, sph));
     v->addWidget(sph);
 
     // ── 近接場/遠方場変換 (mode = NF2FF) ──────────────────────────────────
@@ -1362,7 +1358,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     // モード別セクションのチェック群 (Ring / 導波路 / MZI / PhC / S パラメータ)
     for (auto *c : { m_ringThru, m_ringDrop, m_wgTe0, m_wgTe1, m_wgTm0,
                      m_wgTm1, m_mziThermo, m_mziElectro,
-                     m_phcDefect, m_spS11, m_spS21, m_spPhase,
+                     m_spS11, m_spS21, m_spPhase,
                      m_spGroupDelay })
         connect(c, &QCheckBox::toggled, this, applyCb);
 
@@ -1608,7 +1604,6 @@ void OpticalTab::apply()
     o.phcLattice = m_phcLattice->currentIndex();
     o.phcA_nm = m_phcA->text().toDouble();
     o.phcRoverA = m_phcRa->text().toDouble();
-    o.phcDefect = m_phcDefect->isChecked();
     o.nfffSurface = m_nfffSurface->currentIndex();
     o.nfffDistance_lambda = m_nfffDistance->text().toDouble();
     o.spPorts = m_spPorts->value();
@@ -1990,7 +1985,6 @@ void OpticalTab::refresh()
     m_phcLattice->setCurrentIndex(o.phcLattice);
     m_phcA->setText(QString::number(o.phcA_nm, 'g', 8));
     m_phcRa->setText(QString::number(o.phcRoverA, 'g', 8));
-    m_phcDefect->setChecked(o.phcDefect);
     m_nfffSurface->setCurrentIndex(o.nfffSurface);
     m_nfffDistance->setText(QString::number(o.nfffDistance_lambda, 'g', 8));
     // ポート数を先に入れて上限を確定させてから対象ポート対を入れる

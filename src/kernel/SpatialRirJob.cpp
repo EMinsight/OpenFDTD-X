@@ -56,9 +56,15 @@ bool fillRoom(const Project &p, acoustics::ShoeboxRoom *room)
     if (a.ga.scatteringIsArray)
         scatter = p.ofdxExtra().value("acoustic").toObject().value("ga").toObject().value("scattering").toArray();
     if (scatter.isEmpty()) scatter.append(a.ga.scattering);
+    double usual[6], rough[6][6];
+    for (int b = 0; b < 6; ++b)
+        usual[b] = qBound(0.0, scatter.at(std::min(b, int(scatter.size()) - 1)).toDouble(), 1.0);
+    roomac::faceScattering(a, usual, rough);
     for (int b = 0; b < kIsmBands; ++b) {
-        for (int w = 0; w < 6; ++w) room->alpha[w][b] = alpha[w][std::min(b, 5)];
-        room->scatter[b] = qBound(0.0, scatter.at(std::min(b, int(scatter.size()) - 1)).toDouble(), 1.0);
+        for (int w = 0; w < 6; ++w) {
+            room->alpha[w][b] = alpha[w][std::min(b, 5)];
+            room->scatter[w][b] = rough[w][std::min(b, 5)];
+        }
         if (air) room->airDbPerM[b] = air::absorptionDbPerM(kIsmBandHz[b], temp, humid, press);
     }
     return true;
@@ -82,6 +88,7 @@ int loadHead(HeadChoice *h, acoustics::SpatialRirConfig *config)
     config->measured = table.value();
     h->directions = int(table.value()->directions());
     h->skipped = head.skipped;
+    h->distance_m = head.distance_m;
     h->gap_deg = table.value()->widestGap_deg();
     return 0;
 }
@@ -165,6 +172,15 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, const s
     c.format = SpatialFormat(qBound(0, o.format, int(SpatialFormat::Surround222)));
     c.maxOrder = o.maxOrder > 0 ? o.maxOrder : -1;
     c.durationSeconds = o.duration_s;
+    if (c.format == SpatialFormat::Binaural) {
+        for (std::size_t i = 0; i < job->sources.size(); ++i) {
+            double d2 = 0.0;
+            for (int k = 0; k < 3; ++k) d2 += std::pow(job->sources[i].pos[k] - job->receiver[k], 2);
+            if (std::sqrt(d2) > c.head.radius * kNearestRadii) continue;
+            job->number = int(i) + 1;
+            return St::SourceInHead;
+        }
+    }
     c.facing_deg = o.faceSource ? bearing_deg(job->receiver, job->sources[0].pos) : o.facing_deg;
     return St::Ok;
 }
@@ -176,8 +192,7 @@ QString spatialInputKey(const acoustics::ShoeboxRoom &room, const std::vector<ac
     for (double v : room.size) add(v);
     for (int b = 0; b < acoustics::kIsmBands; ++b) {
         add(room.airDbPerM[b]);
-        add(room.scatter[b]);
-        for (int w = 0; w < 6; ++w) add(room.alpha[w][b]);
+        for (int w = 0; w < 6; ++w) { add(room.scatter[w][b]); add(room.alpha[w][b]); }
     }
     add(room.angleDependent);
     add(room.soundSpeed);

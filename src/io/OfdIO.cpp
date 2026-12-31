@@ -1089,6 +1089,8 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             {"band", o.phcBand}, {"defect", o.phcDefect} };
         if (o.phcNCircle != metaDef.phcNCircle) phcObj["n_circle"] = o.phcNCircle;
         if (o.phcNBack != metaDef.phcNBack) phcObj["n_back"] = o.phcNBack;
+        if (o.phcDefectR != metaDef.phcDefectR) phcObj["defect_r_over_a"] = o.phcDefectR;
+        if (o.phcLineR != metaDef.phcLineR) phcObj["line_r_over_a"] = o.phcLineR;
         opt["phc"] = phcObj;
         opt["nf2ff"] = QJsonObject{
             {"surface", o.nfffSurface},
@@ -1118,9 +1120,14 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         for (const AbsorptionRow &r : a.absorption) {
             QJsonArray alpha;
             for (double v : r.alpha) alpha.append(v);
-            budget.append(QJsonObject{
-                {"enabled", r.enabled}, {"role", r.role}, {"name", r.name},
-                {"area", r.area}, {"alpha", alpha}, {"air_a", r.airA} });
+            QJsonObject o = r.extra;
+            o["enabled"] = r.enabled;
+            o["role"] = r.role;
+            o["name"] = r.name;
+            o["area"] = r.area;
+            o["alpha"] = alpha;
+            o["air_a"] = r.airA;
+            budget.append(o);
         }
         QJsonArray noise;
         for (double v : a.noiseLevels) noise.append(v);
@@ -2345,6 +2352,8 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         }
         o.phcBand = phc.value("band").toBool(o.phcBand);
         o.phcDefect = phc.value("defect").toBool(o.phcDefect);
+        o.phcDefectR = std::max(0.0, phc.value("defect_r_over_a").toDouble(o.phcDefectR));
+        o.phcLineR = std::max(0.0, phc.value("line_r_over_a").toDouble(o.phcLineR));
         const QJsonObject nfff = opt["nf2ff"].toObject();
         o.nfffSurface = qBound(0, nfff.value("surface").toInt(o.nfffSurface), 1);
         o.nfffDistance_lambda =
@@ -2709,6 +2718,9 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 for (int i = 0; i < 6 && i < alpha.size(); ++i)
                     r.alpha[i] = alpha[i].toDouble();
                 r.airA = o.value("air_a").toDouble();
+                r.extra = o;
+                for (const char *k : { "enabled", "role", "name", "area", "alpha", "air_a" })
+                    r.extra.remove(QLatin1String(k));
                 a.absorption.push_back(r);
             }
         }
