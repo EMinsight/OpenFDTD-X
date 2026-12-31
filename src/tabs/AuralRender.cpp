@@ -4,6 +4,7 @@
 #include "../acoustics/core/Resampler.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace ofd {
@@ -55,16 +56,35 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
         const double rest = start - double(shift);
         if (rest > 1e-6) s.sources[0].delaySeconds += rest / job.rate;
         const auto part = [&](double q) { if (progress) progress((double(i) + q) / double(n)); };
-        // 動かすのは最初の音源だけ。動く音源は 1 つの RIR で表せないので、直接鳴らす
-        const bool moves = i == 0 && job.spatial.path;
+        // 音源か頭が動けば 1 つの RIR で表せないので、直接鳴らす
+        if (!s.moves.empty() || i > 0) {
+            s.path = i < s.moves.size() ? s.moves[i].path : Trajectory();
+            s.facesListener = i < s.moves.size() && s.moves[i].facesListener;
+        }
+        const bool alone = !s.path;                     // 音源は止まっていて、頭だけが動く
+        if (s.turn) {
+            const std::function<HeadPose(double)> turn = s.turn;
+            const double late = double(shift) / job.rate;
+            if (late > 0.0) s.turn = [turn, late](double t) { return turn(t + late); };
+            if (alone) {
+                const std::array<double, 3> at = { s.sources[0].pos[0], s.sources[0].pos[1], s.sources[0].pos[2] };
+                s.path = [at](double, double *p) { std::copy(at.begin(), at.end(), p); };
+            }
+        }
+        const bool moves = bool(s.path);
         SpatialRirResult r;
         AudioBuffer w;
         if (moves) {
             if (dry[i].sampleCount() > kMovingMaxSamples) return Result::error(AcousticErrorCode::InvalidArgument, named(i, "too long for a moving source"));
             MovingRender m = runMovingSource(s, dry[i].channels[0], cancel, part);
             out->moving = true;
-            out->motion = m.moving.motion;
-            out->tailPoints = m.moving.points;
+            const MotionCheck &c = m.moving.motion;
+            if (c.problem != MotionProblem::None) { out->motion = c; out->movingVoice = int(i); }
+            else if (!alone) {
+                out->motion.nearest = std::min(out->motion.nearest, c.nearest);
+                out->motion.fastest = std::max(out->motion.fastest, c.fastest);
+            }
+            out->tailPoints += m.moving.points;
             r = std::move(m.rir);
             w = std::move(m.moving.audio);
             if (cancel && *cancel) r.status = SpatialRirStatus::Cancelled;

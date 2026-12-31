@@ -39,6 +39,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace ofd;
@@ -441,13 +442,29 @@ const bool s_i18n = [] {
     I18n::reg("sp_floor_pred_fmt",
               "Ln,w = 素床の予測 %1 dB − ΔLw %2 dB。素床は EN 12354-2 附属書 B の "
               "Ln,eq,0,w = 164 − 35 log10 m' (m' = %3 kg/m²、コンクリート密度 "
-              "2300 kg/m³ と仮定)。側路の補正 K は含みません (現場の L'n,w は"
-              "側壁の面密度に応じて数 dB 大きくなり得ます)。",
+              "2300 kg/m³ と仮定)。側路の分は含みません (現場の L'n,w は"
+              "側壁の面密度に応じて数 dB 大きくなり得ます。下の欄に補正 K を入れると求めます)。",
               "Ln,w = predicted bare floor %1 dB − ΔLw %2 dB. The bare floor "
               "uses EN 12354-2 Annex B, Ln,eq,0,w = 164 − 35 log10 m' "
               "(m' = %3 kg/m², assuming concrete at 2300 kg/m³). The flanking "
               "correction K is not included (the field L'n,w can be a few dB "
-              "higher depending on the flanking walls' mass).");
+              "higher depending on the flanking walls' mass; enter K below to get it).");
+    I18n::reg("sp_floor_k", "側路の補正 K", "Flanking correction K");
+    I18n::reg("sp_floor_k_u", "dB — EN 12354-2 の表の値 (空欄可)", "dB — from the table of EN 12354-2 (may be left empty)");
+    I18n::reg("sp_floor_vol", "受音室の容積", "Receiving room volume");
+    I18n::reg("sp_floor_vol_u", "m³ (空欄可)", "m³ (may be left empty)");
+    I18n::reg("sp_floor_site_hint",
+              "壁を伝わる分を足した、現場の値を求めます。K は床と側壁の面密度で決まる 0 以上の値で、"
+              "規格の表から読んで入れてください (このソフトは表を持っていません)。",
+              "Gives the level on site, including the sound that travels through the walls. K is 0 or more and depends on "
+              "the mass per area of the floor and the walls: read it from the table of the standard (not included here).");
+    I18n::reg("sp_floor_site", "現場: L'n,w = %1 dB", "On site: L'n,w = %1 dB");
+    I18n::reg("sp_floor_site_t", "　L'nT,w = %1 dB (残響時間 0.5 秒に基準化、%2 m³)",
+              "   L'nT,w = %1 dB (standardised to a reverberation time of 0.5 s, %2 m³)");
+    I18n::reg("sp_floor_site_need_k", "現場の値は未計算 — 側路の補正 K を入れてください。",
+              "Level on site not computed — enter the flanking correction K.");
+    I18n::reg("sp_floor_site_bad_k", "側路の補正 K には、0 以上の数を入れてください。", "Enter 0 or more for the flanking correction K.");
+    I18n::reg("sp_floor_site_bad_v", "受音室の容積には、0 より大きい数を入れてください。", "Enter a receiving room volume greater than 0.");
     I18n::reg("sp_floor_iic_none",
               "仕上げを替えたあとの IIC と JIS A 1419-2 の等級は、単一数値からは"
               "決められません。帯域ごとの測定値と低減量があれば、下の欄で施工した後の "
@@ -1658,6 +1675,7 @@ QWidget *SoundproofTab::buildPartitionPage()
         m_drops[0] = SoundDrop();
         if (okArea && S > 0 && vRcv > 0) {
             m_drops[0].what = I18n::tr("sp_drop_dnt");
+            m_drops[0].reverb_s = 0.5;
             for (int i = 0; i < ins::kNumBands; ++i) {
                 m_drops[0].bandHz.push_back(ins::kThirdOctaveHz[i]);
                 m_drops[0].drop_dB.push_back(ins::standardizedLevelDifference(tl.R[i], vRcv, S));
@@ -1992,6 +2010,18 @@ QWidget *SoundproofTab::buildFloorPage()
     sr->vbox()->addLayout(hb);
     auto *calcLbl = makeHint(QString(), sr);
     sr->vbox()->addWidget(calcLbl);
+    // 現場の値 (側路の補正と、残響時間での基準化)
+    auto *siteK = numEdit("", sr, 100), *siteV = numEdit("", sr, 100);
+    siteK->setObjectName(QStringLiteral("floorK"));
+    siteV->setObjectName(QStringLiteral("floorVolume"));
+    sr->form()->addRow(I18n::tr("sp_floor_k"), unitRow(siteK, I18n::tr("sp_floor_k_u"), sr));
+    sr->form()->addRow(I18n::tr("sp_floor_vol"), unitRow(siteV, I18n::tr("sp_floor_vol_u"), sr));
+    sr->vbox()->addWidget(makeHint(I18n::tr("sp_floor_site_hint"), sr));
+    auto *siteLbl = new QLabel(sr);
+    siteLbl->setObjectName(QStringLiteral("floorSite"));
+    siteLbl->setWordWrap(true);
+    siteLbl->setStyleSheet(QStringLiteral("font-weight:600;"));
+    sr->vbox()->addWidget(siteLbl);
     auto *hj = new QHBoxLayout();
     hj->addWidget(new QLabel(I18n::tr("sp_jis_grade"), sr));
     hj->addWidget(makeBadge("—", kWarn, sr));
@@ -2003,11 +2033,13 @@ QWidget *SoundproofTab::buildFloorPage()
 
     // 床下地の RC スラブの厚さ [mm] (コンボの順)。木造は式の対象外なので 0
     static const double kSlab_mm[3] = { 150.0, 200.0, 0.0 };
-    auto recompute = [fin, base, ceil, src, bareEdit, lnwBadge, calcLbl]() {
+    // 戻り値は Ln,w。求められなければ NaN
+    auto laboratory = [fin, base, ceil, src, bareEdit, lnwBadge, calcLbl]() {
+        const double none = std::numeric_limits<double>::quiet_NaN();
         if (src->currentIndex() > 0) {
             lnwBadge->setText(I18n::tr("sp_floor_lnw_none"));
             calcLbl->setText(I18n::tr("sp_floor_other_src").arg(src->currentText()));
-            return;
+            return none;
         }
         const QString noCeil = ceil->currentIndex() > 0
             ? QLatin1Char('\n') + I18n::tr("sp_floor_no_ceil") : QString();
@@ -2027,11 +2059,11 @@ QWidget *SoundproofTab::buildFloorPage()
                                      .arg(QString::number(bf.lnEqW_dB, 'f', 1),
                                           QString::number(dLw, 'f', 0),
                                           QString::number(m, 'f', 0)) + noCeil);
-                return;
+                return bf.lnEqW_dB - dLw;
             }
             lnwBadge->setText(I18n::tr("sp_floor_lnw_none"));
             calcLbl->setText(I18n::tr("sp_floor_need"));
-            return;
+            return none;
         }
         const double lnw = bare - dLw;
         lnwBadge->setText(I18n::tr("sp_floor_lnw_fmt")
@@ -2039,9 +2071,32 @@ QWidget *SoundproofTab::buildFloorPage()
         calcLbl->setText(I18n::tr("sp_floor_calc_fmt")
                              .arg(QString::number(bare, 'f', 1),
                                   QString::number(dLw, 'f', 0)) + noCeil);
+        return lnw;
     };
-    connect(bareEdit, &QLineEdit::textChanged, this,
-            [recompute](const QString &) { recompute(); });
+    auto recompute = [laboratory, siteK, siteV, siteLbl]() {
+        const double lnw = laboratory();
+        const QString k = siteK->text().trimmed(), vol = siteV->text().trimmed();
+        bool okK = false, okV = false;
+        const double kv = k.toDouble(&okK), v3 = vol.toDouble(&okV);
+        QString text;
+        if (!std::isfinite(lnw) || (k.isEmpty() && vol.isEmpty())) {
+            // 元の Ln,w が無いときの理由は、上の行に出ている
+        } else if (k.isEmpty()) {
+            text = I18n::tr("sp_floor_site_need_k");
+        } else if (!okK || !std::isfinite(kv) || kv < 0.0) {
+            text = I18n::tr("sp_floor_site_bad_k");
+        } else {
+            text = I18n::tr("sp_floor_site").arg(QString::number(lnw + kv, 'f', 1));
+            if (okV && std::isfinite(v3) && v3 > 0.0)
+                text += I18n::tr("sp_floor_site_t").arg(QString::number(ofd::impact::standardizedLevel(lnw + kv, v3), 'f', 1), vol);
+            else if (!vol.isEmpty())
+                text += QLatin1Char('\n') + I18n::tr("sp_floor_site_bad_v");
+        }
+        siteLbl->setText(text);
+        siteLbl->setVisible(!text.isEmpty());
+    };
+    for (QLineEdit *e : { bareEdit, siteK, siteV })
+        connect(e, &QLineEdit::textChanged, this, [recompute](const QString &) { recompute(); });
     connect(base, &QComboBox::currentIndexChanged, this,
             [recompute](int) { recompute(); });
     for (QComboBox *c : { fin, ceil, src })
@@ -2060,6 +2115,8 @@ QWidget *SoundproofTab::buildFloorPage()
     m_saved->add("floor.base", base, { "rc150", "rc200", "wood" });
     m_saved->add("floor.ceiling", ceil, { "direct", "suspended", "damped" });
     m_saved->add("floor.bare_lnw_dB", bareEdit);
+    m_saved->add("floor.flanking_K_dB", siteK);
+    m_saved->add("floor.receiving_volume_m3", siteV);
     m_saved->add("floor.source", src, { "tapping", "ball", "tire", "footsteps", "drop" });
     static const struct { const char *key; ImpactRatingPanel::Row row; } kRows[] = {
         { "floor.measured_dB", ImpactRatingPanel::Measured },

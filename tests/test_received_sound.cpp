@@ -1,6 +1,7 @@
 // test_received_sound.cpp — 壁や囲いを通った音の可聴化 (acoustics/core/BandGain・tabs/ReceivedSoundPanel)
 #include "I18n.h"
 #include "acoustics/core/BandGain.h"
+#include "acoustics/core/RoomTail.h"
 #include "acoustics/core/SoundInsulation.h"
 #include "acoustics/qt/QtAcousticAdapter.h"
 #include "core/Project.h"
@@ -95,6 +96,41 @@ int main(int argc, char **argv)
               "bad bands and an empty sound are refused");
     }
 
+    // ── 部屋の響きと暗騒音 ──
+    {
+        AudioBuffer x;
+        x.sampleRateHz = 48000;
+        x.channels = { std::vector<double>(100, 0.0), std::vector<double>(100, 0.0) };
+        x.channels[0][0] = 0.6;
+        x.channels[1][0] = 0.8;
+        const auto y = ins::addRoomTail(x, 1.5);
+        const auto sum = [](const std::vector<double> &v, std::size_t from, std::size_t to) {
+            double e = 0;
+            for (std::size_t i = from; i < to && i < v.size(); ++i) e += v[i] * v[i];
+            return e;
+        };
+        const std::vector<double> &l = y.value().channels[0], &r = y.value().channels[1];
+        // 1.5 秒で 60 dB: 0.6 秒離れた 0.2 秒ずつの区間は 24 dB 違う
+        const double fall = 10 * std::log10(sum(l, 4800, 14400) / sum(l, 33600, 43200));
+        double cross = 0;
+        for (std::size_t i = 0; i < l.size(); ++i) cross += l[i] * r[i];
+        const double el = sum(l, 0, l.size()), er = sum(r, 0, r.size());
+        std::printf("tail: %.2f dB in 0.6 s, energy %.6f, correlation %.3f\n", fall, el + er, cross / std::sqrt(el * er));
+        check(near(fall, 24, 0.3) && l.size() == 100 + 72000, "a tail of 1.5 s falls 60 dB in 1.5 s");
+        check(near(el + er, 1.0, 1e-9) && near(er / el, 16.0 / 9, 1e-6), "the energy stays, in each channel");
+        check(std::fabs(cross) / std::sqrt(el * er) < 0.02 && ins::addRoomTail(x, 1.5).value().channels == y.value().channels, "the channels differ; the same input gives the same sound");
+        check(!ins::addRoomTail(x, 0).success() && !ins::addRoomTail(x, 21).success() && !ins::addRoomTail(x, std::nan("")).success()
+                  && !ins::addRoomTail(AudioBuffer(), 1).success(), "times that cannot be used are refused");
+        // ピンクノイズ: どのオクターブも同じ強さ
+        const auto hiss = ins::pinkNoise(48000, 480000, 1);
+        const auto octave = [&](double f) {
+            return ins::meanLevel_dB(applyBandGain(hiss.value(), { f, f * 1.0001, f * 2, f * 2.0002 }, { -120, 0, 0, -120 }).value(), false);
+        };
+        const double low = octave(125), mid = octave(1000), high = octave(8000);
+        std::printf("pink: %.2f / %.2f / %.2f dB\n", low, mid, high);
+        check(near(low, mid, 0.4) && near(high, mid, 0.2), "the noise has the same strength in every octave");
+    }
+
     // ── 画面 ──
     Project p;
     SoundproofTab tab(&p);
@@ -160,6 +196,47 @@ int main(int argc, char **argv)
     render();
     check(said->text().contains(QString::fromUtf8("⚠")) || first > 80 - 6, "clipping is reported");
     gain->setValue(0);
+
+    // ── 受音室の響きと暗騒音 ──
+    {
+        auto *room = tab.findChild<QDoubleSpinBox *>("rcs_room"), *noise = tab.findChild<QDoubleSpinBox *>("rcs_noise");
+        const auto sound = [&] {
+            render();
+            const auto w = QtAcousticAdapter::readWav(dir.filePath("out.wav"));
+            return w.success() ? w.value() : AudioBuffer();
+        };
+        const auto energy = [](const AudioBuffer &b) { return ins::meanLevel_dB(b, false) + 10 * std::log10(double(b.sampleCount())); };
+        const AudioBuffer dry = sound();
+        check(room->value() == 0 && noise->value() == 0 && said->text().contains(I18n::tr("rcs_no_room") + I18n::tr("rcs_and") + I18n::tr("rcs_no_flank")
+                  + I18n::tr("rcs_and") + I18n::tr("rcs_no_noise")), "neither by default, and the screen says so");
+        room->setValue(2);
+        const AudioBuffer wet = sound();
+        std::printf("%s\n", qPrintable(said->text()));
+        // DnT は残響 0.5 秒の値。2 秒なら 10 log 4 = 6.0 dB 大きく聞こえる
+        check(wet.sampleCount() > dry.sampleCount() + 95999 && near(energy(wet) - energy(dry), 10 * std::log10(4.0), 0.01)
+                  && said->text().contains(I18n::tr("rcs_done_louder").arg(0.5).arg(2).arg("6.0")) && said->text().contains(QString::number(first - 10 * std::log10(4.0), 'f', 1)),
+              "two seconds: a longer sound, 6 dB louder than in the 0.5 s room");
+        room->setValue(0);
+        noise->setValue(30);
+        AudioBuffer busy = sound();
+        const double drop = ins::meanLevel_dB(soft, true) - ins::meanLevel_dB(dry, true);
+        check(said->text().contains(I18n::tr("rcs_under").arg(QString::number(drop - 30, 'f', 1))) && !said->text().contains(I18n::tr("rcs_no_noise") + "。"),
+              "the screen tells how far below the background it is");
+        for (std::size_t i = 0; i < busy.sampleCount(); ++i) busy.channels[0][i] -= dry.channels[0][i];
+        check(near(ins::meanLevel_dB(soft, true) - ins::meanLevel_dB(busy, true), 30, 0.05), "the noise is 30 dB(A) below the original");
+        noise->setValue(100);
+        render();
+        check(said->text().contains(I18n::tr("rcs_over").arg(QString::number(100 - drop, 'f', 1))), "or how far above");
+        noise->setValue(0);
+        check(sound().channels == dry.channels, "without them, the sound is as before");
+        // 囲いの挿入損失は、部屋の響きに依らない
+        pages->setCurrentIndex(5);
+        const double plain = energy(sound());
+        room->setValue(2);
+        check(near(energy(sound()), plain, 0.01) && !said->text().contains(I18n::tr("rcs_done_louder").section("%1", 0, 0)), "the enclosure lowers the sound as much in any room");
+        room->setValue(0);
+        pages->setCurrentIndex(0);
+    }
 
     // ── 囲い: 鋼板 1.6 mm (制振)、1.5 x 1.5 x 1.2 m、開口 2 x 0.04 m²、内部 α = 0.5 ──
     pages->setCurrentIndex(5);

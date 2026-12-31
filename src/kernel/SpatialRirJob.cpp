@@ -95,7 +95,7 @@ acoustics::Trajectory motionPath(const AcousticOpts::ImageSource::Motion &m, con
         };
     }
     const std::array<double, 3> o = { at[0], at[1], at[2] + m.height_m };
-    const double front = qDegreesToRadians(facing_deg), w = 2.0 * M_PI / m.period_s, r = m.radius_m;
+    const double front = qDegreesToRadians(facing_deg + m.start_deg), w = 2.0 * M_PI / m.period_s, r = m.radius_m;
     const bool swing = m.kind == Motion::Swing;
     const double sign = m.clockwise ? -1.0 : 1.0;
     return [=](double t, double *p) {
@@ -228,6 +228,9 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool mo
     }
     job->number = 0;
 
+    const auto motionOf = [&](std::size_t i) {
+        return all[i].hasMotion ? all[i].motion : i == 0 ? o.motion : SourceMotion();
+    };
     SpatialRirConfig &c = job->config;
     c.sampleRateHz = std::max(a.sampleRate, 32000);
     job->head.file = o.hrtf;
@@ -235,8 +238,8 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool mo
     c.maxOrder = o.maxOrder > 0 ? o.maxOrder : -1;
     c.durationSeconds = o.duration_s;
     if (c.format == SpatialFormat::Binaural) {
-        const bool moves = moving && o.motion.kind != AcousticOpts::ImageSource::Motion::Still;
-        for (std::size_t i = moves ? 1 : 0; i < job->sources.size(); ++i) {
+        for (std::size_t i = 0; i < job->sources.size(); ++i) {
+            if (moving && motionOf(i).kind != SourceMotion::Still) continue;     // 道筋は、鳴らすときに調べる
             double d2 = 0.0;
             for (int k = 0; k < 3; ++k) d2 += std::pow(job->sources[i].pos[k] - job->receiver[k], 2);
             if (std::sqrt(d2) > c.head.radius * kNearestRadii) continue;
@@ -246,8 +249,14 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool mo
     }
     c.facing_deg = o.faceSource ? bearing_deg(job->receiver, job->sources[0].pos) : o.facing_deg;
     if (moving) {
-        job->path = motionPath(o.motion, job->receiver, lo, c.facing_deg);
-        job->facesListener = job->path && o.motion.facesListener;
+        for (std::size_t i = 0; i < (voices.empty() ? 1 : all.size()); ++i) {
+            const SourceMotion m = motionOf(i);
+            SpatialRirJob::Move to;
+            to.path = motionPath(m, job->receiver, lo, c.facing_deg);
+            to.facesListener = to.path && m.facesListener;
+            if (i == 0) { job->path = to.path; job->facesListener = to.facesListener; }
+            if (!voices.empty()) job->moves.push_back(to);
+        }
         job->turn = headPath(o.motion, c.facing_deg);
         if (job->turn && !job->path) {
             const std::array<double, 3> at = { job->sources[0].pos[0], job->sources[0].pos[1], job->sources[0].pos[2] };

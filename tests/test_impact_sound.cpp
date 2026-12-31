@@ -3,6 +3,7 @@
 // 式そのもの (core/ImpactSound) は selftest の `impact` で検査する。ここはタブが
 // その値を表示するかを見る: 素床の欄が空なら RC スラブを予測し、木造は予測せず、
 // 素床を入れればそちらが勝つ。
+#include "core/ImpactSound.h"
 #include "core/Project.h"
 #include "tabs/SoundproofTab.h"
 
@@ -192,12 +193,53 @@ static void testChoices()
     check(shows("Ln,w = 50.2 dB"), "choices: back to the tapping machine");
 }
 
+// 現場の値: L'n,w = Ln,w + K、L'nT,w = L'n,w − 10 log(0.032 V)
+static void testSite()
+{
+    Project p;
+    SoundproofTab tab(&p);
+    auto *k = tab.findChild<QLineEdit *>("floorK"), *vol = tab.findChild<QLineEdit *>("floorVolume");
+    auto *site = tab.findChild<QLabel *>("floorSite");
+    check(k && vol && site && site->isHidden() && site->text().isEmpty(), "site: nothing by default");
+    // 既定の Ln,w は 50.2 (testTab)。31.25 m³ で 0.032 V = 1、62.5 m³ で 3.0 dB 下がる
+    k->setText("2");
+    check(site->text() == I18n::tr("sp_floor_site").arg("52.2") && !site->isHidden(), "site: K is added");
+    vol->setText("31.25");
+    check(site->text() == I18n::tr("sp_floor_site").arg("52.2") + I18n::tr("sp_floor_site_t").arg("52.2", "31.25"), "site: both levels agree at 31.25 m3");
+    vol->setText("62.5");
+    check(site->text().endsWith(I18n::tr("sp_floor_site_t").arg("49.2", "62.5")), "site: twice the volume, 3 dB less");
+    // 定義から: 受音室の実測値 L、残響時間 T。L'n = L + 10 log(A/10)、A = 0.16 V/T。L'nT = L − 10 log(T/0.5)
+    const double L = 60, T = 0.8, V = 40;
+    check(std::fabs(impact::standardizedLevel(L + 10 * std::log10(0.16 * V / T / 10), V) - (L - 10 * std::log10(T / 0.5))) < 1e-12,
+          "site: the two definitions meet");
+    const QJsonObject floor = p.acoustic().soundproof.value("floor").toObject();
+    check(floor.contains("flanking_K_dB") && floor.contains("receiving_volume_m3"), "site: saved");
+    Project q;
+    SoundproofTab tab2(&q);
+    q.acoustic().soundproof = p.acoustic().soundproof;
+    emit q.loaded();
+    check(tab2.findChild<QLabel *>("floorSite")->text() == site->text(), "site: comes back");
+    vol->setText("0");
+    check(site->text().contains("52.2") && site->text().endsWith(I18n::tr("sp_floor_site_bad_v")), "site: a volume of zero is refused");
+    vol->setText("30");
+    for (const char *bad : { "-1", "x", "nan" }) {
+        k->setText(bad);
+        check(site->text() == I18n::tr("sp_floor_site_bad_k"), "site: a K that cannot be used is refused");
+    }
+    k->setText("");
+    check(site->text() == I18n::tr("sp_floor_site_need_k"), "site: no level on site without K");
+    k->setText("0");
+    for (QComboBox *c : tab.findChildren<QComboBox *>()) if (c->itemText(0) == I18n::tr("sp_imp_tap")) c->setCurrentIndex(1);
+    check(site->text().isEmpty() && site->isHidden(), "site: nothing without Ln,w");
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     testTab();
     testRating();
     testChoices();
+    testSite();
     std::printf("impact_sound: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
