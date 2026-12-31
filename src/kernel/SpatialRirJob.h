@@ -21,6 +21,7 @@ class Project;
 struct HeadChoice {
     QString file;
     int     directions = 0, skipped = 0;            // 読んだ向きの数、ほかの距離で使わなかった数
+    double  distance_m = 0.0;                       // 測定の距離
     double  gap_deg = 0.0;                          // 測った向きから最も離れた向き
 };
 
@@ -37,7 +38,7 @@ struct SpatialRirJob {
 
 enum class SpatialRirStatus {
     Ok, NoMesh, NoSource, NoReceiver, SourceOutside, ReceiverOutside, NotBox, NoAbsorption, BadDirectivity,
-    BadInput, BadHead, Cancelled, Failed
+    BadInput, BadHead, SourceInHead, Cancelled, Failed
 };
 
 SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job);

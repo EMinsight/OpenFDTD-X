@@ -109,6 +109,7 @@ AcousticResult<std::shared_ptr<const MeasuredHead>> MeasuredHead::build(const He
         return bad("measured head: bad sizes");
     std::shared_ptr<MeasuredHead> h(new MeasuredHead);
     h->m_fs = fs;
+    h->m_distance = in.distance_m > 0.0 && std::isfinite(in.distance_m) ? in.distance_m : 0.0;
 
     // 同じ向き (天頂を方位ごとに測ったものなど) は最初の 1 つだけ使う
     std::vector<std::size_t> from;

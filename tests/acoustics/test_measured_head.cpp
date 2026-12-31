@@ -28,11 +28,13 @@ void unit(double az_deg, double el_deg, double *d)
 }
 
 // 球の応答を、FIR の 40 サンプル目を頭の中心の時刻として書く。gain は「測定」の大きさの基準
-HeadImpulses sphere(double fs, double step_deg, double lowest_deg, double gain)
+// distance > 0 なら、その距離の点音源で測ったもの
+HeadImpulses sphere(double fs, double step_deg, double lowest_deg, double gain, double distance = 0)
 {
     HeadImpulses h;
     h.sampleRateHz = fs;
     h.taps = 256;
+    h.distance_m = distance;
     const SphericalHead ball;
     double ear[2][3];
     ball.earDirection(0, ear[0]);
@@ -48,7 +50,7 @@ HeadImpulses sphere(double fs, double step_deg, double lowest_deg, double gain)
                 for (std::size_t i = 0; i <= n / 2; ++i) {
                     const double f = double(i) * fs / double(n), edge = f / (0.5 * fs);
                     const double taper = edge < 0.85 ? 1.0 : 0.5 + 0.5 * std::cos(kPi * (edge - 0.85) / 0.15);
-                    x[i] = gain * taper * ball.response(f, dot(d, ear[e])) * std::polar(1.0, -2 * kPi * f * 40 / fs);
+                    x[i] = gain * taper * (distance > 0 ? ball.response(f, dot(d, ear[e]), distance) : ball.response(f, dot(d, ear[e]))) * std::polar(1.0, -2 * kPi * f * 40 / fs);
                     if (i > 0 && i < n / 2) x[n - i] = std::conj(x[i]);
                 }
                 x[n / 2] = x[n / 2].real();
@@ -177,6 +179,45 @@ void rendered()
     CHECK(!renderSpatialRir(dead, one, mid, c).success());                   // 別のサンプリング周波数の表
 }
 
+// 遠くで測った頭で、耳元の音源を計算する。球を「測定」したものなら、近い点音源の厳密解になるはず
+void nearby()
+{
+    ShoeboxRoom dead;
+    for (int k = 0; k < 3; ++k) dead.size[k] = 10;
+    for (int w = 0; w < 6; ++w) for (int b = 0; b < kIsmBands; ++b) dead.alpha[w][b] = 1;
+    const double mid[3] = { 5, 5, 5 };
+    SpatialRirConfig c;
+    c.format = SpatialFormat::Binaural;
+    c.maxOrder = 0;
+    c.durationSeconds = 0.03;
+    const SphericalHead ball;
+    double ear[2][3];
+    ball.earDirection(0, ear[0]);
+    ball.earDirection(1, ear[1]);
+    for (double measuredAt : { 0.0, 1.0 }) {
+        c.measured = MeasuredHead::build(sphere(48000, 10, -40, 0.3, measuredAt), 48000).value();
+        CHECK(c.measured->distance_m() == measuredAt);
+        double level = 0, time = 0;
+        for (double r : { 0.12, 0.3 }) for (int az = 0; az < 360; az += 30) {
+            double d[3];
+            unit(az, 20, d);
+            std::vector<IsmSource> one(1);
+            for (int k = 0; k < 3; ++k) one[0].pos[k] = 5 + r * d[k];
+            const auto x = renderSpatialRir(dead, one, mid, c);
+            for (double hz : { 250.0, 1000.0, 4000.0 }) {
+                C got[2];
+                for (int e = 0; e < 2; ++e) for (std::size_t i = 0; i < x.value().rir.sampleCount(); ++i)
+                    got[e] += x.value().rir.channels[std::size_t(e)][i] * std::polar(1.0, -2 * kPi * hz * double(i) / 48000);
+                const C q = got[0] / got[1] * ball.response(hz, dot(d, ear[1]), r) / ball.response(hz, dot(d, ear[0]), r);
+                level = std::max(level, std::fabs(20 * std::log10(std::abs(q))));
+                time = std::max(time, std::fabs(std::arg(q)) / (2 * kPi * hz) * 1e6);
+            }
+        }
+        std::printf("  near source, head measured at %g m: ILD %.2f dB, ITD %.1f us\n", measuredAt, level, time);
+        CHECK(level < 0.5 && time < 5);
+    }
+}
+
 void refused()
 {
     const HeadImpulses good = sphere(48000, 30, -30, 1);
@@ -237,6 +278,7 @@ int main()
     against(48000, 44100);
     converges();
     rendered();
+    nearby();
     refused();
     return testutil::summary("measured_head");
 }

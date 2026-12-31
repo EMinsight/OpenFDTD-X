@@ -121,6 +121,7 @@ SofaProblem readSofaHead(const QString &path, SofaHead *out)
         if (!(distance.back() > 1e-6) || !std::isfinite(distance.back())) return P::Layout;
     }
     out->distance_m = *std::max_element(distance.begin(), distance.end());
+    out->impulses.distance_m = out->distance_m;
     acoustics::HeadImpulses &h = out->impulses;
     h.sampleRateHz = rate[0];
     h.taps = std::size_t(taps);
