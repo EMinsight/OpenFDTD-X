@@ -24,9 +24,14 @@ ShoeboxRoom::ShoeboxRoom() : angleDependent(false), soundSpeed(343.0)
 {
     for (int k = 0; k < 3; ++k) size[k] = 1.0;
     for (int b = 0; b < kIsmBands; ++b) {
-        airDbPerM[b] = scatter[b] = 0.0;
-        for (int w = 0; w < 6; ++w) alpha[w][b] = 0.0;
+        airDbPerM[b] = 0.0;
+        for (int w = 0; w < 6; ++w) alpha[w][b] = scatter[w][b] = 0.0;
     }
+}
+
+void ShoeboxRoom::setScatter(int band, double s)
+{
+    for (int w = 0; w < 6; ++w) scatter[w][band] = s;
 }
 
 IsmSource::IsmSource() : gain(1.0), delaySeconds(0.0)
@@ -71,10 +76,12 @@ bool forEachImage(const ShoeboxRoom &room, const IsmSource &src, const double rc
     }
     bool directional = false;
     for (int b = 0; b < kIsmBands; ++b) {
-        if (!(src.a[b] >= 0.0 && src.a[b] <= 1.0) || !std::isfinite(room.airDbPerM[b])
-            || !(room.scatter[b] >= 0.0 && room.scatter[b] <= 1.0)) return false;
+        if (!(src.a[b] >= 0.0 && src.a[b] <= 1.0) || !std::isfinite(room.airDbPerM[b])) return false;
         directional = directional || src.a[b] < 1.0;
-        for (int w = 0; w < 6; ++w) if (!(room.alpha[w][b] >= 0.0 && room.alpha[w][b] <= 1.0)) return false;
+        for (int w = 0; w < 6; ++w) {
+            if (!(room.alpha[w][b] >= 0.0 && room.alpha[w][b] <= 1.0)
+                || !(room.scatter[w][b] >= 0.0 && room.scatter[w][b] <= 1.0)) return false;
+        }
     }
     const double aimLen = std::sqrt(src.aim[0] * src.aim[0] + src.aim[1] * src.aim[1] + src.aim[2] * src.aim[2]);
     if (directional && !(aimLen > 0.0)) return false;
@@ -130,6 +137,8 @@ bool forEachImage(const ShoeboxRoom &room, const IsmSource &src, const double rc
                 const double rr = std::max(r, 1e-6);
                 double cosAim = 0.0;
                 for (int k = 0; k < 3; ++k) {
+                    o.hit[2 * k] = part[k]->hit[0];
+                    o.hit[2 * k + 1] = part[k]->hit[1];
                     o.from[k] = part[k]->d / rr;
                     // 音源を出るときの向き。奇数回の反射で、その軸の成分が裏返る
                     if (directional) cosAim += (part[k]->flipped ? 1.0 : -1.0) * o.from[k] * src.aim[k] / aimLen;

@@ -196,10 +196,23 @@ int main(int argc, char **argv)
               && job.sources[1].a[0] == 1.0 && job.sources[1].a[1] == 0.7 && job.sources[1].a[7] == 0.5 && job.sources[1].aim[1] == -1
               && job.room.airDbPerM[7] == 0.0,
           "all sources with their gain, delay, pattern and aim; air absorption can be off");
-    check(job.room.scatter[0] == 0.1 && job.room.scatter[7] == 0.1, "the scattering of the external solver, 0.1 by default");
+    check(job.room.scatter[0][0] == 0.1 && job.room.scatter[0][7] == 0.1, "the scattering of the external solver, 0.1 by default");
+    {   // 面ごとの散乱係数は、その面だけに効く。結果の古さの判定にも入る
+        const QVector<AbsorptionRow> keep = a.absorption;
+        const QString was = spatialInputKey(job.room, job.sources);
+        a.absorption << row(AbsorptionRow::Ceiling, 80, 0.4) << row(AbsorptionRow::Floor, 80, 0.4);
+        const bool plain = prepareSpatialRir(p, &job) == St::Ok && job.room.scatter[5][3] == 0.1;
+        const QString before = spatialInputKey(job.room, job.sources);
+        a.absorption[a.absorption.size() - 2].extra["scattering"] = 0.6;
+        check(plain && prepareSpatialRir(p, &job) == St::Ok && job.room.scatter[5][3] == 0.6
+              && job.room.scatter[4][3] == 0.1 && spatialInputKey(job.room, job.sources) != before,
+              "a value of the ceiling acts on the ceiling only");
+        a.absorption = keep;
+        check(prepareSpatialRir(p, &job) == St::Ok && spatialInputKey(job.room, job.sources) == was, "and the room value is back");
+    }
     a.ga.scatteringIsArray = true;
     p.ofdxExtra()["acoustic"] = QJsonObject{ { "ga", QJsonObject{ { "scattering", QJsonArray{ 0.1, 0.2, 0.3, 0.4, 0.5, 0.6 } } } } };
-    check(prepareSpatialRir(p, &job) == St::Ok && job.room.scatter[1] == 0.2 && job.room.scatter[5] == 0.6 && job.room.scatter[7] == 0.6,
+    check(prepareSpatialRir(p, &job) == St::Ok && job.room.scatter[0][1] == 0.2 && job.room.scatter[0][5] == 0.6 && job.room.scatter[0][7] == 0.6,
           "or the values per band in the file");
     p.touch();
     auto *scatter = panel->findChild<QDoubleSpinBox *>("spatialScatter");

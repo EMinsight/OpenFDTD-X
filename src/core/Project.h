@@ -490,6 +490,9 @@ struct AbsorptionRow {
     double  area = 0;                            // m² (Air 行は未使用)
     double  alpha[6] = { 0.1, 0.1, 0.1, 0.1, 0.1, 0.1 };
     double  airA = 0;                            // Air 行: 吸音力 A [Sabin] 直接指定
+    // 他のキーは保持して書き戻す。scattering (面ごとの散乱係数。数値か、125 Hz からの
+    // 帯域別の配列。無ければ室の既定) もここに持つ — core/RoomAcoustics の rowScattering
+    QJsonObject extra;
 };
 
 // 騒音源内訳の1行 (room-acoustics.jsx の騒音源テーブル)。

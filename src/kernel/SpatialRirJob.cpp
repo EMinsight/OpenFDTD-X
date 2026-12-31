@@ -56,9 +56,15 @@ bool fillRoom(const Project &p, acoustics::ShoeboxRoom *room)
     if (a.ga.scatteringIsArray)
         scatter = p.ofdxExtra().value("acoustic").toObject().value("ga").toObject().value("scattering").toArray();
     if (scatter.isEmpty()) scatter.append(a.ga.scattering);
+    double usual[6], rough[6][6];
+    for (int b = 0; b < 6; ++b)
+        usual[b] = qBound(0.0, scatter.at(std::min(b, int(scatter.size()) - 1)).toDouble(), 1.0);
+    roomac::faceScattering(a, usual, rough);
     for (int b = 0; b < kIsmBands; ++b) {
-        for (int w = 0; w < 6; ++w) room->alpha[w][b] = alpha[w][std::min(b, 5)];
-        room->scatter[b] = qBound(0.0, scatter.at(std::min(b, int(scatter.size()) - 1)).toDouble(), 1.0);
+        for (int w = 0; w < 6; ++w) {
+            room->alpha[w][b] = alpha[w][std::min(b, 5)];
+            room->scatter[w][b] = rough[w][std::min(b, 5)];
+        }
         if (air) room->airDbPerM[b] = air::absorptionDbPerM(kIsmBandHz[b], temp, humid, press);
     }
     return true;
@@ -170,8 +176,7 @@ QString spatialInputKey(const acoustics::ShoeboxRoom &room, const std::vector<ac
     for (double v : room.size) add(v);
     for (int b = 0; b < acoustics::kIsmBands; ++b) {
         add(room.airDbPerM[b]);
-        add(room.scatter[b]);
-        for (int w = 0; w < 6; ++w) add(room.alpha[w][b]);
+        for (int w = 0; w < 6; ++w) { add(room.scatter[w][b]); add(room.alpha[w][b]); }
     }
     add(room.angleDependent);
     add(room.soundSpeed);

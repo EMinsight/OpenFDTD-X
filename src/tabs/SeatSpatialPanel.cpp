@@ -39,10 +39,10 @@ const bool s_i18n = [] {
     I18n::reg("ssp_done",
         "客席 192 点の平均 %1、範囲 %2〜%3。色は %4 (赤) 〜 %5 (緑)。\n"
         "室を %6 × %7 × %8 m の直方体とみなし、舞台の前の 1 点の音源から鏡像法で計算しました。壁の吸音率は吸音表から面ごとに"
-        "決め、散乱係数は音響ソルバ連携タブの値です。バルコニーや壁の傾きなど、直方体でない形の効果は入りません。",
+        "決め、散乱係数は面ごとに選んだ値 (無ければ音響ソルバ連携タブの値) です。バルコニーや壁の傾きなど、直方体でない形の効果は入りません。",
         "Mean over 192 seats %1, range %2 to %3. Colours run from %4 (red) to %5 (green).\n"
         "The room is taken as a box of %6 × %7 × %8 m with one source at the front of the stage, and computed with image "
-        "sources. The absorption of each face comes from the absorption table, the scattering from the Acoustic Solver tab. "
+        "sources. The absorption of each face comes from the absorption table, the scattering is the one chosen per surface, or else that of the Acoustic Solver tab. "
         "Balconies, splayed walls and other departures from a box have no effect.");
     I18n::reg("ssp_head", "\n頭は剛な球で計算しているので、ダミーヘッドの測定値とは一致しません。",
               "\nThe head is a rigid sphere, so the values differ from dummy-head measurements.");

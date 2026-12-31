@@ -88,10 +88,12 @@ const bool s_i18n = [] {
     I18n::reg("srir_scatter", "壁の散乱係数", "Wall scattering");
     I18n::reg("srir_scatter_tip",
         "壁で向きがばらける割合です。0 なら鏡面反射だけになり、吸音の少ない壁の間を往復する音が長く残ります。"
-        "平らな壁で 0.05〜0.1、椅子や凹凸のある面で 0.3〜0.7 が目安です。音響ソルバ連携タブの「散乱係数」と同じ値です。",
+        "平らな壁で 0.05〜0.1、椅子や凹凸のある面で 0.3〜0.7 が目安です。音響ソルバ連携タブの「散乱係数」と同じ値で、"
+        "「残響計算」タブの「面への割当」で散乱係数を選んだ面には、そちらを使います。",
         "The share of the sound that the walls send off in other directions. With 0 only specular reflections remain, and "
         "sound going back and forth between reflective walls lasts long. Typical values are 0.05 to 0.1 for flat walls "
-        "and 0.3 to 0.7 for seats and uneven surfaces. This is the scattering value of the Acoustic Solver tab.");
+        "and 0.3 to 0.7 for seats and uneven surfaces. This is the scattering value of the Acoustic Solver tab. "
+        "Surfaces with a value of their own (Surface assignment, on the Reverberation tab) use that one.");
     I18n::reg("srir_scatter_bands", "帯域別の値がファイルにあります。ここでは変えられません。",
               "The file holds one value per band; it cannot be edited here.");
     I18n::reg("srir_front", "正面", "Facing");
