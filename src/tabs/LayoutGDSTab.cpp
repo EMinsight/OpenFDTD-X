@@ -3,6 +3,7 @@
 #include "TabHelpers.h"
 #include "../core/Project.h"
 #include "../io/GdsIO.h"
+#include "../io/LayoutDrc.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
 
@@ -87,11 +88,15 @@ const bool s_i18n = [] {
               "model holds no such data.");
     I18n::reg("gds_drc_note",
               "しきい値は 220nm SOI シリコンフォトニクスの代表値です "
-              "(上の PDK 選択とは未連動)。間隔は矩形間のユークリッド距離、"
+              "(上の PDK 選択とは未連動)。同じ材料・同じ高さで触れ合う"
+              "形状は 1 つの図形にまとめて測ります。曲線や斜めの辺は階段に"
+              "した形で測るので、刻みの幅ほどの誤差があります。"
               "密度は投影面積の和 (重なりを除いた実面積) / 解析領域の XY 面積。",
               "Thresholds are representative values for 220nm SOI silicon "
-              "photonics (not linked to the PDK selector above). Spacing is the "
-              "Euclidean distance between footprints; density is their union "
+              "photonics (not linked to the PDK selector above). Touching "
+              "shapes of the same material and height are measured as one "
+              "figure. Curves and slanted edges are measured as stairs, so "
+              "expect an error of about one step. Density is their union "
               "area divided by the XY area of the analysis region.");
     I18n::reg("gds_drc_na", "対象外", "Not evaluated");
     I18n::reg("gds_drc_toomany",
@@ -259,6 +264,8 @@ const double kDensityMax   = 0.70;
 // union 面積 (座標圧縮 = O(n³) 相当) を GUI スレッドで回してよい上限セル数。
 // 典型的な FDTD モデルは数十ユニットなので実用上ここに当たらない。
 const int    kDensityMaxCells = 64;
+// 線幅・間隔を GUI スレッドで測ってよい上限セル数
+const int    kDrcMaxCells = 20000;
 
 // 形状ユニット → XY フットプリント。外接直方体が g[0..5] で決まる形状
 // (直方体 / 楕円体 / 円柱) だけを対象にし、それ以外の数を skipped で返す。
@@ -277,19 +284,13 @@ QVector<Footprint> footprints(const QVector<Geometry> &geos, int *skipped)
         f.x1 = std::max(g.g[0], g.g[1]);
         f.y0 = std::min(g.g[2], g.g[3]);
         f.y1 = std::max(g.g[2], g.g[3]);
+        f.z0 = std::min(g.g[4], g.g[5]);
+        f.z1 = std::max(g.g[4], g.g[5]);
+        f.materialId = g.materialId;
         out.push_back(f);
     }
     if (skipped) *skipped = skip;
     return out;
-}
-
-// 矩形間の最短距離 [m]。重なっている (または内包) 場合は負を返す。
-double rectGap(const Footprint &a, const Footprint &b)
-{
-    const double dx = std::max(a.x0 - b.x1, b.x0 - a.x1);
-    const double dy = std::max(a.y0 - b.y1, b.y0 - a.y1);
-    if (dx <= 0 && dy <= 0) return -1.0;                  // 重なり
-    return std::hypot(std::max(dx, 0.0), std::max(dy, 0.0));
 }
 
 // 矩形群の和集合面積 [m²] (座標圧縮 — 軸平行なので厳密)。
@@ -615,44 +616,30 @@ void LayoutGDSTab::rebuildDrc(const QVector<Footprint> &foots)
     Result res[5];
     const QString dash = QString::fromUtf8("—");
 
-    // 1) 最小線幅 — 各フットプリントの短辺
+    // 1) 最小線幅 / 2) 最小間隔 — 触れ合う直方体を図形にまとめて測る
     if (foots.isEmpty()) {
         res[0] = { -1, 0, I18n::tr("gds_cells_empty") };
-    } else {
-        int bad = 0;
-        double worst = 1e300;
-        QString who;
-        for (const Footprint &f : foots) {
-            if (f.minDim() < worst) { worst = f.minDim(); who = f.name; }
-            if (f.minDim() < kMinWidth_m) ++bad;
-        }
-        res[0] = { bad ? 0 : 1, bad,
-                   I18n::tr("gds_drc_worst").arg(lengthText(worst))
-                       + " (" + who + ")" };
-    }
-
-    // 2) 最小間隔 — 重なっていない矩形対のユークリッド距離
-    if (foots.size() < 2) {
         res[1] = { -1, 0, dash };
+    } else if (foots.size() > kDrcMaxCells) {
+        res[0] = res[1] = { -1, 0, I18n::tr("gds_drc_toomany") };
     } else {
-        int bad = 0;
-        double worst = 1e300;
-        QString who;
-        for (int i = 0; i < foots.size(); ++i)
-            for (int j = i + 1; j < foots.size(); ++j) {
-                const double d = rectGap(foots[i], foots[j]);
-                if (d <= 0) continue;              // 重なり/接触は間隔違反にしない
-                if (d < worst) {
-                    worst = d;
-                    who = foots[i].name + " ↔ " + foots[j].name;
-                }
-                if (d < kMinSpacing_m) ++bad;
+        QVector<DrcRect> rects;
+        rects.reserve(foots.size());
+        for (const Footprint &f : foots)
+            rects.push_back({ f.x0, f.x1, f.y0, f.y1, f.z0, f.z1, f.materialId });
+        const DrcResult d = layoutDrc(rects, kMinWidth_m, kMinSpacing_m);
+        const DrcMeasure *m[2] = { &d.width, &d.spacing };
+        for (int i = 0; i < 2; ++i) {
+            if (!m[i]->valid) {
+                res[i] = { -1, 0, dash };
+                continue;
             }
-        res[1] = who.isEmpty()
-            ? Result{ -1, 0, dash }
-            : Result{ bad ? 0 : 1, bad,
-                      I18n::tr("gds_drc_worst").arg(lengthText(worst))
-                          + " (" + who + ")" };
+            QString who = foots[m[i]->a].name;
+            if (m[i]->b >= 0) who += " ↔ " + foots[m[i]->b].name;
+            res[i] = { m[i]->violations ? 0 : 1, m[i]->violations,
+                       I18n::tr("gds_drc_worst").arg(lengthText(m[i]->min_m))
+                           + " (" + who + ")" };
+        }
     }
 
     // 3) 最小曲率半径 — 曲線導波路はモデルに無い (直方体/円柱ユニットのみ)

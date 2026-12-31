@@ -119,8 +119,9 @@ GDS には素子の種類も接続も入っていない。回路全体の波長�
 
 ## 制限
 
-- **DRC は、曲線を含む GDS を取り込んだ後は当てにならない。** 階段の 1 段ずつを別の図形として測るため、
-  上の MZI では線幅 1612 件、間隔 3236 件の違反が出る。製造前の検査は KLayout などで行う。
+- **DRC は目安。** 見るのは線幅と間隔 (と、図形が 64 個までのときの密度) だけで、しきい値は代表値に固定。
+  曲線や斜めの辺は階段にした形で測るので、刻み 1 つぶんほどの誤差があり、刻みより細かい先端や継ぎ目の
+  ずれは見えない。製造前の検査は、元のデータを KLayout などで調べる。
 - 端子 (ポート) の位置、PCell のパラメータ、PDK の断面は読まない。
 - 「選択範囲をFDTDで再解析」と、FDTD とレイアウトの連携の 2 つのチェックは未実装。
 
@@ -131,10 +132,12 @@ GDS には素子の種類も接続も入っていない。回路全体の波長�
 | 読み書き、階層の展開 | `src/io/GdsIO` |
 | PATH を多角形にする | `src/io/StrokePath.h` |
 | 多角形を直方体にする | `src/io/GdsGeometry` |
+| 最小線幅・最小間隔 | `src/io/LayoutDrc` |
 | 画面 | `src/tabs/LayoutGDSTab` |
 | メタサーフェスの書き出し | `src/core/MetaDesign` の `metaDesignToGds` |
 
 - ctest `import.circuit_files`: KLayout と gdsfactory が書いたファイルを読み、多角形の数・面積・外接寸法を
   KLayout の測定値と比べる。検証用のファイルは `tests/data/layout/make_layout.py` と
   `tests/data/photonic/make_mzi.py` で作り直せる。
+- ctest `layout.drc`: 寸法の分かっている線・リング・切れ込みと、KLayout で測った MZI で、線幅と間隔を確かめる。
 - `ofdx_selftest`: 書いて読み直した結果の一致、GDSII 固有の実数形式、直方体への分解、壊れた入力。
