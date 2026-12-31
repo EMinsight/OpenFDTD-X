@@ -1255,6 +1255,9 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 QJsonArray list;
                 for (const Motion::Point &q : s.motion.points) list.append(QJsonArray{ q.t_s, q.pos[0], q.pos[1], q.pos[2] });
                 if (!list.isEmpty()) m["points"] = list;
+                if (s.motion.facesListener) m["faces_listener"] = true;
+                if (s.motion.headTurns != Motion().headTurns || s.motion.turn_deg != Motion().turn_deg || s.motion.turnPeriod_s != Motion().turnPeriod_s)
+                    m["head_turn"] = QJsonObject{ { "enabled", s.motion.headTurns }, { "angle_deg", s.motion.turn_deg }, { "period_s", s.motion.turnPeriod_s } };
                 o["motion"] = m;
             }
             ac["image_source"] = o;
@@ -2494,6 +2497,11 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 t.period_s = qBound(0.1, m.value("period_s").toDouble(t.period_s), 3600.0);
                 t.height_m = qBound(-100.0, m.value("height_m").toDouble(t.height_m), 100.0);
                 t.clockwise = m.value("clockwise").toBool(t.clockwise);
+                t.facesListener = m.value("faces_listener").toBool(t.facesListener);
+                const QJsonObject head = m.value("head_turn").toObject();
+                t.headTurns = head.value("enabled").toBool(t.headTurns);
+                t.turn_deg = qBound(0.0, head.value("angle_deg").toDouble(t.turn_deg), 180.0);
+                t.turnPeriod_s = qBound(0.5, head.value("period_s").toDouble(t.turnPeriod_s), 3600.0);
                 for (const QJsonValue &v : m.value("points").toArray()) {
                     const QJsonArray q = v.toArray();
                     if (q.size() == 4) t.points.append(Motion::Point{ q[0].toDouble(), { q[1].toDouble(), q[2].toDouble(), q[3].toDouble() } });

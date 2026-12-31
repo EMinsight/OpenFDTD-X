@@ -562,8 +562,39 @@ int main(int argc, char **argv)
             ok = ok && near(b.moving.audio.channels[c][i], get(f.moving.audio.channels[c]) + get(s2.value().audio.channels[c]), 1e-12);
         }
         check(ok, "the other sources stay where they are");
+        // 頭を振る。どの音源も、その瞬間の頭の向きで聞こえる
+        source.findChild<QCheckBox *>("motionTurn")->setChecked(true);
+        source.findChild<QDoubleSpinBox *>("motionTurnAngle")->setValue(90);
+        source.findChild<QDoubleSpinBox *>("motionTurnPeriod")->setValue(2);
+        source.findChild<QCheckBox *>("motionFaces")->setChecked(true);
+        const Motion shaken = a.imageSource.motion;
+        check(shaken.headTurns && shaken.turn_deg == 90 && shaken.turnPeriod_s == 2 && shaken.facesListener, "the head has its own controls");
+        check(p.save(file2, &err) && back.load(file2, &err) && back.acoustic().imageSource.motion == shaken, "and they are saved");
+        SpatialRirJob turned;
+        ok = prepareSpatialRir(p, &turned, true) == St::Ok && turned.turn && turned.facesListener && near(turned.turn(0.5), 180, 1e-9) && near(turned.turn(0), 90, 1e-9);
+        check(ok, "first to the left");
+        turned.config.sampleRateHz = 48000;
+        turned.config.durationSeconds = 0.1;
+        first = second = turned;
+        first.sources.pop_back();
+        second.sources.erase(second.sources.begin());
+        const std::array<double, 3> stay = { second.sources[0].pos[0], second.sources[0].pos[1], second.sources[0].pos[2] };
+        second.path = [stay](double, double *v) { std::copy(stay.begin(), stay.end(), v); };
+        second.facesListener = false;
+        const MovingRender all = runMovingSource(turned, x), one = runMovingSource(first, x), two2 = runMovingSource(second, x);
+        ok = all.rir.status == St::Ok && one.rir.status == St::Ok && two2.rir.status == St::Ok;
+        for (std::size_t c = 0; ok && c < 2; ++c) for (std::size_t i = 0; i < all.moving.audio.sampleCount(); ++i) {
+            const auto get = [i](const std::vector<double> &v) { return i < v.size() ? v[i] : 0.0; };
+            ok = ok && near(all.moving.audio.channels[c][i], get(one.moving.audio.channels[c]) + get(two2.moving.audio.channels[c]), 1e-12);
+        }
+        check(ok, "every source is heard by the turning head");
         p.feeds().removeLast();
         a.multiSource = false;
+        kind->setCurrentIndex(Motion::Still);
+        render->click();
+        wait(rendering);
+        check(said->text().contains(I18n::tr("smot_done_turn").section("%1", 0, 0)) && !said->text().contains(I18n::tr("smot_done").section("%1", 0, 0)),
+              "a still source can be rendered for a turning head");
         a.imageSource = AcousticOpts::ImageSource();
         p.touch();
         check(kind->currentIndex() == 0, "back to still");

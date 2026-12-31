@@ -532,9 +532,16 @@ function Build-Bellhop {
     if ($Clean -and (Test-Path $bdir)) { Remove-Item -Recurse -Force $bdir }
     Reset-IfGeneratorDiffers $bdir "bellhop"
     $cf = Get-CleanFirstArg $bdir "bellhop"
+    $hook = "-DCMAKE_PROJECT_bellhoptoplevel_INCLUDE:FILEPATH=$scriptDir\bellhop-ninja.cmake"
     Write-Host "  [bellhop] configure"
-    $rc = Invoke-Logged $log $false @("cmake", "-S", $d, "-B", $bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", $cudaOpt, "-DBHC_BUILD_EXAMPLES=OFF")
+    $rc = Invoke-Logged $log $false @("cmake", "-S", $d, "-B", $bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", $hook, $cudaOpt, "-DBHC_BUILD_EXAMPLES=OFF")
     if ($rc -ne 0) { Fail "[bellhop] configure 失敗 — $log"; Record "NG" "bellhop" "configure"; return }
+    # 接頭辞を修正しても既存の .obj の依存は復元されない。空の記録がある時だけ作り直す。
+    if (-not $cf -and (Test-Path -LiteralPath "$bdir\.ninja_deps") -and
+        (ninja -C $bdir -t deps | Select-String -Pattern '^config/(cxx|cuda)/.*\.cpp\.obj: #deps 0,.*\(VALID\)\s*$' -Quiet)) {
+        Warn "[bellhop] ヘッダー依存情報の欠落を検出したため、一度だけ再ビルドします"
+        $cf = @("--clean-first")
+    }
     Write-Host "  [bellhop] build (CUDA 版はテンプレート実体化が多く時間がかかります)"
     $targets = @("--target", "bellhopcxx")
     if ($haveCuda) { $targets += "bellhopcuda" }

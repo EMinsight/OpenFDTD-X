@@ -25,7 +25,15 @@ double dist(const double a[3], const double b[3])
     return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
 }
 
-struct Tick { double v[3]; double gain[kIsmBands]; };        // 受音点から見た鏡像の位置、強さ (1/r を含む)
+// 正面の方位が angle の頭から見た向きへ。c, s = cos, sin
+void turn(double *v, double c, double s)
+{
+    const double x = v[0];
+    v[0] = c * x + s * v[1];
+    v[1] = -s * x + c * v[1];
+}
+
+struct Tick { double v[3]; double gain[kIsmBands]; double front; };        // 受音点から見た鏡像の位置、強さ (1/r を含む)、届く時の正面 [rad]
 
 // 1 本の経路の、頭の応答の途中の値。位置がほとんど変わらなければ使い回す
 struct EarState {
@@ -83,19 +91,37 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
     const long long pad = (long long)std::ceil(0.05 * fs), count = (long long)dry.size() + 2 * pad;
     const auto position = [&](long long n, double p[3]) { where(std::min(std::max(double(n - pad) / fs, 0.0), seconds), p); };
 
+    const bool turns = bool(c.facing);
+    const auto facing = [&](double t) { return turns ? c.facing(std::max(t, 0.0)) : c.rir.facing_deg; };
+    if (turns) for (double t = 0.0; t <= seconds + 0.5; t += 0.001) if (!std::isfinite(facing(t))) return bad("moving source: facing");
+    const auto aim = [&](IsmSource *s) { if (c.aimAtReceiver) for (int k = 0; k < 3; ++k) s->aim[k] = receiver[k] - s->pos[k]; };
+
     // ── 残りの響き: 止まった RIR を何点かで ──
-    std::vector<std::array<double, 3>> node;
+    // 位置と正面の向きの組。30° の違いを、位置の間隔 1 つ分とみなす
+    typedef std::array<double, 4> Node;
+    std::vector<Node> node;
     double spacing = c.spacing_m;
+    const auto apart = [&](const Node &a, const Node &b) {
+        const double d = dist(a.data(), b.data());
+        if (!turns) return d;
+        const double q = std::remainder(a[3] - b[3], 360.0) / 30.0 * c.spacing_m;
+        return std::sqrt(d * d + q * q);
+    };
+    const auto state4 = [&](double t) {
+        Node p;
+        where(std::min(t, seconds), p.data());
+        p[3] = facing(t);
+        return p;
+    };
     for (;;) {
         node.clear();
         for (double t = 0.0; t <= seconds; t += 0.01) {
-            std::array<double, 3> p;
-            where(t, p.data());
+            const Node p = state4(t);
             double near = 1e300;
-            for (const std::array<double, 3> &q : node) near = std::min(near, dist(p.data(), q.data()));
+            for (const Node &q : node) near = std::min(near, apart(p, q));
             if (near > spacing) node.push_back(p);
         }
-        if (node.size() <= std::size_t(c.maxPoints)) break;
+        if (node.size() <= std::size_t(turns ? 2 * c.maxPoints : c.maxPoints)) break;
         spacing *= 1.25;
     }
     out.points = int(node.size());
@@ -103,10 +129,10 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
     const std::size_t dryTicks = dry.size() / std::size_t(step) + 2;
     std::vector<std::vector<double>> share(node.size(), std::vector<double>(dryTicks, 1.0));
     if (node.size() > 1) for (std::size_t i = 0; i < dryTicks; ++i) {
-        double p[3], sum = 0.0;
-        where(std::min(double(i) * step / fs, seconds), p);
+        const Node p = state4(double(i) * step / fs);
+        double sum = 0.0;
         for (std::size_t k = 0; k < node.size(); ++k) {
-            const double q = std::max(1.25 * spacing - dist(p, node[k].data()), 0.0);
+            const double q = std::max(1.25 * spacing - apart(p, node[k]), 0.0);
             share[k][i] = q * q;
             sum += q * q;
         }
@@ -119,7 +145,9 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
         SpatialRirConfig rc = c.rir;
         rc.skipOrder = c.movingOrder;
         IsmSource s = source;
-        std::copy(node[k].begin(), node[k].end(), s.pos);
+        std::copy(node[k].begin(), node[k].begin() + 3, s.pos);
+        aim(&s);
+        rc.facing_deg = node[k][3];
         const AcousticResult<SpatialRir> h = renderSpatialRir(room, { s }, receiver, rc, [&](double q) {
             return !progress || progress(tailWork * (double(k) + 0.8 * q) / double(node.size()));
         });
@@ -172,8 +200,8 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
     // ── 動く経路 ──
     const int order = c.rir.maxOrder < 0 ? c.movingOrder : std::min(c.movingOrder, c.rir.maxOrder);
     const double reach = 2.0 * (order + 2) * (room.size[0] + room.size[1] + room.size[2]);
-    const EarModel model(c.rir.head, ears ? c.rir.measured : nullptr, room.soundSpeed, fs, c.rir.facing_deg);
-    const ChannelPanner panner(c.rir.format, c.rir.facing_deg);
+    const EarModel model(c.rir.head, ears ? c.rir.measured : nullptr, room.soundSpeed, fs, turns ? 0.0 : c.rir.facing_deg);
+    const ChannelPanner panner(c.rir.format, turns ? 0.0 : c.rir.facing_deg);
     const FractionalDelay delay;
     const int span = kPerKernel * step;                                             // 耳の応答の間隔 [標本]
     const long long blockSamples = (long long)span * kKernelsPerBlock;
@@ -187,6 +215,8 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
             IsmSource s = source;
             s.delaySeconds = 0.0;
             position(from + (long long)i * step, s.pos);
+            aim(&s);
+            const double sent = double(from + (long long)i * step - pad) / fs + source.delaySeconds;
             tick[i].clear();
             const bool ok = forEachImage(room, s, receiver, order, reach, [&](const ImagePath &p) {
                 Tick t;
@@ -196,6 +226,7 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
                     for (int w = 0; w < 6; ++w) if (p.hit[w] > 0) stay *= std::pow(1.0 - room.scatter[w][b], p.hit[w]);
                     t.gain[b] = p.gain[b] * std::sqrt(stay);
                 }
+                t.front = turns ? facing(sent + p.distance / room.soundSpeed) * kPi / 180.0 : 0.0;
                 far = std::max(far, p.distance);
                 tick[i].push_back(t);
                 return true;
@@ -209,6 +240,11 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
         const long long last = std::min(blockSamples, count - from);
         const std::size_t space = length + std::size_t(source.delaySeconds * fs) + 64;
 
+        // tick[i] の経路 p の、頭から見た位置
+        const auto seen = [&](std::size_t i, std::size_t p, double v[3]) {
+            std::copy(tick[i][p].v, tick[i][p].v + 3, v);
+            if (turns) turn(v, std::cos(tick[i][p].front), std::sin(tick[i][p].front));
+        };
         const auto one = [&](std::size_t p, std::vector<std::vector<double>> &sum) {
             std::vector<double> s(std::size_t(last), 0.0), r(s), d(std::size_t(3 * last), 0.0), z;
             for (long long n = 0; n < last; ++n) {
@@ -220,6 +256,10 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
                 for (int k = 0; k < 3; ++k) { v[k] = a.v[k] + u * (b.v[k] - a.v[k]); r2 += v[k] * v[k]; }
                 s[std::size_t(n)] = y;
                 r[std::size_t(n)] = std::sqrt(r2);
+                if (turns) {
+                    const double front = a.front + u * (b.front - a.front);
+                    turn(v, std::cos(front), std::sin(front));
+                }
                 for (int k = 0; k < 3; ++k) d[std::size_t(3 * n + k)] = v[k] / std::max(r[std::size_t(n)], 1e-9);
             }
             const double wait = source.delaySeconds;
@@ -230,10 +270,10 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
                     if (n % step == 0) {
                         const std::size_t q = std::size_t(n / step);
                         for (int e = 0; e < 2; ++e) {
-                            double u[3];
-                            const Tick &a = tick[q + std::size_t(e)][p];
-                            const double len = std::max(std::sqrt(a.v[0] * a.v[0] + a.v[1] * a.v[1] + a.v[2] * a.v[2]), 1e-9);
-                            for (int k = 0; k < 3; ++k) u[k] = a.v[k] / len;
+                            double u[3], a[3] = { 0, 0, 0 };
+                            seen(q + std::size_t(e), p, a);
+                            const double len = std::max(std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), 1e-9);
+                            for (int k = 0; k < 3; ++k) u[k] = a[k] / len;
                             panner.gains(u, (e ? g1 : g0).data());
                         }
                     }
@@ -251,11 +291,12 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
             // j 番目の応答が受け持つのは、前後の区間の三角の重み
             EarState now = state[p], next;
             const auto compute = [&](int j, const EarState &was, EarState *e) {
-                const Tick &a = tick[std::size_t(j * kPerKernel)][p];
-                const double len = std::sqrt(a.v[0] * a.v[0] + a.v[1] * a.v[1] + a.v[2] * a.v[2]);
-                double u[3], turn = 0.0;
-                for (int k = 0; k < 3; ++k) { u[k] = a.v[k] / std::max(len, 1e-9); turn += (u[k] - was.d[k]) * (u[k] - was.d[k]); }
-                if (was.ready && turn < 1e-5 && std::fabs(len - was.r) < 2e-3 * was.r && model.isNear(len) == was.near) { *e = was; return; }
+                double a[3] = { 0, 0, 0 };
+                seen(std::size_t(j * kPerKernel), p, a);
+                const double len = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+                double u[3], bend = 0.0;
+                for (int k = 0; k < 3; ++k) { u[k] = a[k] / std::max(len, 1e-9); bend += (u[k] - was.d[k]) * (u[k] - was.d[k]); }
+                if (was.ready && bend < 1e-5 && std::fabs(len - was.r) < 2e-3 * was.r && model.isNear(len) == was.near) { *e = was; return; }
                 e->ready = true;
                 e->r = len;
                 std::copy(u, u + 3, e->d);

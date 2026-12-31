@@ -51,6 +51,6 @@ GUI の `build\integration-年月日-時分秒-ミリ秒\` に実行ごとのロ
 OpenFDTD-X を clone すると、以下のファイルも取得できます。既存の作業環境に手動で移す場合は、フォルダー構成を保ってコピーしてください。
 
 - `update-and-build.cmd`
-- `tools/update-and-build.windows.ps1`
+- `tools/update-and-build.windows.ps1`、`tools/bellhop-ninja.cmake`
 - `tools/integration/` 内の `targets.cmake`、`acoustics_check.cpp`、`bpm_check.cpp`、
   `run.ps1`、`validate.ps1`、`test-validation.ps1`、本 README
