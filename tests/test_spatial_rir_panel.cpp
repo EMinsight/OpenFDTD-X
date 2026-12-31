@@ -26,6 +26,7 @@
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QtMath>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
