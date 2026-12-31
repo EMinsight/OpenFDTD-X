@@ -54,13 +54,31 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
         const std::size_t shift = std::size_t(start + 1e-6);
         const double rest = start - double(shift);
         if (rest > 1e-6) s.sources[0].delaySeconds += rest / job.rate;
-        SpatialRirResult r = runSpatialRir(s, false, cancel, [&](double q) { if (progress) progress((double(i) + q) / double(n)); });
+        const auto part = [&](double q) { if (progress) progress((double(i) + q) / double(n)); };
+        // 動かすのは最初の音源だけ。動く音源は 1 つの RIR で表せないので、直接鳴らす
+        const bool moves = i == 0 && job.spatial.path;
+        SpatialRirResult r;
+        AudioBuffer w;
+        if (moves) {
+            if (dry[i].sampleCount() > kMovingMaxSamples) return Result::error(AcousticErrorCode::InvalidArgument, named(i, "too long for a moving source"));
+            MovingRender m = runMovingSource(s, dry[i].channels[0], cancel, part);
+            out->moving = true;
+            out->motion = m.moving.motion;
+            out->tailPoints = m.moving.points;
+            r = std::move(m.rir);
+            w = std::move(m.moving.audio);
+            if (cancel && *cancel) r.status = SpatialRirStatus::Cancelled;
+        } else {
+            r = runSpatialRir(s, false, cancel, part);
+        }
         out->status = r.status;
         if (r.status != SpatialRirStatus::Ok) { out->rir = std::move(r); return Result::error(AcousticErrorCode::InvalidArgument, "rir"); }
         const double gain = std::pow(10.0, (job.voices[i].level_dB - job.voices[loud].level_dB) / 20.0) * rms[loud] / rms[i];
-        const AcousticResult<ConvolvedAudio> wet = ConvolutionEngine().convolve(dry[i], r.rir.rir);
-        if (!wet.success()) return Result::error(wet.errorCode(), named(i, wet.message()));
-        const AudioBuffer &w = wet.value().audio;
+        if (!moves) {
+            AcousticResult<ConvolvedAudio> wet = ConvolutionEngine().convolve(dry[i], r.rir.rir);
+            if (!wet.success()) return Result::error(wet.errorCode(), named(i, wet.message()));
+            w = std::move(wet.value().audio);
+        }
         sum.channels.resize(w.channelCount());
         for (std::size_t c = 0; c < w.channelCount(); ++c) {
             sum.channels[c].resize(std::max(sum.channels[c].size(), shift + w.sampleCount()), 0.0);

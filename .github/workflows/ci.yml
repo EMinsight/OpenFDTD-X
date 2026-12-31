@@ -218,6 +218,14 @@ jobs:
           cmake --build build --config Release --parallel $env:NUMBER_OF_PROCESSORS
           -- /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true
 
+      # 一括ビルドのスクリプト (利用者の環境と同じ Windows PowerShell 5.1 で)。
+      # 後半は、vcpkg で構成した実際の build を「作り直しが要る」と誤らないこと
+      - name: Check the update-and-build scripts
+        shell: cmd
+        run: >
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-kernel-deps.ps1
+          -BuildDir build -VcpkgRoot "%VCPKG_INSTALLATION_ROOT%"
+
       # ── MPI 経路の統合テスト (Windows) ─────────────────────────────────────
       # ctest の kernel.runner_mpi (GUI の Runner が mpiexec を起動して完走し、
       # 結果が CPU 実行と一致すること) は Linux でしか走っていなかった。Windows

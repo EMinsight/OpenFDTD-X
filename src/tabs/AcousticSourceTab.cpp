@@ -663,8 +663,8 @@ const bool s_i18n = [] {
               "%1 source(s) have a directivity this calculation cannot represent; they are treated as omnidirectional.");
     I18n::reg("asrc_mix_point", "位置ごとに RIR が要るので、受音点には「鏡像法で計算」と書いた観測点を選んでください。",
               "Each position needs its own RIR: choose an observation point marked as computed by the image-source method.");
-    I18n::reg("asrc_mix_still", "「音源の動き」は、音源リストを混ぜるときは使いません。どの音源も止まったまま鳴らします。",
-              "The source motion is not used while the source list is mixed; every source stays still.");
+    I18n::reg("asrc_mix_moves", "「音源の動き」で動くのは %1 だけです。ほかの音源は止まったまま鳴らします。",
+              "Only %1 follows the source motion; the other sources stay still.");
     I18n::reg("asrc_mix_aim", "音源リスト #%1 の向きを読めません。「+X」や「-Z 30°」の形で入れてください。",
               "The aim of source #%1 cannot be read. Enter it like +X or -Z 30°.");
     I18n::reg("asrc_mix_done", "%1 個の音源を混ぜました。大きさの基準は %2 です。", "%1 sources were mixed; %2 is the level reference.");
@@ -2146,10 +2146,11 @@ void AcousticSourceTab::refreshConvBindings()
             if (!skipped.isEmpty()) text += QLatin1Char('\n') + I18n::tr("asrc_mix_skip").arg(skipped.join(QStringLiteral(" / ")));
             if (rep.unrepresentable > 0) text += QLatin1Char('\n') + I18n::tr("asrc_mix_omni").arg(rep.unrepresentable);
             if (!computed) text += QLatin1Char('\n') + I18n::tr("asrc_mix_point");
-            if (computed && s.motion.kind != AcousticOpts::ImageSource::Motion::Still) text += QLatin1Char('\n') + I18n::tr("asrc_mix_still");
+            if (computed && !job.voices.empty() && s.motion.kind != AcousticOpts::ImageSource::Motion::Still)
+                text += QLatin1Char('\n') + I18n::tr("asrc_mix_moves").arg(job.voices[0].name);
             m_mixNote->setText(text);
         }
-        m_motion->setEnabled(computed && !mix);     // 動かせるのは 1 音源のときだけ
+        m_motion->setEnabled(computed);
         m_updating = was;
     }
     if (m_convDry) {
@@ -3116,12 +3117,12 @@ void AcousticSourceTab::renderAuralWav()
     job.outPath = QDir::cleanPath(base.absoluteDir().absoluteFilePath(name));
     const QVariant rir = m_convRecv->currentData();
     if (rir.userType() == QMetaType::Int || !rir.isValid()) {
-        const QString motion = mix ? QString() : m_motion->problem();
+        const QString motion = m_motion->problem();
         if (!motion.isEmpty()) { m_renderStatus->setText(motion); return; }
-        const SpatialRirStatus s = prepareSpatialRir(*m_p, &job.spatial, !mix, voices);
+        const SpatialRirStatus s = prepareSpatialRir(*m_p, &job.spatial, true, voices);
         if (s != SpatialRirStatus::Ok) {
             // 音源の番号は、音源リストの行番号で言う
-            const bool source = s == SpatialRirStatus::SourceOutside || s == SpatialRirStatus::BadDirectivity;
+            const bool source = s == SpatialRirStatus::SourceOutside || s == SpatialRirStatus::SourceInHead || s == SpatialRirStatus::BadDirectivity;
             if (mix && s == SpatialRirStatus::BadDirectivity)
                 m_renderStatus->setText(I18n::tr("asrc_mix_aim").arg(used[job.spatial.number - 1] + 1));
             else

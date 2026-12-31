@@ -255,12 +255,16 @@ const bool s_i18n = [] {
               "Copied %1 file(s) (%2 failed)");
     I18n::reg("oe_dl_s3", "③ URL から直接ダウンロード",
               "\u2462 Download directly from a URL");
+    I18n::reg("oe_dl_pick", "データセット", "Dataset");
     I18n::reg("oe_dl_s3_hint",
+              "データセットを選ぶと公式の配布ページの URL が入ります。"
+              "「探す」でそのページのデータへのリンクを一覧にします。"
               "配布ページで得た直リンクを貼り付けるとデータセットフォルダへ"
               "保存します。ファイル名は URL から決まります (既存ファイルは"
               "上書きしません)。全球グリッドは数 GB あるので回線と空き容量に"
               "注意してください。",
-              "Paste a direct link obtained from a distribution page and the "
+              "Choosing a dataset fills in its official page; Find lists the "
+              "data links on it. Paste a direct link obtained from a distribution page and the "
               "file is saved into the dataset folder. The name comes from the "
               "URL (an existing file is never overwritten). Global grids are "
               "several GB \u2014 mind your link and free space.");
@@ -402,22 +406,22 @@ struct OeDatasetDef {
 };
 const OeDatasetDef kOeDatasets[] = {
     { "oe_ds1", nullptr, "🇯🇵 JODC", "oe_ds1c", "oe_ds1r", nullptr,
-      "jodc", "https://www.jodc.go.jp/", "~2.1GB" },
+      "jodc", "https://www.jodc.go.jp/jodcweb/JDOSS/index.html", "~2.1GB" },
     { nullptr, "J-EGG500", "🇯🇵 JODC", "oe_ds2c", nullptr, "500m",
-      "egg500;jegg", "https://www.jodc.go.jp/vpage/depth500_file_j.html",
+      "egg500;jegg", "https://www.jodc.go.jp/jodcweb/JDOSS/infoJEGG.html",
       "~1.2GB" },
     { nullptr, "WOA23 (World Ocean Atlas)", "🇺🇸 NOAA/NCEI", "oe_ds3c",
       nullptr, "0.25°", "woa",
-      "https://www.ncei.noaa.gov/products/world-ocean-atlas", "~8.4GB" },
+      "https://www.ncei.noaa.gov/access/world-ocean-atlas-2023/", "~8.4GB" },
     { nullptr, "ETOPO 2022", "🇺🇸 NOAA", "oe_ds4c", nullptr, "15秒",
       "etopo", "https://www.ncei.noaa.gov/products/etopo-global-relief-model",
       "~6.7GB" },
-    { nullptr, "GEBCO 2024", "🇬🇧 IHO/IOC", "oe_ds5c", nullptr, "15秒",
+    { nullptr, "GEBCO", "🇬🇧 IHO/IOC", "oe_ds5c", nullptr, "15秒",
       "gebco",
-      "https://www.gebco.net/data_and_products/gridded_bathymetry_data/",
+      "https://www.gebco.net/data-products/gridded-bathymetry-data",
       "~7.5GB" },
     { "oe_ds6", nullptr, "🌐 Argo/Ifremer", "oe_ds6c", "oe_ds6r", nullptr,
-      "argo", "https://argo.ucsd.edu/data/", "~180MB" },
+      "argo", "https://data-argo.ifremer.fr/", "~180MB" },
     { "oe_ds7", nullptr, "🇪🇺 EU", "oe_ds7c", nullptr, "1/12°",
       "cmems;glorys;copernicus", "https://data.marine.copernicus.eu/",
       "~2.4GB" },
@@ -426,7 +430,7 @@ const OeDatasetDef kOeDatasets[] = {
     { "oe_ds9", nullptr, "🇺🇸 US Navy", "oe_ds9c", nullptr, "0.25°",
       "gdem", nullptr, nullptr },   // 公開制限 — 配布ページなし
     { nullptr, "usSEABED / dbSEABED", "🇺🇸 USGS", "oe_ds10c", "oe_ds1r",
-      nullptr, "seabed", "https://www.usgs.gov/programs/cmhrp", "~45MB" },
+      nullptr, "seabed", "https://www.usgs.gov/programs/cmhrp/science/accessing-usseabed", "~45MB" },
 };
 const int kOeDatasetCount = int(sizeof(kOeDatasets) / sizeof(kOeDatasets[0]));
 
@@ -434,6 +438,19 @@ QString oeDatasetName(const OeDatasetDef &d)
 {
     return d.nameKey ? I18n::tr(d.nameKey) : QString::fromUtf8(d.nameRaw);
 }
+
+#ifdef OFD_USE_NETWORK
+// 一覧にある配布ページそのものか (末尾の / の有無は区別しない)
+bool isDatasetPage(const QUrl &url)
+{
+    for (const OeDatasetDef &d : kOeDatasets)
+        if (d.url && QUrl(QString::fromLatin1(d.url)).matches(
+                         url, QUrl::StripTrailingSlash | QUrl::RemoveFragment
+                                  | QUrl::RemoveQuery))
+            return true;
+    return false;
+}
+#endif
 
 // フォルダを 1 回走査して各データセットの一致サイズと総サイズを求める
 struct OeScanResult {
@@ -818,6 +835,12 @@ void OeDownloadManager::startDownload()
         m_dlResult->setText(I18n::tr("oe_dl_badurl"));
         return;
     }
+    // 配布ページの URL (既定値) のままなら、ページをデータとして保存せずに
+    // そのページからデータへのリンクを探す
+    if (isDatasetPage(url)) {
+        scanPage();
+        return;
+    }
     QString name = QFileInfo(url.path()).fileName();
     if (name.isEmpty()) name = QStringLiteral("download.bin");
     const QString dir = oeDataDir();
@@ -955,8 +978,32 @@ OeDownloadManager::OeDownloadManager(QWidget *parent)
         auto *h3 = new QLabel(I18n::tr("oe_dl_s3_hint"), s3);
         h3->setWordWrap(true);
         s3->vbox()->addWidget(h3);
+        // データセットを選ぶと、公式の配布ページの URL が入る
+        auto *pickRow = new QHBoxLayout();
+        pickRow->addWidget(new QLabel(I18n::tr("oe_dl_pick"), s3));
+        auto *pick = new QComboBox(s3);
+        pick->setObjectName("oeUrlDataset");
+        int first = 0;
+        for (const OeDatasetDef &def : kOeDatasets) {
+            if (!def.url) continue;
+            if (qstrcmp(def.keywords, "gebco") == 0) first = pick->count();
+            pick->addItem(oeDatasetName(def), QString::fromLatin1(def.url));
+        }
+        pickRow->addWidget(pick);
+        pickRow->addStretch(1);
+        s3->vbox()->addLayout(pickRow);
         auto *urlRow = new QHBoxLayout();
         m_url = new QLineEdit(s3);
+        m_url->setObjectName("oeUrl");
+        // 同じ項目を選び直しても既定に戻せるよう activated でも入れる
+        const auto fill = [this, pick](int i) {
+            m_url->setText(pick->itemData(i).toString());
+            m_url->setCursorPosition(0);
+        };
+        connect(pick, &QComboBox::activated, this, fill);
+        connect(pick, &QComboBox::currentIndexChanged, this, fill);
+        pick->setCurrentIndex(first);
+        fill(first);
         m_url->setPlaceholderText(QStringLiteral("https://…/GEBCO_2024.nc"));
         m_dlBtn = new QPushButton(I18n::tr("oe_dl_go"), s3);
         m_abortBtn = new QPushButton(I18n::tr("oe_dl_abort"), s3);

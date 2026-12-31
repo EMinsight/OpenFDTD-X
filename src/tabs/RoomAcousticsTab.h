@@ -79,6 +79,8 @@ class RoomAcousticsTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit RoomAcousticsTab(Project *project, QWidget *parent = nullptr);
+    // 吸音率の表 (CSV) を読んで、取り込んだ材質としてプロジェクトに足す。読めなければ何も変えない
+    bool importMaterialFile(const QString &path);
     // 🎧 各席の可聴化の本体 (ダイアログを開かないのでヘッドレス検証からも
     // 呼べる)。4 席の統計モデル RIR を dir へ rir_P1〜P4.wav として書き、
     // dry と畳み込んだ <dry 名>_P1〜P4.wav を書く。非同期で、終わると
@@ -114,7 +116,11 @@ private:
     QWidget *buildDefectsPage();
     void showEvent(QShowEvent *e) override;   // 他のタブで吸音率を変えたら追随する
     void applyBudgetCell(int row, int col);
-    void importMaterials();   // 吸音率 α の表 (CSV) を読んで材質表へ足す
+    void importMaterials();   // 吸音率 α の表 (CSV) を選んで importMaterialFile へ
+    void removeMaterials();   // 選んだ行の、取り込んだ材質を消す
+    void showMaterials();     // 内蔵の材質と、プロジェクトの取り込んだ材質を表と割当に出す
+    void showMaterialRow(int row, const AbsorptionMaterial &m);
+    void filterMaterials();
     void importRoomModel();   // 室形状 (STL/OBJ/PLY/3MF) から V と S を数える
     void refreshBudgetDerived();
     void refreshIrPage();        // IR解析: 帯域別指標 / 減衰曲線 / 検証表
@@ -151,7 +157,9 @@ private:
     QLabel      *m_hallType, *m_hallInfo, *m_hallNote;
     QTableWidget *m_hallMetrics;
     QTableWidget *m_alphaTable = nullptr;      // 吸音率 α の表 (取込で行が増える)
+    static constexpr int kBuiltInMaterials = 9;    // 表の先頭の、内蔵の材質の数
     std::vector<AbsorptionMaterial> m_materials;   // 上の表と同じ並び
+    QLineEdit   *m_matSearch = nullptr;       // 材質名での絞り込み
     QVector<AbsorptionRow> m_shownRows;       // 画面に出している吸音バジェット
     MaterialAssign *m_assign = nullptr;       // 面への割当
     QLabel       *m_matImportNote = nullptr;   // 取込の説明と結果

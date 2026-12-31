@@ -952,8 +952,8 @@ void I18n::loadTables() {
         "平行壁面に拡散体(QRD)または吸音材を配置 → フラッター解消",
         "Add diffusers (QRD) or absorption on parallel walls → removes flutter");
     add("ra_rec_echo",
-        "後壁を吸音化または傾斜 → ロングディレイエコー除去",
-        "Absorb or tilt the rear wall → removes long-delay echo");
+        "%1 を吸音化または傾斜 → ロングディレイエコー除去",
+        "Absorb or tilt: %1 → removes long-delay echo");
     add("ra_rec_none", "検出された障害はありません。", "No defects detected.");
     add("ra_defect_note",
         "音の焦点 (凹面) やバルコニー下の死角は曲面・遮蔽形状の解析が必要なため、"

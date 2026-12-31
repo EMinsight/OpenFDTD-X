@@ -3,6 +3,7 @@
 #include "../kernel/ChildProcess.h"
 #include "../core/Project.h"
 #include "../io/MovieExport.h"
+#include "../io/NodeImage.h"
 #include "../io/SliceOverlay.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
@@ -28,6 +29,7 @@
 #include <QLineEdit>
 #include <QLinearGradient>
 #include <QLocale>
+#include <QMouseEvent>
 #include <QMessageBox>
 #include <QPainter>
 #include <QProcess>
@@ -62,13 +64,15 @@ const bool s_i18n = [] {
     ofd::I18n::reg("h5_file_hint",
         "▸ 2D / 3D (frames×rows×cols) データセットのヒートマップ表示と、"
         "ofd の伝搬時系列 (/timeseries/E|H の瞬時値、旧 /data*/E|H) の"
-        "z 中央断面アニメ再生に対応。1D 等は表示未対応。",
+        "3 方向の断面のアニメ再生、obpm の伝搬のコマ (/field/frames) に対応。"
+        "1D 等は表示未対応。",
         "▸ Displays 2D and 3D (frames×rows×cols) datasets as heatmaps, and "
         "plays ofd propagation series (instantaneous /timeseries/E|H, legacy "
-        "/data*/E|H) as z-mid-slice animations. 1D etc. are not supported.");
+        "/data*/E|H) and obpm propagation frames (/field/frames) as slice "
+        "animations. 1D etc. are not supported.");
     ofd::I18n::reg("h5_series_title",
-        "伝搬アニメ |%1| %2 断面 — %3",
-        "Propagation |%1| %2 slice — %3");
+        "伝搬アニメ %1 %2 断面 — %3",
+        "Propagation %1 %2 slice — %3");
     ofd::I18n::reg("h5_sec_note_on",
         "▸ 断面の軸と位置は伝搬時系列 (E/H) の表示に反映されます",
         "▸ The slice plane and position apply to the propagation series "
@@ -149,10 +153,10 @@ const bool s_i18n = [] {
                    "Overlays only the outlines and probes that intersect the "
                    "slice being shown (things at other depths are not drawn)");
     ofd::I18n::reg("h5_overlay_tip_off",
-                   "伝搬時系列で、断面の座標 (/metadata/Xn・Yn・Zn) が "
+                   "伝搬時系列で、断面の座標 (Xn・Yn・Zn) が "
                    "読めるファイルのときだけ使えます",
                    "Available only for a propagation time series whose slice "
-                   "coordinates (/metadata/Xn, Yn, Zn) can be read");
+                   "coordinates (Xn, Yn, Zn) can be read");
     ofd::I18n::reg("h5_scene_chk", "3D シーンに重ねる",
                    "Overlay on the 3D scene");
     ofd::I18n::reg("h5_scene_tip_on",
@@ -160,10 +164,10 @@ const bool s_i18n = [] {
                    "Overlay the frame being shown at the matching position "
                    "in the 3D scene");
     ofd::I18n::reg("h5_scene_tip_off",
-                   "伝搬時系列で、断面の座標 (/metadata/Xn・Yn・Zn) が "
+                   "伝搬時系列で、断面の座標 (Xn・Yn・Zn) が "
                    "読めるファイルのときだけ使えます",
                    "Available only for a propagation time series whose slice "
-                   "coordinates (/metadata/Xn, Yn, Zn) can be read");
+                   "coordinates (Xn, Yn, Zn) can be read");
     ofd::I18n::reg("h5_scene_note",
                    "表示中のフレームを 3D シーンの同じ位置へ重ねます "
                    "(再生・コマ送り・断面の変更に追従します)。"
@@ -176,15 +180,15 @@ const bool s_i18n = [] {
                    "to see it. If the file has no coordinates the slice is not "
                    "placed at all, because putting it at a guessed position "
                    "would misrepresent the result.");
-    ofd::I18n::reg("h5_scene_label", "H5アニメ |%1| %2 断面 %3 (%4 m)",
-                   "H5 animation |%1| %2 slice %3 (%4 m)");
+    ofd::I18n::reg("h5_scene_label", "H5アニメ %1 %2 断面 %3 (%4 m)",
+                   "H5 animation %1 %2 slice %3 (%4 m)");
     ofd::I18n::reg("h5_scene_auto",
                    "  ※ 明るさはフレームごとの最大値で正規化しています "
-                   "(2D と同じ)。フレーム間で強さを比べるには手動スケールに "
-                   "してください。",
+                   "(2D と同じ)。フレーム間で強さを比べるには「全コマ共通」か "
+                   "手動スケールにしてください。",
                    "  Note: the brightness is normalised per frame, the same "
-                   "as the 2D view. Switch to a manual scale to compare "
-                   "strength between frames.");
+                   "as the 2D view. Use the all-frames scale or a manual scale "
+                   "to compare strength between frames.");
     ofd::I18n::reg("h5_sec_multi", "複数断面同時表示 (3面ビュー)",
                    "Show multiple sections (3-plane view)");
     ofd::I18n::reg("h5_multi_tip_on",
@@ -208,8 +212,8 @@ const bool s_i18n = [] {
         "slice of the plane selected above (shown in bold). Statistics are "
         "over all three planes as well.");
     ofd::I18n::reg("h5_multi_title",
-        "伝搬アニメ |%1| 3面ビュー (XY / XZ / YZ) — %2",
-        "Propagation |%1| 3-plane view (XY / XZ / YZ) — %2");
+        "伝搬アニメ %1 3面ビュー (XY / XZ / YZ) — %2",
+        "Propagation %1 3-plane view (XY / XZ / YZ) — %2");
     ofd::I18n::reg("h5_multi_exp_note",
         "▸ 3面ビュー表示中: PNG (現フレーム) / PNG連番 / MP4 / GIF は"
         "「3 面を並べた画像」を書き出します。CSV は主断面 (%1) の行列のみです。",
@@ -763,6 +767,49 @@ void FieldCanvas::setData(const QVector<double> &d, int rows, int cols)
     update();
 }
 
+void FieldCanvas::setNodes(const QVector<double> &u, const QVector<double> &v,
+                           const QString &uName, const QString &vName)
+{
+    m_nu = u;
+    m_nv = v;
+    m_uName = uName;
+    m_vName = vName;
+    update();
+}
+
+bool FieldCanvas::hasNodes() const
+{
+    return m_cols > 0 && m_nu.size() == m_cols && m_nv.size() == m_rows
+           && nodeAxisValid(m_nu) && nodeAxisValid(m_nv);
+}
+
+QRect FieldCanvas::fieldRect() const
+{
+    if (!m_aspect || !hasNodes()) return rect();
+    const QSize s = aspectFit(m_nu.last() - m_nu.first(),
+                              m_nv.last() - m_nv.first(), size());
+    return QRect(QPoint((width() - s.width()) / 2, (height() - s.height()) / 2),
+                 s);
+}
+
+void FieldCanvas::mousePressEvent(QMouseEvent *e)
+{
+    const QRect fr = fieldRect();
+    if (m_img.isNull() || e->button() != Qt::LeftButton
+        || !fr.contains(e->pos())) {
+        QWidget::mousePressEvent(e);
+        return;
+    }
+    const int x = e->pos().x() - fr.x(), y = e->pos().y() - fr.y();
+    int row = qBound(0, y * m_rows / fr.height(), m_rows - 1);
+    int col = qBound(0, x * m_cols / fr.width(), m_cols - 1);
+    if (hasNodes()) {       // 描いた絵と同じ対応で節点を引く
+        col = nodeOfPixel(m_nu, fr.width())[x];
+        row = m_rows - 1 - nodeOfPixel(m_nv, fr.height())[fr.height() - 1 - y];
+    }
+    emit nodePicked(row, col);
+}
+
 void FieldCanvas::setMessage(const QString &msg)
 {
     m_data.clear();
@@ -805,7 +852,9 @@ void FieldCanvas::rebuildImage()
 }
 
 QImage FieldCanvas::renderImage(const QVector<double> &d, int rows, int cols,
-                                int cellPx, double lo, double hi)
+                                int cellPx, double lo, double hi,
+                                const QVector<double> &u,
+                                const QVector<double> &v)
 {
     if (rows <= 0 || cols <= 0 || d.size() < qsizetype(rows) * cols)
         return QImage();
@@ -823,6 +872,18 @@ QImage FieldCanvas::renderImage(const QVector<double> &d, int rows, int cols,
     m_lo = saveLo;
     m_hi = saveHi;
     cellPx = qMax(1, cellPx);
+    if (u.size() == cols && v.size() == rows && nodeAxisValid(u)
+        && nodeAxisValid(v)) {
+        // 画面と同じく、節点を実際の位置に置く
+        const int side = qMax(rows, cols) * cellPx;
+        const QSize box = m_aspect ? QSize(side, side)
+                                   : QSize(cols * cellPx, rows * cellPx);
+        const QSize size = m_aspect
+                               ? aspectFit(u.last() - u.first(),
+                                           v.last() - v.first(), box)
+                               : box;
+        return nodeImage(img, u, v, size);
+    }
     return img.scaled(cols * cellPx, rows * cellPx, Qt::IgnoreAspectRatio,
                       Qt::FastTransformation);
 }
@@ -847,19 +908,28 @@ void FieldCanvas::paintEvent(QPaintEvent *)
         return;
     }
 
-    // 実データ行列を全面へ拡大描画 (row 0 が上端)
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.drawImage(rect(), m_img);
+    // 実データ行列を拡大描画 (row 0 が上端)。座標があれば節点を実際の
+    // 位置に置く (刻みが一様でない格子で、重ねる輪郭と場がずれない)
+    const QRect fr = fieldRect();
+    if (hasNodes()) {
+        p.drawImage(fr, nodeImage(m_img, m_nu, m_nv, fr.size()));
+    } else {
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(fr, m_img);
+    }
+    p.save();
+    p.translate(fr.topLeft());
+    const int W = fr.width(), H = fr.height();
 
     if (m_grid) {
         QPen pen(QColor(255, 255, 255, 38));   // rgba(255,255,255,0.15)
         pen.setWidthF(1.0);
         p.setPen(pen);
         for (int g = 1; g < 4; ++g) {          // 1/4 刻みの補助線
-            const double x = width() * g / 4.0;
-            const double y = height() * g / 4.0;
-            p.drawLine(QPointF(x, 0), QPointF(x, height()));
-            p.drawLine(QPointF(0, y), QPointF(width(), y));
+            const double x = W * g / 4.0;
+            const double y = H * g / 4.0;
+            p.drawLine(QPointF(x, 0), QPointF(x, H));
+            p.drawLine(QPointF(0, y), QPointF(W, y));
         }
     }
     // 形状の輪郭と観測点 (断面と交わるものだけが渡ってくる)。
@@ -868,17 +938,61 @@ void FieldCanvas::paintEvent(QPaintEvent *)
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(QColor(255, 255, 255, 200), 1.5));
         for (const QRectF &r : m_ovBoxes)
-            p.drawRect(QRectF(r.x() * width(), r.y() * height(),
-                              r.width() * width(), r.height() * height()));
+            p.drawRect(QRectF(r.x() * W, r.y() * H,
+                              r.width() * W, r.height() * H));
     }
     if (!m_ovPoints.isEmpty()) {
         p.setBrush(QColor(255, 220, 80));
         p.setPen(QPen(QColor(40, 40, 40), 1.0));
         for (const QPointF &q : m_ovPoints)
-            p.drawEllipse(QPointF(q.x() * width(), q.y() * height()), 4.0, 4.0);
+            p.drawEllipse(QPointF(q.x() * W, q.y() * H), 4.0, 4.0);
     }
 
-    if (m_axes) {
+    if (m_markRow >= 0 && m_markRow < m_rows && m_markCol >= 0
+        && m_markCol < m_cols) {
+        // 選んだ点の印
+        double u = (m_markCol + 0.5) / m_cols, v = (m_markRow + 0.5) / m_rows;
+        if (hasNodes()) {
+            u = (m_nu[m_markCol] - m_nu.first()) / (m_nu.last() - m_nu.first());
+            v = (m_nv.last() - m_nv[m_rows - 1 - m_markRow])
+                / (m_nv.last() - m_nv.first());
+        }
+        const QPointF c(u * W, v * H);
+        p.setBrush(Qt::NoBrush);
+        for (const QPen &pen : { QPen(Qt::black, 3.0), QPen(Qt::white, 1.2) }) {
+            p.setPen(pen);
+            p.drawEllipse(c, 5.0, 5.0);
+        }
+    }
+
+    if (m_axes && hasNodes()) {
+        // 座標 [m] を縁の中央に書く
+        QFont f = p.font();
+        f.setPixelSize(10);
+        p.setFont(f);
+        const auto span = [](const QString &name, const QVector<double> &n) {
+            return QStringLiteral("%1  %2 … %3 m")
+                .arg(name, QString::number(n.first(), 'g', 3),
+                     QString::number(n.last(), 'g', 3));
+        };
+        const QFontMetrics fm(f);
+        const auto put = [&p, &fm](const QString &t) {   // 原点の上に中央揃え
+            const int w = fm.horizontalAdvance(t) + 8;
+            const QRect r(-w / 2, -fm.height() - 2, w, fm.height());
+            p.fillRect(r, QColor(0, 0, 0, 120));
+            p.setPen(Qt::white);
+            p.drawText(r, Qt::AlignCenter, t);
+        };
+        p.save();
+        p.translate(W / 2, H);
+        put(span(m_uName, m_nu));
+        p.restore();
+        p.save();
+        p.translate(0, H / 2);
+        p.rotate(90);
+        put(span(m_vName, m_nv));
+        p.restore();
+    } else if (m_axes) {
         // 軸は行列 index (列 0..cols-1 を下辺、行 0..rows-1 を左辺) で表示
         p.setPen(QColor(255, 255, 255, 150));
         QFont f = p.font();
@@ -887,12 +1001,13 @@ void FieldCanvas::paintEvent(QPaintEvent *)
         const QFontMetrics fm(p.font());
         const QString cmax = QString::number(m_cols - 1);
         const QString rmax = QString::number(m_rows - 1);
-        p.drawText(QPointF(4, height() - 4), "0");
-        p.drawText(QPointF(width() - fm.horizontalAdvance(cmax) - 4,
-                           height() - 4), cmax);
+        p.drawText(QPointF(4, H - 4), "0");
+        p.drawText(QPointF(W - fm.horizontalAdvance(cmax) - 4,
+                           H - 4), cmax);
         p.drawText(QPointF(4, fm.ascent() + 2), "0");
-        p.drawText(QPointF(4, height() - fm.height() - 6), rmax);
+        p.drawText(QPointF(4, H - fm.height() - 6), rmax);
     }
+    p.restore();
 
     // 左上オーバーレイ: データセット名
     if (!m_name.isEmpty()) {
@@ -1017,8 +1132,18 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
     scaleRow->addWidget(m_scaleMin);
     scaleRow->addWidget(new QLabel(QString::fromUtf8("〜"), sv));
     scaleRow->addWidget(m_scaleMax);
+    m_commonScale = new QCheckBox(I18n::tr("h5_common"), sv);
+    m_commonScale->setObjectName("h5CommonScale");
+    m_commonScale->setToolTip(I18n::tr("h5_common_tip"));
+    m_commonScale->setChecked(true);
+    scaleRow->addWidget(m_commonScale);
     scaleRow->addStretch(1);
     sv->form()->addRow(I18n::tr("h5_scale"), scaleRow);
+    m_scaleNote = new QLabel(sv);
+    m_scaleNote->setObjectName("h5ScaleNote");
+    m_scaleNote->setWordWrap(true);
+    m_scaleNote->setStyleSheet("font-size:11px; color:palette(mid);");
+    sv->form()->addRow(m_scaleNote);
     auto *checks = new QHBoxLayout();
     auto *ckGrid = new QCheckBox(I18n::tr("h5_show_grid"), sv);
     auto *ckAxes = new QCheckBox(I18n::tr("h5_show_axes"), sv);
@@ -1037,6 +1162,11 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
             [this] { refreshOverlay(); });
     checks->addWidget(ckOvGeom);
     checks->addWidget(ckOvMon);
+    m_aspectChk = new QCheckBox(I18n::tr("h5_aspect"), sv);
+    m_aspectChk->setObjectName("h5Aspect");
+    m_aspectChk->setToolTip(I18n::tr("h5_aspect_tip"));
+    m_aspectChk->setChecked(true);
+    checks->addWidget(m_aspectChk);
     checks->addStretch(1);
     sv->form()->addRow(checks);
     v->addWidget(sv);
@@ -1141,6 +1271,7 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
 
     // 時間断面 / Cross-sections (XY/XZ/YZ) — 伝搬時系列の表示断面を選ぶ
     auto *sx = new SectionBox(I18n::tr("h5_xsec_section"), body);
+    setupSeriesUi(sx->vbox(), sx);
     auto *xrow = new QHBoxLayout();
     m_planeBox = new QComboBox(sx);
     m_planeBox->addItem(I18n::tr("h5_sec_xy"));
@@ -1293,6 +1424,7 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
     }
     srow->addStretch(1);
     ss->vbox()->addLayout(srow);
+    setupPickUi(ss->vbox(), ss);
     // 全体時系列のプロット (押されるまで隠しておく)。**ダイアログにしない** —
     // 自動実行でモーダルを開けないうえ、断面の統計バッジと並べて見たい
     m_tsNote = new QLabel(ss);
@@ -1437,7 +1569,9 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
             pushSceneSlice();         // 3D の「再生中/停止中」を合わせる
         }
     });
-    connect(m_firstBtn, &QPushButton::clicked, this, [this] { setFrame(0); });
+    connect(m_firstBtn, &QPushButton::clicked, this, [this] {
+        setFrame(m_playFirst);          // 時間範囲で絞っていればその先頭
+    });
     connect(m_prevBtn, &QPushButton::clicked, this, [this] {
         setFrame(m_frame - 1);
     });
@@ -1445,7 +1579,7 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
         setFrame(m_frame + 1);
     });
     connect(m_lastBtn, &QPushButton::clicked, this, [this] {
-        setFrame(m_nframes - 1);
+        setFrame(m_playLast < 0 ? m_nframes - 1 : m_playLast);
     });
     connect(m_frameSlider, &QSlider::valueChanged, this, [this](int f) {
         setFrame(f);
@@ -1454,13 +1588,14 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
         m_timer->setInterval(int(1000.0 / (30.0 * kSpeeds[qBound(0, i, 4)])));
     });
     connect(m_cmap, &QComboBox::currentIndexChanged, this, [this](int i) {
-        m_canvas->setColormap(i);
-        for (FieldCanvas *c : m_multiCanvas) c->setColormap(i);
-        m_bar->setColormap(i);
+        m_cmapFor[signedNow() ? 1 : 0] = i;
+        applyColormap();
     });
     connect(m_autoScale, &QCheckBox::toggled, this, [this](bool on) {
         m_scaleMin->setEnabled(!on);
         m_scaleMax->setEnabled(!on);
+        m_commonScale->setEnabled(on);
+        restartScan();
         if (multiActive()) {
             loadMultiFrames();       // 3 面共通スケールを取り直す
         } else if (on) {
@@ -1470,6 +1605,8 @@ H5ViewerTab::H5ViewerTab(Project *project, QWidget *parent)
         } else {
             applyScale();
         }
+        updateSliceControls();
+        pushSceneSlice();           // 3D 側の明るさの基準も合わせる
     });
     connect(m_scaleMin, &QLineEdit::editingFinished, this, [this] { applyScale(); });
     connect(m_scaleMax, &QLineEdit::editingFinished, this, [this] { applyScale(); });
@@ -1547,6 +1684,9 @@ void H5ViewerTab::loadFile()
     m_nframes = 0;
     m_seriesMode = false;
     m_filePath = path;
+    m_stackZ.clear();
+    clearPick();
+    restartScan();
 
     QString err;
     if (!H5Reader::listDatasets(path, m_dsets, &err)) {
@@ -1584,6 +1724,10 @@ void H5ViewerTab::loadFile()
                 break;
             }
     }
+    for (int i = 0; first < 0 && i < m_dsets.size(); ++i)
+        if (m_dsets[i].path == QLatin1String("/field/frames")
+            && m_dsets[i].dims.size() == 3)
+            first = i;             // obpm の伝搬のコマ
     for (int i = 0; first < 0 && i < m_dsets.size(); ++i) {
         const int nd = m_dsets[i].dims.size();
         if (nd == 2 || nd == 3) { first = i; break; }
@@ -1701,6 +1845,12 @@ void H5ViewerTab::selectDataset(int idx)
             // 断面位置は各軸とも未設定 (= 中央) から始める
             m_secPos[0] = m_secPos[1] = m_secPos[2] = -1;
             loadSliceCoords();
+            m_stackZ.clear();
+            m_stackU.clear();
+            m_stackV.clear();
+            updatePartChoices();
+            applyNodes();
+            clearPick();
             m_frameSlider->blockSignals(true);
             m_frameSlider->setRange(0, std::max(0, m_nframes - 1));
             m_frameSlider->blockSignals(false);
@@ -1709,6 +1859,7 @@ void H5ViewerTab::selectDataset(int idx)
             m_frame = 0;
             setFrame(0);
             applyTimeRange();
+            restartScan();
             return;
         }
     }
@@ -1716,6 +1867,11 @@ void H5ViewerTab::selectDataset(int idx)
     m_frameTimes.clear();
     m_playFirst = 0;
     m_playLast = -1;
+    m_nframes = 0;
+    loadStack();
+    updatePartChoices();
+    applyNodes();
+    clearPick();
     updateSliceControls();
     applyTimeRange();
 
@@ -1742,8 +1898,11 @@ void H5ViewerTab::selectDataset(int idx)
         m_frameSlider->setRange(0, std::max(0, m_nframes - 1));
         m_frameSlider->blockSignals(false);
         setPlaybackEnabled(true);
+        m_playLast = m_nframes - 1;
         m_frame = 0;
         setFrame(0);
+        restartScan();
+        return;
     } else {
         // 1D / 4D+ → 表示未対応 (ofd の /data*/E は空間展開不能)
         m_nframes = 0;
@@ -1753,6 +1912,8 @@ void H5ViewerTab::selectDataset(int idx)
         m_canvas->setMessage(I18n::tr("h5_unsupported"));
         clearStats();
     }
+    restartScan();
+    if (m_sceneChk->isChecked()) emit sceneSliceCleared();
 }
 
 // 3D データセット / 伝搬時系列の現在フレームを読み込んで表示する
@@ -1765,16 +1926,14 @@ void H5ViewerTab::loadCurrentFrame()
     QString err;
     if (m_seriesMode) {
         QString label;
-        if (!H5Reader::readOfdSeriesFrame(m_filePath, m_seriesComp, m_frame,
-                                          sliceAxis(), m_secPos[sliceAxis()],
-                                          d, rows, cols, &label, &err)) {
+        if (!readSeries(m_frame, sliceAxis(), d, rows, cols, &label, &err)) {
             m_canvas->setMessage(I18n::tr("h5_load_error") + " " + err);
             clearStats();
             return;
         }
         m_seriesFrameLabel = label;
         m_previewBox->setTitle(I18n::tr("h5_series_title")
-            .arg(m_seriesComp, m_planeBox->currentText(), label));
+            .arg(compLabel(), m_planeBox->currentText(), label));
         showData(d, rows, cols);
         refreshOverlay();       // 断面が変わると重ね描きも変わる
         pushSceneSlice();       // 3D シーンへ (重ねる設定のときだけ流れる)
@@ -1787,6 +1946,7 @@ void H5ViewerTab::loadCurrentFrame()
         return;
     }
     showData(d, rows, cols);
+    pushSceneSlice();           // BPM のコマは z 位置が分かれば 3D に置ける
 }
 
 // 実行完了時などに外部からファイルを渡して読み込む (MainWindow から)
@@ -1818,7 +1978,7 @@ void H5ViewerTab::updateSliceControls()
     m_multiChk->setToolTip(I18n::tr(on ? "h5_multi_tip_on"
                                        : "h5_multi_tip_off"));
     // 3D への重ね描きは、断面の座標が読めるときだけ (位置を推測しない)。
-    // 座標は loadSliceCoords が /metadata/Xn|Yn|Zn から読む
+    // 座標は loadSliceCoords が読む
     const bool hasCoords = on && !m_coord[0].isEmpty()
                         && !m_coord[1].isEmpty() && !m_coord[2].isEmpty();
     // 重ね描きも座標が要る (位置が決まらないものは重ねない)
@@ -1830,17 +1990,20 @@ void H5ViewerTab::updateSliceControls()
         if (!hasCoords && c->isChecked()) c->setChecked(false);
     }
     if (m_sceneChk) {
-        m_sceneChk->setEnabled(hasCoords);
-        m_sceneChk->setToolTip(I18n::tr(hasCoords ? "h5_scene_tip_on"
-                                                  : "h5_scene_tip_off"));
-        if (!hasCoords && m_sceneChk->isChecked()) {
+        // BPM のコマは z 位置が分かれば置ける
+        const bool canPlace = hasCoords || !m_stackZ.isEmpty();
+        m_sceneChk->setEnabled(canPlace);
+        m_sceneChk->setToolTip(I18n::tr(canPlace ? "h5_scene_tip_on"
+                                                 : "h5_scene_tip_off"));
+        if (!canPlace && m_sceneChk->isChecked()) {
             m_sceneChk->setChecked(false);   // toggled で 3D 側も消える
         }
     }
     if (m_sceneNote) {
         QString note = I18n::tr("h5_scene_note");
         // 自動スケールだとフレームごとに正規化されることを明示する
-        if (hasCoords && m_autoScale && m_autoScale->isChecked())
+        if ((hasCoords || !m_stackZ.isEmpty()) && m_autoScale->isChecked()
+            && !m_commonScale->isChecked())
             note += I18n::tr("h5_scene_auto");
         m_sceneNote->setText(note);
     }
@@ -1862,6 +2025,7 @@ void H5ViewerTab::updateSliceControls()
     m_secValue->setText(QStringLiteral("%1 / %2")
                             .arg(m_secPos[axis]).arg(maxIdx));
     updateMultiVisibility();
+    applyNodes();
     refreshOverlay();
 }
 
@@ -1877,9 +2041,12 @@ void H5ViewerTab::updateMultiVisibility()
     const bool multi = multiActive();
     m_canvas->setVisible(!multi);
     m_multiWrap->setVisible(multi);
-    if (m_seriesMode)
-        m_secNote->setText(I18n::tr(multi ? "h5_sec_note_multi"
-                                          : "h5_sec_note_on"));
+    if (m_seriesMode) {
+        QString note = I18n::tr(multi ? "h5_sec_note_multi" : "h5_sec_note_on");
+        // 旧レイアウトのコマは時刻ごとの場ではない。そう見せない
+        if (!m_seriesInfo.instantaneous) note += I18n::tr("h5_not_time");
+        m_secNote->setText(note);
+    }
     // 主断面 (位置スライダの対象) の見出しを太字にする
     const int prim = qBound(0, m_planeBox->currentIndex(), 2);
     for (int p = 0; p < 3; ++p) {
@@ -1900,25 +2067,14 @@ void H5ViewerTab::updateExportNote()
                                     .arg(m_planeBox->currentText()));
 }
 
-// /metadata/Xn|Yn|Zn (ノード座標 [m]) を読む。無いファイルでは空のまま
-// (キャプションはノード番号だけになる — 座標を捏造しない)
+// 節点の座標 [m] を読む (いまの ofd は /geometry、旧レイアウトは /metadata)。
+// 無いファイルや格子の大きさと合わない軸は空のまま (座標を捏造しない)
 void H5ViewerTab::loadSliceCoords()
 {
-    static const char *const kName[3] = { "Xn", "Yn", "Zn" };
+    H5Reader::ofdGridCoords(m_filePath, m_coord[0], m_coord[1], m_coord[2]);
     const int n[3] = { m_seriesInfo.nx1, m_seriesInfo.ny1, m_seriesInfo.nz1 };
-    for (int a = 0; a < 3; ++a) {
-        m_coord[a].clear();
-        const QString p = QStringLiteral("/metadata/%1")
-                              .arg(QLatin1String(kName[a]));
-        bool exists = false;
-        for (const H5DatasetInfo &ds : m_dsets)
-            if (ds.path == p) { exists = true; break; }
-        if (!exists) continue;
-        QVector<double> v;
-        QVector<qlonglong> dims;
-        if (H5Reader::readAll(m_filePath, p, v, dims) && v.size() == n[a])
-            m_coord[a] = v;
-    }
+    for (int a = 0; a < 3; ++a)
+        if (m_coord[a].size() != n[a]) m_coord[a].clear();
 }
 
 // 書き出すフレームへ凡例と形状を焼き込む。
@@ -2112,24 +2268,23 @@ bool H5ViewerTab::buildSceneSlice(int axis, const QVector<double> &cells,
     out->u1 = m_coord[uAxis].last();
     out->v0 = m_coord[vAxis].first();
     out->v1 = m_coord[vAxis].last();
+    out->uNodes = m_coord[uAxis];
+    out->vNodes = m_coord[vAxis];
+    out->signedValues = signedNow();
     // 手動スケールならその上限を渡してフレーム間で明るさを揃える。
     // 自動スケールのときは 0 を渡し、2D と同じ「フレームごとの正規化」にする
     // (2 つの画面で別々の正規化をすると同じデータが違う強さに見える)。
     // 3 面ビューでは 3 枚とも 0 になり、3D 側が 3 面共通の最大値で揃える —
     // 2D の 3 面ビューが合成 min/max を使うのと同じ扱いになる。
-    out->scaleMax = 0.0;
-    if (!m_autoScale->isChecked()) {
-        bool ok = false;
-        const double hi = m_scaleMax->text().trimmed().toDouble(&ok);
-        if (ok && hi > 0.0) out->scaleMax = hi;
-    }
+    // 「全コマ共通」が求まっていればその最大値を渡す。
+    out->scaleMax = sceneScaleMax();
     // 再生コントロールの状況をそのまま渡す
     out->frame = m_frame;
     out->frameCount = m_nframes;
     out->playing = (m_timer && m_timer->isActive());
     // 凡例には「何の・いつの・どこの断面か」を出す (3D 側だけ見ても分かる)
     out->label = I18n::tr("h5_scene_label")
-                     .arg(m_seriesComp, planeName, m_seriesFrameLabel,
+                     .arg(compLabel(), planeName, m_seriesFrameLabel,
                           QString::number(out->pos_m, 'g', 4));
     return true;
 }
@@ -2137,11 +2292,12 @@ bool H5ViewerTab::buildSceneSlice(int axis, const QVector<double> &cells,
 void H5ViewerTab::pushSceneSlice()
 {
     if (!m_sceneChk || !m_sceneChk->isChecked()) return;
-    // 伝搬時系列 (断面の軸と位置が決まる) 以外は対象にしない
-    if (!m_seriesMode) { emit sceneSliceCleared(); return; }
-
+    // 位置が決まるもの (伝搬時系列と BPM のコマ) だけを流す
     QVector<H5SliceForScene> out;
-    if (multiActive()) {
+    if (!m_seriesMode) {
+        H5SliceForScene sl;
+        if (buildStackSlice(&sl)) out.push_back(sl);
+    } else if (multiActive()) {
         // 3 面ビュー: XY / XZ / YZ を 3 枚とも流す。2D で 3 面見えている
         // のに 3D では 1 枚だけ、という食い違いを作らない
         for (int p = 0; p < 3; ++p) {
@@ -2189,16 +2345,16 @@ void H5ViewerTab::loadMultiFrames()
     QString label, err;
     for (int p = 0; p < 3; ++p) {
         const int axis = kPlaneAxis[p];
-        if (!H5Reader::readOfdSeriesFrame(m_filePath, m_seriesComp, m_frame,
-                                          axis, m_secPos[axis], d[p], rows[p],
-                                          cols[p], p == 0 ? &label : nullptr,
-                                          &err)) {
+        if (!readSeries(m_frame, axis, d[p], rows[p], cols[p],
+                        p == 0 ? &label : nullptr, &err)) {
             for (FieldCanvas *c : m_multiCanvas)
                 c->setMessage(I18n::tr("h5_load_error") + " " + err);
             clearStats();
             return;
         }
     }
+
+    m_seriesFrameLabel = label;     // 3D 側の凡例もこのコマの時刻にする
 
     // 3 面をまとめた min / max / 平均 (面ごとに正規化すると強度が比較できない)
     double lo = 0.0, hi = 0.0, sum = 0.0;
@@ -2221,6 +2377,8 @@ void H5ViewerTab::loadMultiFrames()
 
     // 表示スケール: 自動 = 合成 min/max、手動 = 入力値 (単一断面と同じ規則)
     double slo = lo, shi = hi;
+    if (m_autoScale->isChecked() && !commonRange(&slo, &shi))
+        symmetrize(&slo, &shi);
     if (!m_autoScale->isChecked()) {
         const double mlo = m_scaleMin->text().toDouble();
         const double mhi = m_scaleMax->text().toDouble();
@@ -2249,7 +2407,7 @@ void H5ViewerTab::loadMultiFrames()
     }
     pushSceneSlice();
 
-    m_previewBox->setTitle(I18n::tr("h5_multi_title").arg(m_seriesComp, label));
+    m_previewBox->setTitle(I18n::tr("h5_multi_title").arg(compLabel(), label));
 }
 
 // 現在フレームの表示画像を PNG 保存 (軸・見出しごと見た目のまま)。
@@ -2322,7 +2480,7 @@ void H5ViewerTab::showSchroeder()
         H5Reader::readOfdSeriesTimes(m_filePath, m_seriesComp, times)
         && times.size() >= m_nframes;
     if (!m_seriesMode || m_nframes <= 1 || !hasTime
-        || !readSliceSeries(mx, rms, tm, step, cells, &err)
+        || !readSliceSeries(mx, rms, tm, step, cells, &err, true)
         || rms.size() < 4) {
         m_scNote->setVisible(true);
         m_scPlot->setVisible(false);
@@ -2464,9 +2622,9 @@ void H5ViewerTab::runLineIntegral()
     for (const ofd::LineSample &sm : res.samples)
         ser.pts.push_back(QPointF(sm.s, sm.value));
     ser.color = QColor("#0078D4");
-    ser.label = m_seriesComp;
+    ser.label = compLabel();
     m_liPlot->setSeries({ ser });
-    m_liPlot->setLabels(I18n::tr("h5_li_x"), m_seriesComp);
+    m_liPlot->setLabels(I18n::tr("h5_li_x"), compLabel());
     m_liPlot->clearYRange();
     m_liPlot->setVisible(true);
 
@@ -2487,14 +2645,14 @@ void H5ViewerTab::runLineIntegral()
 bool H5ViewerTab::readSliceSeries(QVector<double> &maxOut,
                                   QVector<double> &rmsOut,
                                   QVector<double> &timeOut,
-                                  int &step, int &cells, QString *err)
+                                  int &step, int &cells, QString *err,
+                                  bool magnitude)
 {
     maxOut.clear(); rmsOut.clear(); timeOut.clear();
     step = 1; cells = 0;
     if (!m_seriesMode || m_nframes <= 1) return false;
 
     const int axis = sliceAxis();
-    const int idx = m_secPos[axis];
     const int kMaxRead = 400;
     while ((m_nframes + step - 1) / step > kMaxRead) ++step;
 
@@ -2506,8 +2664,7 @@ bool H5ViewerTab::readSliceSeries(QVector<double> &maxOut,
     for (int f = 0; f < m_nframes; f += step) {
         QVector<double> d;
         int rows = 0, cols = 0;
-        if (!H5Reader::readOfdSeriesFrame(m_filePath, m_seriesComp, f, axis,
-                                          idx, d, rows, cols, nullptr, err))
+        if (!readSeries(f, axis, d, rows, cols, nullptr, err, magnitude))
             return false;
         cells = rows * cols;
         double mx = 0.0, sum2 = 0.0;
@@ -2575,7 +2732,7 @@ void H5ViewerTab::showWholeSeries()
     m_tsPlot->setSeries({ sMax, sRms });
     m_tsPlot->setLabels(hasTime ? I18n::tr("h5_ts_x_time")
                                 : I18n::tr("h5_ts_x_frame"),
-                        m_seriesComp);
+                        compLabel());
     m_tsPlot->clearYRange();
     m_tsPlot->setVisible(true);
 
@@ -2714,18 +2871,14 @@ bool H5ViewerTab::scanFrameValues(int frame, QVector<double> &out)
         for (int p = 0; p < 3; ++p) {
             const int axis = kPlaneAxis[p];
             QVector<double> d;
-            if (!H5Reader::readOfdSeriesFrame(m_filePath, m_seriesComp, frame,
-                                              axis, m_secPos[axis], d, rows,
-                                              cols))
+            if (!readSeries(frame, axis, d, rows, cols))
                 return false;
             out += d;
         }
         return true;
     }
     if (m_seriesMode)
-        return H5Reader::readOfdSeriesFrame(m_filePath, m_seriesComp, frame,
-                                            sliceAxis(), m_secPos[sliceAxis()],
-                                            out, rows, cols);
+        return readSeries(frame, sliceAxis(), out, rows, cols);
     return H5Reader::readFrame(m_filePath, m_dataset, frame, out, rows, cols);
 }
 
@@ -2740,14 +2893,15 @@ QImage H5ViewerTab::multiImage(int frame, double lo, double hi, bool *ok)
         const int axis = kPlaneAxis[p];
         QVector<double> d;
         int rows = 0, cols = 0;
-        if (!H5Reader::readOfdSeriesFrame(m_filePath, m_seriesComp, frame,
-                                          axis, m_secPos[axis], d, rows,
-                                          cols)) {
+        if (!readSeries(frame, axis, d, rows, cols)) {
             if (ok) *ok = false;
             return QImage();
         }
         const int cellPx = qMax(1, 360 / qMax(rows, cols));
-        panes[p] = m_canvas->renderImage(d, rows, cols, cellPx, lo, hi);
+        int uAxis = 0, vAxis = 1;
+        H5Reader::seriesSliceAxes(axis, &uAxis, &vAxis);
+        panes[p] = m_canvas->renderImage(d, rows, cols, cellPx, lo, hi,
+                                         m_coord[uAxis], m_coord[vAxis]);
         caps[p] = sliceCaption(axis);
         if (panes[p].isNull()) {
             if (ok) *ok = false;
@@ -2787,9 +2941,7 @@ QImage H5ViewerTab::frameImage(int frame, double lo, double hi, bool *ok)
     int rows = 0, cols = 0;
     bool loaded = false;
     if (m_seriesMode)
-        loaded = H5Reader::readOfdSeriesFrame(
-            m_filePath, m_seriesComp, frame, sliceAxis(),
-            m_secPos[sliceAxis()], d, rows, cols);
+        loaded = readSeries(frame, sliceAxis(), d, rows, cols);
     else
         loaded = H5Reader::readFrame(m_filePath, m_dataset, frame, d, rows,
                                      cols);
@@ -2797,7 +2949,13 @@ QImage H5ViewerTab::frameImage(int frame, double lo, double hi, bool *ok)
     if (!loaded) return QImage();
     // 512px 程度になるようセルを拡大 (ニアレスト — 物理格子をぼかさない)
     const int cellPx = qMax(1, 512 / qMax(rows, cols));
-    return m_canvas->renderImage(d, rows, cols, cellPx, lo, hi);
+    if (!m_seriesMode)
+        return m_canvas->renderImage(stackUp(d, rows, cols), rows, cols,
+                                     cellPx, lo, hi, m_stackU, m_stackV);
+    int uAxis = 0, vAxis = 1;
+    H5Reader::seriesSliceAxes(sliceAxis(), &uAxis, &vAxis);
+    return m_canvas->renderImage(d, rows, cols, cellPx, lo, hi,
+                                 m_coord[uAxis], m_coord[vAxis]);
 }
 
 // ── 時間範囲 → 再生対象フレーム ────────────────────────────────────────────
@@ -2849,6 +3007,7 @@ void H5ViewerTab::applyTimeRange()
              QString::number(m_frameTimes[f1] / scale, 'g', 4),
              m_timeUnit->text()));
     if (m_frame < m_playFirst || m_frame > m_playLast) setFrame(m_playFirst);
+    else loadCurrentFrame();            // 共通の目盛はこの範囲で取り直す
 }
 
 // 表示単位 (ps / ms / s) → 秒への換算係数
@@ -2949,6 +3108,7 @@ void H5ViewerTab::exportFrames(bool video, const QString &videoExt)
                 return;
             }
         }
+        symmetrize(&lo, &hi);
     } else {
         lo = m_scaleMin->text().toDouble();
         hi = m_scaleMax->text().toDouble();
@@ -3034,13 +3194,15 @@ void H5ViewerTab::showData(const QVector<double> &d, int rows, int cols)
                             .arg(mean, 0, 'g', 4));
 
     if (m_autoScale->isChecked()) {
-        m_canvas->setScale(lo, hi);
-        setScaleLabels(lo, hi);
+        double slo = lo, shi = hi;
+        if (!commonRange(&slo, &shi)) symmetrize(&slo, &shi);
+        m_canvas->setScale(slo, shi);
+        setScaleLabels(slo, shi);
     } else {
         // 手動スケールはそのまま (キャンバス側の設定を維持)
         applyScale();
     }
-    m_canvas->setData(d, rows, cols);
+    m_canvas->setData(stackUp(d, rows, cols), rows, cols);
 }
 
 void H5ViewerTab::setFrame(int f)
@@ -3051,10 +3213,13 @@ void H5ViewerTab::setFrame(int f)
     m_frameSlider->blockSignals(true);
     m_frameSlider->setValue(f);
     m_frameSlider->blockSignals(false);
-    m_frameLabel->setText(QString("%1 / %2").arg(f).arg(m_nframes - 1));
+    m_frameLabel->setText(QString("%1 / %2").arg(f).arg(m_nframes - 1)
+                          + frameCaption(f));
     m_previewBox->setTitle(I18n::tr("h5_preview")
-        + QString(" (frame %1 / %2)").arg(f).arg(m_nframes));
+        + QString(" (frame %1 / %2)").arg(f).arg(m_nframes - 1)
+        + frameCaption(f));
     loadCurrentFrame();
+    updateScaleNote();
 }
 
 void H5ViewerTab::applyScale()
@@ -3116,5 +3281,8 @@ void H5ViewerTab::updateDomainVisibility()
     if (d == Domain::Acoustic)        unit = "ms"; // 室内音響
     else if (d == Domain::Underwater) unit = "s";  // 水中音響
     m_timeUnit->setText(QLatin1String(unit));
+    if (m_nframes > 0)                  // コマの時刻の単位も合わせる
+        m_frameLabel->setText(QString("%1 / %2").arg(m_frame)
+                                  .arg(m_nframes - 1) + frameCaption(m_frame));
     m_schroederBtn->setVisible(d == Domain::Acoustic);
 }
