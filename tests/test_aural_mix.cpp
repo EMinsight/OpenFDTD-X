@@ -333,6 +333,71 @@ int main(int argc, char **argv)
         a.imageSource.format = int(acoustics::SpatialFormat::Surround51);
     }
 
+    // ── 頭の動きは全部の音源に効く。頭は 1 つなので、時刻も 1 つ ──
+    {
+        const AcousticOpts::ImageSource keep = a.imageSource;
+        a.imageSource.faceSource = false;
+        a.imageSource.motion.headTurns = true;
+        a.imageSource.motion.turn_deg = 90;
+        a.imageSource.motion.turnPeriod_s = 0.4;
+        p.touch();
+        check(note->text().contains(I18n::tr("asrc_mix_turns").arg("left")) && !note->text().contains(I18n::tr("asrc_mix_moves").arg("left")),
+              "the screen says that the head serves every source");
+        SpatialVoice v[2];
+        v[0].pos[0] = 0; v[0].pos[1] = 6; v[0].pos[2] = 1.5;
+        v[1].pos[0] = 4.5; v[1].pos[1] = 5; v[1].pos[2] = 1.5;
+        const auto wav = [&](AuralRenderJob job, const char *name) {
+            job.outPath = dir.filePath(name);
+            job.format = acoustics::WavSampleFormat::Float32;
+            const AuralRenderResult r = renderAural(job);
+            const auto w = QtAcousticAdapter::readWav(job.outPath);
+            check(r.ok && w.success(), name);
+            return w.success() ? w.value() : AudioBuffer();
+        };
+        for (double second : { 0.3, 0.05 }) {              // 最初の音源 (0.2 s) より後と前
+            const double start[2] = { 0.2, second };
+            AuralRenderJob mixed;
+            check(prepareSpatialRir(p, &mixed.spatial, true, { v[0], v[1] }) == SpatialRirStatus::Ok && mixed.spatial.turn, "two sources and a turning head");
+            for (double at : start) {
+                AuralVoice q;
+                q.path = w1;
+                q.name = "voice";
+                q.start_s = at;
+                mixed.voices.push_back(q);
+            }
+            const AudioBuffer both = wav(mixed, "turn_mix.wav");
+            // 1 台ずつ、頭の向きを式で与えて鳴らし、足す。fixed は 2 番目の音源だけ頭を止めたもの
+            AudioBuffer part[2], fixed;
+            for (int i = 0; i < 3; ++i) {
+                AuralRenderJob one;
+                check(prepareSpatialRir(p, &one.spatial, true, { v[std::min(i, 1)] }) == SpatialRirStatus::Ok, "one source");
+                one.dryPath = w1;
+                const double ahead = i == 0 ? 0.0 : start[1] - start[0], front = a.imageSource.facing_deg;
+                if (i < 2) one.spatial.turn = [ahead, front](double t) {
+                    return acoustics::HeadPose(front + 90 * std::sin(2 * 3.14159265358979323846 / 0.4 * std::max(t + ahead, 0.0)));
+                };
+                else { one.spatial.turn = nullptr; one.spatial.path = nullptr; }
+                (i < 2 ? part[i] : fixed) = wav(one, "turn_one.wav");
+            }
+            double worst = 0.0, change = 0.0, peak = 0.0;
+            const std::size_t from[2] = { std::size_t(start[0] * 48000 + 0.5), std::size_t(start[1] * 48000 + 0.5) };
+            for (std::size_t c = 0; c < both.channelCount(); ++c)
+                for (std::size_t i = 0; i < both.sampleCount(); ++i) {
+                    const auto at = [&](const AudioBuffer &b, std::size_t o) {
+                        return c < b.channelCount() && i >= o && i - o < b.sampleCount() ? b.channels[c][i - o] : 0.0;
+                    };
+                    worst = std::max(worst, std::fabs(both.channels[c][i] - at(part[0], from[0]) - at(part[1], from[1])));
+                    change = std::max(change, std::fabs(at(part[1], from[1]) - at(fixed, from[1])));
+                    peak = std::max(peak, std::fabs(both.channels[c][i]));
+                }
+            std::printf("turning head, second source at %.2f s: %.2e of %.3f (head effect %.3f)\n", second, worst, peak, change);
+            check(peak > 0.0 && worst < 1e-6, "every source is heard by the same turning head");
+            if (second > start[0]) check(change > 0.1 * peak, "and the second source does change with it");
+        }
+        a.imageSource = keep;
+        p.touch();
+    }
+
     // ── 断る理由は、音源リストの行番号で言う ──
     a.sources[2].x_m = 50;
     p.touch();

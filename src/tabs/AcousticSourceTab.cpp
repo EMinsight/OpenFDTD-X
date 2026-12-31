@@ -665,6 +665,8 @@ const bool s_i18n = [] {
               "Each position needs its own RIR: choose an observation point marked as computed by the image-source method.");
     I18n::reg("asrc_mix_moves", "「音源の動き」で動くのは %1 だけです。ほかの音源は止まったまま鳴らします。",
               "Only %1 follows the source motion; the other sources stay still.");
+    I18n::reg("asrc_mix_turns", "頭の動きは全部の音源に効きます。%1 が鳴り始めたときに動き始めます。",
+              "The head movement applies to every source. It starts when %1 starts.");
     I18n::reg("asrc_mix_aim", "音源リスト #%1 の向きを読めません。「+X」や「-Z 30°」の形で入れてください。",
               "The aim of source #%1 cannot be read. Enter it like +X or -Z 30°.");
     I18n::reg("asrc_mix_done", "%1 個の音源を混ぜました。大きさの基準は %2 です。", "%1 sources were mixed; %2 is the level reference.");
@@ -2148,6 +2150,8 @@ void AcousticSourceTab::refreshConvBindings()
             if (!computed) text += QLatin1Char('\n') + I18n::tr("asrc_mix_point");
             if (computed && !job.voices.empty() && s.motion.kind != AcousticOpts::ImageSource::Motion::Still)
                 text += QLatin1Char('\n') + I18n::tr("asrc_mix_moves").arg(job.voices[0].name);
+            if (computed && !job.voices.empty() && s.motion.headTurns)
+                text += QLatin1Char('\n') + I18n::tr("asrc_mix_turns").arg(job.voices[0].name);
             m_mixNote->setText(text);
         }
         m_motion->setEnabled(computed);
