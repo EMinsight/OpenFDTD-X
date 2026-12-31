@@ -249,7 +249,8 @@ struct OpticalOpts {
     double  phcNCircle = 1.0;        // 屈折率 (円の中 / 外)。バンド構造の計算に使う
     double  phcNBack   = 3.4;
     bool    phcBand = true;          // 以前のチェック。値はファイルの互換のためだけに持つ
-    bool    phcDefect = false;       // 欠陥モード
+    bool    phcDefect = false;       // 同上 (欠陥モード)
+    double  phcDefectR = 0.0;        // 欠陥の円の半径 r/a (0 = 抜く)
     // 近接場/遠方場変換 (ofd_post 連携は未実装 — 設定の保存のみ)
     int     nfffSurface = 0;               // 変換面 0=直方体 1=球面
     double  nfffDistance_lambda = 1000.0;  // 観測距離 [λ]

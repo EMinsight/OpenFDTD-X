@@ -31,12 +31,14 @@ void reciprocal(int lattice, Vec *b1, Vec *b2)
 
 struct Wave { int i, j; Vec g; };
 
-std::vector<Wave> waves(int lattice, double cutoff)
+// cells > 1 のときは cells×cells の単位セルの逆格子 (間隔が 1/cells)
+std::vector<Wave> waves(int lattice, double cutoff, int cells = 1)
 {
     Vec b1, b2;
     reciprocal(lattice, &b1, &b2);
     const double limit = cutoff * std::hypot(b2.x, b2.y) * (1.0 + 1e-9);
-    const int n = int(std::ceil(cutoff * 1.2)) + 1;      // 斜めの格子でも取りこぼさない
+    for (double *v : { &b1.x, &b1.y, &b2.x, &b2.y }) *v /= cells;
+    const int n = int(std::ceil(cutoff * cells * 1.2)) + 1;      // 斜めの格子でも取りこぼさない
     std::vector<Wave> out;
     for (int i = -n; i <= n; ++i)
         for (int j = -n; j <= n; ++j) {
@@ -58,9 +60,12 @@ struct Circles {
     // 円の内側が in、外側が out の関数
     double step(const Vec &g, double in, double out) const
     {
+        return (std::hypot(g.x, g.y) * r < 1e-9 ? out : 0.0) + (in - out) * disk(g) * sum(g);
+    }
+    double disk(const Vec &g) const        // 円 1 つ
+    {
         const double q = std::hypot(g.x, g.y) * r;
-        const double disk = kPi * r * r * (q < 1e-9 ? 1.0 : 2.0 * bessel::j1(q) / q);
-        return (q < 1e-9 ? out : 0.0) + (in - out) * disk * sum(g);
+        return kPi * r * r * (q < 1e-9 ? 1.0 : 2.0 * bessel::j1(q) / q);
     }
     // 円の境界の法線 n の n·nᵀ に、境界で 1、中心と隣の円との中間で 0 になる重みを掛けたもの。
     // 積分は g の長さだけで決まるので、長さごとに 1 回だけ計算する
@@ -97,6 +102,16 @@ struct Circles {
         *xy = -f * sin2 * s2;
     }
 };
+
+template <class F> void parallel(int jobs, int threads, F f)
+{
+    std::atomic<int> next{ 0 };
+    const auto work = [&] { for (int j = next++; j < jobs; j = next++) f(j); };
+    std::vector<std::thread> pool;
+    for (int t = 1; t < std::min(threads, jobs); ++t) pool.emplace_back(work);
+    work();
+    for (std::thread &t : pool) t.join();
+}
 
 // 正定値の対称行列の逆行列 (コレスキー分解)
 bool invert(std::vector<double> &a, int n)
@@ -369,6 +384,286 @@ std::vector<PhcGap> phcCommonGaps(const std::vector<PhcGap> &e, const std::vecto
             const PhcGap g{ a.below, std::max(a.lo, b.lo), std::min(a.hi, b.hi) };
             if (g.hi > g.lo && g.ratio() > minRatio) out.push_back(g);
         }
+    return out;
+}
+
+// ── 点欠陥 ──
+// 中心に置いた円の欠陥は x = 0 と y = 0 の鏡に対して対称なので、平面波を cos / sin の積に
+// 組み直すと、行列は (x の偶奇) × (y の偶奇) の 4 つに分かれる。
+
+namespace {
+
+using Matrix = std::vector<double>;      // 行優先
+
+struct Folded {
+    struct Rep { int i, j; Vec g; double norm; };       // gx ≥ 0, gy ≥ 0 の代表。norm = 1/√(動かさない鏡の数)
+    std::vector<Rep> rep;
+    std::vector<int> member[4];                         // 組 (x が奇 = 1、y が奇 = 2) に入る代表
+};
+
+// 鏡 s (1 = x を反転、2 = y を反転) で写した波
+void mirrored(int lattice, int s, int i, int j, int *mi, int *mj)
+{
+    if (s & 1) { if (lattice != 1) j -= i; i = -i; }
+    if (s & 2) j = lattice == 1 ? -j : i - j;
+    *mi = i;
+    *mj = j;
+}
+
+int character(int set, int s) { return ((set & s & 1) ? -1 : 1) * ((set & s & 2) ? -1 : 1); }
+
+Folded fold(int lattice, double cutoff, int cells, int *count, int *span)
+{
+    Folded f;
+    const std::vector<Wave> all = waves(lattice, cutoff, cells);
+    *count = int(all.size());
+    *span = 0;
+    for (const Wave &w : all) {
+        *span = std::max({ *span, std::abs(w.i), std::abs(w.j) });
+        const int gy = lattice == 1 ? w.j : 2 * w.j - w.i;
+        if (w.i < 0 || gy < 0) continue;
+        const bool x0 = w.i == 0, y0 = gy == 0;
+        for (int set = 0; set < 4; ++set)
+            if (!(x0 && (set & 1)) && !(y0 && (set & 2))) f.member[set].push_back(int(f.rep.size()));
+        f.rep.push_back({ w.i, w.j, w.g, 1.0 / std::sqrt((x0 ? 2.0 : 1.0) * (y0 ? 2.0 : 1.0)) });
+    }
+    return f;
+}
+
+// a·b (n×m と m×k)
+Matrix multiply(const Matrix &a, const Matrix &b, size_t n, size_t m, size_t k)
+{
+    Matrix c(n * k, 0.0);
+    for (size_t i = 0; i < n; ++i)
+        for (size_t l = 0; l < m; ++l) {
+            const double v = a[i * m + l];
+            const double *from = &b[l * k];
+            double *to = &c[i * k];
+            for (size_t j = 0; j < k; ++j) to[j] += v * from[j];
+        }
+    return c;
+}
+
+// (a − shift) x = b を解く (部分ピボット選択)。a は壊れる
+void solveShifted(Matrix &a, double shift, std::vector<double> &x)
+{
+    const size_t n = x.size();
+    std::vector<size_t> order(n);
+    for (size_t i = 0; i < n; ++i) { a[i * n + i] -= shift; order[i] = i; }
+    for (size_t c = 0; c < n; ++c) {
+        size_t best = c;
+        for (size_t i = c + 1; i < n; ++i)
+            if (std::fabs(a[order[i] * n + c]) > std::fabs(a[order[best] * n + c])) best = i;
+        std::swap(order[c], order[best]);
+        double *pivot = &a[order[c] * n];
+        if (std::fabs(pivot[c]) < 1e-13) pivot[c] = 1e-13;    // 固有値そのものなので 0 に近い
+        for (size_t i = c + 1; i < n; ++i) {
+            double *row = &a[order[i] * n];
+            const double f = row[c] / pivot[c];
+            row[c] = f;
+            if (f != 0.0) for (size_t j = c + 1; j < n; ++j) row[j] -= f * pivot[j];
+        }
+    }
+    // 2 回の反復で十分に収束する (最初の右辺は全成分が 0 でない)
+    for (int round = 0; round < 2; ++round) {
+        std::vector<double> y(n);
+        for (size_t i = 0; i < n; ++i) {
+            const double *row = &a[order[i] * n];
+            double v = x[order[i]];
+            for (size_t j = 0; j < i; ++j) v -= row[j] * y[j];
+            y[i] = v;
+        }
+        for (size_t i = n; i-- > 0;) {
+            const double *row = &a[order[i] * n];
+            double v = y[i];
+            for (size_t j = i + 1; j < n; ++j) v -= row[j] * x[j];
+            x[i] = v / row[i];
+        }
+        double norm = 0.0;
+        for (double v : x) norm = std::max(norm, std::fabs(v));
+        for (double &v : x) v /= norm;
+    }
+}
+
+} // namespace
+
+PhcDefect phcDefectModes(const PhotonicCrystal &c, double defectROverA, int cells, double cutoff,
+                         int threads, int grid, double half)
+{
+    PhcDefect out;
+    if (!isValidCrystal(c) || c.lattice == 2 || cells < 2 || !(cutoff >= 1.0)
+        || !(defectROverA >= 0.0 && defectROverA <= phcTouchingRadius(c.lattice) * (1.0 + 1e-9))) return out;
+    {
+        const int bands = std::min(8, phcPlaneWaves(c.lattice, cutoff));
+        const PhcBandSet bulk = phcBands(c, phcPath(c.lattice, 12), bands, cutoff, threads);
+        const auto e = phcGaps(bulk.e, 0.02), h = phcGaps(bulk.h, 0.02);   // 狭いギャップは平面波の数で動く
+        if (!e.empty()) out.gapE = e.front();
+        if (!h.empty()) out.gapH = h.front();
+    }
+    int span = 0;
+    const Folded f = fold(c.lattice, cutoff, cells, &out.waves, &span);
+    out.valid = true;
+    if (!out.gapE.below && !out.gapH.below) return out;
+
+    // 係数: 結晶全体 (cells の倍数の波だけ) − 中央の円 + 欠陥の円
+    const int side = 4 * span + 1;
+    std::vector<double> table[5];        // ε, 1/ε, n·nᵀ の xx, yy, xy
+    for (auto &t : table) t.assign(size_t(side) * side, 0.0);
+    {
+        Vec b1, b2;
+        reciprocal(c.lattice, &b1, &b2);
+        const double longest = 2.0 * cutoff * std::hypot(b2.x, b2.y) * (1.0 + 1e-6);
+        Circles host(c), defect(c);
+        defect.r = defectROverA;
+        const double one = 1.0 / (double(cells) * cells);      // Circles::sum に 1/面積 が入っている
+        const double deps = c.epsCircle - c.epsBack, dinv = 1.0 / c.epsCircle - 1.0 / c.epsBack;
+        for (int i = -2 * span; i <= 2 * span; ++i)
+            for (int j = -2 * span; j <= 2 * span; ++j) {
+                const Vec g{ (i * b1.x + j * b2.x) / cells, (i * b1.y + j * b2.y) / cells };
+                if (std::hypot(g.x, g.y) > longest) continue;
+                const size_t at = size_t(i + 2 * span) * side + (j + 2 * span);
+                const bool lattice = i % cells == 0 && j % cells == 0;
+                const double change = one * host.sum(g) * (defect.disk(g) - host.disk(g));
+                table[0][at] = (lattice ? host.step(g, c.epsCircle, c.epsBack) : 0.0) + deps * change;
+                table[1][at] = (lattice ? host.step(g, 1.0 / c.epsCircle, 1.0 / c.epsBack) : 0.0) + dinv * change;
+                if (!out.gapH.below) continue;
+                double n[3], d[3] = { 0.0, 0.0, 0.0 };
+                host.normal(g, &n[0], &n[1], &n[2]);
+                if (defectROverA > 0.0) defect.normal(g, &d[0], &d[1], &d[2]);
+                for (int k = 0; k < 3; ++k) table[2 + k][at] = (lattice ? n[k] : 0.0) + one * (d[k] - n[k]);
+            }
+    }
+    // 行は組 row、列は組 col の行列 (対称な量は row = col、xy は両方の偶奇が逆の組どうし)
+    const auto block = [&](const std::vector<double> &t, int row, int col) {
+        const std::vector<int> &ra = f.member[row], &rb = f.member[col];
+        Matrix m(ra.size() * rb.size());
+        for (size_t b = 0; b < rb.size(); ++b)
+            for (int s = 0; s < 4; ++s) {
+                const Folded::Rep &q = f.rep[size_t(rb[b])];
+                int mi, mj;
+                mirrored(c.lattice, s, q.i, q.j, &mi, &mj);
+                const double sign = character(col, s) * q.norm;
+                for (size_t a = 0; a < ra.size(); ++a) {
+                    const Folded::Rep &p = f.rep[size_t(ra[a])];
+                    m[a * rb.size() + b] += sign * p.norm * t[size_t(p.i - mi + 2 * span) * side + (p.j - mj + 2 * span)];
+                }
+            }
+        return m;
+    };
+    Matrix eta[4], diff[4];
+    std::atomic<bool> bad{ false };
+    parallel(4, threads, [&](int set) {
+        eta[set] = block(table[0], set, set);
+        if (!invert(eta[set], int(f.member[set].size()))) { bad = true; return; }
+        if (!out.gapH.below) return;
+        diff[set] = block(table[1], set, set);
+        for (size_t i = 0; i < diff[set].size(); ++i) diff[set][i] -= eta[set][i];
+    });
+    if (bad) { out.valid = false; return out; }
+
+    std::vector<PhcMode> found[8];
+    parallel(8, threads, [&](int job) {
+        const int set = job % 4;
+        const bool e = job < 4;
+        const PhcGap &gap = e ? out.gapE : out.gapH;
+        const std::vector<int> &mine = f.member[set];
+        const size_t n = mine.size();
+        if (!gap.below || n == 0) return;
+        Matrix m(n * n, 0.0);
+        std::vector<double> len(n);
+        for (size_t a = 0; a < n; ++a) len[a] = std::hypot(f.rep[size_t(mine[a])].g.x, f.rep[size_t(mine[a])].g.y);
+        if (e) {
+            for (size_t a = 0; a < n; ++a)
+                for (size_t b = 0; b < n; ++b) m[a * n + b] = len[a] * eta[set][a * n + b] * len[b];
+        } else {
+            // 微分すると偶奇が入れ替わる: ∂x で組 sx、∂y で組 sy へ移る
+            const int sx = set ^ 1, sy = set ^ 2;
+            const size_t nx = f.member[sx].size(), ny = f.member[sy].size();
+            std::vector<int> ax(f.rep.size(), -1), ay(f.rep.size(), -1);
+            for (size_t i = 0; i < nx; ++i) ax[size_t(f.member[sx][i])] = int(i);
+            for (size_t i = 0; i < ny; ++i) ay[size_t(f.member[sy][i])] = int(i);
+            const Matrix xx = multiply(diff[sy], block(table[2], sy, sy), ny, ny, ny);
+            const Matrix yy = multiply(diff[sx], block(table[3], sx, sx), nx, nx, nx);
+            const Matrix nxy = block(table[4], sy, sx);
+            Matrix xy = multiply(diff[sy], nxy, ny, ny, nx);
+            const Matrix right = multiply(nxy, diff[sx], ny, nx, nx);
+            for (size_t i = 0; i < xy.size(); ++i) xy[i] = 0.5 * (xy[i] + right[i]);
+            for (size_t a = 0; a < n; ++a)
+                for (size_t b = 0; b < n; ++b) {
+                    const Vec &p = f.rep[size_t(mine[a])].g, &q = f.rep[size_t(mine[b])].g;
+                    const int pa = ax[size_t(mine[a])], pb = ax[size_t(mine[b])], qa = ay[size_t(mine[a])], qb = ay[size_t(mine[b])];
+                    double v = 0.0;
+                    if (qa >= 0 && qb >= 0)
+                        v += p.y * q.y * (eta[sy][qa * ny + qb] + 0.5 * (xx[qa * ny + qb] + xx[qb * ny + qa]));
+                    if (pa >= 0 && pb >= 0)
+                        v += p.x * q.x * (eta[sx][pa * nx + pb] + 0.5 * (yy[pa * nx + pb] + yy[pb * nx + pa]));
+                    if (qa >= 0 && pb >= 0) v -= p.y * q.x * xy[qa * nx + pb];
+                    if (pa >= 0 && qb >= 0) v -= p.x * q.y * xy[qb * nx + pa];
+                    m[a * n + b] = v;
+                }
+        }
+        Matrix work = m;
+        const double margin = 0.02 * (gap.hi - gap.lo);
+        for (double w : symmetricEigenvalues(work, int(n))) {
+            const double freq = std::sqrt(std::max(w, 0.0)) / (2.0 * kPi);
+            if (freq < gap.lo + margin || freq > gap.hi - margin) continue;
+            PhcMode mode;
+            mode.e = e;
+            mode.oddX = set & 1;
+            mode.oddY = set & 2;
+            mode.freq = freq;
+            std::vector<double> x(n);
+            for (size_t i = 0; i < n; ++i) x[i] = 1.0 / (1.0 + double(i % 7));
+            work = m;
+            solveShifted(work, w, x);
+            if (e) {                                            // E = η |K| F / ω²
+                std::vector<double> y(n, 0.0);
+                for (size_t a = 0; a < n; ++a)
+                    for (size_t b = 0; b < n; ++b) y[a] += eta[set][a * n + b] * len[b] * x[b];
+                x = y;
+            }
+            double norm = 0.0;
+            for (double v : x) norm += v * v;
+            // 位置 (x, y) の場。平均の |場|² が 1 になる大きさ
+            const auto at = [&](double px, double py) {
+                double v = 0.0;
+                for (size_t a = 0; a < n; ++a) {
+                    const Folded::Rep &p = f.rep[size_t(mine[a])];
+                    v += x[a] * p.norm * (mode.oddX ? std::sin(p.g.x * px) : std::cos(p.g.x * px)) * (mode.oddY ? std::sin(p.g.y * py) : std::cos(p.g.y * py));
+                }
+                return 2.0 * v / std::sqrt(norm);
+            };
+            const int steps = 48;                               // 1/4 の円を中点則で
+            const double h = 1.5 / steps;
+            double sum = 0.0;
+            for (int i = 0; i < steps; ++i)
+                for (int j = 0; j < steps; ++j) {
+                    const double px = (i + 0.5) * h, py = (j + 0.5) * h;
+                    if (px * px + py * py < 2.25) { const double v = at(px, py); sum += v * v; }
+                }
+            mode.inside = 4.0 * sum * h * h / (double(cells) * cells * (c.lattice == 1 ? 1.0 : 0.5 * kRoot3));
+            if (grid > 1) {
+                mode.field.assign(size_t(grid) * grid, 0.0);
+                double top = 0.0;
+                for (int j = 0; j <= (grid - 1) / 2; ++j)        // 残りは偶奇から写す
+                    for (int i = 0; i <= (grid - 1) / 2; ++i) {
+                        const double v = at(-half + 2.0 * half * i / (grid - 1), -half + 2.0 * half * j / (grid - 1));
+                        const int ri = grid - 1 - i, rj = grid - 1 - j;
+                        const double fx = mode.oddX ? -1.0 : 1.0, fy = mode.oddY ? -1.0 : 1.0;
+                        mode.field[size_t(rj) * grid + ri] = fx * fy * v;
+                        mode.field[size_t(rj) * grid + i] = fy * v;
+                        mode.field[size_t(j) * grid + ri] = fx * v;
+                        mode.field[size_t(j) * grid + i] = v;
+                        top = std::max(top, std::fabs(v));
+                    }
+                if (top > 0.0) for (double &v : mode.field) v /= top;
+            }
+            found[job].push_back(std::move(mode));
+        }
+    });
+    for (auto &list : found)
+        for (PhcMode &mode : list) out.modes.push_back(std::move(mode));
+    std::stable_sort(out.modes.begin(), out.modes.end(), [](const PhcMode &a, const PhcMode &b) { return a.freq < b.freq; });
     return out;
 }
 

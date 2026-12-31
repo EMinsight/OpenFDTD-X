@@ -167,7 +167,6 @@ private:
     // フォトニック結晶
     QComboBox *m_phcLattice;
     QLineEdit *m_phcA, *m_phcRa;
-    QCheckBox *m_phcDefect;
     // PhC の格子 → RCWA の円・楕円表 (ボタン操作でのみ反映、自動同期はしない)
     QSpinBox    *m_phcRcwaLayer = nullptr;
     QPushButton *m_phcToRcwa    = nullptr;
