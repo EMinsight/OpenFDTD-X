@@ -1105,6 +1105,12 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             if (o.*field != metaDef.*field) slab[QLatin1String(key)] = o.*field;
         if (o.phcSlabPol != metaDef.phcSlabPol) slab["polarization"] = o.phcSlabPol;
         if (!slab.isEmpty()) phcObj["slab"] = slab;
+        QJsonObject fdtd;
+        if (o.phcFdtdSlab != metaDef.phcFdtdSlab) fdtd["slab"] = o.phcFdtdSlab;
+        if (o.phcFdtdLength != metaDef.phcFdtdLength) fdtd["length"] = o.phcFdtdLength;
+        if (o.phcFdtdRows != metaDef.phcFdtdRows) fdtd["rows"] = o.phcFdtdRows;
+        if (o.phcFdtdCells != metaDef.phcFdtdCells) fdtd["cells"] = o.phcFdtdCells;
+        if (!fdtd.isEmpty()) phcObj["fdtd"] = fdtd;
         opt["phc"] = phcObj;
         opt["nf2ff"] = QJsonObject{
             {"surface", o.nfffSurface},
@@ -2389,6 +2395,11 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             if (x > 0) o.*field = x;
         }
         o.phcSlabPol = qBound(0, slab.value("polarization").toInt(o.phcSlabPol), 1);
+        const QJsonObject fdtd = phc.value("fdtd").toObject();
+        o.phcFdtdSlab = fdtd.value("slab").toBool(o.phcFdtdSlab);
+        o.phcFdtdLength = qBound(8, fdtd.value("length").toInt(o.phcFdtdLength), 200) / 2 * 2;
+        o.phcFdtdRows = qBound(1, fdtd.value("rows").toInt(o.phcFdtdRows), 20);
+        o.phcFdtdCells = qBound(8, fdtd.value("cells").toInt(o.phcFdtdCells), 80);
         const QJsonObject nfff = opt["nf2ff"].toObject();
         o.nfffSurface = qBound(0, nfff.value("surface").toInt(o.nfffSurface), 1);
         o.nfffDistance_lambda =

@@ -257,6 +257,11 @@ struct OpticalOpts {
     double  phcSlabCore = 3.476, phcSlabTop = 1.0, phcSlabBottom = 1.0;   // 屈折率
     double  phcSlabThick_nm = 220.0, phcSlabLambda_nm = 1550.0;
     int     phcSlabPol = 0;          // 0 = H 偏光 (板の TE)、1 = E 偏光 (TM)
+    // 導波路を FDTD の形状にするとき (core/PhcScene)
+    bool    phcFdtdSlab = false;     // true = 厚みのある板、false = 高さ方向に一様
+    int     phcFdtdLength = 16;      // 導波路の長さ [周期] (偶数)
+    int     phcFdtdRows = 5;         // 導波路の片側の列の数
+    int     phcFdtdCells = 20;       // a あたりのセル数
     // 近接場/遠方場変換 (ofd_post 連携は未実装 — 設定の保存のみ)
     int     nfffSurface = 0;               // 変換面 0=直方体 1=球面
     double  nfffDistance_lambda = 1000.0;  // 観測距離 [λ]

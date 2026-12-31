@@ -1,11 +1,13 @@
 // test_photonic_bands.cpp — フォトニック結晶のバンド構造 (平面波展開) と、光解析タブの表示。
 #include "I18n.h"
+#include "core/PhcScene.h"
 #include "core/Project.h"
 #include "io/OfdIO.h"
 #include "optics/PhotonicBands.h"
 #include "tabs/OpticalTab.h"
 #include "tabs/PhcBandPanel.h"
 #include "tabs/PhcDefectPanel.h"
+#include "tabs/PhcFdtdPanel.h"
 #include "tabs/PhcGuidePanel.h"
 #include "tabs/PhcSlabPanel.h"
 #include "optics/SlabMode.h"
@@ -16,6 +18,7 @@
 #include <QComboBox>
 #include <QPushButton>
 #include <QSlider>
+#include <QSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLabel>
@@ -359,6 +362,111 @@ int main(int argc, char **argv)
         check(status->text().contains(I18n::tr("phs_many").arg(I18n::tr("phs_pol_e")).arg(slabModeCount({ 3.4, 1.0, 1.444, 600.0 }, 1550.0, false))), "slab panel: several modes are reported");
     }
 
+    {   // 導波路を FDTD の形状にする
+        const double a = 430e-9;
+        // 点 (x, y, z) [a] の材料。後の物が優先 (カーネルと同じ)。結晶の外側の余白も見る
+        const auto at = [a](const PhcScene &s, double x, double y, double z) {
+            int id = 0;
+            for (const Geometry &g : s.units) {
+                const double p[] = { x * a, y * a, z * a };
+                bool in = true;
+                for (int k = 0; k < 3; ++k) in = in && p[k] >= g.g[2 * k] && p[k] <= g.g[2 * k + 1];
+                const double cx = 0.5 * (g.g[0] + g.g[1]), cy = 0.5 * (g.g[2] + g.g[3]), r = 0.5 * (g.g[1] - g.g[0]);
+                if (g.shape == 13) in = in && std::hypot(p[0] - cx, p[1] - cy) <= r;
+                if (in) id = g.materialId;
+            }
+            return id < 2 ? 1.0 : std::round(s.materials[id - 2].epsr * 1e6) / 1e6;
+        };
+        const double row = std::sqrt(3.0) / 2.0;
+        OpticalOpts o;
+        PhcScene s = phcScene(o);
+        const PhcWaveguide w = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 6, 5.0, 3, 4);
+        check(s.error == PhcScene::Error::None && s.circles == 5 * 17 * 2 - 3 * 2 && s.feed.dir == 'Y', "FDTD model: a triangular crystal with one row removed");
+        check(near(s.fLo * a / 2.99792458e8, w.gap[1].lo, 1e-6) && near(s.fHi * a / 2.99792458e8, w.gap[1].hi, 1e-6), "FDTD model: the frequencies cover the lowest gap");
+        check(at(s, 0, 0, 0) == 11.56 && at(s, 0.5, row, 0) == 1.0 && at(s, 0, row, 0) == 11.56 && at(s, 0, 2 * row, 0) == 1.0 && at(s, 0.5, -row, 0) == 1.0, "FDTD model: circles are on the lattice");
+        bool grid = true, edges = true;
+        for (const MeshAxis &m : s.mesh) grid = grid && m.isValid();
+        for (int i = 0; i <= 40; ++i) {
+            const double t = -1.0 + i / 20.0, X = s.mesh[0].max() / a, Y = s.mesh[1].max() / a;
+            for (double d : { 0.0, 0.5 })
+                for (int e : { -1, 1 })
+                    edges = edges && at(s, e * (X - d), t * Y, 0) == 11.56 && at(s, t * X, e * (Y - d), 0) == 11.56;
+        }
+        check(grid && edges, "FDTD model: uniform material around the crystal");
+        // 波源と観測点が、電場の成分のある場所 (Ey はセルの中央) に正確に乗るか
+        const auto cell = [](const MeshAxis &m, double x) {
+            double n = 0.0;
+            for (int i = 0; i < m.divs.size(); ++i)
+                n += m.divs[i] * std::min(1.0, std::max(0.0, (x - m.nodes[i]) / (m.nodes[i + 1] - m.nodes[i])));
+            return n - std::floor(n + 1e-6);
+        };
+        check(near(cell(s.mesh[1], 0.0), 0.5, 1e-6) && std::fabs(cell(s.mesh[0], s.feed.x)) < 1e-5, "FDTD model: the source is on the centre line");
+        bool period = s.probes.size() == 5 && s.probes[0].propagation == "+X";
+        for (int i = 1; period && i < 3; ++i) period = near(s.probes[i + 1].x - s.probes[i].x, a, 1e-9);
+        check(period, "FDTD model: three observation points one period apart");
+
+        o.phcLattice = 1;
+        o.phcRoverA = 0.2;
+        o.phcNCircle = 3.0;
+        o.phcNBack = 1.0;
+        o.phcSlabPol = 1;
+        o.phcLineR = 0.1;
+        o.phcLineW = 1.3;
+        s = phcScene(o);
+        check(s.error == PhcScene::Error::None && s.materials.size() == 1 && s.feed.dir == 'Z' && std::fabs(cell(s.mesh[1], 0.0)) < 1e-5, "FDTD model: rods in air");
+        check(at(s, 1, 0.09, 0) == 9.0 && at(s, 1, 0.12, 0) == 1.0 && at(s, 1, 1.3, 0) == 9.0 && at(s, 1, 1.0, 0) == 1.0 && at(s, 1, -2.3, 0) == 9.0, "FDTD model: changed radius and spacing");
+
+        o = OpticalOpts();
+        o.phcFdtdSlab = true;
+        o.phcSlabBottom = 1.444;
+        s = phcScene(o);
+        const double core = 12.082576, glass = 2.085136, half = 0.5 * 220.0 / 430.0;
+        check(s.error == PhcScene::Error::None && at(s, 0, 0, 0) == core && at(s, 0.5, row, 0) == 1.0 && at(s, 0.5, row, -half - 0.1) == glass && at(s, 0, 0, half + 0.1) == 1.0, "FDTD model: a slab on glass");
+        check(at(s, s.mesh[0].max() / a - 0.4, 0, 0) == 1.0 && at(s, s.mesh[0].max() / a - 0.6, 0, 0) == core, "FDTD model: the slab ends before the edge of the domain");
+        check(std::fabs(cell(s.mesh[2], 0.0)) < 1e-5, "FDTD model: the source is at mid-height of the slab");
+
+        const auto error = [](auto change) { OpticalOpts q; change(q); return phcScene(q).error; };
+        using E = PhcScene::Error;
+        check(error([](OpticalOpts &q) { q.phcA_nm = 0.0; }) == E::Input && error([](OpticalOpts &q) { q.phcLattice = 2; }) == E::Honeycomb
+              && error([](OpticalOpts &q) { q.phcRoverA = 0.6; }) == E::Overlap && error([](OpticalOpts &q) { q.phcNCircle = 3.4; }) == E::SameIndex
+              && error([](OpticalOpts &q) { q.phcLineW = 0.1; }) == E::Width && error([](OpticalOpts &q) { q.phcLineR = 0.3; }) == E::Same
+              && error([](OpticalOpts &q) { q.phcFdtdSlab = true; q.phcSlabCore = 1.0; }) == E::NoSlabMode
+              && error([](OpticalOpts &q) { q.phcSlabPol = 1; }) == E::NoGap, "FDTD model: unusable settings are told apart");
+
+        // 画面: 置き換え、材料の再利用、保存したファイル
+        QTemporaryDir dir;
+        Project p;
+        Material m;
+        m.epsr = 11.56;
+        p.materials() = { Material(), m };
+        p.geometries().push_back(Geometry());
+        p.planewave().enabled = true;
+        p.loads().push_back(Load());
+        p.optical().solver = OpticalSolver::RCWA;
+        PhcFdtdPanel panel(&p);
+        auto *status = panel.findChild<QLabel *>("phxStatus");
+        panel.findChild<QSpinBox *>("phxLength")->setValue(13);
+        check(p.optical().phcFdtdLength == 12 && panel.findChild<QSpinBox *>("phxLength")->value() == 12, "FDTD panel: the length stays even");
+        int loaded = 0;
+        QObject::connect(&p, &Project::loaded, &p, [&loaded] { ++loaded; });
+        panel.build(false);
+        check(loaded == 1 && p.geometries().size() == 1 + 5 * 13 * 2 - 3 * 2 && p.materials().size() == 2 && p.geometries()[0].materialId == 3, "FDTD panel: the model is replaced and the material reused");
+        check(p.general().pbcZ && p.general().abc == 0 && !p.planewave().enabled && p.loads().isEmpty() && p.feeds().size() == 1 && p.optical().solver == OpticalSolver::FDTD, "FDTD panel: solver settings");
+        check(!status->isHidden() && status->text().contains(I18n::tr("phx_stair")), "FDTD panel: the result is reported");
+        panel.build(false);
+        check(p.materials().size() == 2 && p.geometries().size() == 1 + 5 * 13 * 2 - 3 * 2, "FDTD panel: building again adds nothing");
+        const QString file = dir.filePath("m.ofd");
+        Project r;
+        check(p.save(file) && r.load(file) && r.geometries().size() == p.geometries().size() && r.probes().size() == 5 && r.general().pbcZ && r.mesh(1).totalCells() == p.mesh(1).totalCells(), "FDTD panel: the model survives save and load");
+        panel.findChild<QComboBox *>("phxKind")->setCurrentIndex(1);
+        panel.build(false);
+        check(p.general().abc == 1 && !p.general().pbcZ && p.mesh(2).totalCells() > 10 && status->text().contains(I18n::tr("phx_approx")), "FDTD panel: a slab uses PML");
+        const int objects = int(p.geometries().size());
+        p.optical().phcLattice = 2;
+        panel.build(false);
+        check(status->text() == I18n::tr("phg_e_honey") && p.geometries().size() == objects, "FDTD panel: a refused crystal leaves the model alone");
+    }
+
     {   // 欠陥モードの画面
         Project p;
         PhcDefectPanel w(&p);
@@ -392,7 +500,7 @@ int main(int argc, char **argv)
         QTemporaryDir dir;
         Project p;
         const QByteArray before = saved(p, dir.path());
-        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back") && !before.contains("defect_r") && !before.contains("line_r") && !before.contains("line_width") && !before.contains("\"slab\""), "default project file is unchanged");
+        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back") && !before.contains("defect_r") && !before.contains("line_r") && !before.contains("line_width") && !before.contains("\"slab\"") && !before.contains("\"fdtd\""), "default project file is unchanged");
         PhcBandPanel w(&p);
         auto *status = w.findChild<QLabel *>("phbStatus");
         const QString text = run(w);
@@ -437,11 +545,15 @@ int main(int argc, char **argv)
         p.optical().phcLineW = 0.9;
         p.optical().phcSlabThick_nm = 250.0;
         p.optical().phcSlabPol = 1;
+        p.optical().phcFdtdSlab = true;
+        p.optical().phcFdtdLength = 24;
+        p.optical().phcFdtdRows = 4;
+        p.optical().phcFdtdCells = 16;
         saved(p, dir.path());
         Project r;
-        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476, "indices survive save and load");
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476 && r.optical().phcFdtdSlab && r.optical().phcFdtdLength == 24 && r.optical().phcFdtdRows == 4 && r.optical().phcFdtdCells == 16, "indices survive save and load");
         OpticalTab tab(&p);
-        check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>() && tab.findChild<PhcSlabPanel *>(), "the panels are on the optical tab");
+        check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>() && tab.findChild<PhcSlabPanel *>() && tab.findChild<PhcFdtdPanel *>(), "the panels are on the optical tab");
     }
     std::printf("%d failures\n", g_failures);
     return g_failures;
