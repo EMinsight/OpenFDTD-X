@@ -1891,6 +1891,21 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 音響障害診断 (室内音響タブ)
+    qt_add_executable(ofdx_test_room_defects tests/test_room_defects.cpp)
+    target_include_directories(ofdx_test_room_defects PRIVATE src)
+    target_link_libraries(ofdx_test_room_defects PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_room_defects PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.room_defects COMMAND ofdx_test_room_defects)
+    set_tests_properties(acoustics.room_defects PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.room_defects PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 吸音バジェットの編集と材質の割当 (室内音響タブ)
     qt_add_executable(ofdx_test_room_materials tests/test_room_materials.cpp)
     target_include_directories(ofdx_test_room_materials PRIVATE src)

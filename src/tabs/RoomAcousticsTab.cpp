@@ -673,6 +673,24 @@ const bool s_i18n = [] {
     I18n::reg("rah_ns_del", "− 行削除", "− Delete row");
     I18n::reg("rah_ns_new", "新規騒音源", "New noise source");
     // 音響障害診断: 改善後の再シミュレーション (試算)
+    I18n::reg("rah_face0", "床", "Floor");
+    I18n::reg("rah_face1", "天井", "Ceiling");
+    I18n::reg("rah_face2", "側壁L", "Side wall L");
+    I18n::reg("rah_face3", "側壁R", "Side wall R");
+    I18n::reg("rah_face4", "舞台側", "Stage end");
+    I18n::reg("rah_face5", "後壁", "Rear wall");
+    I18n::reg("rah_def_flutter", "フラッターエコー", "Flutter echo");
+    I18n::reg("rah_def_long", "ロングディレイエコー", "Long-delay echo");
+    I18n::reg("rah_pair0", "側壁L-R間", "Between the side walls");
+    I18n::reg("rah_pair1", "床-天井間", "Between floor and ceiling");
+    I18n::reg("rah_pair2", "舞台-後壁間", "Between stage end and rear wall");
+    I18n::reg("rah_why0", "平行壁面の多重反射", "Repeated reflections between parallel walls");
+    I18n::reg("rah_why1", "平行面の多重反射", "Repeated reflections between parallel faces");
+    I18n::reg("rah_why2", "前後面の多重反射", "Repeated reflections between front and back");
+    I18n::reg("rah_why_long", "%1 からの強反射 (%2ms, %3dB)", "Strong reflection: %1 (%2 ms, %3 dB)");
+    I18n::reg("rah_sev0", "低", "Low");
+    I18n::reg("rah_sev1", "中", "Medium");
+    I18n::reg("rah_sev2", "高", "High");
     I18n::reg("rah_resim", "▶ 改善後を再シミュレーション",
               "▶ Re-simulate after improvements");
     I18n::reg("rah_resim_hint",
@@ -2612,6 +2630,7 @@ QWidget *RoomAcousticsTab::buildDefectsPage()
     hint->setWordWrap(true);
     s->vbox()->addWidget(hint);
     m_defects = new QTableWidget(0, 4, s);
+    m_defects->setObjectName(QStringLiteral("raDefects"));
     m_defects->setHorizontalHeaderLabels({
         I18n::tr("ra_defect"), I18n::tr("ra_place"),
         I18n::tr("ra_cause"), I18n::tr("ra_severity") });
@@ -2633,11 +2652,13 @@ QWidget *RoomAcousticsTab::buildDefectsPage()
     // コピーで試算する。モデル (AcousticOpts) は書き換えない。
     auto *resimRow = new QHBoxLayout();
     auto *resimBtn = new QPushButton(I18n::tr("rah_resim"), sr);
+    resimBtn->setObjectName(QStringLiteral("raResim"));
     resimBtn->setStyleSheet("font-weight:600;");
     resimRow->addWidget(resimBtn);
     resimRow->addWidget(makeHint(I18n::tr("rah_resim_hint"), sr), 1);
     sr->vbox()->addLayout(resimRow);
     m_resimResult = new QLabel(sr);
+    m_resimResult->setObjectName(QStringLiteral("raResimResult"));
     m_resimResult->setWordWrap(true);
     m_resimResult->setStyleSheet("font-weight:600;");
     m_resimResult->setVisible(false);
@@ -2714,6 +2735,28 @@ void RoomAcousticsTab::showNoiseBudget()
                            : b.hasUnlisted ? I18n::tr("rah_ns_more").arg(b.unlisted_dBA, 0, 'f', 1) : I18n::tr("rah_ns_less")));
 }
 
+// 面と障害の名前 (画面とレポート)
+static QString faceName(int face)
+{
+    static const char *const k[6] = { "rah_face0", "rah_face1", "rah_face2", "rah_face3", "rah_face4", "rah_face5" };
+    return I18n::tr(k[qBound(0, face, 5)]);
+}
+static QString defectName(const Defect &d)
+{
+    return I18n::tr(d.kind == Defect::Flutter ? "rah_def_flutter" : "rah_def_long");
+}
+static QString defectPlace(const Defect &d)
+{
+    static const char *const k[3] = { "rah_pair0", "rah_pair1", "rah_pair2" };
+    return d.kind == Defect::Flutter ? I18n::tr(k[qBound(0, d.where, 2)]) : faceName(d.where);
+}
+static QString defectCause(const Defect &d)
+{
+    static const char *const k[3] = { "rah_why0", "rah_why1", "rah_why2" };
+    if (d.kind == Defect::Flutter) return I18n::tr(k[qBound(0, d.where, 2)]);
+    return I18n::tr("rah_why_long").arg(faceName(d.where)).arg(qRound(d.timeMs)).arg(QString::number(d.levelDb, 'f', 1));
+}
+
 // 改善後の再シミュレーション — 検出障害の対象面 α を引き上げた試算。
 // フラッターエコー: 対向面ペアの両面を α≥0.30 へ、
 // ロングディレイエコー: 反射面を α≥0.40 へ (全帯域)。モデルは不変。
@@ -2732,29 +2775,10 @@ void RoomAcousticsTab::resimulateImproved()
                 for (double &al : r.alpha)
                     al = std::max(al, target);
     };
-    const QString kFloor = QString::fromUtf8("床");
-    const QString kCeil  = QString::fromUtf8("天井");
-    const QString kSide  = QString::fromUtf8("側壁");
-    const QString kRear  = QString::fromUtf8("後壁");
     for (const Defect &d : before) {
-        if (d.name.contains(QString::fromUtf8("フラッター"))) {
-            // place: 側壁L-R間 / 床-天井間 / 舞台-後壁間 (detectDefects)
-            if (d.place.contains(kSide)) {
-                raiseRole(AbsorptionRow::SideWall, 0.30);
-            } else if (d.place.contains(kFloor)) {
-                raiseRole(AbsorptionRow::Floor, 0.30);
-                raiseRole(AbsorptionRow::Ceiling, 0.30);
-            } else {
-                raiseRole(AbsorptionRow::SideWall, 0.30);
-                raiseRole(AbsorptionRow::RearWall, 0.30);
-            }
-        } else {
-            // place: 反射面名 (床/天井/側壁L/側壁R/舞台側/後壁)
-            if (d.place.contains(kFloor))     raiseRole(AbsorptionRow::Floor, 0.40);
-            else if (d.place.contains(kCeil)) raiseRole(AbsorptionRow::Ceiling, 0.40);
-            else if (d.place.contains(kRear)) raiseRole(AbsorptionRow::RearWall, 0.40);
-            else                              raiseRole(AbsorptionRow::SideWall, 0.40);
-        }
+        const double target = d.kind == Defect::Flutter ? 0.30 : 0.40;
+        raiseRole(d.role1, target);
+        raiseRole(d.role2, target);
     }
     const QVector<Defect> after = detectDefects(trial, src, rcv);
 
@@ -3771,7 +3795,7 @@ void RoomAcousticsTab::recomputeAll()
     earlyS.label = I18n::tr("ra_early");
     lateS.label = I18n::tr("ra_late");
     for (const Reflection &r : refl) {
-        if (r.surface.isEmpty()) direct.pts.push_back({ r.timeMs, 0.0 });
+        if (r.face < 0) direct.pts.push_back({ r.timeMs, 0.0 });
         else if (r.early) earlyS.pts.push_back({ r.timeMs, r.levelDb });
         else lateS.pts.push_back({ r.timeMs, r.levelDb });
     }
@@ -3786,16 +3810,16 @@ void RoomAcousticsTab::recomputeAll()
     for (int i = 0; i < refl.size(); ++i) {
         const Reflection &r = refl[i];
         m_reflTable->setItem(i, 0, new QTableWidgetItem(
-            r.surface.isEmpty() ? I18n::tr("ra_direct")
+            r.face < 0 ? I18n::tr("ra_direct")
                                 : QStringLiteral("R%1").arg(i)));
         m_reflTable->setItem(i, 1, new QTableWidgetItem(
             QString::number(r.timeMs, 'f', 1)));
         m_reflTable->setItem(i, 2, new QTableWidgetItem(
             QString::number(r.levelDb, 'f', 1)));
         m_reflTable->setItem(i, 3, new QTableWidgetItem(
-            r.surface.isEmpty() ? QStringLiteral("—") : r.surface));
+            r.face < 0 ? QStringLiteral("—") : faceName(r.face)));
         QString verdict = QStringLiteral("—");
-        if (!r.surface.isEmpty()) {
+        if (r.face >= 0) {
             if (r.timeMs > 50 && r.levelDb > -10)
                 verdict = I18n::tr("ra_echo_risk");
             else if (r.timeMs <= 50)
@@ -3843,22 +3867,23 @@ void RoomAcousticsTab::recomputeAll()
     // 障害検出
     const QVector<Defect> defects = detectDefects(a, src, rcv);
     m_defects->setRowCount(defects.size());
-    static const char *sev[3] = { "低", "中", "高" };
+    static const char *const sev[3] = { "rah_sev0", "rah_sev1", "rah_sev2" };
     for (int i = 0; i < defects.size(); ++i) {
-        m_defects->setItem(i, 0, new QTableWidgetItem(defects[i].name));
-        m_defects->setItem(i, 1, new QTableWidgetItem(defects[i].place));
-        m_defects->setItem(i, 2, new QTableWidgetItem(defects[i].cause));
+        m_defects->setItem(i, 0, new QTableWidgetItem(defectName(defects[i])));
+        m_defects->setItem(i, 1, new QTableWidgetItem(defectPlace(defects[i])));
+        m_defects->setItem(i, 2, new QTableWidgetItem(defectCause(defects[i])));
         m_defects->setItem(i, 3, new QTableWidgetItem(
-            QString::fromUtf8(sev[qBound(0, defects[i].severity, 2)])));
+            I18n::tr(sev[qBound(0, defects[i].severity, 2)])));
     }
     QString rec;
-    bool flutter = false, echo = false;
+    bool flutter = false;
+    QStringList echo;                // 強い反射が遅れて届く面
     for (const Defect &d : defects) {
-        if (d.name.contains(QString::fromUtf8("フラッター"))) flutter = true;
-        else echo = true;
+        if (d.kind == Defect::Flutter) flutter = true;
+        else echo << faceName(d.where);
     }
     if (flutter) rec += "• " + I18n::tr("ra_rec_flutter") + "<br>";
-    if (echo)    rec += "• " + I18n::tr("ra_rec_echo") + "<br>";
+    if (!echo.isEmpty()) rec += "• " + I18n::tr("ra_rec_echo").arg(echo.join(QStringLiteral(" / "))) + "<br>";
     if (rec.isEmpty()) rec = I18n::tr("ra_rec_none");
     rec += "<br><i>" + I18n::tr("ra_defect_note") + "</i>";
     m_recommend->setText(rec);
@@ -3921,6 +3946,6 @@ void RoomAcousticsTab::exportReport()
     if (defects.isEmpty()) out << "- " << I18n::tr("ra_rec_none") << "\n";
     for (const Defect &d : defects)
         out << QStringLiteral("- %1 (%2): %3\n")
-            .arg(d.name, d.place, d.cause);
+            .arg(defectName(d), defectPlace(d), defectCause(d));
     out << "\n> " << I18n::tr("ra_model_hint") << "\n";
 }
