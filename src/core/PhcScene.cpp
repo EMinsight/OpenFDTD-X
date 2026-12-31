@@ -46,6 +46,11 @@ PhcScene phcScene(const OpticalOpts &o)
     if (!opt::isValidCrystal(c) || line > opt::phcTouchingRadius(c.lattice) * (1.0 + 1e-9)) return fail(Error::Overlap);
     if (w < std::min(1.0, opt::phcMinWidth(c, line)) || !(w <= 3.0)) return fail(Error::Width);
     if (line == o.phcRoverA && w == 1.0) return fail(Error::Same);
+    if (o.phcFdtdBend) {
+        if (slab) return fail(Error::BendSlab);
+        if (w != 1.0) return fail(Error::BendWidth);
+        if (length < 10) return fail(Error::BendShort);
+    }
     if (slab) {
         // 屈折率の大きい側が板の材料。周波数の見当だけは実効屈折率の結晶から取る
         const opt::Slab plate{ o.phcSlabCore, o.phcSlabTop, o.phcSlabBottom, o.phcSlabThick_nm };
@@ -76,6 +81,16 @@ PhcScene phcScene(const OpticalOpts &o)
     if (rows > 1) {
         s.mesh[1].nodes = { -Y, -outer, -inner, inner, outer, Y };
         s.mesh[1].divs = { margin, (rows - 1) * row, middle, (rows - 1) * row, margin };
+    }
+    // 曲がり: 原点から +x 側と +y 側へも結晶を広げる
+    const double turnX = tri ? 0.5 : 0.0;                          // 曲がった先の向き (turnX, pitch)
+    const double left = -length * a, right = (length * turnX + rows) * a, bottom = -rows * pitch * a, top = length * pitch * a;
+    if (o.phcFdtdBend) {
+        s.mesh[0].nodes = { left - a, right + a };
+        s.mesh[0].divs = { int(std::lround((right - left) / a * n)) + 2 * n };
+        const double half = h ? 0.5 * pitch * a / row : 0.0, edge = (1.0 + 0.5 * pitch) * a;   // Ey は中心線をセルの中央に
+        s.mesh[1].nodes = { bottom - half - edge, bottom - half, top + half, top + half + edge };
+        s.mesh[1].divs = { margin, (rows + length) * row + (h ? 1 : 0), margin };
     }
     double z0 = -0.5 * a, z1 = 0.5 * a;                            // 円と板の範囲
     double zTop = z1;
@@ -119,8 +134,20 @@ PhcScene phcScene(const OpticalOpts &o)
     }
     const int back = material(outside), circle = material(inside);
     const double inset = slab ? 0.5 * a : 0.0;
-    if (back) add(1, back, "phx_u_back", -X + inset, X - inset, -Y + inset, Y - inset, z0, z1);
-    for (int q = -rows; q <= rows; ++q) {
+    if (back) add(1, back, "phx_u_back", s.mesh[0].min() + inset, s.mesh[0].max() - inset, s.mesh[1].min() + inset, s.mesh[1].max() - inset, z0, z1);
+    for (int q = -rows; o.phcFdtdBend && q <= length; ++q) {
+        const bool shifted = tri && q % 2;
+        for (int m = -length; m <= 2 * length + rows; ++m) {
+            const double x = (m + (shifted ? 0.5 : 0.0)) * a, y = pitch * q * a;
+            if (x > right + 1e-6 * a) break;
+            const bool changed = q == 0 ? x < 1e-6 * a : q > 0 && std::fabs(x - q * turnX * a) < 1e-6 * a;
+            const double r = (changed ? line : o.phcRoverA) * a;
+            if (!(r > 0.0)) continue;
+            add(13, circle, changed ? "phx_u_line" : "phx_u_circle", x - r, x + r, y - r, y + r, z0, z1);
+            ++s.circles;
+        }
+    }
+    for (int q = -rows; !o.phcFdtdBend && q <= rows; ++q) {
         const double r = (q ? o.phcRoverA : line) * a;
         if (!(r > 0.0)) continue;
         const double y = q == 0 ? 0.0 : pitch * a * (q + (q > 0 ? w - 1.0 : 1.0 - w));
@@ -136,7 +163,21 @@ PhcScene phcScene(const OpticalOpts &o)
     const QChar dir = h ? 'Y' : 'Z';
     s.feed.dir = dir;
     s.feed.x = (2 - length / 2) * a;
-    for (int m : { 3 - length / 2, -3, -2, -1, 0, 1, 2, 3, length / 2 - 2 }) {
+    if (o.phcFdtdBend) {
+        s.feed.x = (2 - length) * a;
+        const int far = std::min(length - 4, 10);
+        const auto probe = [&](double x, double y) {
+            Probe p;
+            p.dir = h && !tri && y > 0.0 ? QChar('X') : dir;       // 導波路に垂直な成分
+            p.x = x * a;
+            p.y = y * a;
+            if (s.probes.isEmpty()) p.propagation = QStringLiteral("+X");
+            s.probes.push_back(p);
+        };
+        probe(3 - length, 0.0);
+        for (int m = far; m >= 3; --m) probe(-m, 0.0);
+        for (int m = 3; m <= far; ++m) probe(m * turnX, m * pitch);
+    } else for (int m : { 3 - length / 2, -3, -2, -1, 0, 1, 2, 3, length / 2 - 2 }) {
         if (!s.probes.isEmpty() && m * a <= s.probes.last().x) continue;   // 短い導波路では中央と重なる
         Probe p;
         p.dir = dir;
@@ -145,10 +186,10 @@ PhcScene phcScene(const OpticalOpts &o)
         s.probes.push_back(p);
     }
 
-    // 光が a/c の 300 倍の時間進むまで。刻みはカーネルと同じ式
+    // 光が a/c の 300 倍の時間進むまで (曲がりは経路の長さに比例して延ばす)。刻みはカーネルと同じ式
     double inv = 0.0;
     for (const MeshAxis &m : s.mesh) inv += 1.0 / (m.minSpacing() * m.minSpacing());
-    s.steps = int(std::ceil(300.0 * a * std::sqrt(inv) / 1000.0)) * 1000;
+    s.steps = int(std::ceil((o.phcFdtdBend ? std::max(300.0, 25.0 * length) : 300.0) * a * std::sqrt(inv) / 1000.0)) * 1000;
     s.error = Error::None;
     return s;
 }
@@ -224,7 +265,8 @@ bool matchesPhcScene(const Project &p, const PhcScene &s)
         if (m.type != 1 || std::fabs(m.epsr - want) > 1e-8 * want) return false;
     }
     for (int i = 0; i < s.probes.size(); ++i)
-        if (p.probes()[i].dir != s.probes[i].dir || std::fabs(p.probes()[i].x - s.probes[i].x) > tiny) return false;
+        if (p.probes()[i].dir != s.probes[i].dir || std::fabs(p.probes()[i].x - s.probes[i].x) > tiny
+            || std::fabs(p.probes()[i].y - s.probes[i].y) > tiny) return false;
     return true;
 }
 
@@ -251,6 +293,68 @@ PhcMeasured phcMeasure(const TouchstoneData &d, const QVector<Probe> &probes, do
             continue;
         }
         out.points.push_back({ std::acos(c.real()) / (2.0 * std::acos(-1.0)), d.freqHz[f] * a / kC });
+    }
+    return out;
+}
+
+PhcBend phcBend(const TouchstoneData &d, const QVector<Probe> &probes, double a)
+{
+    using Cd = std::complex<double>;
+    PhcBend out;
+    const int n = int(probes.size() - 1) / 2;            // 片方の腕の点の数
+    if (d.ports != probes.size() || probes.size() != 2 * n + 1 || n < 3 || !(a > 0.0)) return out;
+    const Probe &last = probes.last();
+    if (!(last.y > 0.0) || std::fabs(probes[1].x + std::hypot(last.x, last.y)) > 1e-3 * a) return out;     // 曲がりの並びでない
+    // 中心線の上では面内の電場は導波路に垂直なので、傾いた腕の Ey・Ex はその cos・sin 倍しかない
+    const double along = last.dir == QChar('X') ? last.y : last.x;
+    if (last.dir != QChar('Z') && !(along > 1e-3 * a)) return out;
+    const double gain = last.dir == QChar('Z') ? 1.0 : std::hypot(last.x, last.y) / along;
+    const double first = std::hypot(probes[n + 1].x, probes[n + 1].y) / a;
+    for (int f = 0; f < d.freqHz.size(); ++f) {
+        std::vector<Cd> u[2];                            // 曲がりから離れる順
+        for (int i = 0; i < n; ++i) {
+            u[0].push_back(d.at(f, n - i + 1, 1));
+            u[1].push_back(gain * d.at(f, n + i + 2, 1));
+        }
+        double cross = 0.0, power = 0.0, rest = 0.0;
+        for (const auto &v : u)
+            for (int i = 1; i + 1 < n; ++i) {
+                cross += 0.5 * (std::conj(v[i]) * (v[i - 1] + v[i + 1])).real();
+                power += std::norm(v[i]);
+            }
+        const double c = power > 0.0 ? cross / power : 2.0;
+        for (const auto &v : u)
+            for (int i = 1; i + 1 < n; ++i) rest += std::norm(0.5 * (v[i - 1] + v[i + 1]) - c * v[i]);
+        if (!(std::fabs(c) < 1.0) || rest > 0.01 * power) {
+            ++out.dropped;
+            continue;
+        }
+        const double ka = std::acos(c);
+        Cd plus[2], minus[2];                            // exp(+ika s)、exp(−ika s) の係数 (最小二乗)
+        for (int arm = 0; arm < 2; ++arm) {
+            Cd p = 0.0, m = 0.0, g = 0.0;
+            for (int i = 0; i < n; ++i) {
+                const Cd e = std::polar(1.0, ka * (first + i));
+                p += std::conj(e) * u[arm][i];
+                m += e * u[arm][i];
+                g += std::conj(e) * std::conj(e);
+            }
+            const double det = double(n) * n - std::norm(g);
+            plus[arm] = (double(n) * p - g * m) / det;
+            minus[arm] = (double(n) * m - std::conj(g) * p) / det;
+        }
+        // 後の腕では離れる波が主。どちらの符号が離れる波かは群速度の向きで
+        // 変わるので、大きいほうを取る (損失が無ければ、逆に取っても R と T は同じ)
+        const bool away = std::norm(plus[1]) > std::norm(minus[1]);
+        const Cd in0 = away ? minus[0] : plus[0], in1 = away ? minus[1] : plus[1];
+        const Cd out0 = away ? plus[0] : minus[0], out1 = away ? plus[1] : minus[1];
+        const Cd even = (out0 + out1) / (in0 + in1), odd = (out0 - out1) / (in0 - in1);
+        const double r = std::norm(0.5 * (even + odd)), t = std::norm(0.5 * (even - odd));
+        if (!(r + t <= 1.1)) {                           // NaN も捨てる
+            ++out.dropped;
+            continue;
+        }
+        out.points.push_back({ d.freqHz[f] * a / kC, r, t });
     }
     return out;
 }

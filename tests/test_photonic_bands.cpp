@@ -504,7 +504,7 @@ int main(int argc, char **argv)
         auto *note = w.findChild<QLabel *>("phgFdtdNote");
         run(w, "phgStatus");
         w.overlayFdtd();
-        check(note->text() == I18n::tr("phg_f_none") && !note->isHidden(), "overlay: no result yet");
+        check(note->text() == I18n::tr("phx_f_none") && !note->isHidden(), "overlay: no result yet");
         // 偶モードの分散どおりの結果を作る
         const PhcWaveguide g = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 9, 4.0, 41, 4);
         const PhcGuide &even = g.guides.front();
@@ -533,11 +533,11 @@ int main(int argc, char **argv)
         if (!note->text().contains("1.00")) std::printf("  %s\n", note->text().toUtf8().constData());
         p.general().f1max *= 1.1;
         w.overlayFdtd();
-        check(note->text() == I18n::tr("phg_f_other").arg("test.snp"), "overlay: a result at other frequencies is refused");
+        check(note->text() == I18n::tr("phx_f_other").arg("test.snp"), "overlay: a result at other frequencies is refused");
         p.general().f1max /= 1.1;
         p.geometries()[5].g[0] += 1e-8;
         w.overlayFdtd();
-        check(note->text() == I18n::tr("phg_f_shape"), "overlay: edited objects are noticed");
+        check(note->text() == I18n::tr("phx_f_shape"), "overlay: edited objects are noticed");
         p.geometries()[5].g[0] -= 1e-8;
         w.overlayFdtd();
         check(note->text().contains("1.00"), "overlay: the original objects are accepted again");
@@ -545,7 +545,111 @@ int main(int argc, char **argv)
         p.touch();
         check(note->isHidden(), "overlay: a new lattice constant drops the overlay");
         w.overlayFdtd();
-        check(note->text() == I18n::tr("phg_f_shape"), "overlay: objects built for another lattice constant are noticed");
+        check(note->text() == I18n::tr("phx_f_shape"), "overlay: objects built for another lattice constant are noticed");
+    }
+
+    {   // 曲がり: 形状と、反射・透過の読み取り
+        const double a = 430e-9, pi = std::acos(-1.0);
+        const auto has = [](const PhcScene &s, double x, double y) {
+            return std::any_of(s.units.begin(), s.units.end(), [&](const Geometry &g) {
+                return g.shape == 13 && std::fabs(0.5 * (g.g[0] + g.g[1]) - x) < 1e-12 && std::fabs(0.5 * (g.g[2] + g.g[3]) - y) < 1e-12; });
+        };
+        for (int lattice = 0; lattice < 2; ++lattice)
+            for (int pol = 0; pol < 2; ++pol) {
+                OpticalOpts o;
+                o.phcLattice = lattice;
+                o.phcSlabPol = pol;
+                o.phcFdtdBend = true;
+                o.phcFdtdLength = 12;
+                if (pol == 1) { o.phcRoverA = 0.2; o.phcNCircle = 3.4; o.phcNBack = 1.0; }
+                if (lattice == 1 && pol == 0) o.phcRoverA = 0.45;      // 四角格子の穴は、大きくないとギャップが無い
+                PhcScene s = phcScene(o);
+                const double ux = lattice ? 0.0 : 0.5, uy = lattice ? 1.0 : std::sqrt(0.75);
+                bool open = s.error == PhcScene::Error::None, walls = true;
+                for (int m = 0; m <= 12; ++m) open = open && !has(s, -m * a, 0.0) && !has(s, m * ux * a, m * uy * a);
+                for (int m = 1; m <= 3; ++m) walls = walls && has(s, m * a, 0.0) && has(s, (m * ux - 1.0) * a, m * uy * a) && has(s, (m * ux + 1.0) * a, m * uy * a);
+                check(open && walls, "bend: the row turns at the origin and the crystal goes on around it");
+                // 波源と観測点は中心線の上。Ey はセルの中央、Ez は節点
+                bool line = s.probes.size() == 13 && near(s.probes[1].x, -8 * a, 1e-12) && near(s.probes[7].x, 3 * ux * a, 1e-12) && near(s.probes[12].y, 8 * uy * a, 1e-12);
+                std::vector<double> y;
+                for (int q = 0; q < s.mesh[1].divs.size(); ++q)
+                    for (int k = 0; k < s.mesh[1].divs[q]; ++k) y.push_back(s.mesh[1].nodes[q] + (s.mesh[1].nodes[q + 1] - s.mesh[1].nodes[q]) * k / s.mesh[1].divs[q]);
+                double off = 1.0;
+                for (size_t i = 0; i + 1 < y.size(); ++i) off = std::min(off, std::fabs(pol ? y[i] : 0.5 * (y[i] + y[i + 1])));
+                check(line && off < 1e-13, "bend: the points lie on the centre line");
+
+                // 反射 r、透過 t の曲がりを、腕の端の反射 (0.3 と 0.5) ごと作って読み戻す
+                const std::complex<double> i(0.0, 1.0), r = 0.6 * std::exp(0.4 * i), t = 0.8 * i * std::exp(0.4 * i);
+                TouchstoneData d;
+                d.ports = int(s.probes.size());
+                d.freqHz = { 1.0e14, 1.1e14, 1.2e14, 1.3e14 };
+                for (int f = 0; f < 4; ++f) {
+                    const double ka = 2.0 * pi * (f == 0 ? 0.31 : 0.12);
+                    const std::complex<double> in0 = 1.0, in1 = 0.5 * std::exp(1.1 * i) * t / (1.0 - 0.5 * std::exp(1.1 * i) * r);
+                    const std::complex<double> out0 = r * in0 + t * in1, out1 = t * in0 + r * in1;
+                    QVector<std::complex<double>> m(d.ports * d.ports);
+                    for (int q = 0; q < d.ports; ++q) {
+                        const bool after = s.probes[q].y > 0.0;
+                        const double n = std::hypot(s.probes[q].x, s.probes[q].y) / a;
+                        std::complex<double> u = (after ? in1 : in0) * std::exp(i * ka * n) + (after ? out1 : out0) * std::exp(-i * ka * n);
+                        if (f == 2) u += std::exp(-0.5 * n);     // 1 つのモードで表せない
+                        if (f == 3 && after) u *= 1.5;             // 増える = 読み違い
+                        m[q * d.ports] = u * (after && pol == 0 && lattice == 0 ? ux : 1.0);
+                    }
+                    d.s.push_back(m);
+                }
+                const PhcBend b = phcBend(d, s.probes, a);
+                bool read = b.points.size() == 2 && b.dropped == 2;
+                for (const PhcBend::Point &q : b.points) read = read && near(q.reflection, 0.36, 1e-9) && near(q.transmission, 0.64, 1e-9);
+                check(read, "bend: reflection and transmission are read in spite of the reflecting ends");
+                if (!read) for (const PhcBend::Point &q : b.points) std::printf("  R %.4f T %.4f\n", q.reflection, q.transmission);
+                d.ports = 5;
+                check(phcBend(d, s.probes, a).points.isEmpty(), "bend: a result with other points is refused");
+            }
+        const auto error = [](auto change) { OpticalOpts q; q.phcFdtdBend = true; change(q); return phcScene(q).error; };
+        using E = PhcScene::Error;
+        check(error([](OpticalOpts &q) { q.phcFdtdSlab = true; }) == E::BendSlab && error([](OpticalOpts &q) { q.phcLineW = 1.1; }) == E::BendWidth
+              && error([](OpticalOpts &q) { q.phcFdtdLength = 8; }) == E::BendShort && error([](OpticalOpts &q) { q.phcFdtdLength = 10; }) == E::None, "bend: refused where it cannot be built");
+
+        QTemporaryDir dir;
+        Project p;
+        PhcFdtdPanel panel(&p);
+        auto *read = panel.findChild<QPushButton *>("phxBendRead");
+        auto *note = panel.findChild<QLabel *>("phxBendNote");
+        check(read->isHidden(), "bend panel: nothing to read for a straight waveguide");
+        panel.findChild<QComboBox *>("phxBend")->setCurrentIndex(1);
+        p.optical().phcFdtdLength = 10;
+        p.touch();
+        panel.build(false);
+        check(p.optical().phcFdtdBend && !read->isHidden() && p.save(dir.filePath("m.ofd")), "bend panel: the model is built");
+        Project again;
+        check(again.load(dir.filePath("m.ofd")) && matchesPhcScene(again, phcScene(p.optical())), "bend panel: the model survives save and load");
+        read->click();
+        check(note->text() == I18n::tr("phx_f_none") && !note->isHidden(), "bend panel: no result yet");
+        QFile f(dir.filePath("test.snp"));
+        if (f.open(QIODevice::WriteOnly)) {
+            f.write("# Hz S MA R 50\n");
+            for (int q = 0; q <= 100; ++q) {             // 反射 0.1、残りは透過。上ほどよく通る
+                f.write(QByteArray::number(p.general().f1min + (p.general().f1max - p.general().f1min) * q / 100, 'e', 6));
+                const double T = 0.5 + 0.004 * q;
+                for (const Probe &o : p.probes()) {
+                    const std::complex<double> i(0.0, 1.0), e = std::exp(i * 2.0 * pi * 0.3 * std::hypot(o.x, o.y) / a);
+                    const std::complex<double> u = o.y > 0.0 ? 0.5 * i * std::sqrt(T) / e : e + std::sqrt(0.1) / e;
+                    f.write(' ' + QByteArray::number(std::abs(u), 'e', 6) + ' ' + QByteArray::number(std::arg(u) * 180.0 / pi, 'e', 6));
+                }
+                f.write("\n");
+            }
+            f.close();
+        }
+        read->click();
+        const QString best = QString::number(2.99792458e17 / p.general().f1max, 'f', 1);
+        check(note->text().contains("90 %") && note->text().contains("10 %") && note->text().contains(best) && note->text().contains(I18n::tr("phx_bend_other").arg(75).section("75", 1, 1).left(10)), "bend panel: the best wavelength is reported");
+        if (!note->text().contains(best)) std::printf("  %s\n", note->text().toUtf8().constData());
+        p.optical().phcNBack = 3.3;
+        p.touch();
+        check(note->isHidden(), "bend panel: a new index drops the result");
+        read->click();
+        check(note->text() == I18n::tr("phx_f_shape"), "bend panel: objects built from other settings are noticed");
     }
 
     {   // 欠陥モードの画面
@@ -629,10 +733,11 @@ int main(int argc, char **argv)
         p.optical().phcFdtdSlab = true;
         p.optical().phcFdtdLength = 24;
         p.optical().phcFdtdRows = 4;
+        p.optical().phcFdtdBend = true;
         p.optical().phcFdtdCells = 16;
         saved(p, dir.path());
         Project r;
-        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476 && r.optical().phcFdtdSlab && r.optical().phcFdtdLength == 24 && r.optical().phcFdtdRows == 4 && r.optical().phcFdtdCells == 16, "indices survive save and load");
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476 && r.optical().phcFdtdSlab && r.optical().phcFdtdBend && r.optical().phcFdtdLength == 24 && r.optical().phcFdtdRows == 4 && r.optical().phcFdtdCells == 16, "indices survive save and load");
         OpticalTab tab(&p);
         check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>() && tab.findChild<PhcSlabPanel *>() && tab.findChild<PhcFdtdPanel *>(), "the panels are on the optical tab");
     }

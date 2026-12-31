@@ -6,11 +6,18 @@
 class QComboBox;
 class QLabel;
 class QPushButton;
+class QDateTime;
 class QSpinBox;
 
 namespace ofd {
 
 class Project;
+class MiniPlot;
+struct TouchstoneData;
+
+// 今の設定から作った入力を計算した結果 (作業ディレクトリの test.snp) を読む。
+// 使えなければ理由の文を返し、使えれば空の文字列
+QString readPhcResult(const Project &p, TouchstoneData *d, QDateTime *when);
 
 class PhcFdtdPanel : public QWidget {
     Q_OBJECT
@@ -20,15 +27,19 @@ public:
     void setCommit(std::function<void()> f) { m_commit = std::move(f); }
     // 今の形状などを置き換える。ask = 消える物があれば確認する
     void build(bool ask);
+    // 計算した結果から、曲がりの反射率と透過率を出す
+    void readBend();
 
 private:
     void refresh();
     Project *m_p;
     std::function<void()> m_commit;
-    QComboBox *m_kind, *m_pol;
+    QComboBox *m_kind, *m_pol, *m_bend;
     QSpinBox *m_length, *m_rows, *m_cells;
-    QPushButton *m_build;
-    QLabel *m_note, *m_status;
+    QPushButton *m_build, *m_read;
+    QLabel *m_note, *m_status, *m_bendNote;
+    MiniPlot *m_plot;
+    QString m_shape;                     // 図を出したときの設定。変わったら消す
 };
 
 } // namespace ofd
