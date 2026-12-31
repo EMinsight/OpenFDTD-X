@@ -17,6 +17,7 @@
 #include "TabHelpers.h"
 #include "PhcBandPanel.h"
 #include "PhcDefectPanel.h"
+#include "PhcGuidePanel.h"
 #include "WaveguideDevicePanel.h"
 
 #include <cstring>
@@ -1025,6 +1026,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     });
     sph->vbox()->addWidget(bands);
     sph->vbox()->addWidget(new PhcDefectPanel(m_p, sph));
+    sph->vbox()->addWidget(new PhcGuidePanel(m_p, sph));
     v->addWidget(sph);
 
     // ── 近接場/遠方場変換 (mode = NF2FF) ──────────────────────────────────
