@@ -7,6 +7,8 @@
 //
 // 残り (それより多い回数の反射と、壁で散乱した音) は、道筋の上に spacing_m おきに置いた点の
 // 止まった RIR を畳み込み、近い点へ重みを移していく (重みの二乗の和が 1)。この部分にドップラー効果は無い。
+//
+// 受音点の正面 (頭の向き) も動かせる。動く経路は音が届く瞬間の向きで、残りの響きは 30° おきの向きの RIR をつないで計算する。
 #pragma once
 #include <functional>
 #include <vector>
@@ -34,9 +36,11 @@ MotionCheck checkMotion(const ShoeboxRoom &room, const double receiver[3], const
 struct MovingConfig {
     SpatialRirConfig rir;         // 形式・頭・長さなど。maxOrder は反射全体の上限
     int    movingOrder;           // この回数までの反射を動かす
+    std::function<double(double)> facing;   // 時刻 [s] (0 以上、音が終わった後も) → 正面の方位 [°] (室の座標)。空なら rir.facing_deg のまま
+    bool   aimAtReceiver;         // 音源の指向性の軸を、いつも受音点へ向ける (source.aim は使わない)
     double spacing_m;             // 残りの響きを計算する点の間隔。多すぎれば広げる
-    int    maxPoints;
-    MovingConfig() : rir(), movingOrder(2), spacing_m(1.0), maxPoints(8) {}
+    int    maxPoints;             // 正面が動くときは、この 2 倍まで
+    MovingConfig() : rir(), movingOrder(2), facing(), aimAtReceiver(false), spacing_m(1.0), maxPoints(8) {}
 };
 constexpr std::size_t kMovingMaxSamples = 15000000;      // 48 kHz で 5 分あまり
 

@@ -691,7 +691,7 @@ const bool s_i18n = [] {
     I18n::reg("asrc_p3", "P3_back  (後方)", "P3_back (rear)");
     I18n::reg("asrc_p4", "P4_balcony (バルコニー)", "P4_balcony (balcony)");
     I18n::reg("asrc_outch", "出力チャネル", "Output channels");
-    I18n::reg("smot_row", "音源の動き", "Source motion");
+    I18n::reg("smot_row", "音源と頭の動き", "Source and head motion");
     I18n::reg("asrc_hrtf",
               "頭のモデル (HRTF)",
               "Head model (HRTF)");
@@ -3200,7 +3200,7 @@ void AcousticSourceTab::renderAuralWav()
         if (job.rirPath.isEmpty()) {
             const QString w = SpatialRirPanel::warnings(r.rir);
             if (!w.isEmpty()) text += QLatin1Char('\n') + w;
-            if (r.moving) text += QLatin1Char('\n') + SourceMotionBox::resultText(r.motion, r.tailPoints);
+            if (r.moving) text += QLatin1Char('\n') + SourceMotionBox::resultText(r.motion, r.tailPoints, bool(job.spatial.turn));
         }
         m_renderStatus->setText(text);
         if (m_p->operaAcoustic().auralizationOutputFile != job.outPath) {

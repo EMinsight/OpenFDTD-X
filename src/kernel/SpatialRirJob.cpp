@@ -224,7 +224,18 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool mo
         }
     }
     c.facing_deg = o.faceSource ? bearing_deg(job->receiver, job->sources[0].pos) : o.facing_deg;
-    if (moving) job->path = motionPath(o.motion, job->receiver, lo, c.facing_deg);
+    if (moving) {
+        job->path = motionPath(o.motion, job->receiver, lo, c.facing_deg);
+        job->facesListener = job->path && o.motion.facesListener;
+        if (o.motion.headTurns) {
+            const double front = c.facing_deg, wide = o.motion.turn_deg, w = 2.0 * M_PI / o.motion.turnPeriod_s;
+            job->turn = [=](double t) { return front + wide * std::sin(w * t); };
+            if (!job->path) {
+                const std::array<double, 3> at = { job->sources[0].pos[0], job->sources[0].pos[1], job->sources[0].pos[2] };
+                job->path = [at](double, double *p) { std::copy(at.begin(), at.end(), p); };
+            }
+        }
+    }
     return St::Ok;
 }
 
@@ -398,13 +409,35 @@ MovingRender runMovingSource(const SpatialRirJob &job, const std::vector<double>
         };
     };
     const auto failed = [&] { r.status = cancel && *cancel ? St::Cancelled : St::BadInput; return out; };
-    const double share = still.empty() ? 1.0 : 0.8;
+    c.facing = job.turn;
+    c.aimAtReceiver = job.facesListener;
+    // 頭が動けば、止まった音源も 1 台ずつ同じ計算をする
+    const double share = still.empty() ? 1.0 : job.turn ? 1.0 / double(job.sources.size()) : 0.8;
     AcousticResult<MovingAudio> m = renderMovingSource(job.room, job.sources[0], job.path, job.receiver, dry, c, part(0.0, share));
     if (!m.success()) return failed();
     out.moving = std::move(m.value());
     r.rir = out.moving.tail;
     r.rir.nearestMeters = out.moving.motion.nearest;
-    if (!still.empty()) {
+    const auto add = [&](const AudioBuffer &from) {
+        AudioBuffer &to = out.moving.audio;
+        const std::size_t n = std::max(to.sampleCount(), from.sampleCount());
+        for (std::size_t ch = 0; ch < to.channelCount(); ++ch) {
+            to.channels[ch].resize(n, 0.0);
+            for (std::size_t i = 0; i < from.sampleCount(); ++i) to.channels[ch][i] += from.channels[ch][i];
+        }
+    };
+    if (job.turn) {
+        c.aimAtReceiver = false;
+        for (std::size_t i = 0; i < still.size(); ++i) {
+            const IsmSource &s = still[i];
+            const AcousticResult<MovingAudio> h = renderMovingSource(job.room, s, [&s](double, double *p) { std::copy(s.pos, s.pos + 3, p); },
+                                                                     job.receiver, dry, c, part(share * double(i + 1), share));
+            if (!h.success()) return failed();
+            add(h.value().audio);
+            r.rir.shortened = r.rir.shortened || h.value().tail.shortened;
+            r.rir.nearestMeters = std::min(r.rir.nearestMeters, h.value().motion.nearest);
+        }
+    } else if (!still.empty()) {
         const AcousticResult<SpatialRir> h = renderSpatialRir(job.room, still, job.receiver, c.rir, part(share, 1.0 - share));
         if (!h.success()) return failed();
         AudioBuffer in;
@@ -412,13 +445,7 @@ MovingRender runMovingSource(const SpatialRirJob &job, const std::vector<double>
         in.channels.assign(1, dry);
         const AcousticResult<ConvolvedAudio> y = ConvolutionEngine().convolve(in, h.value().rir);
         if (!y.success()) return failed();
-        AudioBuffer &to = out.moving.audio;
-        const std::size_t n = std::max(to.sampleCount(), y.value().audio.sampleCount());
-        for (std::size_t ch = 0; ch < to.channelCount(); ++ch) {
-            to.channels[ch].resize(n, 0.0);
-            const std::vector<double> &add = y.value().audio.channels[ch];
-            for (std::size_t i = 0; i < add.size(); ++i) to.channels[ch][i] += add[i];
-        }
+        add(y.value().audio);
         r.rir.shortened = r.rir.shortened || h.value().shortened;
         r.rir.nearestMeters = std::min(r.rir.nearestMeters, h.value().nearestMeters);
     }

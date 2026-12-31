@@ -78,6 +78,7 @@ struct PhcGuide {
     bool odd = false;                     // 導波路の中心線に対して奇か (Ez か Hz)
     std::vector<double> freq;             // PhcWaveguide::k の各点での a/λ
     std::vector<bool>   guided;           // ギャップの中 (= 導波路に閉じ込められる) か
+    std::vector<std::vector<double>> wave;   // k ごとの場の係数 (PhcWaveguide::g の順。導波する点だけ。fields のとき)
 };
 struct PhcWaveguide {
     bool   valid = false;
@@ -86,10 +87,20 @@ struct PhcWaveguide {
     std::vector<double> lo[2], hi[2];     // その k で、結晶の中を進む波が居ない範囲
     std::vector<PhcGuide> guides;
     int    waves = 0;
+    std::vector<double> gx[2], gy[2];     // 場の係数が付く波 [1/a]。0 = 偶、1 = 奇
+    double height = 0.0, between = 0.0;   // セルの高さと、変えた列を挟む両側の列の中心線の間隔 [a]
 };
 // width: その列を挟む両側の列の間隔が、元の結晶の何倍か (0 より大きく 3 以下。1 = そのまま。1 列抜いて
 // width = 0.9 が文献の W0.9)。両側の結晶をそのままの形で寄せるか離す
-PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, double cutoff, int points, int threads = 1, double width = 1.0);
+PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, double cutoff, int points, int threads = 1, double width = 1.0,
+                          bool fields = false);
+// k の at 番目での場 (Ez か Hz)。−half〜+half [a] の正方形で、並びは PhcMode::field と同じ
+struct PhcGuideField {
+    std::vector<double> snapshot;         // ある瞬間の値。振幅の最大が 1
+    std::vector<double> amplitude;        // 振幅
+    double inside = 0.0;                  // |場|² のうち、両側の列の中心線の間にある割合
+};
+PhcGuideField phcGuideField(const PhcWaveguide &w, const PhcGuide &g, int at, int grid, double half = 3.0);
 // 円どうしが重ならない width の下限
 double phcMinWidth(const PhotonicCrystal &c, double rowROverA);
 // k の at 番目での群屈折率 c/(dω/dk)。負は波数と逆向きに進む。両端 (群速度 0) では 0 を返す

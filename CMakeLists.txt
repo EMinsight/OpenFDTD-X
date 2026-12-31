@@ -96,6 +96,8 @@ set(CORE_SOURCES
     src/core/AcousticPreflight.cpp
     src/core/AcousticPreflight.h
     # 直方体でない室 (ADR-0017) の埋め草の計算と内外判定
+    src/core/PhcScene.cpp
+    src/core/PhcScene.h
     src/core/RoomFill.cpp
     src/core/RoomFill.h
     # 三角形メッシュの室 (ADR-0019) の点検・部位分け・格子合わせ
@@ -706,6 +708,8 @@ set(GUI_SOURCES
     src/tabs/PhcBandPanel.h
     src/tabs/PhcDefectPanel.cpp
     src/tabs/PhcDefectPanel.h
+    src/tabs/PhcFdtdPanel.cpp
+    src/tabs/PhcFdtdPanel.h
     src/tabs/PhcGuidePanel.cpp
     src/tabs/PhcGuidePanel.h
     src/tabs/PhcSlabPanel.cpp
