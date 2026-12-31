@@ -215,9 +215,10 @@ const bool s_i18n = [] {
               "Added %2 boxes from %1 polygons (footprint %3 um2).");
     I18n::reg("gds_convert_slant",
               " ※ %1 個の多角形に斜辺がありました — 形は階段近似です "
-              "(面積は保存されます)。",
+              "(元の図形との面積の差 %2)。",
               " * %1 polygons had slanted edges - their shape is a staircase "
-              "approximation (the area is preserved).");
+              "approximation (area differs from the polygons by %2).");
+    I18n::reg("gds_area_tiny", "0.001 % 未満", "less than 0.001 %");
     I18n::reg("gds_convert_oversize",
               " ※ 取り込んだ範囲 (%1 × %2 µm) がチップサイズ (%3 × %4 µm) を"
               "超えています。",
@@ -804,8 +805,15 @@ void LayoutGDSTab::convertToGeometry()
                       .arg(res.polygons)
                       .arg(res.rects)
                       .arg(QString::number(res.totalArea_m2 * 1e12, 'f', 3));
-    if (res.nonManhattan > 0)
-        msg += I18n::tr("gds_convert_slant").arg(res.nonManhattan);
+    if (res.nonManhattan > 0) {
+        const double pct = res.polygonArea_m2 > 0.0
+            ? (res.totalArea_m2 / res.polygonArea_m2 - 1.0) * 100.0 : 0.0;
+        msg += I18n::tr("gds_convert_slant").arg(res.nonManhattan)
+                   .arg(std::fabs(pct) < 0.001
+                            ? I18n::tr("gds_area_tiny")
+                            : QStringLiteral("%1%2 %").arg(pct > 0 ? "+" : "")
+                                  .arg(pct, 0, 'f', 3));
+    }
     // チップサイズ (µm) に収まっているか
     bool okW = false, okH = false;
     const double cw = m_chipW->text().trimmed().toDouble(&okW);

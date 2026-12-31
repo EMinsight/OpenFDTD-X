@@ -256,6 +256,31 @@ static void testGds()
         }
         near(a, 143.995776, 1e-3, "gds tab: 1/0 only, not 1/10, becomes boxes");
     }
+    // 斜辺のある図形では、元の図形との面積の差を画面に出す。
+    // 元の面積 148.148712 は KLayout の測定値
+    check(tab.loadLayout(data("photonic/mzi.gds")), "gds tab: loads the MZI for the area");
+    QLineEdit *step = nullptr;
+    for (QLineEdit *e : tab.findChildren<QLineEdit *>())
+        if (e->toolTip() == I18n::tr("gds_slant_tip")) step = e;
+    check(step != nullptr, "gds tab: finds the step field");
+    for (const char *um : { "0.1", "0.05", "0" }) {
+        const int first = p.geometries().size();
+        if (step) step->setText(um);
+        for (QPushButton *b : tab.findChildren<QPushButton *>())
+            if (b->text() == I18n::tr("gds_convert")) b->click();
+        double sum = 0;
+        for (int i = first; i < p.geometries().size(); ++i) {
+            const Geometry &g = p.geometries()[i];
+            sum += (g.g[1] - g.g[0]) * (g.g[3] - g.g[2]) * 1e12;
+        }
+        const double pct = (sum / 148.148712 - 1) * 100;
+        const QString want = std::fabs(pct) < 0.001 ? I18n::tr("gds_area_tiny")
+            : QString::asprintf("%+.3f %%", pct);
+        bool shown = false;
+        for (QLabel *l : tab.findChildren<QLabel *>())
+            shown = shown || (l->text().contains(QStringLiteral("µm²")) && l->text().contains(want));
+        check(shown, QStringLiteral("gds tab: step %1 shows the area difference %2").arg(um, want));
+    }
     check(!tab.loadLayout(data("pcb/board.kicad_pcb")), "gds tab: refuses another format");
     // 切れたファイルは断り、前に読んだ内容での変換もさせない
     check(tab.loadLayout(data("photonic/mzi.gds")), "gds tab: loads the MZI");
