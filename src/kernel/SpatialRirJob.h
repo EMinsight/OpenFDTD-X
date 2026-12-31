@@ -36,7 +36,9 @@ struct SpatialRirJob {
     int    objects = 0;            // 計算に入らない室内の物の数
     int    number = 0;             // エラーになった音源・受音点の番号 (1 起点)。BadHead なら SofaProblem
     HeadChoice head;
-    acoustics::Trajectory path;    // 1 番目の音源の動き。空なら止まっている
+    acoustics::Trajectory path;    // 1 番目の音源の動き。空なら、音源も頭も止まっている
+    std::function<double(double)> turn;    // 時刻 [s] → 頭の正面の方位 [°]。空なら止まっている
+    bool   facesListener = false;  // 動く 1 番目の音源の指向性の軸を、いつも受音点へ
     double predictedRt[6] = { 0, 0, 0, 0, 0, 0 };   // 面の吸音率から Eyring の式 [s]
 };
 

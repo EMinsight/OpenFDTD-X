@@ -832,9 +832,13 @@ struct AcousticOpts {
             double radius_m = 0.3, period_s = 8.0, height_m = 0.0;     // Around・Swing。height は受音点からの高さ
             bool   clockwise = false;       // Around: 上から見て
             QVector<Point> points;          // Points: 時刻の順。間は直線
+            bool   facesListener = false;   // 音源の指向性の軸を、いつも受音点へ
+            bool   headTurns = false;       // 受音点の正面を左右に振る (音源が止まっていても)
+            double turn_deg = 45.0, turnPeriod_s = 4.0;                // 片側の角度、1 往復
             bool operator==(const Motion &o) const {
                 return kind == o.kind && radius_m == o.radius_m && period_s == o.period_s && height_m == o.height_m
-                    && clockwise == o.clockwise && points == o.points;
+                    && clockwise == o.clockwise && points == o.points && facesListener == o.facesListener
+                    && headTurns == o.headTurns && turn_deg == o.turn_deg && turnPeriod_s == o.turnPeriod_s;
             }
         };
         Motion motion;

@@ -39,9 +39,21 @@ void registerTexts()
     I18n::reg("smot_cw", "時計回り", "Clockwise");
     I18n::reg("smot_cw_tip", "上から見て", "Seen from above");
     I18n::reg("smot_note_front",
-              "正面から動き始めます。頭は動きません。「1 番目の音源を向く」のときの正面は、音源を置いた位置の方向です。",
-              "Starts at the front. The head stays still. With \"towards the first source\", the front is the direction of the "
+              "正面から動き始めます。「1 番目の音源を向く」のときの正面は、音源を置いた位置の方向です。",
+              "Starts at the front. With \"towards the first source\", the front is the direction of the "
               "source's own position.");
+    I18n::reg("smot_faces", "音源をいつも受音点に向ける", "Keep the source facing the receiver");
+    I18n::reg("smot_faces_tip", "指向性のある音源だけに効きます。外すと、音源の向きは動いても変わりません。",
+              "Matters only for a directional source. When off, the source keeps its own direction while it moves.");
+    I18n::reg("smot_turn", "頭を左右に振る", "Turn the head from side to side");
+    I18n::reg("smot_turn_tip", "正面から始めて、左、右の順に振ります。音源が止まっていても使えます。モノラルでは変わりません。",
+              "Starts at the front and turns left, then right. Works with a still source too. Makes no difference in mono.");
+    I18n::reg("smot_turn_angle", "片側", "Each side");
+    I18n::reg("smot_turn_period", "1 往復", "Period");
+    I18n::reg("smot_done_turn",
+              "頭の動き: 直接音と 2 回までの反射は、その瞬間の頭の向きで計算しました。残りの響きは、向きと位置の違う %1 通りの響きをつないだ近似です。",
+              "Head motion: the direct sound and up to two reflections use the direction of the head at each moment. The remaining "
+              "reverberation is an approximation that blends %1 responses for different directions and positions.");
     I18n::reg("smot_note_points",
               "1 行に 1 点、時刻 [s] と x y z [m] を書きます。間はまっすぐ動き、最後の点で止まります。",
               "One point per line: time [s] and x y z [m]. The source moves in straight lines and stops at the last point.");
@@ -103,22 +115,22 @@ SourceMotionBox::SourceMotionBox(Project *project, QWidget *parent) : QWidget(pa
     m_circle = new QWidget(this);
     auto *h = new QHBoxLayout(m_circle);
     h->setContentsMargins(0, 0, 0, 0);
-    const auto spin = [&](const char *name, const char *label, double lo, double hi, double step, const char *unit) {
-        h->addWidget(new QLabel(I18n::tr(label), m_circle));
-        auto *s = new QDoubleSpinBox(m_circle);
+    const auto spinIn = [&](QWidget *box, QHBoxLayout *row, const char *name, const char *label, double lo, double hi, double step, const char *unit) {
+        row->addWidget(new QLabel(I18n::tr(label), box));
+        auto *s = new QDoubleSpinBox(box);
         s->setObjectName(QString::fromLatin1(name));
         s->setDecimals(2);
         s->setRange(lo, hi);
         s->setSingleStep(step);
         s->setSuffix(QString::fromLatin1(unit));
         s->setKeyboardTracking(false);
-        h->addWidget(s);
+        row->addWidget(s);
         connect(s, &QDoubleSpinBox::valueChanged, this, [this] { apply(); });
         return s;
     };
-    m_radius = spin("motionRadius", "smot_radius", 0.01, 100.0, 0.05, " m");
-    m_period = spin("motionPeriod", "smot_period", 0.1, 3600.0, 1.0, " s");
-    m_height = spin("motionHeight", "smot_height", -100.0, 100.0, 0.05, " m");
+    m_radius = spinIn(m_circle, h, "motionRadius", "smot_radius", 0.01, 100.0, 0.05, " m");
+    m_period = spinIn(m_circle, h, "motionPeriod", "smot_period", 0.1, 3600.0, 1.0, " s");
+    m_height = spinIn(m_circle, h, "motionHeight", "smot_height", -100.0, 100.0, 0.05, " m");
     m_height->setToolTip(I18n::tr("smot_height_tip"));
     m_clockwise = new QCheckBox(I18n::tr("smot_cw"), m_circle);
     m_clockwise->setObjectName(QStringLiteral("motionClockwise"));
@@ -135,11 +147,31 @@ SourceMotionBox::SourceMotionBox(Project *project, QWidget *parent) : QWidget(pa
     connect(m_points, &QPlainTextEdit::textChanged, this, [this] { apply(); });
     v->addWidget(m_points);
 
+    m_faces = new QCheckBox(I18n::tr("smot_faces"), this);
+    m_faces->setObjectName(QStringLiteral("motionFaces"));
+    m_faces->setToolTip(I18n::tr("smot_faces_tip"));
+    connect(m_faces, &QCheckBox::toggled, this, [this] { apply(); });
+    v->addWidget(m_faces);
+
     m_note = new QLabel(this);
     m_note->setObjectName(QStringLiteral("motionNote"));
     m_note->setWordWrap(true);
     m_note->setStyleSheet(QStringLiteral("color:#7A7A7A; font-size:11px;"));
     v->addWidget(m_note);
+
+    auto *headRow = new QWidget(this);
+    auto *hr = new QHBoxLayout(headRow);
+    hr->setContentsMargins(0, 0, 0, 0);
+    m_turn = new QCheckBox(I18n::tr("smot_turn"), headRow);
+    m_turn->setObjectName(QStringLiteral("motionTurn"));
+    m_turn->setToolTip(I18n::tr("smot_turn_tip"));
+    connect(m_turn, &QCheckBox::toggled, this, [this] { apply(); });
+    hr->addWidget(m_turn);
+    m_turnAngle = spinIn(headRow, hr, "motionTurnAngle", "smot_turn_angle", 0.0, 180.0, 5.0, " deg");
+    m_turnPeriod = spinIn(headRow, hr, "motionTurnPeriod", "smot_turn_period", 0.5, 3600.0, 0.5, " s");
+    m_turnAngle->setSuffix(QStringLiteral("°"));
+    hr->addStretch(1);
+    v->addWidget(headRow);
     connect(m_kind, &QComboBox::currentIndexChanged, this, [this] { apply(); });
     connect(m_p, &Project::changed, this, [this] { refresh(); });
     connect(m_p, &Project::loaded, this, [this] { refresh(); });
@@ -151,6 +183,9 @@ void SourceMotionBox::show(int kind)
     m_circle->setVisible(kind == Motion::Around || kind == Motion::Swing);
     m_clockwise->setVisible(kind == Motion::Around);
     m_points->setVisible(kind == Motion::Points);
+    m_faces->setVisible(kind != Motion::Still);
+    m_turnAngle->setEnabled(m_turn->isChecked());
+    m_turnPeriod->setEnabled(m_turn->isChecked());
     m_note->setVisible(kind != Motion::Still);
     m_note->setText(kind != Motion::Points ? I18n::tr("smot_note_front")
                     : m_badLine > 0        ? I18n::tr("smot_line").arg(m_badLine) : I18n::tr("smot_note_points"));
@@ -166,6 +201,10 @@ void SourceMotionBox::refresh()
     m_period->setValue(m.period_s);
     m_height->setValue(m.height_m);
     m_clockwise->setChecked(m.clockwise);
+    m_faces->setChecked(m.facesListener);
+    m_turn->setChecked(m.headTurns);
+    m_turnAngle->setValue(m.turn_deg);
+    m_turnPeriod->setValue(m.turnPeriod_s);
     // 打ちかけの行を消さないよう、点が変わったときだけ書き直す
     QVector<Motion::Point> now;
     if (parse(m_points->toPlainText(), &now) == 0 ? !(now == m.points) : m_badLine == 0) {
@@ -190,6 +229,10 @@ void SourceMotionBox::apply()
     take(m_period, &to.period_s);
     take(m_height, &to.height_m);
     to.clockwise = m_clockwise->isChecked();
+    to.facesListener = m_faces->isChecked();
+    to.headTurns = m_turn->isChecked();
+    take(m_turnAngle, &to.turn_deg);
+    take(m_turnPeriod, &to.turnPeriod_s);
     QVector<Motion::Point> read;
     m_badLine = parse(m_points->toPlainText(), &read);
     if (m_badLine == 0) to.points = read;
@@ -220,9 +263,11 @@ QString SourceMotionBox::problemText(const acoustics::MotionCheck &m)
     return QString();
 }
 
-QString SourceMotionBox::resultText(const acoustics::MotionCheck &m, int tailPoints)
+QString SourceMotionBox::resultText(const acoustics::MotionCheck &m, int tailPoints, bool headTurns)
 {
-    return I18n::tr("smot_done").arg(QString::number(100.0 * m.nearest, 'f', 1), QString::number(m.fastest, 'f', 2)).arg(tailPoints);
+    const QString head = headTurns ? I18n::tr("smot_done_turn").arg(tailPoints) : QString();
+    if (headTurns && m.fastest <= 0.0) return head;
+    return (headTurns ? head + QLatin1Char('\n') : QString()) + I18n::tr("smot_done").arg(QString::number(100.0 * m.nearest, 'f', 1), QString::number(m.fastest, 'f', 2)).arg(tailPoints);
 }
 
 } // namespace ofd
