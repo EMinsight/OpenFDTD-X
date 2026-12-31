@@ -14,6 +14,7 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QFile>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTableWidget>
@@ -123,6 +124,72 @@ static void testRating()
     t->item(0, 7)->setText("x");
     check(res->text() == I18n::tr("imr_missing").arg("250") && !use->isEnabled(), "panel: the missing band is named");
     check(!panel->loadFile(file("nothing\n")) && t->item(0, 8)->text() == "60", "panel: an unreadable file changes nothing");
+    t->item(0, 7)->setText("60");
+
+    // 床仕上げと天井。平らな 60 dB は Ln,w 66 (上で手計算)。ΔL も ΔLd も平らなら、その分だけ下がる
+    auto *after = panel->findChild<QLabel *>("imrAfter");
+    const QString flat66 = res->text();
+    check(after->text().isEmpty(), "after: nothing without reductions");
+    const auto fill = [](const char *x) { QStringList c; for (int b = 0; b < 19; ++b) c << x; return c; };
+    panel->setLevels(fill("12"), ImpactRatingPanel::Covering);
+    const auto want = [](int lnw, int iic, int fall) {
+        return I18n::tr("imr_after") + I18n::tr("imr_res").arg(lnw).arg(-9).arg(iic) + I18n::tr("imr_res50").arg(-8)
+               + I18n::tr(fall < 0 ? "imr_after_worse" : "imr_after_gain").arg(std::abs(fall)) + I18n::tr("imr_after_flank");
+    };
+    check(after->text() == want(54, 52, 12), "after: the covering");
+    panel->setLevels(fill("5"), ImpactRatingPanel::Ceiling);
+    check(after->text() == want(49, 57, 17), "after: the covering and the ceiling");
+    panel->setLevels(fill(""), ImpactRatingPanel::Covering);
+    panel->setLevels(fill("-3"), ImpactRatingPanel::Ceiling);
+    check(after->text() == want(69, 37, -3), "after: a ceiling that makes it worse");
+    check(res->text() == flat66, "after: the measured result stays");
+    t->item(2, 9)->setText("");
+    check(after->text() == I18n::tr("imr_after_missing").arg("400"), "after: a band without a reduction is named, not taken as 0");
+    t->item(2, 9)->setText("-3");
+    t->item(2, 0)->setText("");
+    check(!after->text().contains("50-2500") && after->text().contains("69"), "after: no CI from 50 Hz without the low bands");
+    panel->setLevels(fill(""), ImpactRatingPanel::Ceiling);
+
+    // 読み込みと保存
+    check(panel->loadFile(file(rows), ImpactRatingPanel::Ceiling) && t->item(2, 5)->text() == "60" && t->item(0, 5)->text() == "60"
+              && t->item(1, 5)->text().isEmpty(), "after: a file goes to the chosen row only");
+    const QJsonObject floor = p.acoustic().soundproof.value("floor").toObject();
+    check(floor.contains("ceiling_dB") && !floor.contains("covering_dB"), "after: the ceiling row is saved, the empty one is not");
+    Project q;
+    SoundproofTab tab2(&q);
+    q.acoustic().soundproof = p.acoustic().soundproof;
+    emit q.loaded();
+    check(tab2.findChild<ImpactRatingPanel *>()->levels(ImpactRatingPanel::Ceiling) == panel->levels(ImpactRatingPanel::Ceiling),
+          "after: the ceiling row comes back");
+    // 読めない値は、ほかの行を直しても残る
+    q.acoustic().soundproof = { { "floor", QJsonObject{ { "ceiling_dB", 7 } } } };
+    emit q.loaded();
+    tab2.findChild<QTableWidget *>("imrLevels")->item(0, 4)->setText("61");
+    check(q.acoustic().soundproof.value("floor").toObject().value("ceiling_dB") == QJsonValue(7), "after: an unreadable row is kept");
+}
+
+// 天井と衝撃源の選択
+static void testChoices()
+{
+    Project p;
+    SoundproofTab tab(&p);
+    QComboBox *ceil = nullptr, *src = nullptr;
+    for (QComboBox *c : tab.findChildren<QComboBox *>()) {
+        if (c->itemText(0) == I18n::tr("sp_ceil_direct")) ceil = c;
+        if (c->itemText(0) == I18n::tr("sp_imp_tap")) src = c;
+    }
+    const auto shows = [&](const QString &part) {
+        for (QLabel *l : tab.findChildren<QLabel *>()) if (l->text().contains(part)) return true;
+        return false;
+    };
+    check(ceil && src && shows("Ln,w = 50.2 dB") && !shows(I18n::tr("sp_floor_no_ceil")), "choices: the default is as before");
+    ceil->setCurrentIndex(1);
+    check(shows("Ln,w = 50.2 dB") && shows(I18n::tr("sp_floor_no_ceil")), "choices: a ceiling is said to be left out");
+    src->setCurrentIndex(1);
+    check(!shows("Ln,w = 50.2 dB") && shows(I18n::tr("sp_floor_other_src").arg(I18n::tr("sp_imp_ball"))),
+          "choices: no Ln,w for a rubber ball");
+    src->setCurrentIndex(0);
+    check(shows("Ln,w = 50.2 dB"), "choices: back to the tapping machine");
 }
 
 int main(int argc, char **argv)
@@ -130,6 +197,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     testTab();
     testRating();
+    testChoices();
     std::printf("impact_sound: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

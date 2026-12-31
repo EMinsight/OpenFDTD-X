@@ -3,8 +3,8 @@
 //   間仕切壁 (Airborne)  — 壁構成テーブル → 質量則/コインシデンスの R(f)
 //                          + Rw/STC/C/Ctr/DnT,w (ISO 717-1 / ASTM E413)
 //   外壁・窓 (Facade)    — 複合 R と室内 Lp2 = Lp1 − R + 10log10(S/A)
-//   床衝撃音 (Impact)    — 素床 Ln,w − ΔLw のみ計算 (EN 12354-2 の予測は未実装、
-//                          IIC / JIS 等級はスペクトルが要るため未計算)
+//   床衝撃音 (Impact)    — 素床 Ln,w − ΔLw。帯域ごとの測定値と低減量があれば、施工後の
+//                          Ln,w・CI・IIC (ImpactRatingPanel)。JIS 等級は未計算
 //   側路伝搬 (Flanking)  — Dd/Ff/Df/Fd 経路合成 R'w (経路別 R は入力値)
 //   ダクト・配管音       — ASHRAE の減衰式 → 帯域別 Lp → dB(A) / NC
 //   設備機器囲い         — 挿入損失 IL = R_eff − 10log10(S/A_in) (ISO 11546)

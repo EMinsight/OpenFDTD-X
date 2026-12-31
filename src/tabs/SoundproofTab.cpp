@@ -400,11 +400,21 @@ const bool s_i18n = [] {
     I18n::reg("sp_floor_bare_u", "dB — 実測値 / 公表値 (空欄可)",
               "dB — measured or published value (may be left empty)");
     I18n::reg("sp_floor_unwired",
-              "天井・衝撃源の選択は計算に反映されません。床下地は、素床の Ln,w を"
-              "空欄にしたとき RC スラブの予測 (EN 12354-2 附属書 B) に使います。",
-              "The ceiling and impact-source selections are not used. The "
-              "structural floor is used to predict an RC slab's value "
+              "床下地は、素床の Ln,w を空欄にしたとき RC スラブの予測 "
+              "(EN 12354-2 附属書 B) に使います。",
+              "The structural floor is used to predict an RC slab's value "
               "(EN 12354-2 Annex B) when the bare-floor Ln,w is left empty.");
+    I18n::reg("sp_floor_no_ceil",
+              "天井の効果は入っていません。天井の低減量は種類だけでは決まらないので、"
+              "下の「測定値から求める」の表に、製品の帯域ごとの ΔLd を入れてください。",
+              "The effect of the ceiling is not included. It cannot be derived from "
+              "the type alone: enter the product's ΔLd per band in the table under "
+              "\"From measured levels\" below.");
+    I18n::reg("sp_floor_other_src",
+              "Ln,w はタッピングマシンで測る量なので、「%1」では求められません。"
+              "計算するにはタッピングマシンを選んでください。",
+              "Ln,w is defined for the tapping machine and cannot be given for "
+              "\"%1\". Select the tapping machine to compute it.");
     I18n::reg("sp_impact_section", "衝撃音発生源", "Impact source");
     I18n::reg("sp_impact_std", "標準源", "Standard source");
     I18n::reg("sp_imp_tap", "タッピングマシン", "Tapping machine");
@@ -440,11 +450,12 @@ const bool s_i18n = [] {
               "higher depending on the flanking walls' mass).");
     I18n::reg("sp_floor_iic_none",
               "仕上げを替えたあとの IIC と JIS A 1419-2 の等級は、単一数値からは"
-              "決められません。測定値があれば、下の欄で Ln,w・CI・IIC を求められます "
-              "(JIS の等級は未計算)。",
+              "決められません。帯域ごとの測定値と低減量があれば、下の欄で施工した後の "
+              "Ln,w・CI・IIC を求められます (JIS の等級は未計算)。",
               "The IIC and the JIS A 1419-2 grade with another covering cannot be "
-              "derived from a single number. With measured levels, the section "
-              "below gives Ln,w, CI and IIC (the JIS grade is not computed).");
+              "derived from a single number. With the measured levels and the "
+              "reductions per band, the section below gives Ln,w, CI and IIC after "
+              "fitting (the JIS grade is not computed).");
     I18n::reg("sp_impact_measured", "測定値から求める", "From measured levels");
     I18n::reg("sp_jis_grade", "JIS 等級:", "JIS grade:");
     // 側路伝搬
@@ -1992,7 +2003,14 @@ QWidget *SoundproofTab::buildFloorPage()
 
     // 床下地の RC スラブの厚さ [mm] (コンボの順)。木造は式の対象外なので 0
     static const double kSlab_mm[3] = { 150.0, 200.0, 0.0 };
-    auto recompute = [fin, base, bareEdit, lnwBadge, calcLbl]() {
+    auto recompute = [fin, base, ceil, src, bareEdit, lnwBadge, calcLbl]() {
+        if (src->currentIndex() > 0) {
+            lnwBadge->setText(I18n::tr("sp_floor_lnw_none"));
+            calcLbl->setText(I18n::tr("sp_floor_other_src").arg(src->currentText()));
+            return;
+        }
+        const QString noCeil = ceil->currentIndex() > 0
+            ? QLatin1Char('\n') + I18n::tr("sp_floor_no_ceil") : QString();
         bool okBare = false;
         const double bare = bareEdit->text().toDouble(&okBare);
         const double dLw = kDeltaLw[fin->currentIndex()];
@@ -2008,7 +2026,7 @@ QWidget *SoundproofTab::buildFloorPage()
                 calcLbl->setText(I18n::tr("sp_floor_pred_fmt")
                                      .arg(QString::number(bf.lnEqW_dB, 'f', 1),
                                           QString::number(dLw, 'f', 0),
-                                          QString::number(m, 'f', 0)));
+                                          QString::number(m, 'f', 0)) + noCeil);
                 return;
             }
             lnwBadge->setText(I18n::tr("sp_floor_lnw_none"));
@@ -2020,14 +2038,15 @@ QWidget *SoundproofTab::buildFloorPage()
                               .arg(QString::number(lnw, 'f', 1)));
         calcLbl->setText(I18n::tr("sp_floor_calc_fmt")
                              .arg(QString::number(bare, 'f', 1),
-                                  QString::number(dLw, 'f', 0)));
+                                  QString::number(dLw, 'f', 0)) + noCeil);
     };
     connect(bareEdit, &QLineEdit::textChanged, this,
             [recompute](const QString &) { recompute(); });
     connect(base, &QComboBox::currentIndexChanged, this,
             [recompute](int) { recompute(); });
-    connect(fin, &QComboBox::currentIndexChanged, this,
-            [recompute](int) { recompute(); });
+    for (QComboBox *c : { fin, ceil, src })
+        connect(c, &QComboBox::currentIndexChanged, this,
+                [recompute](int) { recompute(); });
     recompute();
 
     auto *sm = new SectionBox(I18n::tr("sp_impact_measured"), page);
@@ -2042,17 +2061,23 @@ QWidget *SoundproofTab::buildFloorPage()
     m_saved->add("floor.ceiling", ceil, { "direct", "suspended", "damped" });
     m_saved->add("floor.bare_lnw_dB", bareEdit);
     m_saved->add("floor.source", src, { "tapping", "ball", "tire", "footsteps", "drop" });
-    m_saved->add("floor.measured_dB", [rating] { return QJsonValue(QJsonArray::fromStringList(rating->levels())); },
-                 [rating](const QJsonValue &j) {
-        QStringList cells;
-        for (const QJsonValue &x : j.toArray()) {
-            if (!x.isString()) return false;
-            cells << x.toString();
-        }
-        return rating->setLevels(cells);
-    });
-    connect(rating, &ImpactRatingPanel::edited, this,
-            [this] { m_saved->edited(QStringLiteral("floor.measured_dB")); });
+    static const struct { const char *key; ImpactRatingPanel::Row row; } kRows[] = {
+        { "floor.measured_dB", ImpactRatingPanel::Measured },
+        { "floor.covering_dB", ImpactRatingPanel::Covering },
+        { "floor.ceiling_dB", ImpactRatingPanel::Ceiling } };
+    for (const auto &k : kRows) {
+        m_saved->add(k.key, [rating, row = k.row] { return QJsonValue(QJsonArray::fromStringList(rating->levels(row))); },
+                     [rating, row = k.row](const QJsonValue &j) {
+            QStringList cells;
+            for (const QJsonValue &x : j.toArray()) {
+                if (!x.isString()) return false;
+                cells << x.toString();
+            }
+            return rating->setLevels(cells, row);
+        });
+        connect(rating, &ImpactRatingPanel::edited, this,
+                [this, key = QString::fromLatin1(k.key), row = k.row](int changed) { if (changed == row) m_saved->edited(key); });
+    }
 
     v->addStretch(1);
     return page;

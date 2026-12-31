@@ -137,7 +137,7 @@ private:
     QDoubleSpinBox *m_bottomC, *m_bottomRho;
     QDoubleSpinBox *m_bottomAlpha;        // 吸収係数 α [dB/λ] (.ofdx
                                           // bottom_alpha_db_lambda → BellhopIO)
-    QDoubleSpinBox *m_sonarFreq, *m_sonarSL, *m_rangeMax;
+    QDoubleSpinBox *m_sonarFreq, *m_srcDepth, *m_sonarSL, *m_rangeMax;
 
     // ── モック (tabs.jsx UnderwaterTab) 追加分 ────────────────────────────
     // Project に対応フィールドが無いものはローカル状態 (既定値はモックのまま)。
@@ -182,6 +182,8 @@ private:
     ReceptionPanel *m_reception = nullptr;   // 受信波形 (到達 → 波形 → WAV)
 
     QLabel         *m_c0;                 // 基準音速 c₀ (計算値)
+    void            updateChannel();
+    QString         channelText() const;
     QLabel         *m_sofarHint;          // → SOFARチャネル深度 ~1200m
     QLabel         *m_surfNote = nullptr; // σ = Hs/4 の導出 (海面の節)
     QLabel         *m_beamNote = nullptr; // 射出角の扇 (ソナーの節)

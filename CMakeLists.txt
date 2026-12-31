@@ -203,6 +203,8 @@ set(CORE_SOURCES
     src/core/FlankingTransmission.h
     src/core/ImpactSound.cpp
     src/core/ImpactSound.h
+    src/core/SoundChannel.cpp
+    src/core/SoundChannel.h
 
     # 伝送線路の準 TEM 解析 (閉形式の Z0 / eps_eff / γ / S パラメータ) —
     # Qt 非依存。TransmissionLineTab の計算実体で、selftest から厳密解
@@ -1725,6 +1727,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.impact_sound COMMAND ofdx_test_impact_sound)
     if(UNIX)
         set_tests_properties(acoustics.impact_sound PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # SOFAR チャネル (core/SoundChannel) — 折り返しの角度・深さ、臨界深度
+    qt_add_executable(ofdx_test_sound_channel tests/test_sound_channel.cpp)
+    target_include_directories(ofdx_test_sound_channel PRIVATE src)
+    target_link_libraries(ofdx_test_sound_channel PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_sound_channel PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.sound_channel COMMAND ofdx_test_sound_channel)
+    if(UNIX)
+        set_tests_properties(underwater.sound_channel PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
