@@ -47,7 +47,12 @@ tools/update-and-build.sh --setup-mpi        # MPI が無ければ導入する
 powershell -ExecutionPolicy Bypass -File tools\update-and-build.ps1
 ... -Configs cpu ; ... -Clone -Tests          # 同上
 ... -SetupMpi                                 # MS-MPI を管理者権限なしで用意する
+... -SetupVcpkg                               # HDF5 と Eigen3 を vcpkg で用意する
 ```
+
+Windows では、直下の `update-and-build.cmd` をダブルクリックしてもよい (無いリポジトリの取得とテストまで行う)。
+OpenFDTD / OpenRCWA / OpenBPM のビルドには HDF5 (後の 2 つは Eigen3 も) が要る。無いと configure で失敗するので、
+初めての PC では `update-and-build.cmd -SetupVcpkg` を一度実行する。
 
 `--setup-mpi` / `-SetupMpi` は MPI が無いときだけ動く。**Windows は管理者権限が
 要らない** — 公式インストーラの代わりに conda-forge の同じバイナリを
