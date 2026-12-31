@@ -9,10 +9,12 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSlider;
 class QThread;
 
 namespace ofd {
 
+class FieldHeatmap;
 class MiniPlot;
 class Project;
 
@@ -34,15 +36,24 @@ private:
     void refresh();
     void show_();
     void showPlot();
+    void showModes();                    // 選べるモードを偏光に合わせる
+    void showField();
+    int  at() const;                     // 選んだ点 (PhcWaveguide::k の添字。無ければ -1)
     Project *m_p;
     QLineEdit *m_radius, *m_width;
     QPushButton *m_run, *m_save;
     QLabel *m_status;
     QComboBox *m_pol;
     MiniPlot *m_plot;
+    QWidget *m_fieldBox;
+    QComboBox *m_mode, *m_what;
+    QSlider *m_k;
+    QLabel *m_point;
+    FieldHeatmap *m_map;
     QString m_note;
     QThread *m_thread = nullptr;
     std::unique_ptr<Result> m_result;
+    const Result *m_shown = nullptr;     // モードの一覧に出している結果
 };
 
 } // namespace ofd
