@@ -30,6 +30,7 @@ class QTabWidget;
 
 namespace ofd {
 
+class SourceMotionBox;
 class Project;
 class MiniPlot;
 
@@ -248,6 +249,7 @@ private:
     QComboBox    *m_convRecv = nullptr;   // RIR の WAV か、計算する観測点
     QString       m_convRir;              // 前に見た operaAcoustic().rirPath
     QComboBox    *m_outChannels = nullptr, *m_headModel = nullptr, *m_renderBits = nullptr;
+    SourceMotionBox *m_motion = nullptr;
     QLineEdit    *m_renderFile = nullptr;
     QPushButton  *m_renderBtn = nullptr;
     QLabel       *m_renderStatus = nullptr;

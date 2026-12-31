@@ -781,10 +781,12 @@ set(GUI_SOURCES
     src/tabs/SeatSpatialPanel.h
     src/tabs/RirSummaryPanel.cpp
     src/tabs/SpatialRirPanel.cpp
+    src/tabs/SourceMotionBox.cpp
     src/tabs/SpeakerSystemPanel.cpp
     src/tabs/SpeakerSystemPanel.h
     src/tabs/RirSummaryPanel.h
     src/tabs/SpatialRirPanel.h
+    src/tabs/SourceMotionBox.h
     src/tabs/AuralRender.cpp
     src/tabs/RirPhase.cpp
     src/tabs/AbxPanel.cpp
@@ -997,6 +999,7 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/SphericalHead.cpp
     src/acoustics/core/MeasuredHead.cpp
     src/acoustics/core/SpatialRir.cpp
+    src/acoustics/core/MovingSource.cpp
     # スピーカーの指向性 (水平・垂直の測定値と公称の指向角)
     src/acoustics/core/SpeakerPolar.cpp
     # 射線の到達から受信波形を作る (水中音響)
@@ -1092,6 +1095,7 @@ if(BUILD_TESTS)
         clipping
         convolution
         measured_head
+        moving_source
         direct_sound
         estimator
         fft

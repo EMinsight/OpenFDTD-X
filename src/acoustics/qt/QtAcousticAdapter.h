@@ -205,6 +205,11 @@ public:
                     double *outSampleRate = nullptr,
                     RirResampleNote *outResample = nullptr,
                     acoustics::WavSampleFormat format = acoustics::WavSampleFormat::Float32);
+
+    // 出来上がった音 (info も埋めたもの) を書き出す。gainMode 1 なら rendered の値に推奨ゲインを掛ける
+    static acoustics::AcousticResult<acoustics::ConvolutionInfo>
+    writeRendered(acoustics::ConvolvedAudio *rendered, const QString &outputPath,
+                  int gainMode, acoustics::WavSampleFormat format);
 };
 
 } // namespace ofd
