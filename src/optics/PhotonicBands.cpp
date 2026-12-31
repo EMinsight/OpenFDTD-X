@@ -745,7 +745,8 @@ double phcMinWidth(const PhotonicCrystal &c, double rowROverA)
     return std::max(facing, std::sqrt(reach * reach - skew * skew) / pitch);
 }
 
-PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, double cutoff, int points, int threads, double width)
+PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, double cutoff, int points, int threads, double width,
+                          bool fields)
 {
     PhcWaveguide out;
     if (!usable(c, rowROverA, rows, cutoff) || points < 3 || !(width > 0.0 && width <= 3.0)
@@ -754,6 +755,8 @@ PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, 
     SuperCell cell(c.lattice, 1, rows, cutoff, width);
     out.waves = cell.count;
     out.valid = true;
+    out.height = rowPitch(c.lattice) * rows * cell.stretch;
+    out.between = 2.0 * width * rowPitch(c.lattice);
     for (int k = 0; k < points; ++k) out.k.push_back(0.5 * k / (points - 1));
     if (!out.gap[0].below && !out.gap[1].below) return out;
     if (!cell.build(c, rowROverA, cutoff, out.gap[1].below > 0, threads)) { out.valid = false; return out; }
@@ -813,6 +816,86 @@ PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, 
             }
             if (any) out.guides.push_back(std::move(g));
         }
+    }
+    if (!fields) return out;
+    for (int odd = 0; odd < 2; ++odd)
+        for (int a : cell.f.member[2 * odd]) {
+            out.gx[odd].push_back(cell.f.rep[size_t(a)].g.x);
+            out.gy[odd].push_back(cell.f.rep[size_t(a)].g.y);
+        }
+    for (PhcGuide &g : out.guides) g.wave.resize(size_t(points));
+    parallel(int(out.guides.size()) * points, threads, [&](int job) {
+        PhcGuide &g = out.guides[size_t(job / points)];
+        const size_t k = size_t(job % points);
+        if (!g.guided[k]) return;
+        const int set = g.odd ? 2 : 0;
+        const size_t n = cell.size(set);
+        const double kx = 2.0 * kPi * out.k[k], w = 2.0 * kPi * g.freq[k];
+        Matrix m = cell.matrix(g.e, set, kx);
+        std::vector<double> x(n);
+        for (size_t i = 0; i < n; ++i) x[i] = 1.0 / (1.0 + double(i % 7));
+        solveShifted(m, w * w, x);
+        if (g.e) {                                              // E = η |K| F / ω²
+            std::vector<double> y(n, 0.0);
+            for (size_t a = 0; a < n; ++a)
+                for (size_t b = 0; b < n; ++b) y[a] += cell.eta[set][a * n + b] * cell.length(set, b, kx) * x[b];
+            x = y;
+        }
+        for (size_t a = 0; a < n; ++a) x[a] *= cell.f.rep[size_t(cell.f.member[set][a])].norm;
+        g.wave[k] = std::move(x);
+    });
+    return out;
+}
+
+PhcGuideField phcGuideField(const PhcWaveguide &w, const PhcGuide &g, int at, int grid, double half)
+{
+    PhcGuideField out;
+    if (at < 0 || size_t(at) >= g.wave.size() || g.wave[size_t(at)].empty() || grid < 2) return out;
+    const std::vector<double> &c = g.wave[size_t(at)], &gx = w.gx[g.odd], &gy = w.gy[g.odd];
+    // x 方向の波数はごく少ないので、y ごとに先にまとめる
+    std::map<long, std::vector<size_t>> columns;
+    for (size_t a = 0; a < c.size(); ++a) columns[std::lround(gx[a] / (2.0 * kPi))].push_back(a);
+    const auto collect = [&](double y) {
+        std::vector<std::pair<double, double>> f;               // x 方向の波数と係数
+        for (const auto &[i, list] : columns) {
+            double v = 0.0;
+            for (size_t a : list) v += c[a] * (g.odd ? std::sin(gy[a] * y) : std::cos(gy[a] * y));
+            f.push_back({ 2.0 * kPi * (w.k[size_t(at)] + double(i)), v });
+        }
+        return f;
+    };
+    // 列に沿った 1 周期の |場|² の平均は、係数の 2 乗の和
+    const auto power = [&](double to) {
+        const int n = 200;
+        double sum = 0.0;
+        for (int j = 0; j < n; ++j)
+            for (const auto &q : collect((j + 0.5) * to / n)) sum += q.second * q.second;
+        return sum * to / n;
+    };
+    out.inside = power(0.5 * w.between) / power(0.5 * w.height);
+    const size_t n = size_t(grid);
+    std::vector<double> re(n * n), im(n * n);
+    double top = 0.0, sumRe = 0.0, sumIm = 0.0;
+    for (size_t j = 0; j < n; ++j) {
+        const auto f = collect(-half + 2.0 * half * double(j) / double(n - 1));
+        for (size_t i = 0; i < n; ++i) {
+            const double x = -half + 2.0 * half * double(i) / double(n - 1);
+            double r = 0.0, m = 0.0;
+            for (const auto &q : f) { r += q.second * std::cos(q.first * x); m += q.second * std::sin(q.first * x); }
+            re[j * n + i] = r;
+            im[j * n + i] = m;
+            top = std::max(top, std::hypot(r, m));
+            sumRe += r * r;
+            sumIm += m * m;
+        }
+    }
+    if (!(top > 0.0)) return {};
+    // ゾーンの端では定在波になり、実部か虚部のどちらかが 0 になるので、大きいほうの瞬間を出す
+    out.snapshot = sumRe >= sumIm ? re : im;
+    out.amplitude.resize(n * n);
+    for (size_t q = 0; q < n * n; ++q) {
+        out.snapshot[q] /= top;
+        out.amplitude[q] = std::hypot(re[q], im[q]) / top;
     }
     return out;
 }

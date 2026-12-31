@@ -3,6 +3,7 @@
 #include "../core/Project.h"
 #include "../I18n.h"
 #include "../optics/PhotonicBands.h"
+#include "../widgets/FieldHeatmap.h"
 #include "../widgets/MiniPlot.h"
 #include "Worker.h"
 
@@ -14,6 +15,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QTextStream>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -64,12 +66,23 @@ static const bool s_keys = [] {
     I18n::reg("phg_y", "周波数 a/λ", "frequency a/λ");
     I18n::reg("phg_edge", "結晶の中を進む波との境", "edge of the waves in the crystal");
     I18n::reg("phg_light", "板の上下の光の線 (n = %1)", "light line outside the slab (n = %1)");
+    I18n::reg("phg_pick", "%1. %2モード", "%1. %2 mode");
+    I18n::reg("phg_snapshot", "ある瞬間の値", "Value at one instant");
+    I18n::reg("phg_amplitude", "振幅", "Amplitude");
+    I18n::reg("phg_kslider", "波数", "Wavenumber");
+    I18n::reg("phg_point", "ka/2π = %1、λ = %2 nm、%3。%4 の 2 乗の %5 % が、両側の列の中心線の間にあります。",
+              "ka/2π = %1, λ = %2 nm, %3. %5 % of the square of %4 lies between the centre lines of the rows on either side.");
+    I18n::reg("phg_ng_at", "群屈折率 %1", "group index %1");
+    I18n::reg("phg_ng_stop", "群速度 0", "zero group velocity");
+    I18n::reg("phg_map", "%1 の分布 (6a × 6a。導波路は横向き。線は円の縁)", "%1 (6a × 6a; the guide runs horizontally; the lines are the edges of the circles)");
+    I18n::reg("phg_selected", "下の図の点", "point shown below");
     I18n::reg("phg_write", "書き込めません: %1", "Cannot write: %1");
     return true;
 }();
 
 namespace {
-const int kPoints = 41;
+const int kPoints = 41, kGrid = 121;
+const double kHalf = 3.0;
 QString num(double v, int digits) { return QString::number(v, 'f', digits); }
 }
 
@@ -147,13 +160,55 @@ PhcGuidePanel::PhcGuidePanel(Project *project, QWidget *parent) : QWidget(parent
     m_pol = new QComboBox(this);
     m_pol->setObjectName("phgPol");
     m_pol->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    connect(m_pol, &QComboBox::currentIndexChanged, this, &PhcGuidePanel::showPlot);
+    connect(m_pol, &QComboBox::currentIndexChanged, this, &PhcGuidePanel::showModes);
     pick->addWidget(m_pol);
     pick->addStretch(1);
     v->addLayout(pick);
     m_plot = new MiniPlot(this);
     m_plot->setMinimumHeight(300);
     v->addWidget(m_plot);
+    m_fieldBox = new QWidget(this);
+    auto *fv = new QVBoxLayout(m_fieldBox);
+    fv->setContentsMargins(0, 0, 0, 0);
+    auto *choose = new QHBoxLayout;
+    m_mode = new QComboBox(m_fieldBox);
+    m_mode->setObjectName("phgMode");
+    m_mode->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    connect(m_mode, &QComboBox::currentIndexChanged, this, [this] {
+        {   // 導波する点の真ん中から見せる
+            const QSignalBlocker b(m_k);
+            const int g = m_mode->currentData().toInt();
+            int n = 0;
+            if (m_result && m_mode->currentIndex() >= 0) for (bool on : m_result->w.guides[size_t(g)].guided) n += on;
+            m_k->setRange(0, std::max(0, n - 1));
+            m_k->setValue(n / 2);
+        }
+        showPlot();
+    });
+    choose->addWidget(m_mode);
+    m_what = new QComboBox(m_fieldBox);
+    m_what->setObjectName("phgWhat");
+    m_what->addItem(I18n::tr("phg_snapshot"));
+    m_what->addItem(I18n::tr("phg_amplitude"));
+    connect(m_what, &QComboBox::currentIndexChanged, this, &PhcGuidePanel::showField);
+    choose->addWidget(m_what);
+    choose->addWidget(new QLabel(I18n::tr("phg_kslider"), m_fieldBox));
+    m_k = new QSlider(Qt::Horizontal, m_fieldBox);
+    m_k->setObjectName("phgK");
+    m_k->setPageStep(5);
+    connect(m_k, &QSlider::valueChanged, this, &PhcGuidePanel::showPlot);
+    choose->addWidget(m_k, 1);
+    fv->addLayout(choose);
+    m_point = new QLabel(m_fieldBox);
+    m_point->setObjectName("phgPoint");
+    m_point->setWordWrap(true);
+    m_point->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    fv->addWidget(m_point);
+    m_map = new FieldHeatmap(m_fieldBox);
+    m_map->setMinimumHeight(320);
+    m_map->setSquare(true);
+    fv->addWidget(m_map);
+    v->addWidget(m_fieldBox);
     connect(m_p, &Project::changed, this, &PhcGuidePanel::refresh);
     connect(m_p, &Project::loaded, this, [this] { m_note.clear(); refresh(); });
     refresh();
@@ -178,6 +233,7 @@ void PhcGuidePanel::compute()
     if (m_thread) return;
     m_note.clear();
     m_result.reset();
+    m_shown = nullptr;
     auto r = std::make_unique<Result>();
     r->in = input();
     const opt::PhotonicCrystal &c = r->in.c;
@@ -198,7 +254,7 @@ void PhcGuidePanel::compute()
     m_thread = createWorker([out] {
         const int threads = std::max(1, std::min(4, QThread::idealThreadCount()));
         const Input &in = out->in;
-        out->w = opt::phcWaveguide(in.c, in.row, 9, 4.0, kPoints, threads, in.width);
+        out->w = opt::phcWaveguide(in.c, in.row, 9, 4.0, kPoints, threads, in.width, true);
         if (out->w.guides.empty()) return;
         const opt::PhcWaveguide small = opt::phcWaveguide(in.c, in.row, 7, 4.0, kPoints, threads, in.width);
         const opt::PhcWaveguide fine = opt::phcWaveguide(in.c, in.row, 7, 6.0, kPoints, threads, in.width);
@@ -232,6 +288,7 @@ void PhcGuidePanel::compute()
     m_status->setText(I18n::tr("phg_running"));
     m_pol->hide();
     m_plot->hide();
+    m_fieldBox->hide();
     m_thread->start();
 }
 
@@ -254,6 +311,7 @@ void PhcGuidePanel::show_()
     const bool gaps = done && (m_result->w.gap[0].below || m_result->w.gap[1].below);
     m_pol->setVisible(gaps);
     m_plot->setVisible(gaps);
+    if (!gaps) m_fieldBox->hide();
     m_save->setEnabled(done && !m_result->w.guides.empty());
     QStringList lines;
     if (!m_note.isEmpty()) lines << m_note;
@@ -303,7 +361,89 @@ void PhcGuidePanel::show_()
             if (w.gap[pol].below) m_pol->addItem(I18n::tr(pol == 0 ? "phg_epol" : "phg_hpol"), pol);
         m_pol->setCurrentIndex(std::max(0, m_pol->findData(keep)));
     }
-    showPlot();
+    showModes();
+}
+
+void PhcGuidePanel::showModes()
+{
+    if (!m_result) return;
+    const bool e = m_pol->currentData().toInt() == 0;
+    const QVariant keep = m_mode->currentData();
+    bool same = false;
+    {
+        const QSignalBlocker b(m_mode);
+        m_mode->clear();
+        for (size_t i = 0; i < m_result->w.guides.size(); ++i) {
+            const opt::PhcGuide &g = m_result->w.guides[i];
+            if (g.e == e) m_mode->addItem(I18n::tr("phg_pick").arg(m_mode->count() + 1).arg(I18n::tr(g.odd ? "phg_odd" : "phg_even")), int(i));
+        }
+        const int old = m_shown == m_result.get() ? m_mode->findData(keep) : -1;
+        same = old >= 0;                                          // 見ていた点を保つ
+        m_mode->setCurrentIndex(-1);
+        if (same) m_mode->setCurrentIndex(old);
+    }
+    m_shown = m_result.get();
+    m_fieldBox->setVisible(m_mode->count() > 0);
+    if (same || m_mode->count() == 0) showPlot();
+    else m_mode->setCurrentIndex(0);
+}
+
+int PhcGuidePanel::at() const
+{
+    if (!m_result || m_mode->currentIndex() < 0) return -1;
+    const std::vector<bool> &on = m_result->w.guides[size_t(m_mode->currentData().toInt())].guided;
+    int left = m_k->value();
+    for (size_t k = 0; k < on.size(); ++k)
+        if (on[k] && left-- == 0) return int(k);
+    return -1;
+}
+
+void PhcGuidePanel::showField()
+{
+    const int k = at();
+    const double a = m_p->optical().phcA_nm;
+    if (k < 0 || !(a > 0.0)) return;
+    const opt::PhcWaveguide &w = m_result->w;
+    const opt::PhcGuide &g = w.guides[size_t(m_mode->currentData().toInt())];
+    const opt::PhcGuideField f = opt::phcGuideField(w, g, k, kGrid, kHalf);
+    if (f.snapshot.empty()) return;
+    const double ng = opt::phcGroupIndex(w, g, k);
+    const QString name = g.e ? "Ez" : "Hz";
+    m_point->setText(I18n::tr("phg_point").arg(num(w.k[size_t(k)], 4), num(a / g.freq[size_t(k)], 1),
+                                               ng == 0.0 ? I18n::tr("phg_ng_stop") : I18n::tr("phg_ng_at").arg(num(ng, 1)), name, num(100.0 * f.inside, 0)));
+    const bool amplitude = m_what->currentIndex() == 1;
+    QVector<double> cells(kGrid * kGrid);
+    for (int j = 0; j < kGrid; ++j)                              // 図の行は上から
+        for (int i = 0; i < kGrid; ++i) {
+            const size_t from = size_t(j) * kGrid + size_t(i);
+            cells[(kGrid - 1 - j) * kGrid + i] = amplitude ? f.amplitude[from] : 0.5 * (1.0 + f.snapshot[from]);
+        }
+    m_map->setData(cells, kGrid, kGrid);
+    m_map->setTitle(I18n::tr("phg_map").arg(amplitude ? QStringLiteral("|%1|").arg(name) : name));
+    m_map->setLegend(amplitude ? QStringLiteral("|%1|").arg(name) : name, QString(), amplitude ? "1" : "+1", amplitude ? "0" : "-1");
+    QVector<QLineF> edges;
+    const Input &in = m_result->in;
+    const double pitch = in.c.lattice == 1 ? 1.0 : std::sqrt(3.0) / 2.0;
+    const int rows = 9;                                          // 計算したセル。隣の導波路は図の外か端にかかる
+    for (int q = -2 * rows; q <= 2 * rows; ++q)
+        for (int p = -14; p <= 14; ++p) {
+            // q 番目の列。導波路 (rows 列ごと) を 1 つ越えるたびに、間隔の変化のぶんずれる
+            const int cell = int(std::floor(double(q) / rows)), inner = q - cell * rows;
+            const double y = pitch * (q + 2.0 * (in.width - 1.0) * cell + (inner ? in.width - 1.0 : 0.0));
+            const double x = p + (in.c.lattice == 1 ? 0.0 : 0.5 * q), r = inner ? in.c.rOverA : in.row;
+            if (!(r > 0.0) || std::fabs(x) > kHalf + 1.0 || std::fabs(y) > kHalf + 1.0) continue;
+            const int n = 36;
+            for (int s = 0; s < n; ++s) {
+                const auto pt = [&](int t) {
+                    const double z = 2.0 * std::acos(-1.0) * t / n;
+                    return QPointF(0.5 + (x + r * std::cos(z)) / (2.0 * kHalf), 0.5 - (y + r * std::sin(z)) / (2.0 * kHalf));
+                };
+                const QLineF l(pt(s), pt(s + 1));
+                const auto in01 = [](const QPointF &z) { return z.x() >= 0.0 && z.x() <= 1.0 && z.y() >= 0.0 && z.y() <= 1.0; };
+                if (in01(l.p1()) && in01(l.p2())) edges.push_back(l);
+            }
+        }
+    m_map->setLines(edges);
 }
 
 void PhcGuidePanel::showPlot()
@@ -348,9 +488,18 @@ void PhcGuidePanel::showPlot()
         s.pts = { { bottom * clad, bottom }, { end, end / clad } };
         series.push_back(s);
     }
+    if (const int k = at(); k >= 0) {
+        MiniSeries s;
+        s.color = QColor("#000000");
+        s.markers = true;
+        s.label = I18n::tr("phg_selected");
+        s.pts = { { w.k[size_t(k)], w.guides[size_t(m_mode->currentData().toInt())].freq[size_t(k)] } };
+        series.push_back(s);
+    }
     m_plot->setLabels(I18n::tr("phg_x"), I18n::tr("phg_y"));
     m_plot->setYRange(bottom, top + 0.15 * (top - bottom));      // 上の余白は凡例のぶん
     m_plot->setSeries(series);
+    showField();
 }
 
 bool PhcGuidePanel::exportCsv(const QString &path, QString *err) const

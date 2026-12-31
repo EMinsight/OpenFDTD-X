@@ -15,11 +15,11 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QPushButton>
+#include <QSlider>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPushButton>
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
@@ -209,6 +209,36 @@ int main(int argc, char **argv)
         check(worst(at(small, false, false, 14), { 0.23457, 0.27919 }) < 2e-3 && worst(at(small, false, true, 14), { 0.23857, 0.26294 }) < 2e-3, "a widened guide with a row of small holes agrees with finite differences");
         const PhcWaveguide apart = phcWaveguide({ 1, 0.2, 8.9, 1.0 }, 0.0, 6, 5.0, 11, 4, 1.3);
         check(worst(at(apart, true, false, 4), { 0.31651 }) < 1e-3 && worst(at(apart, true, true, 4), { 0.43995 }) < 1e-3, "a widened guide between rods agrees with finite differences");
+        // 場。両側の列の中心線の間にある割合を、有限差分 (1a に 48 点) の固有ベクトルと比べる
+        const PhcWaveguide shapes = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 6, 5.0, 21, 4, 1.0, true);
+        check(shapes.guides.size() == w1.guides.size() && shapes.guides[0].freq == w1.guides[0].freq, "asking for the field does not change the bands");
+        std::vector<double> share;
+        bool parity = true, scaled = true, bloch = true;
+        for (const PhcGuide &g : shapes.guides) {
+            if (!g.guided[12]) { check(phcGuideField(shapes, g, 12, 61).snapshot.empty(), "no field where the mode is not guided"); continue; }
+            const PhcGuideField f = phcGuideField(shapes, g, 12, 61);     // 1a に 10 点
+            share.push_back(f.inside);
+            double top = 0.0;
+            for (int j = 0; j < 61; ++j)
+                for (int i = 0; i < 61; ++i) {
+                    const size_t q = size_t(j) * 61 + size_t(i);
+                    parity = parity && near(f.snapshot[q], (g.odd ? -1 : 1) * f.snapshot[size_t(60 - j) * 61 + size_t(i)], 1e-9);
+                    if (i + 10 < 61) bloch = bloch && near(f.amplitude[q], f.amplitude[q + 10], 1e-9);
+                    scaled = scaled && std::fabs(f.snapshot[q]) <= f.amplitude[q] + 1e-12;
+                    top = std::max(top, f.amplitude[q]);
+                }
+            scaled = scaled && near(top, 1.0, 1e-12);
+        }
+        check(share.size() == 3 && near(share[0], 0.9781, 5e-3) && near(share[1], 0.7360, 5e-3) && near(share[2], 0.6420, 5e-3), "guide field: the share between the rows agrees with finite differences");
+        check(parity && bloch && scaled, "guide field: parity, period and scale");
+        const PhcWaveguide rodShapes = phcWaveguide({ 1, 0.2, 8.9, 1.0 }, 0.0, 6, 5.0, 11, 4, 1.3, true);
+        const PhcGuideField rod = phcGuideField(rodShapes, rodShapes.guides.front(), 4, 61);
+        check(near(rod.inside, 0.8718, 5e-3), "guide field: E polarisation agrees with finite differences");
+        // 平面波を有限個で打ち切るので、残りの成分は厳密な 0 にならない (この数で 0.3 %、増やすと減る)
+        const PhcGuideField edge = phcGuideField(shapes, shapes.guides.front(), 20, 61);
+        bool standing = !edge.snapshot.empty();
+        for (size_t q = 0; standing && q < edge.snapshot.size(); ++q) standing = std::fabs(std::fabs(edge.snapshot[q]) - edge.amplitude[q]) < 1e-2;
+        check(standing, "guide field: a standing wave at the zone edge is shown at its largest instant");
         const PhcWaveguide nudged = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 6, 5.0, 21, 4, 1.0 + 1e-9);
         bool close = nudged.guides.size() == w1.guides.size();
         for (size_t i = 0; close && i < w1.guides.size(); ++i) for (size_t k = 0; k < w1.k.size(); ++k) close = close && near(nudged.guides[i].freq[k], w1.guides[i].freq[k], 1e-6);
@@ -235,6 +265,24 @@ int main(int argc, char **argv)
         double lo = 1e9;
         for (size_t k = 0; k < 41; ++k) if (d.guides[0].guided[k]) lo = std::min(lo, d.guides[0].freq[k]);
         check(text.contains(QString::number(430.0 / lo, 'f', 1)) && pol->count() == 1 && pol->currentText() == I18n::tr("phg_hpol"), "waveguide panel: the modes are shown in nm");
+        auto *mode = w.findChild<QComboBox *>("phgMode");
+        auto *what = w.findChild<QComboBox *>("phgWhat");
+        auto *k = w.findChild<QSlider *>("phgK");
+        auto *point = w.findChild<QLabel *>("phgPoint");
+        auto *map = w.findChild<FieldHeatmap *>();
+        check(mode->count() == int(d.guides.size()) && map->hasRealData() && k->maximum() > 10 && !point->text().isEmpty(), "waveguide panel: the field of each mode can be chosen");
+        k->setValue(k->maximum());
+        check(point->text().contains("0.5000") && point->text().contains(I18n::tr("phg_ng_stop")), "waveguide panel: the slider reaches the zone edge");
+        mode->setCurrentIndex(1);
+        k->setValue(3);
+        what->setCurrentIndex(1);
+        const QString shown = point->text();
+        p.optical().phcA_nm = 860.0;
+        p.touch();
+        check(mode->currentIndex() == 1 && k->value() == 3 && point->text() != shown, "waveguide panel: a new lattice constant keeps the chosen point");
+        p.optical().phcA_nm = 430.0;
+        p.touch();
+        check(point->text() == shown, "waveguide panel: the wavelength of the point follows the lattice constant");
         QString err;
         check(w.exportCsv(dir.filePath("w.csv"), &err), "waveguide panel: CSV is written");
         QFile f(dir.filePath("w.csv"));
