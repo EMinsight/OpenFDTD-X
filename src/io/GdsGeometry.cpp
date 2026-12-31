@@ -168,6 +168,7 @@ GdsToGeometryResult gdsToGeometry(const GdsLibrary &lib,
             if (le.datatype >= 0 && poly.datatype != le.datatype) continue;
             ++out.polygons;
             const GdsDecompose d = decomposePolygon(poly, maxStep_m);
+            out.polygonArea_m2 += d.polygonArea;
             if (!d.valid) { ++out.skippedPolygons; continue; }
             if (!d.manhattan) ++out.nonManhattan;
             for (const GdsRect &r : d.rects) {

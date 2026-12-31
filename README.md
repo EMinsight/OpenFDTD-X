@@ -177,6 +177,9 @@ macOS で Homebrew の HDF5 が見つからない場合は
 ODB++ と OASIS は読めない。ODB++ は Gerber、OASIS は KLayout などで GDSII に
 書き出してから読み込む。
 
+GDS の取り込み手順、使えるソルバー、制限は
+[docs/gds-layout.md](docs/gds-layout.md) を参照。
+
 #### CAD (STEP / IGES) を取り込む場合 (BUILD_STEP2MESH)
 
 STL / OBJ / PLY / 3MF はそのまま取り込める。STEP / IGES / BREP には変換ツールが要る:
