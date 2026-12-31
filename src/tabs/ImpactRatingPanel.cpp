@@ -109,13 +109,14 @@ ImpactRatingPanel::ImpactRatingPanel(QWidget *parent) : QWidget(parent)
     m_plot->setMinimumHeight(200);
     v->addWidget(m_plot);
 
-    connect(m_table, &QTableWidget::itemChanged, this, &ImpactRatingPanel::recompute);
-    connect(clear, &QPushButton::clicked, this, [this] {
-        {
-            const QSignalBlocker hold(m_table);
-            for (int b = 0; b < m_table->columnCount(); ++b) m_table->item(0, b)->setText(QString());
-        }
+    connect(m_table, &QTableWidget::itemChanged, this, [this] {
         recompute();
+        emit edited();
+    });
+    connect(clear, &QPushButton::clicked, this, [this] {
+        QStringList none;
+        for (int b = 0; b < m_table->columnCount(); ++b) none << QString();
+        setLevels(none);
     });
     connect(load, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, I18n::tr("imr_load"), QString(), I18n::tr("imr_filter"));
@@ -128,7 +129,8 @@ ImpactRatingPanel::ImpactRatingPanel(QWidget *parent) : QWidget(parent)
 bool ImpactRatingPanel::loadFile(const QString &path)
 {
     QFile f(path);
-    QVector<QString> cells(m_table->columnCount());
+    QStringList cells;
+    for (int b = 0; b < m_table->columnCount(); ++b) cells << QString();
     int found = 0;
     if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         static const QRegularExpression sep(QStringLiteral("[,;\\s]+"));
@@ -148,11 +150,25 @@ bool ImpactRatingPanel::loadFile(const QString &path)
         m_note->setText(I18n::tr("imr_fail").arg(QFileInfo(path).fileName()));
         return false;
     }
+    return setLevels(cells);
+}
+
+QStringList ImpactRatingPanel::levels() const
+{
+    QStringList cells;
+    for (int b = 0; b < m_table->columnCount(); ++b) cells << m_table->item(0, b)->text();
+    return cells;
+}
+
+bool ImpactRatingPanel::setLevels(const QStringList &cells)
+{
+    if (cells.size() != m_table->columnCount()) return false;
     {
         const QSignalBlocker hold(m_table);
         for (int b = 0; b < cells.size(); ++b) m_table->item(0, b)->setText(cells[b]);
     }
     recompute();
+    emit edited();
     return true;
 }
 

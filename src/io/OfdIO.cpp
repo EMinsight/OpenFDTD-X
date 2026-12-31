@@ -1208,6 +1208,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             }
             ac["materials"] = list;
         }
+        if (!a.soundproof.isEmpty()) ac["soundproof"] = a.soundproof;
         // 角度依存吸音 (ADR-0011) — 既定 (false) ならキー自体を書かない
         // (旧ファイルとバイト一致。絶対規則 2)。acoustic 直下に置くのは
         // FDTD / 幾何音響の両ソルバーが読むため (片方だけ切り替わると
@@ -2802,6 +2803,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             m.extra.remove(QStringLiteral("alpha"));
             a.materials.push_back(m);
         }
+        a.soundproof = ac.value("soundproof").toObject();
         if (ac.contains("noise_levels")) {
             const QJsonArray noise = ac["noise_levels"].toArray();
             for (int i = 0; i < 7 && i < noise.size(); ++i)

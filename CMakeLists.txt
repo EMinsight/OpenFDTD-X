@@ -718,6 +718,8 @@ set(GUI_SOURCES
     src/tabs/OceanEnvironmentTab.h
     src/tabs/SoundproofTab.cpp
     src/tabs/SoundproofTab.h
+    src/tabs/SavedInputs.cpp
+    src/tabs/SavedInputs.h
     src/tabs/OutdoorNoiseTab.cpp
     src/tabs/OutdoorNoiseTab.h
     src/tabs/CabinAcousticsTab.cpp
@@ -1921,6 +1923,21 @@ if(BUILD_TESTS)
     set_tests_properties(acoustics.room_materials PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.room_materials PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 遮音タブの入力の保存 (タブを実際に動かす)
+    qt_add_executable(ofdx_test_soundproof_saved tests/test_soundproof_saved.cpp)
+    target_include_directories(ofdx_test_soundproof_saved PRIVATE src)
+    target_link_libraries(ofdx_test_soundproof_saved PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_soundproof_saved PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.soundproof_saved COMMAND ofdx_test_soundproof_saved)
+    set_tests_properties(acoustics.soundproof_saved PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.soundproof_saved PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

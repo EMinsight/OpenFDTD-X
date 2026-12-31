@@ -12,11 +12,13 @@
 //   会話プライバシー     — STI (IEC 60268-16 の MTF 法)
 // 物理計算はすべて Qt 非依存の src/acoustics/core/SoundInsulation にあり、
 // selftest から規格の不変量と直接突き合わせている。このタブは入力の収集と
-// 表示だけを行う。設定はローカル state のみで Project へは永続化しない。
+// 表示だけを行う。入力は AcousticOpts::soundproof (.ofdx "acoustic.soundproof") に
+// 既定と違う分だけ残す (SavedInputs)。
 // 音響ドメイン選択時のみ表示。
 #pragma once
 #include <QScrollArea>
 #include <QVector>
+#include <memory>
 
 #include "../io/BandSpectrumCsv.h"
 #include "ReceivedSoundPanel.h"
@@ -30,11 +32,13 @@ class QLabel;
 namespace ofd {
 
 class Project;
+class SavedInputs;
 
 class SoundproofTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit SoundproofTab(Project *project, QWidget *parent = nullptr);
+    ~SoundproofTab() override;
 
 private slots:
     void refresh();
@@ -45,6 +49,7 @@ private:
     // 表示中のシナリオの帯域スペクトルを CSV で書き出す。**画面に出ている
     // 曲線そのもの**を書く (再計算しないので図と必ず一致する)
     void exportSpectrumCsv();
+    void showScenario(int id);
 
     QWidget *buildPartitionPage();
     QWidget *buildFacadePage();
@@ -56,8 +61,8 @@ private:
     QWidget *buildSpeechPage();
 
     Project        *m_p;
-    bool            m_updating = false;
-    int             m_scenario = 0;   // mock: useState("partition") のローカル state
+    std::unique_ptr<SavedInputs> m_saved;
+    int             m_scenario = 0;
     QButtonGroup   *m_scenarioGroup;
     QStackedWidget *m_stack;
     // シナリオ毎の最新の帯域スペクトル (添字は m_stack のページ番号)。
