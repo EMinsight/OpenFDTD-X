@@ -62,7 +62,7 @@ const QSet<QString> &names()
             "fused silica amf silicon photonics globalfoundries insulator ligentec imec ease odeon catt ucs davis "
             "duke ella virtual family world ocean atlas navy argo ifremer york nvidia english python jupyter "
             "notebook touchstone scikit ngspice qucs open gpr matlab lumerical refractiveindex info paraview "
-            "openfdtd openfem windows linux github simphony goptical blender revit smaart sketchup pro kraken client https "
+            "openfdtd openfem windows linux github simphony goptical blender pyroomacoustics revit smaart sketchup pro kraken client https "
             // GDS の層の名前・取り込む表の列名・モニターの名前・コマンド
             "heater text pad infinity density transmission impedance feed plotfeed plotiter plotpoint "
             "propagation in out thru drop sub ofd float";

@@ -78,14 +78,14 @@ const bool s_i18n = [] {
     ofd::I18n::reg("kp_acoustic_ph", "$OFDX_ACOUSTIC_SOLVER",
                    "$OFDX_ACOUSTIC_SOLVER");
     ofd::I18n::reg("kp_acoustic_note",
-        "▸ 室内音響だけはディレクトリではなく実行ファイルを指定します "
-        "(探索名がバックエンドで変わるため)。ここは全プロジェクト共通の既定で、"
+        "▸ 実行ファイルか、ofdx_acoustic_fdtd と ofdx_acoustic_ga が入った"
+        "フォルダーを指定します (フォルダーならバックエンドに合う方を使います)。ここは全プロジェクト共通の既定で、"
         "プロジェクト個別の指定 (音響ソルバ連携タブ) があればそちらが優先されます。"
-        "外部ソルバー本体は別リポジトリで開発中です。",
-        "Room acoustics takes an executable, not a directory (the binary name "
-        "depends on the backend). This is the default shared by every project; "
+        "ソルバーは別リポジトリ (OpenAcoustics) にあります。",
+        "Takes an executable, or the folder that holds ofdx_acoustic_fdtd and "
+        "ofdx_acoustic_ga (the one matching the backend is used). This is the default shared by every project; "
         "a per-project path (Acoustic solver tab) takes precedence. The "
-        "external solver itself is developed in a separate repository.");
+        "solvers are in a separate repository (OpenAcoustics).");
     ofd::I18n::reg("kp_browse_file", "実行ファイルを選択",
                    "Choose solver executable");
     // MPI ランチャ: CPU+MPI / GPU+MPI エンジンは mpiexec 経由でカーネルを起動する

@@ -463,6 +463,8 @@ set(CORE_SOURCES
     src/kernel/FieldHeating.h
     src/io/SofaIO.cpp
     src/io/SofaIO.h
+    src/io/AcousticExport.cpp
+    src/io/AcousticExport.h
     src/kernel/SpatialRirJob.cpp
     src/kernel/SpatialRirJob.h
     src/kernel/ShieldingRun.cpp
@@ -753,6 +755,8 @@ set(GUI_SOURCES
     src/tabs/H5ViewerTab.h
     src/tabs/InteropTab.cpp
     src/tabs/InteropTab.h
+    src/kernel/ExternalTool.cpp
+    src/kernel/ExternalTool.h
     src/tabs/AntennaCharTab.cpp
     src/tabs/AntennaCharTab.h
     src/tabs/TransmissionLineTab.cpp
@@ -1346,6 +1350,22 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.spatial_rir_panel COMMAND ofdx_test_spatial_rir_panel)
     if(UNIX)
         set_tests_properties(acoustics.spatial_rir_panel PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 外部ツール連携 (室内音響の書き出し・ツールの検出・ソルバーの場所)
+    qt_add_executable(ofdx_test_acoustic_tools tests/test_acoustic_tools.cpp)
+    target_include_directories(ofdx_test_acoustic_tools PRIVATE src)
+    target_link_libraries(ofdx_test_acoustic_tools PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_acoustic_tools PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    target_compile_definitions(ofdx_test_acoustic_tools PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    add_test(NAME acoustics.tools COMMAND ofdx_test_acoustic_tools)
+    if(UNIX)
+        set_tests_properties(acoustics.tools PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

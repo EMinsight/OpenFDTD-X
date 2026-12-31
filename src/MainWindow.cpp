@@ -793,6 +793,13 @@ void MainWindow::buildLeftNav(QWidget *parent)
         connect(acTab, &AcousticTab::navigateRequested, this,
                 [this](const QString &key) { m_nav->selectKey(key); });
     }
+    // 外部ツール連携の「→ 開く」と、取り込んだ RIR の受け渡し (音響ソルバ連携と同じ経路)
+    if (auto *interop = qobject_cast<InteropTab *>(m_tabInterop)) {
+        connect(interop, &InteropTab::navigateRequested, this,
+                [this](const QString &key) { m_nav->selectKey(key); });
+        if (auto *rirTab = qobject_cast<RirAnalysisTab *>(m_tabRirAnalysis))
+            connect(interop, &InteropTab::rirAssigned, rirTab, &RirAnalysisTab::applySolverRir);
+    }
     // 「④ 音源 (励振)」タブの「🎤 音源/WAV/指向性 タブへ」→ 音源リストへ移動。
     // 音源設定が 2 系統 (ソルバ励振 = feed / 音源リスト = .ofdx) ある混乱への
     // 対応で、逆向き (音源リスト → feed 反映) は AcousticSourceTab が持つ。

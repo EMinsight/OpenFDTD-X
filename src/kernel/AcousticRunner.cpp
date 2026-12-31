@@ -54,25 +54,64 @@ void AcousticRunner::setSolverPathSetting(const QString &path)
     else                s.setValue(QStringLiteral("OFDX_ACOUSTIC_SOLVER"), path);
 }
 
+namespace {
+// フォルダー (とその bin/) の中で、バックエンドの候補の名前を探す
+QString solverIn(const QString &dir, const QStringList &bases)
+{
+    for (const QString &b : bases)
+        for (const QString &sub : { QString(), QStringLiteral("bin/") }) {
+            QString full = QDir(dir).absoluteFilePath(sub + b);
+#ifdef Q_OS_WIN
+            full += QLatin1String(".exe");
+#endif
+            if (QFileInfo(full).isFile()) return full;
+        }
+    return QString();
+}
+
+// 明示された場所。ファイルならそのもの、フォルダーなら中の、名前の合うソルバー
+QString solverAt(const QString &path, const QStringList &bases)
+{
+    const QFileInfo fi(path);
+    if (fi.isDir()) return solverIn(path, bases);
+    return fi.exists() ? path : QString();
+}
+} // namespace
+
+QString AcousticRunner::nearbySolverDir(const QString &from)
+{
+    // tools/update-and-build は、このリポジトリと並べて OpenAcoustics を置き、
+    // バイナリを OpenAcoustics/bin に作る。GUI の実行ファイルは build/ の中
+    // (macOS は .app の中) なので、上へたどる
+    QDir dir(from.isEmpty() ? QCoreApplication::applicationDirPath() : from);
+    for (int i = 0; i < 7; ++i) {
+        const QString bin = QDir::cleanPath(dir.absoluteFilePath(QStringLiteral("OpenAcoustics/bin")));
+        for (AcousticBackend b : { AcousticBackend::ExternalFDTD, AcousticBackend::ExternalGeometric })
+            if (!solverIn(bin, solverBaseNames(b)).isEmpty()) return bin;
+        if (!dir.cdUp()) break;
+    }
+    return QString();
+}
+
 QString AcousticRunner::resolveSolver(const AcousticRunConfig &cfg)
 {
     // ⓪ 明示指定 (`.ofdx` solver.executable / UI 入力) は探索より優先。
     //    指定が実在しない場合は PATH 等へフォールバックしない (誤った
     //    バイナリを黙って使わないため)。
     if (!cfg.executable.isEmpty())
-        return QFileInfo::exists(cfg.executable) ? cfg.executable : QString();
+        return solverAt(cfg.executable, solverBaseNames(cfg.backend));
 
     // ①' GUI の「カーネルパスの設定」で指定した既定パス。
     //     他のカーネル (Runner: binaryDir → GUI 設定 → 環境変数 → PATH) と
     //     並びを揃える。既定は空なので、未設定なら従来の探索と完全に同じ。
     const QString uiSolver = solverPathSetting();
     if (!uiSolver.isEmpty())
-        return QFileInfo::exists(uiSolver) ? uiSolver : QString();
+        return solverAt(uiSolver, solverBaseNames(cfg.backend));
 
     // ① $OFDX_ACOUSTIC_SOLVER: 絶対パス直接指定 (CI/開発オーバーライド)
     const QString envSolver = qEnvironmentVariable("OFDX_ACOUSTIC_SOLVER");
     if (!envSolver.isEmpty())
-        return QFileInfo::exists(envSolver) ? envSolver : QString();
+        return solverAt(envSolver, solverBaseNames(cfg.backend));
 
     return resolveSolverByName(cfg.backend);
 }
@@ -120,14 +159,18 @@ QString AcousticRunner::resolveSolverForHybrid(AcousticBackend backend)
     };
     const QString overrides[] = { solverPathSetting(),
                                   qEnvironmentVariable("OFDX_ACOUSTIC_SOLVER") };
-    for (const QString &o : overrides)
-        if (matches(o)) return o;
+    for (const QString &o : overrides) {
+        if (QFileInfo(o).isDir()) {
+            const QString full = solverIn(o, bases);
+            if (!full.isEmpty()) return full;
+        } else if (matches(o)) return o;
+    }
     // 名前が一致しない上書き (= もう一方のソルバーを指している) でも、
     // **その隣**は探す。カーネルパス設定も $OFDX_ACOUSTIC_SOLVER も 1 個
     // しか持てないので、「2 本を同じ場所に置いて片方を指定した」が最も
     // 自然な設定になるため (どちらを指定してももう一方が見つかる)。
     for (const QString &o : overrides) {
-        if (o.isEmpty() || !QFileInfo::exists(o)) continue;
+        if (o.isEmpty() || !QFileInfo(o).isFile()) continue;
         const QDir dir(QFileInfo(o).absolutePath());
         for (const QString &b : bases) {
             QString base = b;
