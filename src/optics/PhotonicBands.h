@@ -87,7 +87,11 @@ struct PhcWaveguide {
     std::vector<PhcGuide> guides;
     int    waves = 0;
 };
-PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, double cutoff, int points, int threads = 1);
+// width: その列を挟む両側の列の間隔が、元の結晶の何倍か (0 より大きく 3 以下。1 = そのまま。1 列抜いて
+// width = 0.9 が文献の W0.9)。両側の結晶をそのままの形で寄せるか離す
+PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, double cutoff, int points, int threads = 1, double width = 1.0);
+// 円どうしが重ならない width の下限
+double phcMinWidth(const PhotonicCrystal &c, double rowROverA);
 // k の at 番目での群屈折率 c/(dω/dk)。負は波数と逆向きに進む。両端 (群速度 0) では 0 を返す
 double phcGroupIndex(const PhcWaveguide &w, const PhcGuide &g, int at);
 

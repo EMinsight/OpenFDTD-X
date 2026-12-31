@@ -252,6 +252,7 @@ struct OpticalOpts {
     bool    phcDefect = false;       // 同上 (欠陥モード)
     double  phcDefectR = 0.0;        // 欠陥の円の半径 r/a (0 = 抜く)
     double  phcLineR = 0.0;          // 導波路にする 1 列の円の半径 r/a (0 = 抜く)
+    double  phcLineW = 1.0;          // その列を挟む両側の列の間隔 (元の結晶の何倍か)
     // 薄い板の実効屈折率を求めるための板 (結晶の計算には上の phcNCircle / phcNBack を使う)
     double  phcSlabCore = 3.476, phcSlabTop = 1.0, phcSlabBottom = 1.0;   // 屈折率
     double  phcSlabThick_nm = 220.0, phcSlabLambda_nm = 1550.0;

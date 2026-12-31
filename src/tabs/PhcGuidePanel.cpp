@@ -26,16 +26,20 @@ namespace opt = ofd::optics;
 static const bool s_keys = [] {
     I18n::reg("phg_title", "線欠陥の導波路", "Line-defect waveguide");
     I18n::reg("phg_radius", "1 列だけ変える円の半径 r/a (0 = 抜く)", "Radius r/a of the changed row (0 = removed)");
+    I18n::reg("phg_width", "両側の列の間隔 (1 = そのまま)", "Spacing of the rows on either side (1 = unchanged)");
+    I18n::reg("phg_width_tip", "変えた列を挟む両側の列の間隔が、元の結晶の何倍かです。1 列抜いて 0.9 にすると、文献の W0.9 導波路です。両側の結晶をそのままの形で寄せるか離します。",
+              "The distance between the rows on either side of the changed row, as a multiple of that in the crystal. A removed row with 0.9 is the W0.9 waveguide of the literature. Both sides move as they are.");
+    I18n::reg("phg_e_width", "両側の列の間隔は %1 以上 3 以下にしてください (これより狭いと円が重なります)。", "The spacing of the rows must be between %1 and 3 (the circles overlap below that).");
     I18n::reg("phg_run", "導波路の分散を計算", "Compute the waveguide dispersion");
     I18n::reg("phg_save", "CSV に保存…", "Save as CSV…");
     I18n::reg("phg_running", "計算しています…", "Computing…");
-    I18n::reg("phg_idle", "隣り合う円が並ぶ向きに円を 1 列変えたときに、その列に沿って進む光の波長と群屈折率を求めます。格子と屈折率は上の設定を使います。数秒かかります。",
-              "Finds the wavelength and group index of light guided along one changed row of neighbouring circles. The lattice and indices are those above. It takes a few seconds.");
+    I18n::reg("phg_idle", "隣り合う円が並ぶ向きに円を 1 列抜くか、半径や両側の間隔を変えたときに、その列に沿って進む光の波長と群屈折率を求めます。格子と屈折率は上の設定を使います。数秒かかります。",
+              "Finds the wavelength and group index of light guided along a row of neighbouring circles that is removed, resized or respaced. The lattice and indices are those above. It takes a few seconds.");
     I18n::reg("phg_e_input", "a・r/a・屈折率には正の値を入れてください。", "Enter positive values for a, r/a and the indices.");
     I18n::reg("phg_e_overlap", "円が重なっています。r/a は、変える列も含めて %1 以下にしてください。", "The circles overlap. r/a, including the changed row, must not exceed %1.");
     I18n::reg("phg_e_honey", "ハニカム格子の導波路は計算できません。三角格子か正方格子を選んでください。",
               "Waveguides in the honeycomb lattice are not available. Choose the triangular or square lattice.");
-    I18n::reg("phg_e_same", "変える列の円の半径が、ほかの円と同じです。", "The changed row has the same radius as the others.");
+    I18n::reg("phg_e_same", "変える列の円の半径がほかの円と同じで、両側の列の間隔も 1 のままなので、導波路になりません。", "The changed row has the same radius as the others and the spacing is still 1, so there is no waveguide.");
     I18n::reg("phg_e_index", "円の中と外の屈折率が同じなので、バンドギャップはできません。", "The index is the same inside and outside the circles, so there can be no gap.");
     I18n::reg("phg_e_solve", "計算できませんでした。", "The calculation failed.");
     I18n::reg("phg_nogap", "この結晶には、幅 2 % を超えるギャップがどちらの偏光にもありません (下から 8 本のバンドの範囲)。この計算では導波路を扱えません。",
@@ -71,8 +75,8 @@ QString num(double v, int digits) { return QString::number(v, 'f', digits); }
 
 struct PhcGuidePanel::Input {
     opt::PhotonicCrystal c;
-    double row = 0.0, a_nm = 0.0;
-    auto key() const { return std::make_tuple(c.lattice, c.rOverA, c.epsCircle, c.epsBack, row); }
+    double row = 0.0, width = 1.0, a_nm = 0.0;
+    auto key() const { return std::make_tuple(c.lattice, c.rOverA, c.epsCircle, c.epsBack, row, width); }
 };
 
 struct PhcGuidePanel::Result {
@@ -95,19 +99,29 @@ PhcGuidePanel::PhcGuidePanel(Project *project, QWidget *parent) : QWidget(parent
     auto *row = new QHBoxLayout;
     row->addWidget(new QLabel(I18n::tr("phg_radius"), this));
     m_radius = new QLineEdit(this);
+    m_width = new QLineEdit(this);
     m_radius->setObjectName("phgRadius");
-    m_radius->setMaximumWidth(64);
-    connect(m_radius, &QLineEdit::editingFinished, this, [this] {
-        bool ok = false;
-        const double x = m_radius->text().toDouble(&ok);
-        double &to = m_p->optical().phcLineR;
-        if (ok && std::isfinite(x) && x >= 0 && x != to) {
-            to = x;
-            m_p->touch();
-        }
-        m_radius->setText(QString::number(to, 'g', 8));       // 使えない値は元へ戻す
-    });
+    m_width->setObjectName("phgWidth");
+    m_width->setToolTip(I18n::tr("phg_width_tip"));
+    for (QLineEdit *e : { m_radius, m_width }) {
+        e->setMaximumWidth(64);
+        connect(e, &QLineEdit::editingFinished, this, [this, e] {
+            bool ok = false;
+            const double x = e->text().toDouble(&ok);
+            double &to = e == m_radius ? m_p->optical().phcLineR : m_p->optical().phcLineW;
+            if (ok && std::isfinite(x) && (x > 0 || (x == 0 && e == m_radius)) && x != to) {
+                to = x;
+                m_p->touch();
+            }
+            e->setText(QString::number(to, 'g', 8));          // 使えない値は元へ戻す
+        });
+    }
     row->addWidget(m_radius);
+    row->addWidget(new QLabel(I18n::tr("phg_width"), this));
+    row->addWidget(m_width);
+    row->addStretch(1);
+    v->addLayout(row);
+    row = new QHBoxLayout;
     m_run = new QPushButton(I18n::tr("phg_run"), this);
     m_run->setObjectName("phgRun");
     connect(m_run, &QPushButton::clicked, this, &PhcGuidePanel::compute);
@@ -154,6 +168,7 @@ PhcGuidePanel::Input PhcGuidePanel::input() const
     in.c.epsCircle = o.phcNCircle * o.phcNCircle;
     in.c.epsBack = o.phcNBack * o.phcNBack;
     in.row = o.phcLineR;
+    in.width = o.phcLineW;
     in.a_nm = o.phcA_nm;
     return in;
 }
@@ -171,7 +186,9 @@ void PhcGuidePanel::compute()
     else if (c.lattice == 2) r->error = I18n::tr("phg_e_honey");
     else if (!opt::isValidCrystal(c) || r->in.row > most * (1.0 + 1e-9)) r->error = I18n::tr("phg_e_overlap").arg(most);
     else if (c.epsCircle == c.epsBack) r->error = I18n::tr("phg_e_index");
-    else if (r->in.row == c.rOverA) r->error = I18n::tr("phg_e_same");
+    else if (r->in.width < std::min(1.0, opt::phcMinWidth(c, r->in.row)) || !(r->in.width <= 3.0))
+        r->error = I18n::tr("phg_e_width").arg(num(std::ceil(std::min(1.0, opt::phcMinWidth(c, r->in.row)) * 1e3) / 1e3, 3));
+    else if (r->in.row == c.rOverA && r->in.width == 1.0) r->error = I18n::tr("phg_e_same");
     if (!r->error.isEmpty()) {
         m_result = std::move(r);
         show_();
@@ -181,10 +198,10 @@ void PhcGuidePanel::compute()
     m_thread = createWorker([out] {
         const int threads = std::max(1, std::min(4, QThread::idealThreadCount()));
         const Input &in = out->in;
-        out->w = opt::phcWaveguide(in.c, in.row, 9, 4.0, kPoints, threads);
+        out->w = opt::phcWaveguide(in.c, in.row, 9, 4.0, kPoints, threads, in.width);
         if (out->w.guides.empty()) return;
-        const opt::PhcWaveguide small = opt::phcWaveguide(in.c, in.row, 7, 4.0, kPoints, threads);
-        const opt::PhcWaveguide fine = opt::phcWaveguide(in.c, in.row, 7, 6.0, kPoints, threads);
+        const opt::PhcWaveguide small = opt::phcWaveguide(in.c, in.row, 7, 4.0, kPoints, threads, in.width);
+        const opt::PhcWaveguide fine = opt::phcWaveguide(in.c, in.row, 7, 6.0, kPoints, threads, in.width);
         // セルの大きさが違うとバンドの番号は変わるので、同じ偶奇で最も近いものと比べる
         const auto nearest = [](const opt::PhcWaveguide &w, const opt::PhcGuide &g, size_t k, double freq) {
             double best = freq * 1e3;
@@ -222,6 +239,7 @@ void PhcGuidePanel::refresh()
 {
     const OpticalOpts &o = m_p->optical();
     if (!m_radius->hasFocus()) m_radius->setText(QString::number(o.phcLineR, 'g', 8));
+    if (!m_width->hasFocus()) m_width->setText(QString::number(o.phcLineW, 'g', 8));
     if (m_thread) return;
     // a は nm への換算にだけ効くので、変わっても解き直さない
     if (m_result && (m_result->in.key() != input().key() || (!m_result->error.isEmpty() && m_result->in.a_nm != o.phcA_nm))) m_result.reset();
