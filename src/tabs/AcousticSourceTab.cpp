@@ -3107,7 +3107,8 @@ void AcousticSourceTab::renderAuralWav()
     QStringList inputs{ job.dryPath, job.rirPath };
     for (const AuralVoice &v : job.voices) inputs << v.path;
     for (const QString &in : inputs) {
-        if (!in.isEmpty() && QFileInfo(in) == QFileInfo(job.outPath)) {
+        // 無いファイルどうしの QFileInfo は「同じ」になる
+        if (QFileInfo::exists(in) && QFileInfo(in) == QFileInfo(job.outPath)) {
             m_renderStatus->setText(I18n::tr("asrc_r_same"));
             return;
         }

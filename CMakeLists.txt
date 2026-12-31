@@ -784,10 +784,12 @@ set(GUI_SOURCES
     src/tabs/AuralRender.cpp
     src/tabs/RirPhase.cpp
     src/tabs/AbxPanel.cpp
+    src/tabs/ReceivedSoundPanel.cpp
     src/tabs/MaterialAssign.cpp
     src/tabs/AuralRender.h
     src/tabs/RirPhase.h
     src/tabs/AbxPanel.h
+    src/tabs/ReceivedSoundPanel.h
     src/tabs/MaterialAssign.h
     src/tabs/ThinFilmTab.cpp
     src/tabs/ThinFilmTab.h
@@ -975,6 +977,8 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/ExcessPhase.cpp
     # ABX 聴取テストの準備と判定
     src/acoustics/core/AbxTest.cpp
+    # 帯域ごとの増減を音にかける (遮音の可聴化)
+    src/acoustics/core/BandGain.cpp
     # 集束超音波の軸上音場 (O'Neil 1949 の閉形式) と MI / Gol'dberg 数 —
     # UltrasoundTab の焦点音圧計算の実体
     src/acoustics/core/FocusedField.cpp
@@ -1813,6 +1817,21 @@ if(BUILD_TESTS)
     set_tests_properties(acoustics.excess_phase PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.excess_phase PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 壁や囲いを通った音の可聴化 (acoustics/core/BandGain・tabs/ReceivedSoundPanel)
+    qt_add_executable(ofdx_test_received_sound tests/test_received_sound.cpp)
+    target_include_directories(ofdx_test_received_sound PRIVATE src)
+    target_link_libraries(ofdx_test_received_sound PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_received_sound PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.received_sound COMMAND ofdx_test_received_sound)
+    set_tests_properties(acoustics.received_sound PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.received_sound PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

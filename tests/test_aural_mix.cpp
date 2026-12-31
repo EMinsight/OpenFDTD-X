@@ -216,6 +216,19 @@ int main(int argc, char **argv)
     run();
     check(said->text() == I18n::tr("asrc_mix_none") && note->text().contains(I18n::tr("asrc_mix_none")), "nothing to play");
 
+    // 無い入力と、まだ無い出力を「同じファイル」と言わない
+    mix->setChecked(false);
+    p.operaAcoustic().rirPath.clear();
+    Feed f;
+    f.x = 1; f.y = 3; f.z = 1;
+    p.feeds() << f;
+    p.operaAcoustic().auralizationDryFile = dir.filePath("none.wav");
+    p.touch();
+    tab.findChild<QLineEdit *>("auralOutput")->setText("never.wav");
+    run();
+    check(said->text().startsWith(I18n::tr("asrc_r_error").section("%1", 0, 0)), "a missing input is reported as such");
+    mix->setChecked(true);
+
     // ── 保存 ──
     {
         QString err;

@@ -6,6 +6,7 @@
 #include "../acoustics/qt/QtAcousticAdapter.h"
 #include "../kernel/AcousticRunner.h"
 #include "../widgets/SectionBox.h"
+#include "AbxPanel.h"
 #include "RirSummaryPanel.h"
 #include "SpatialRirPanel.h"
 #include "../core/AimDirection.h"
@@ -172,6 +173,10 @@ const bool s_i18n = [] {
     // 可聴化 / Auralization
     I18n::reg("ac2_aural_section", "可聴化", "Auralization");
     I18n::reg("ac2_play", "📻 再生", "📻 Play");
+    I18n::reg("ac2_play_tip", "可聴化で最後に書き出した WAV を、外部のプレイヤーで再生します", "Plays the last auralized WAV in an external player");
+    I18n::reg("ac2_play_none", "再生できる WAV がまだありません。先に畳み込みを実行してください。", "There is no WAV to play yet. Run the convolution first.");
+    I18n::reg("ac2_playing", "再生しています: %1", "Playing: %1");
+    I18n::reg("ac2_noplayer", "再生できるアプリが見つかりません。", "No application can play the file.");
     I18n::reg("ac2_record", "⏺ 録音", "⏺ Record");
     I18n::reg("ac2_convolve", "⊕ 畳み込み", "⊕ Convolve");
     I18n::reg("ac2_convolve_tip",
@@ -648,11 +653,19 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     // 可聴化 / Auralization
     auto *au = new SectionBox(I18n::tr("ac2_aural_section"), body);
     auto *auralBtns = new QHBoxLayout();
-    for (const char *k : { "ac2_play", "ac2_record" }) {
-        auto *b = new QPushButton(I18n::tr(k), au);
-        tabhelp::markNotImplemented(b, I18n::tr(tabhelp::notimpl::kAudio));   // 再生/録音は未実装 (QtMultimedia 禁止)
-        auralBtns->addWidget(b);
-    }
+    // 再生は外部のプレイヤーで行う。録音は持たない (QtMultimedia 禁止)
+    auto *playBtn = new QPushButton(I18n::tr("ac2_play"), au);
+    playBtn->setObjectName(QStringLiteral("ac2_play"));
+    playBtn->setToolTip(I18n::tr("ac2_play_tip"));
+    connect(playBtn, &QPushButton::clicked, this, [this] {
+        const QString f = m_p->operaAcoustic().auralizationOutputFile.trimmed();
+        if (f.isEmpty() || !QFileInfo(f).isFile()) m_playNote->setText(I18n::tr("ac2_play_none"));
+        else m_playNote->setText(playWav(f) ? I18n::tr("ac2_playing").arg(QFileInfo(f).fileName()) : I18n::tr("ac2_noplayer"));
+    });
+    auto *recBtn = new QPushButton(I18n::tr("ac2_record"), au);
+    tabhelp::markNotImplemented(recBtn, I18n::tr(tabhelp::notimpl::kAudio));
+    auralBtns->addWidget(playBtn);
+    auralBtns->addWidget(recBtn);
     // 畳み込みは実装済みの可聴化経路 (可聴化タブと同じ
     // QtAcousticAdapter::convolveFiles) へ委譲する
     auto *convolveBtn = new QPushButton(I18n::tr("ac2_convolve"), au);
@@ -662,6 +675,10 @@ AcousticTab::AcousticTab(Project *project, QWidget *parent)
     auralBtns->addWidget(convolveBtn);
     auralBtns->addStretch(1);
     au->vbox()->addLayout(auralBtns);
+    m_playNote = mutedLabel(QString(), au);
+    m_playNote->setObjectName(QStringLiteral("ac2_play_note"));
+    m_playNote->setWordWrap(true);
+    au->vbox()->addWidget(m_playNote);
     // ソース音源 — クリックは自前で生成でき (帯域制限クリック /
     // acoustics/core/TestSignal)、カスタム WAV は可聴化タブと同じドライ音源
     // モデルへ書く。無響の音声・音楽素材は同梱できないので選べない。

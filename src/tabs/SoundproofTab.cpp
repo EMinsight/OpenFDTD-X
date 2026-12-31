@@ -719,6 +719,10 @@ const bool s_i18n = [] {
               "図に出ている値そのものです。",
               "Written: %1\n%3(f) of %2 over %4 bands (%5 to %6 Hz). "
               "These are exactly the values shown in the plot.");
+    I18n::reg("sp_drop_dnt", "間仕切壁: 送信室と受信室のレベル差 DnT (受信室の残響時間 0.5 秒)",
+              "Partition: level difference DnT between the rooms (0.5 s reverberation in the receiving room)");
+    I18n::reg("sp_drop_il", "設備機器囲い: 囲いの挿入損失 IL (囲いが無いときとの差)",
+              "Machine enclosure: insertion loss IL (against no enclosure)");
     I18n::reg("sp_exp_aural", "🎧 可聴化 (受音側で試聴)",
               "🎧 Auralization (listen at receiver)");
     I18n::reg("sp_exp_std", "📑 規格対応書式 (ISO/ASTM)",
@@ -1097,6 +1101,7 @@ SoundproofTab::SoundproofTab(Project *project, QWidget *parent)
     m_stack = new QStackedWidget(body);
     // シナリオ毎の控え (ページ数と同じ長さ。ページを足したらここも足す)
     m_spectra.resize(8);
+    m_drops.resize(8);
     m_stack->addWidget(buildPartitionPage());   // 0 partition
     m_stack->addWidget(buildFacadePage());      // 1 facade
     m_stack->addWidget(buildFloorPage());       // 2 floor
@@ -1114,24 +1119,27 @@ SoundproofTab::SoundproofTab(Project *project, QWidget *parent)
     auto *he = new QHBoxLayout();
     auto *repBtn   = new QPushButton(I18n::tr("sp_exp_report"), se);
     auto *csvBtn   = new QPushButton(I18n::tr("sp_exp_csv"), se);
-    auto *auralBtn = new QPushButton(I18n::tr("sp_exp_aural"), se);
     auto *stdBtn   = new QPushButton(I18n::tr("sp_exp_std"), se);
     repBtn->setToolTip(I18n::tr("sp_rep_tip"));
     connect(repBtn, &QPushButton::clicked, this, [this] {
         tabreport::exportTab(this, *m_p, I18n::tr("sp_rep_title"),
                              QStringLiteral("soundproof"));
     });
-    // 試聴は音声出力を持たない方針 (QtMultimedia 不使用)
-    tabhelp::markNotImplemented(auralBtn, I18n::tr(tabhelp::notimpl::kAudio));
     // ISO/ASTM の報告書式は有償規格の書式そのもので、参照できる公開仕様が無い
     tabhelp::markNotImplemented(stdBtn, I18n::tr(tabhelp::notimpl::kFormat));
     csvBtn->setToolTip(I18n::tr("sp_exp_csv_tip"));
     connect(csvBtn, &QPushButton::clicked, this,
             &SoundproofTab::exportSpectrumCsv);
-    for (QPushButton *b : { repBtn, csvBtn, auralBtn, stdBtn })
+    for (QPushButton *b : { repBtn, csvBtn, stdBtn })
         he->addWidget(b);
     he->addStretch(1);
     se->vbox()->addLayout(he);
+    auto *sl = new SectionBox(I18n::tr("sp_exp_aural"), body);
+    sl->vbox()->addWidget(new ReceivedSoundPanel(m_p, [this] {
+        const int page = m_stack->currentIndex();
+        return page >= 0 && page < m_drops.size() ? m_drops[page] : SoundDrop();
+    }, sl));
+    v->addWidget(sl);
     v->addWidget(se);
 
     v->addStretch(1);
@@ -1442,7 +1450,8 @@ QWidget *SoundproofTab::buildPartitionPage()
 
         auto clearAll = [&]() {
             plot->setSeries({});
-            if (m_spectra.size() > 0) m_spectra[0] = io::BandSpectrum();
+            m_spectra[0] = io::BandSpectrum();
+            m_drops[0] = SoundDrop();
             modelLbl->setText(I18n::tr("sp_tl_none"));
             warnLbl->clear();
             rwBadge->setText("Rw = —");
@@ -1464,7 +1473,7 @@ QWidget *SoundproofTab::buildPartitionPage()
             spec.value.push_back(tl.R[i]);
         }
         plot->setSeries({ s });
-        if (m_spectra.size() > 0) m_spectra[0] = spec;
+        m_spectra[0] = spec;
 
         if (tl.model == ins::ModelDoubleLeaf) {
             modelLbl->setText(
@@ -1508,6 +1517,15 @@ QWidget *SoundproofTab::buildPartitionPage()
         const bool okDnT = rw.valid && okArea && S > 0 && vRcv > 0;
         const double dnt = okDnT
             ? ins::standardizedLevelDifference(rw.value, vRcv, S) : 0;
+        // 試聴に使う、2 室のレベル差 (残響 0.5 秒の受音室)。DnT,w と同じ式を帯域ごとに使う
+        m_drops[0] = SoundDrop();
+        if (okArea && S > 0 && vRcv > 0) {
+            m_drops[0].what = I18n::tr("sp_drop_dnt");
+            for (int i = 0; i < ins::kNumBands; ++i) {
+                m_drops[0].bandHz.push_back(ins::kThirdOctaveHz[i]);
+                m_drops[0].drop_dB.push_back(ins::standardizedLevelDifference(tl.R[i], vRcv, S));
+            }
+        }
 
         const QString vals[6] = {
             rw.valid  ? QString("%1 dB").arg(rw.value)  : QString("—"),
@@ -2223,7 +2241,8 @@ QWidget *SoundproofTab::buildMachinePage()
 
         if (!okDim || Swall <= 0 || !okAl || alpha <= 0 || !tl.valid) {
             plot->setSeries({});
-            if (m_spectra.size() > 5) m_spectra[5] = io::BandSpectrum();
+            m_spectra[5] = io::BandSpectrum();
+            m_drops[5] = SoundDrop();
             ilBadge->setText(I18n::tr("sp_il_none"));
             geomLbl->clear();
             srcLbl->clear();
@@ -2244,7 +2263,11 @@ QWidget *SoundproofTab::buildMachinePage()
             spec.value.push_back(il);
         }
         plot->setSeries({ s });
-        if (m_spectra.size() > 5) m_spectra[5] = spec;
+        m_spectra[5] = spec;
+        // 囲いの外の同じ場所で、囲いが無いときと比べた下がり方
+        m_drops[5].what = I18n::tr("sp_drop_il");
+        m_drops[5].bandHz.assign(spec.freqHz.begin(), spec.freqHz.end());
+        m_drops[5].drop_dB.assign(spec.value.begin(), spec.value.end());
         ilBadge->setText(I18n::tr("sp_il_badge_fmt")
                              .arg(QString::number(il500, 'f', 1)));
         geomLbl->setText(I18n::tr("sp_il_geom_fmt")

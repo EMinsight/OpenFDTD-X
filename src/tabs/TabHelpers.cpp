@@ -36,8 +36,8 @@ const bool s_i18n = [] {
     ofd::I18n::reg("th_ni_engine", "その計算を行うエンジンがありません",
                    "there is no engine that performs that calculation");
     ofd::I18n::reg("th_ni_audio",
-                   "アプリは音声の入出力を持ちません (依存を増やさない方針)",
-                   "the application has no audio input or output (to avoid "
+                   "アプリは録音の機能を持ちません (依存を増やさない方針)",
+                   "the application cannot record (to avoid "
                    "adding dependencies)");
     ofd::I18n::reg("th_ni_external", "外部アプリの起動が要ります",
                    "it requires launching an external application");
