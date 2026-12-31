@@ -94,6 +94,12 @@ const bool s_i18n = [] {
     ofd::I18n::reg("vp_vertex_tip",
         "スナップ動作は未実装 (表示のみ)",
         "Snap behavior not implemented (display only)");
+    ofd::I18n::reg("vp_plane0", "上から見る (右 x・上 y)。3D 表示をクリックした後は 7 キーでも切り替わります",
+                   "Top view (x right, y up). Key 7 after clicking the 3D view");
+    ofd::I18n::reg("vp_plane1", "+x 側から見る (右 y・上 z)。3D 表示をクリックした後は 1 キーでも切り替わります",
+                   "View from +x (y right, z up). Key 1 after clicking the 3D view");
+    ofd::I18n::reg("vp_plane2", "−y 側から見る (右 x・上 z)。3D 表示をクリックした後は 3 キーでも切り替わります",
+                   "View from −y (x right, z up). Key 3 after clicking the 3D view");
     ofd::I18n::reg("vp_rotlabel","回転:",        "Rotate:");
     ofd::I18n::reg("vp_style",      "3D:",   "3D:");
     ofd::I18n::reg("vp_style_wire", "線だけ",  "Wire");
@@ -265,6 +271,7 @@ CenterPane::CenterPane(Project *project, QWidget *parent)
     for (int i = 0; i < 3; ++i) {
         auto *b = new QToolButton(m_vpToolbar);
         b->setText(planeTag[i]);
+        b->setToolTip(I18n::tr(QStringLiteral("vp_plane%1").arg(i)));
         h->addWidget(b);
         connect(b, &QToolButton::clicked, this, [this, i] {
             m_viewport->setViewPlane(i);
