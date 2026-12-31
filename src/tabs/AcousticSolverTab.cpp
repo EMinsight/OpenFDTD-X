@@ -626,6 +626,17 @@ const bool s_i18n = [] {
               "(ナビの 音響ドメイン → 🎤 実測RIR分析 で開けます)",
               "✓ Finished — RIR received "
               "(open it from Acoustic domain → 🎤 Measured RIR in the nav)");
+    I18n::reg("acs_ignored",
+        "⚠ 次の設定は、計算に入ったことを確かめられません: %1。古い版のソルバーは、"
+        "知らない設定を黙って読み飛ばします。結果はこの設定なしのものとして扱い、音響ソルバーを"
+        "新しい版に入れ替えて計算し直してください (%2)",
+        "⚠ These settings could not be confirmed in the result: %1. An older solver "
+        "silently skips settings it does not know. Treat the result as computed without "
+        "them, install a newer acoustic solver and run again (%2)");
+    I18n::reg("acs_ign_feeds", "feed ごとのゲイン・遅延", "Per-feed gain and delay");
+    I18n::reg("acs_ign_obstacles", "障害物の材質", "Obstacle materials");
+    I18n::reg("acs_ign_fill", "geometry で埋めた室 (室の一部)",
+              "Room shaped by geometry (part of room)");
     I18n::reg("acs_no_roommesh",
         "このソルバーは三角形メッシュの室に対応していない古い版です。室を囲む直方体を"
         "計算していたので、結果は捨てました。音響ソルバーを新しい版に入れ替えて"
@@ -974,9 +985,9 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
     m_progress->setRange(0, 100);
     m_progress->setVisible(false);
     runRow->addWidget(m_progress);
-    runRow->addStretch(1);
     m_status = new QLabel(I18n::tr("acs_status_idle"), m_extGroup);
-    runRow->addWidget(m_status);
+    m_status->setWordWrap(true);     // 注意 (acs_ignored) は長い
+    runRow->addWidget(m_status, 1);
     ev->addLayout(runRow);
 
     m_log = new QPlainTextEdit(m_extGroup);
@@ -1148,7 +1159,7 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
         connect(e, &QLineEdit::textChanged, this,
                 [this](const QString &) { updateHybridUi(); });
     connect(m_hyRun, &QPushButton::clicked, this,
-            [this] { m_hyWarnings = 0; buildHybrid(); });
+            [this] { m_hyWarnings = 0; m_hyIgnored.clear(); buildHybrid(); });
     connect(m_hyRunAll, &QPushButton::clicked, this,
             &AcousticSolverTab::startHybridRun);
     connect(m_hyRunLow, &QPushButton::clicked, this, [this] {
@@ -1200,7 +1211,19 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
         const int nWarn = int(m_runner->warnings().size());
         if (ok && nWarn > 0)
             st += QStringLiteral("\n") + I18n::tr("acs_warn_count").arg(nWarn);
+        QString ignored;
+        if (ok && !m_runner->ignored().isEmpty()) {
+            QStringList names;
+            for (const QString &key : m_runner->ignored()) names << I18n::tr(key);
+            ignored = I18n::tr("acs_ignored")
+                          .arg(names.join(QStringLiteral(" / ")),
+                               QFileInfo(m_runSolver).fileName());
+            st += QStringLiteral("\n") + ignored;
+            m_log->appendPlainText(ignored);
+        }
         m_status->setText(st);
+        if (m_hybridPhase != 2) m_hyIgnored.clear();   // 2 = 一括の第 2 段
+        if (!ignored.isEmpty()) m_hyIgnored << ignored;
         if (m_hybridPhase == 1) m_hyWarnings = 0;
         if (m_hybridPhase != 0) m_hyWarnings += nWarn;
         if (!ok && m_runner->roomMeshIgnored()) {
@@ -1895,10 +1918,12 @@ void AcousticSolverTab::advanceHybridRun(bool ok)
     // 片側のみの実行はここで終わり (欄は rirReady が埋めている)
     if (phase == 3 || phase == 4) {
         m_hybridPhase = 0;
-        m_hyResult->setText(I18n::tr("acs_hy_stage_done")
-                                .arg(I18n::tr(phase == 3 ? "acs_hy_solver_fdtd"
-                                                         : "acs_hy_solver_ga"),
-                                     (phase == 3 ? m_hyLow : m_hyHigh)->text()));
+        m_hyResult->setText(
+            (QStringList{ I18n::tr("acs_hy_stage_done")
+                              .arg(I18n::tr(phase == 3 ? "acs_hy_solver_fdtd"
+                                                       : "acs_hy_solver_ga"),
+                                   (phase == 3 ? m_hyLow : m_hyHigh)->text()) }
+             + m_hyIgnored).join(QStringLiteral("\n")));
         m_hyResult->setVisible(true);
         updateHybridUi();
         updateResolution();
@@ -2058,6 +2083,7 @@ void AcousticSolverTab::buildHybrid(bool assign)
     case QtAcousticAdapter::AbsorptionMatch::Unknown:
         break;
     }
+    notes << m_hyIgnored;
     if (m_hyWarnings > 0) notes << I18n::tr("acs_warn_count").arg(m_hyWarnings);
 
     // 周波数変換と畳み込みは数秒かかることがあるので、GUI スレッドで回さない
