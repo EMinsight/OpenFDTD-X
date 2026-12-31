@@ -86,6 +86,7 @@ public:
 
     double azimuth() const   { return m_azimuthDeg; }
     double elevation() const { return m_elevationDeg; }
+    int    selectedUnit() const { return m_selectedUnit; }
     // グリッド/境界(PML)の表示切替 — モックの Snap/境界チェックボックス相当
     void setGridVisible(bool on)     { m_showGrid = on; update(); }
     void setBoundaryVisible(bool on) { m_showBoundary = on; update(); }
@@ -148,15 +149,20 @@ public slots:
     void setViewPlane(int plane);
     // 三角形メッシュの室 (ADR-0019) で目立たせる部位 (-1 = 無し)
     void setRoomPart(int part);
+    // 目立たせるユニット (0 起点。-1 = 無し)
+    void setSelectedUnit(int unit);
 
 signals:
     // マウス操作で視点が変わったときに発火 (ツールバーのスライダー同期用)
     void viewChanged(double azimuthDeg, double elevationDeg);
+    // クリックでユニットを選んだ (0 起点。何も無い所なら -1)
+    void unitPicked(int unit);
 
 protected:
     void paintEvent(QPaintEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
     void wheelEvent(QWheelEvent *) override;
     void mouseDoubleClickEvent(QMouseEvent *) override;
@@ -206,6 +212,8 @@ private:
     // 名前を置く画面位置を返す
     QPointF drawLoft(QPainter &p, const Geometry &g, const QPen &pen,
                      const QColor &fill) const;
+    // 画面の点 pos にあるユニットの番号 (0 起点)。手前から順に並べる
+    QVector<int> unitsAt(const QPointF &pos) const;
     void drawDropPreview(QPainter &p);   // ドラッグ中の配置プレビュー
     void drawDropMessage(QPainter &p);   // ドロップ結果 / 拒否理由の一時表示
     // ドラッグ位置 → プレビュー状態を更新。配置可能なら true。
@@ -242,6 +250,7 @@ private:
     struct RoomView;                      // 描いている室 (形が同じ間は使い回す)
     std::unique_ptr<RoomView> m_room;
     int      m_roomPart = -1;
+    int      m_selectedUnit = -1;
     bool     m_showGrid = true;
     bool     m_showBoundary = false;
     bool     m_dark = false;
@@ -276,6 +285,8 @@ private:
     QPointF  m_panPx;
     QPointF  m_lastPos;
     Qt::MouseButton m_dragButton = Qt::NoButton;
+    bool     m_click = false;          // 左ボタンを押してから、まだ動かしていない
+    QPointF  m_pickPos{ -1e9, -1e9 };  // 前回クリックで選んだ位置
 
     // cached scene transform (set in paintEvent)
     mutable double m_cx = 0, m_cy = 0, m_cz = 0, m_scale = 1.0;

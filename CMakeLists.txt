@@ -1614,6 +1614,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 3D 表示のクリックでユニットを選ぶ (形状タブの表との連動も)
+    qt_add_executable(ofdx_test_viewport_pick tests/test_viewport_pick.cpp)
+    target_include_directories(ofdx_test_viewport_pick PRIVATE src)
+    target_link_libraries(ofdx_test_viewport_pick PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_viewport_pick PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.viewport_pick COMMAND ofdx_test_viewport_pick)
+    if(UNIX)
+        set_tests_properties(gui.viewport_pick PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # プロジェクトを開いたときの、配色の当て直しと読み込みの通知の回数
     qt_add_executable(ofdx_test_project_open tests/test_project_open.cpp)
     target_include_directories(ofdx_test_project_open PRIVATE src)
