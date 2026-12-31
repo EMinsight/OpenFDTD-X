@@ -13,6 +13,7 @@
 
 #include "../core/RoomAcoustics.h"
 #include "../acoustics/core/SoundInsulation.h"
+#include "../acoustics/core/SpeechPrivacy.h"
 #include "../io/DxfOutline.h"
 #include "../MainWindow.h"   // automation() — 自動実行でモーダルを出さない
 
@@ -38,6 +39,7 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -676,12 +678,23 @@ const bool s_i18n = [] {
     I18n::reg("sp_spc_closed", "個室間", "Between private rooms");
     I18n::reg("sp_spc_meeting", "会議室漏れ", "Meeting-room leakage");
     I18n::reg("sp_speech_scen_note",
-              "シナリオの選択は計算に反映されません — 現在の計算は"
-              "「同一室内の直接音 + 暗騒音」のみで、隔壁の遮音 (個室間・"
-              "会議室漏れ) は含みません。",
-              "The scenario selection is not used — the present calculation "
-              "covers only the direct sound plus background noise within one "
-              "room, and does not include a separating partition.");
+              "オープンオフィスは、同じ部屋で距離だけ離れた直接音です。個室間と会議室漏れは、「間仕切壁」の画面の壁・"
+              "部屋の寸法・壁の面積を使い、壁を通った音で計算します (この 2 つの計算は同じです)。",
+              "Open office: the direct sound at a distance in the same room. Between private rooms and meeting-room leakage: "
+              "the sound through the wall of the Partition page, with its rooms and wall area (these two use the same calculation).");
+    I18n::reg("sp_speech_src_rt", "話者の部屋の残響時間", "Reverberation time of the talker's room");
+    I18n::reg("sp_speech_no_wall", "STI = — (「間仕切壁」の画面で、壁の層・2 部屋の寸法・壁の面積を入れてください)",
+              "STI = — (enter the wall layers, both room sizes and the wall area on the Partition page)");
+    I18n::reg("sp_speech_wall_fmt",
+              "話者の部屋の平均 %1 dB(A) (1 m では %2)。壁を通った後の S/N (暗騒音 %3 dB(A)、受聴室 RT60 = %4 s): %5",
+              "Mean level in the talker's room %1 dB(A) (%2 at 1 m). S/N behind the wall (background %3 dB(A), "
+              "listening room RT60 = %4 s): %5");
+    I18n::reg("sp_speech_wall_note",
+              "壁だけを通る音の計算です。扉の隙間・天井裏・側路から漏れると、実際の STI はこれより高くなります。暗騒音は、"
+              "話し声と同じ帯域分布と仮定しています。8 kHz の壁の値は 5 kHz のものを使います。",
+              "Only the sound through the wall is counted: leakage around doors, above the ceiling or by flanking makes the real STI "
+              "higher. The background noise is assumed to have the same band distribution as speech. At 8 kHz the 5 kHz value of the "
+              "wall is used.");
     I18n::reg("sp_speech_level", "話者の音圧レベル @1m",
               "Talker level @1 m");
     I18n::reg("sp_speech_level_u", "dB(A) (通常発声 ≈ 60)",
@@ -705,13 +718,13 @@ const bool s_i18n = [] {
               "over %3 m in a free field, background %4 dB(A)), RT60 = %5 s");
     I18n::reg("sp_sti_note",
               "IEC 60268-16 の MTF 法 (男声の α/β 重み、変調周波数 0.63〜12.5 Hz "
-              "の 14 点)。全帯域で同一の RT60・S/N を仮定した簡易版で、"
+              "の 14 点)。全帯域で同一の RT60 と、(壁を通る前は) 同一の S/N を仮定した簡易版で、"
               "帯域別の暗騒音スペクトルとマスキング効果は含みません。"
-              "直接音は自由音場 (−20log10 r) として扱っています。",
+              "オープンオフィスの直接音は自由音場 (−20log10 r) として扱っています。",
               "The MTF method of IEC 60268-16 (male α/β weights, 14 modulation "
               "frequencies from 0.63 to 12.5 Hz). A simplified form assuming "
-              "the same RT60 and S/N in every band; band-wise background "
-              "spectra and auditory masking are not included. The direct sound "
+              "the same RT60 in every band and the same S/N before the wall; band-wise background "
+              "spectra and auditory masking are not included. The direct sound of the open office "
               "is treated as free-field (−20log10 r).");
     I18n::reg("sp_speech_ok", "プライバシー良好", "Good privacy");
     I18n::reg("sp_speech_ng", "プライバシー不十分", "Insufficient privacy");
@@ -763,6 +776,12 @@ const bool s_i18n = [] {
               "Partition: level difference DnT between the rooms (0.5 s reverberation in the receiving room)");
     I18n::reg("sp_drop_il", "設備機器囲い: 囲いの挿入損失 IL (囲いが無いときとの差)",
               "Machine enclosure: insertion loss IL (against no enclosure)");
+    I18n::reg("sp_drop_duct", "ダクト: ファンから吹出口までの減衰 (音響パワーの差。部屋の影響は入りません)",
+              "Duct: attenuation from the fan to the outlet (sound power; the room is not included)");
+    I18n::reg("sp_drop_open", "オープンオフィス: 話者から 1 m の音と、受聴点の直接音との差",
+              "Open office: direct sound at the listener against the sound 1 m from the talker");
+    I18n::reg("sp_drop_speech", "会話の漏れ: 話者から 1 m の音と、壁を通った受聴室の音との差 (受聴室の残響時間 %1 秒)",
+              "Speech leakage: sound behind the wall against the sound 1 m from the talker (%1 s reverberation in the listening room)");
     I18n::reg("sp_exp_aural", "🎧 可聴化 (受音側で試聴)",
               "🎧 Auralization (listen at receiver)");
     I18n::reg("sp_exp_std", "📑 規格対応書式 (ISO/ASTM)",
@@ -1586,11 +1605,12 @@ QWidget *SoundproofTab::buildPartitionPage()
     v->addWidget(sg);
 
     // ── 再計算 (層構成 → R(f) → Rw/STC/C/Ctr/DnT,w) ──────────────────────
-    auto recompute = [this, t, doubleChk, plot, modelLbl, warnLbl, rwBadge, stcBadge,
+    auto rate = [this, t, doubleChk, plot, modelLbl, warnLbl, rwBadge, stcBadge,
                       rt, srcEdit, srcVol, rcvEdit, rcvVol, areaEdit]() {
         // 室容積 (寸法テキストの先頭 3 数値を L×W×H [m] とみなす)
         const double vSrc = parseVolume(srcEdit->text());
         const double vRcv = parseVolume(rcvEdit->text());
+        m_talkerVolume = vSrc;
         srcVol->setText(vSrc > 0 ? I18n::tr("sp_vol_fmt")
                                        .arg(QString::number(vSrc, 'f', 1))
                                  : QString("—"));
@@ -1694,6 +1714,10 @@ QWidget *SoundproofTab::buildPartitionPage()
         };
         for (int i = 0; i < 6; ++i)
             if (auto *it = rt->item(i, 1)) it->setText(vals[i]);
+    };
+    auto recompute = [this, rate] {
+        rate();
+        if (m_wallChanged) m_wallChanged();
     };
 
     // 層構成を入れ替える。標準工法のままなら、その公表値も出す
@@ -2378,7 +2402,7 @@ QWidget *SoundproofTab::buildDuctPage()
     si->vbox()->addWidget(makeHint(I18n::tr("sp_duct_note"), si));
     v->addWidget(si);
 
-    auto recompute = [shape, sect, lenEdit, elbowEdit, branchEdit, silChk,
+    auto recompute = [this, shape, sect, lenEdit, elbowEdit, branchEdit, silChk,
                       silEdit, linChk, roomV, roomT, bt, splBadge,
                       ncBadge, statusLbl]() {
         QSignalBlocker blk(bt);   // 計算列の書込で itemChanged を再発火させない
@@ -2431,6 +2455,12 @@ QWidget *SoundproofTab::buildDuctPage()
             if (silChk->isChecked() && okSil && silIl > 0)
                 a += silIl;
             att[i] = a;
+        }
+        m_drops[4] = SoundDrop();
+        if (geomOk) {
+            m_drops[4].what = I18n::tr("sp_drop_duct");
+            m_drops[4].bandHz.assign(kOctHz, kOctHz + 7);
+            m_drops[4].drop_dB.assign(att, att + 7);
         }
 
         // PWL 入力 → 帯域 Lp → dB(A) と NC
@@ -2807,6 +2837,9 @@ QWidget *SoundproofTab::buildSpeechPage()
     ss->form()->addRow(I18n::tr("sp_speech_dist"), unitRow(distEdit, "m", ss));
     auto *rtEdit = numEdit("0.6", ss);
     ss->form()->addRow(I18n::tr("sp_speech_rt"), unitRow(rtEdit, "s", ss));
+    auto *srcRtEdit = numEdit("0.5", ss);
+    srcRtEdit->setObjectName("speechSourceRt");
+    ss->form()->addRow(I18n::tr("sp_speech_src_rt"), unitRow(srcRtEdit, "s", ss));
     auto *bgEdit = numEdit("42", ss);
     ss->form()->addRow(I18n::tr("sp_speech_bg"),
                        unitRow(bgEdit, I18n::tr("sp_speech_bg_u"), ss));
@@ -2854,8 +2887,16 @@ QWidget *SoundproofTab::buildSpeechPage()
     sm->vbox()->addWidget(makeHint(I18n::tr("sp_sti_note"), sm));
     v->addWidget(sm);
 
-    auto recompute = [talkEdit, distEdit, rtEdit, bgEdit, maskChk, maskEdit,
+    scen->setObjectName("speechScenario");
+    stiBadge->setObjectName("speechSti");
+    snrLbl->setObjectName("speechDetail");
+    snrLbl->setWordWrap(true);
+    auto recompute = [this, scen, talkEdit, distEdit, rtEdit, srcRtEdit, bgEdit, maskChk, maskEdit,
                       stiBadge, privBadge, snrLbl, t]() {
+        const bool wall = scen->currentIndex() != 0;       // 個室間・会議室漏れ
+        distEdit->setEnabled(!wall);
+        srcRtEdit->setEnabled(wall);
+        m_drops[7] = SoundDrop();
         maskEdit->setEnabled(maskChk->isChecked());
         bool okL = false, okR = false, okT = false, okB = false, okM = false;
         const double talk = talkEdit->text().toDouble(&okL);
@@ -2867,8 +2908,13 @@ QWidget *SoundproofTab::buildSpeechPage()
         for (int i = 0; i < t->rowCount(); ++i)
             for (int c = 0; c < t->columnCount(); ++c)
                 if (auto *it = t->item(i, c)) it->setBackground(QBrush());
-        if (!okL || !okR || r <= 0 || !okT || rt < 0 || !okB) {
-            stiBadge->setText(I18n::tr("sp_sti_none"));
+        bool okS = false;
+        const double srcRt = srcRtEdit->text().toDouble(&okS);
+        const SoundDrop &dnt = m_drops[0];                 // 間仕切壁のレベル差 (受音室の残響 0.5 秒)
+        const bool noWall = wall && (dnt.drop_dB.size() != std::size_t(ins::kNumBands) || !(m_talkerVolume > 0.0));
+        const bool bad = wall ? !(okS && srcRt > 0.0 && okT && rt > 0.0) : !(okR && r > 0.0 && okT && rt >= 0.0);
+        if (!okL || !okB || bad || noWall) {
+            stiBadge->setText(I18n::tr(noWall ? "sp_speech_no_wall" : "sp_sti_none"));
             privBadge->setVisible(false);
             snrLbl->clear();
             return;
@@ -2878,18 +2924,50 @@ QWidget *SoundproofTab::buildSpeechPage()
         if (maskChk->isChecked() && okM)
             noise = 10.0 * std::log10(std::pow(10.0, bg / 10.0)
                                       + std::pow(10.0, mask / 10.0));
-        // 直接音は自由音場 (−20log10 r)
-        const double signal = talk - 20.0 * std::log10(r);
-        const double snr = signal - noise;
-        const double stiVal = ins::sti(rt, snr);
+        double stiVal = 0.0;
+        QString detail;
+        SoundDrop &heard = m_drops[7];
+        if (wall) {
+            // 1 m → 話者の部屋の平均 → 壁 → 受聴室 (残響時間 rt に直す)
+            const double room = acoustics::talkerRoomDrop(m_talkerVolume, srcRt);
+            const double louder = 10.0 * std::log10(rt / dnt.reverb_s);
+            heard.what = I18n::tr("sp_drop_speech").arg(rt);
+            heard.reverb_s = rt;
+            heard.bandHz = dnt.bandHz;
+            std::array<double, ins::kNumBands> drop;
+            for (std::size_t i = 0; i < drop.size(); ++i) drop[i] = room + dnt.drop_dB[i] - louder;
+            heard.drop_dB.assign(drop.begin(), drop.end());
+            const std::array<double, 7> oct = acoustics::octaveDifference(drop);
+            double rts[7], snrs[7];
+            QStringList list;
+            for (std::size_t k = 0; k < 7; ++k) {
+                rts[k] = rt;
+                snrs[k] = talk - oct[k] - noise;
+                list << QStringLiteral("%1 Hz %2 dB").arg(125 << k).arg(QString::number(snrs[k], 'f', 0));
+            }
+            stiVal = ins::stiBands(rts, snrs);
+            detail = I18n::tr("sp_speech_wall_fmt")
+                         .arg(QString::number(talk - room, 'f', 1), QString::number(talk, 'f', 1), QString::number(noise, 'f', 1),
+                              QString::number(rt, 'f', 2), list.join(QStringLiteral(", ")))
+                     + QLatin1Char('\n') + I18n::tr("sp_speech_wall_note");
+        } else {
+            // 直接音は自由音場 (−20log10 r)
+            const double signal = talk - 20.0 * std::log10(r);
+            const double snr = signal - noise;
+            stiVal = ins::sti(rt, snr);
+            detail = I18n::tr("sp_sti_snr_fmt")
+                         .arg(QString::number(snr, 'f', 1),
+                              QString::number(talk, 'f', 1),
+                              QString::number(r, 'f', 1),
+                              QString::number(noise, 'f', 1),
+                              QString::number(rt, 'f', 2));
+            heard.what = I18n::tr("sp_drop_open");
+            heard.bandHz = { 1000.0 };
+            heard.drop_dB = { talk - signal };
+        }
         stiBadge->setText(I18n::tr("sp_sti_fmt")
                               .arg(QString::number(stiVal, 'f', 2)));
-        snrLbl->setText(I18n::tr("sp_sti_snr_fmt")
-                            .arg(QString::number(snr, 'f', 1),
-                                 QString::number(talk, 'f', 1),
-                                 QString::number(r, 'f', 1),
-                                 QString::number(noise, 'f', 1),
-                                 QString::number(rt, 'f', 2)));
+        snrLbl->setText(detail);
         // 会話プライバシーは STI が低いほど良い (0.20 未満で機密保持相当)
         const bool good = stiVal < 0.45;
         privBadge->setVisible(true);
@@ -2902,17 +2980,21 @@ QWidget *SoundproofTab::buildSpeechPage()
                     it->setBackground(QColor(0, 120, 212, 40));
         }
     };
-    for (QLineEdit *e : { talkEdit, distEdit, rtEdit, bgEdit, maskEdit })
+    for (QLineEdit *e : { talkEdit, distEdit, rtEdit, srcRtEdit, bgEdit, maskEdit })
         connect(e, &QLineEdit::textChanged, this,
                 [recompute](const QString &) { recompute(); });
     connect(maskChk, &QCheckBox::toggled, this,
             [recompute](bool) { recompute(); });
     recompute();
 
+    connect(scen, &QComboBox::currentIndexChanged, this, [recompute](int) { recompute(); });
+    m_wallChanged = recompute;
+
     m_saved->add("speech.space", scen, { "open", "closed", "meeting" });
     m_saved->add("speech.level_dBA", talkEdit);
     m_saved->add("speech.distance_m", distEdit);
     m_saved->add("speech.rt_s", rtEdit);
+    m_saved->add("speech.source_rt_s", srcRtEdit);
     m_saved->add("speech.background_dBA", bgEdit);
     m_saved->add("speech.masking", maskChk);
     m_saved->add("speech.masking_dBA", maskEdit);

@@ -10,6 +10,7 @@
 #include "tabs/SoundproofTab.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
@@ -17,6 +18,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
@@ -250,6 +252,32 @@ int main(int argc, char **argv)
     const auto tl = ins::insulation::transmissionLoss({ steel }, false);
     const double il = ins::insulation::enclosureInsertionLoss(tl.R[10], 11.7 - 0.08, 0.08, 0.5);      // 10 番目 = 500 Hz
     check(near(measured(dir.filePath("out.wav"), 500), il, 0.05) && said->text().contains(I18n::tr("sp_drop_il")), "the enclosure lowers the sound by its insertion loss");
+    // ── ダクト (角形 400 x 250 mm、12 m、内貼り α、エルボ 3、消音器 15 dB) と会話 ──
+    pages->setCurrentIndex(4);
+    render();
+    {
+        double alpha = 0;                                   // 内貼りの吸音率は、画面の表の 500 Hz の行から
+        for (QTableWidget *t : pages->widget(4)->findChildren<QTableWidget *>())
+            for (int r = 0; r < t->rowCount(); ++r) if (t->item(r, 0) && t->item(r, 0)->text() == "500") alpha = t->item(r, 2)->text().toDouble();
+        const double att = std::min(40.0, ins::insulation::linedDuctAttenuation(alpha, 1.3, 0.1) * 12)
+                         + 3 * ins::insulation::elbowAttenuation(500, 0.4, true) + ins::insulation::endReflectionLoss(500, 0.1, true) + 15;
+        std::printf("duct %.2f dB (%.2f)\n", measured(dir.filePath("out.wav"), 500), att);
+        check(alpha > 0 && near(measured(dir.filePath("out.wav"), 500), att, 0.1) && said->text().contains(I18n::tr("sp_drop_duct")), "the duct lowers the sound by its attenuation");
+    }
+    pages->setCurrentIndex(7);
+    render();
+    check(near(measured(dir.filePath("out.wav"), 500), 20 * std::log10(5.0), 0.01) && said->text().contains(I18n::tr("sp_drop_open")), "the open office: 5 m against 1 m");
+    tab.findChild<QComboBox *>("speechScenario")->setCurrentIndex(1);
+    render();
+    {
+        // 壁の画面の下がり方との差は、2 つの部屋だけで決まる (受聴室 0.6 秒、話者の部屋 0.5 秒)
+        const double rooms = measured(dir.filePath("out.wav"), 500) - first;
+        const QString size = I18n::tr("sp_src_room_def");
+        std::printf("rooms %.2f dB (%s)\n", rooms, qPrintable(size));
+        const double absorption = 16 * kPi * std::pow(10.0, (rooms + 10 * std::log10(0.6 / 0.5)) / 10);
+        check(near(absorption, 0.161 * (6.0 * 4.5 * 2.7) / 0.5, 0.2), "speech behind the wall is lower by the talker's room too");
+    }
+    tab.findChild<QComboBox *>("speechScenario")->setCurrentIndex(0);
     pages->setCurrentIndex(1);
     render();
     check(said->text() == I18n::tr("rcs_e_drop"), "a page without a curve is refused");
