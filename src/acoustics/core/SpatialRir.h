@@ -118,6 +118,9 @@ private:
     std::vector<Tri>  m_tri;      // 3 次元。5.1 では空
 };
 
+// この距離までの経路は、点音源の式で 1 本ずつ計算する。ここでの平面波との差は低い音で 0.5 dB ほど
+constexpr double kNearMeters = 2.5;
+
 // 動く音源 (MovingSource) も使う部品 ───────────────────────────────────────
 // オクターブ帯域の重み (kIsmBands 個、和は 1)
 void spatialBandWeights(double hz, double *weight);
@@ -153,7 +156,7 @@ public:
     int pre() const { return m_pre; }
     bool isNear(double distance) const;                  // 点音源として扱う距離か
     double sphereArrival(bool nearField, int ear, const double from[3], double distance) const;
-    double measuredDelay(int ear, const double from[3]) const;
+    double measuredDelay(int ear, const double from[3], double distance) const;
     void fir(int ear, const double from[3], double distance, double *out) const;
 private:
     double cosine(int ear, const double from[3], double *turned = nullptr) const;

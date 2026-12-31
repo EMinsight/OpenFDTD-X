@@ -22,7 +22,8 @@
 - 耳から数 cm では、発火時刻 (時刻 0) より前にはみ出す波形の裾が切れて、近い方の耳に 3 cm で 0.3 dB、6 mm で
   0.8 dB ほど (10 kHz まで) の誤差が出る。音源に 1 ms ほどの遅延を付けると消える。
 - 動く音源は `2026-12-31-moving-source.md`。
-- 未実装: KU100 のマイクの雑音・特性、近距離で測った SOFA の利用 (最も遠い距離だけを使う)。
+- 近距離で測った SOFA の利用は `2026-12-31-near-field-sofa.md`。
+- 未実装: KU100 のマイクの雑音・特性。
 
 ## 検証 (ctest `acoustics.spatial`・`acoustics.measured_head`・`acoustics.spatial_rir_panel`)
 

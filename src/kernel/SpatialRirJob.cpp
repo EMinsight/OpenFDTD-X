@@ -113,11 +113,22 @@ int loadHead(HeadChoice *h, acoustics::SpatialRirConfig *config)
     SofaHead head;
     const SofaProblem why = readSofaHead(h->file, &head);
     if (why != SofaProblem::None) return int(why);
-    const auto table = acoustics::MeasuredHead::build(head.impulses, config->sampleRateHz);
+    // 2.5 m より遠い距離どうしの違いは聞こえないほど小さいので、最も遠いものだけでよい
+    std::vector<acoustics::HeadImpulses> close;
+    int rest = 0;
+    for (acoustics::HeadImpulses &q : head.nearer) {
+        rest += int(q.direction.size() / 3);
+        if (q.distance_m < acoustics::kNearMeters) close.push_back(std::move(q));
+    }
+    const auto table = acoustics::MeasuredHead::build(head.impulses, config->sampleRateHz, close);
     if (!table.success()) return int(SofaProblem::Unusable);
     config->measured = table.value();
     h->directions = int(table.value()->directions());
-    h->skipped = head.skipped;
+    h->rings = int(table.value()->rings().size());
+    if (h->rings > 0) h->nearest_m = table.value()->rings().front()->distance_m();
+    h->skipped = rest;
+    for (const acoustics::HeadImpulses &q : close)
+        for (const auto &r : table.value()->rings()) if (r->distance_m() == q.distance_m) h->skipped -= int(q.direction.size() / 3);
     h->distance_m = head.distance_m;
     h->gap_deg = table.value()->widestGap_deg();
     return 0;

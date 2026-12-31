@@ -3,7 +3,7 @@
 // 読むのは、時間応答 (FIR) の「SimpleFreeFieldHRIR」。中身は HDF5 (netCDF-4)。
 //   /Data.IR [向き][耳][時間]、/Data.SamplingRate、/Data.Delay、/SourcePosition、
 //   /ReceiverPosition (左右の区別)、/ListenerPosition・/ListenerView・/ListenerUp (頭の向き)
-// 距離が何通りもあるファイルは、最も遠い距離だけを使う。
+// 距離が何通りもあるファイルは、最も遠い距離を impulses に、ほかを距離ごとに分けて nearer に入れる。
 #pragma once
 #include <QString>
 
@@ -15,8 +15,8 @@ enum class SofaProblem { None, NoHdf5, Unreadable, NotSofa, NotHeadResponse, Lay
 
 struct SofaHead {
     acoustics::HeadImpulses impulses;
-    double distance_m = 0.0;               // 使った音源の距離
-    int    skipped = 0;                    // ほかの距離で使わなかった向きの数
+    std::vector<acoustics::HeadImpulses> nearer;       // 遠い順。距離の差が 2 % までは同じ距離とみなす
+    double distance_m = 0.0;               // impulses の音源の距離
 };
 SofaProblem readSofaHead(const QString &path, SofaHead *out);
 

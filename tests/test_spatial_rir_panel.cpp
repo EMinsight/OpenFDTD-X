@@ -62,13 +62,13 @@ int onset(const std::vector<double> &x)
 }
 
 // 合成の SOFA (tests/data/sofa/make.py)。向き d の耳 e のパルスは、大きさ 1 + 0.5c、(24 − 12c) サンプル目 (c = ±y)
-void readsSofa(const QString &name, int skipped, double distance)
+void readsSofa(const QString &name, std::size_t nearer, double distance)
 {
     const QString file = QStringLiteral(OFDX_TEST_DATA "/sofa/") + name;
     SofaHead h;
     const SofaProblem s = readSofaHead(file, &h);
     if (!H5Reader::available()) { check(s == SofaProblem::NoHdf5, "a build without HDF5 says so"); return; }
-    check(s == SofaProblem::None && h.impulses.direction.size() == 61 * 3 && h.skipped == skipped && near(h.distance_m, distance, 1e-9)
+    check(s == SofaProblem::None && h.impulses.direction.size() == 61 * 3 && h.nearer.size() == nearer && near(h.distance_m, distance, 1e-9)
               && h.impulses.sampleRateHz == 48000 && h.impulses.taps == 64, "the size of the file");
     double worst = 0, front = 0;
     for (std::size_t i = 0; i < h.impulses.direction.size() / 3; ++i) {
@@ -306,7 +306,7 @@ int main(int argc, char **argv)
 
     // ── 測定した頭 (SOFA) ──
     readsSofa("plain.sofa", 0, 1.2);
-    readsSofa("turned.sofa", 61, 1.0);
+    readsSofa("turned.sofa", 1, 1.0);
     auto *head = panel->findChild<QComboBox *>("spatialHead");
     check(head->currentIndex() == 0, "a rigid sphere at first");
     const auto withHead = [&](const QString &file) {
@@ -332,13 +332,13 @@ int main(int argc, char **argv)
         std::printf("SOFA: lag %d, ratio %.2f, IACC %.3f, side %.3f\n", lag, ratio, q ? q->spatial.iaccEarly : 0, side);
         check(side > 0.9 && std::fabs(lag - 24 * side) <= 1.01 && near(ratio, (1 + side / 2) / (1 - side / 2), 0.17), "the measured head gives its own time and level difference");
         check(status->text().contains(I18n::tr("srir_h_used").arg(61)) && status->text().contains(I18n::tr("srir_h_gap").arg(29))
-                  && !status->text().contains(I18n::tr("srir_h_skip")) && table->item(7, 2)->text() == I18n::tr("srir_n_iacc_m"),
+                  && !status->text().contains(I18n::tr("srir_h_near").section("%1", 0, 0)) && table->item(7, 2)->text() == I18n::tr("srir_n_iacc_m"),
               "and the screen says which head was used");
         const double iacc = q ? q->spatial.iaccEarly : 0;
         std::printf("IACC: sphere %.3f\n", sphereIacc);
         check(std::fabs(iacc - sphereIacc) > 0.01, "the interaural correlation is the one of the measured head");
         q = withHead(data + "turned.sofa");
-        check(q && status->text().contains(I18n::tr("srir_h_skip")) && near(q->spatial.iaccEarly, iacc, 1e-4), "the same head, written another way, hears the same");
+        check(q && status->text().contains(I18n::tr("srir_h_near").arg(1).arg("50")) && !status->text().contains(I18n::tr("srir_h_skip").section("%1", 0, 0)) && near(q->spatial.iaccEarly, iacc, 1e-4), "the same head, written another way, hears the same");
         problem(data + "room.sofa", 4, "a room response is refused");
         problem(QStringLiteral(OFDX_TEST_DATA "/dipole.ofd"), 3, "another file is refused");
         problem(dir.filePath("none.sofa"), 2, "a missing file is refused");

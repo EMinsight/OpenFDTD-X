@@ -29,13 +29,14 @@ void unit(double az_deg, double el_deg, double *d)
 
 // 球の応答を、FIR の 40 サンプル目を頭の中心の時刻として書く。gain は「測定」の大きさの基準
 // distance > 0 なら、その距離の点音源で測ったもの
-HeadImpulses sphere(double fs, double step_deg, double lowest_deg, double gain, double distance = 0)
+HeadImpulses sphere(double fs, double step_deg, double lowest_deg, double gain, double distance = 0, double radius = 0.0875)
 {
     HeadImpulses h;
     h.sampleRateHz = fs;
     h.taps = 256;
     h.distance_m = distance;
-    const SphericalHead ball;
+    SphericalHead ball;
+    ball.radius = radius;
     double ear[2][3];
     ball.earDirection(0, ear[0]);
     ball.earDirection(1, ear[1]);
@@ -218,6 +219,113 @@ void nearby()
     }
 }
 
+// 近い距離でも測った頭。補正の式が前提にする球 (半径 8.75 cm) と違う、半径 10 cm の球を「測定」する。
+// 遠い測定からの補正だけではずれる耳元の左右差が、近い測定を足すと厳密解に近づく
+void rings()
+{
+    ShoeboxRoom dead;
+    for (int k = 0; k < 3; ++k) dead.size[k] = 10;
+    for (int w = 0; w < 6; ++w) for (int b = 0; b < kIsmBands; ++b) dead.alpha[w][b] = 1;
+    const double mid[3] = { 5, 5, 5 };
+    SpatialRirConfig c;
+    c.format = SpatialFormat::Binaural;
+    c.maxOrder = 0;
+    c.durationSeconds = 0.03;
+    SphericalHead big;
+    big.radius = 0.1;
+    double ear[2][3];
+    big.earDirection(0, ear[0]);
+    big.earDirection(1, ear[1]);
+    const auto ask = [&](double r, double az, double el) {
+        double d[3];
+        unit(az, el, d);
+        std::vector<IsmSource> one(1);
+        for (int k = 0; k < 3; ++k) one[0].pos[k] = 5 + r * d[k];
+        return renderSpatialRir(dead, one, mid, c).value().rir;
+    };
+    // 左右差・時間差・大きさの、厳密解との差の最大。向きは測った向き (向きの補間の誤差は between で見ている)
+    const auto error = [&](double r, double *out) {
+        out[0] = out[1] = out[2] = 0;
+        for (int az = 0; az < 360; az += 30) {
+            double d[3];
+            unit(az, 30, d);
+            const AudioBuffer x = ask(r, az, 30);
+            for (double hz : { 250.0, 1000.0, 3000.0 }) {
+                C got[2], want[2];
+                for (int e = 0; e < 2; ++e) {
+                    for (std::size_t i = 0; i < x.sampleCount(); ++i) got[e] += x.channels[std::size_t(e)][i] * std::polar(1.0, -2 * kPi * hz * double(i) / 48000);
+                    want[e] = big.response(hz, dot(d, ear[e]), r) / r;
+                }
+                const C q = got[0] / got[1] * want[1] / want[0];
+                out[0] = std::max(out[0], std::fabs(20 * std::log10(std::abs(q))));
+                out[1] = std::max(out[1], std::fabs(std::arg(q)) / (2 * kPi * hz) * 1e6);
+                out[2] = std::max(out[2], std::fabs(10 * std::log10((std::norm(got[0]) + std::norm(got[1])) / (std::norm(want[0]) + std::norm(want[1])))));
+            }
+        }
+    };
+    const HeadImpulses far = sphere(48000, 15, -30, 0.3, 1.0, 0.1);
+    // 大きさの基準はわざと変えてある
+    const HeadImpulses a = sphere(48000, 15, -30, 5.0, 0.2, 0.1), b = sphere(48000, 15, -30, 0.01, 0.4, 0.1);
+    const auto plain = MeasuredHead::build(far, 48000).value(), rich = MeasuredHead::build(far, 48000, { b, a }).value();
+    CHECK(plain->rings().empty() && rich->rings().size() == 2 && rich->rings()[0]->distance_m() == 0.2);
+    for (double r : { 0.2, 0.28, 0.4 }) {
+        double without[3], with[3];
+        c.measured = plain;
+        error(r, without);
+        c.measured = rich;
+        error(r, with);
+        std::printf("  head measured at 1 m, source at %g m: ILD %.2f dB, ITD %.1f us, level %.2f dB; also at 0.2 and 0.4 m: %.2f dB, %.1f us, %.2f dB\n",
+                    r, without[0], without[1], without[2], with[0], with[1], with[2]);
+        CHECK(with[0] < 0.2 && with[1] < 3 && with[2] < 0.5);
+        CHECK(with[0] < 0.4 * without[0]);
+    }
+    // 測定の間をなめらかにつなぐ: 測定の距離と、最も遠い測定・2.5 m の前後で段差が無い
+    for (double r : { 0.2, 0.4, 1.0, 2.4999 }) {
+        const AudioBuffer x = ask(r * (1 - 1e-7), 50, 10), y = ask(r * (1 + 1e-7), 50, 10);
+        double off = 0, all = 0;
+        for (std::size_t e = 0; e < 2; ++e) for (std::size_t i = 0; i < x.sampleCount(); ++i) {
+            off += std::pow(x.channels[e][i] - y.channels[e][i], 2);
+            all += std::pow(x.channels[e][i], 2);
+        }
+        std::printf("  step at %g m: %.1f dB\n", r, 10 * std::log10(off / all));
+        CHECK(off < 1e-5 * all);
+    }
+    // 2.5 m より遠い音源には関係しない
+    c.measured = plain;
+    const AudioBuffer x = ask(3, 50, 10);
+    c.measured = rich;
+    const AudioBuffer y = ask(3, 50, 10);
+    double off = 0;
+    for (std::size_t e = 0; e < 2; ++e) for (std::size_t i = 0; i < x.sampleCount(); ++i) off = std::max(off, std::fabs(x.channels[e][i] - y.channels[e][i]));
+    CHECK(off < 1e-6);
+    // 近い測定が水平面だけなら、上からの音は最も遠い測定で計算する。水平面の近くでは近い測定を使う
+    HeadImpulses flat = a;
+    flat.direction.clear();
+    flat.impulse.clear();
+    for (std::size_t i = 0; i < a.direction.size() / 3; ++i) {
+        if (std::fabs(a.direction[3 * i + 2]) > 0.01) continue;
+        flat.direction.insert(flat.direction.end(), &a.direction[3 * i], &a.direction[3 * i] + 3);
+        flat.impulse.insert(flat.impulse.end(), a.impulse.begin() + std::ptrdiff_t(2 * i * a.taps), a.impulse.begin() + std::ptrdiff_t(2 * (i + 1) * a.taps));
+    }
+    const auto low = MeasuredHead::build(far, 48000, { flat }).value();
+    double up[3], side[3];
+    unit(40, 45, up);
+    unit(40, 5, side);
+    CHECK(low->rings().size() == 1);
+    CHECK(low->mix(up, 0.2, 2.5).count == 1 && low->mix(up, 0.2, 2.5).part[0].head == low.get());
+    CHECK(low->mix(side, 0.2, 2.5).count == 1 && low->mix(side, 0.2, 2.5).part[0].head == low->rings()[0].get());
+    const MeasuredHead::Mix half = low->mix(side, std::sqrt(0.2), 2.5);
+    CHECK(half.count == 2);
+    CHECK_NEAR(half.part[0].weight, 0.5, 1e-9);
+    // 使えないもの: 頭の中、最も遠い測定より遠い、向きが足りない
+    HeadImpulses in = a, out = a, few = a;
+    in.distance_m = 0.09;
+    out.distance_m = 1.5;
+    few.direction.resize(9);
+    few.impulse.resize(6 * few.taps);
+    CHECK(MeasuredHead::build(far, 48000, { in, out, few }).value()->rings().empty());
+}
+
 void refused()
 {
     const HeadImpulses good = sphere(48000, 30, -30, 1);
@@ -279,6 +387,7 @@ int main()
     converges();
     rendered();
     nearby();
+    rings();
     refused();
     return testutil::summary("measured_head");
 }

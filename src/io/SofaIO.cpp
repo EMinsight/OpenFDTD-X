@@ -5,6 +5,8 @@
 #include <QFileInfo>
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <iterator>
 
 namespace ofd {
 
@@ -121,12 +123,20 @@ SofaProblem readSofaHead(const QString &path, SofaHead *out)
         if (!(distance.back() > 1e-6) || !std::isfinite(distance.back())) return P::Layout;
     }
     out->distance_m = *std::max_element(distance.begin(), distance.end());
-    out->impulses.distance_m = out->distance_m;
-    acoustics::HeadImpulses &h = out->impulses;
-    h.sampleRateHz = rate[0];
-    h.taps = std::size_t(taps);
+    // 遠い順に、2 % までの幅で組にする
+    std::vector<double> group, sorted(distance);
+    std::sort(sorted.begin(), sorted.end(), std::greater<double>());
+    for (double r : sorted) if (group.empty() || r < 0.98 * group.back()) group.push_back(r);
+    std::vector<acoustics::HeadImpulses> all(group.size());
+    for (std::size_t g = 0; g < group.size(); ++g) {
+        all[g].distance_m = group[g];
+        all[g].sampleRateHz = rate[0];
+        all[g].taps = std::size_t(taps);
+    }
     for (int i = 0; i < m; ++i) {
-        if (distance[std::size_t(i)] < 0.98 * out->distance_m) { ++out->skipped; continue; }
+        std::size_t g = 0;
+        while (distance[std::size_t(i)] < 0.98 * group[g]) ++g;
+        acoustics::HeadImpulses &h = all[g];
         for (int k = 0; k < 3; ++k) h.direction.push_back(direction[std::size_t(3 * i + k)]);
         for (int e = 0; e < 2; ++e) {
             const int at = swapped ? 1 - e : e;
@@ -134,6 +144,8 @@ SofaProblem readSofaHead(const QString &path, SofaHead *out)
             if (!delay.isEmpty()) h.delaySamples.push_back(delay[(delay.size() == 2 ? 0 : 2 * i) + at]);
         }
     }
+    out->impulses = std::move(all[0]);
+    out->nearer.assign(std::make_move_iterator(all.begin() + 1), std::make_move_iterator(all.end()));
     return P::None;
 }
 

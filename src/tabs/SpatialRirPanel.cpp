@@ -71,8 +71,11 @@ const bool s_i18n = [] {
     I18n::reg("srir_h_used", "測定した頭を使いました (%1 方向)。", "Used the measured head (%1 directions).");
     I18n::reg("srir_h_gap", "⚠ 測定の無い向きがあります (最も近い測定まで最大 %1°)。その向きの音は、離れた測定値から補っています。",
               "⚠ Some directions were not measured (up to %1° from the nearest one). Sound from there is filled in from distant data.");
-    I18n::reg("srir_h_skip", "音源の距離が何通りもあるファイルです。最も遠い距離の測定だけを使いました。",
-              "The file has several source distances. Only the farthest was used.");
+    I18n::reg("srir_h_skip", "音源の距離が何通りもあるファイルです。使わなかった測定が %1 件あります (2.5 m より近くで測った、4 方向以上あるものと、最も遠い距離の測定だけを使います)。",
+              "The file has several source distances. %1 measurements were not used. Only distances below 2.5 m with at least 4 directions, "
+              "and the farthest distance, are used.");
+    I18n::reg("srir_h_near", "近くで測った応答も使いました (%1 通りの距離、最も近いもので %2 cm)。その間の距離は、両側の測定から補間します。",
+              "Responses measured close to the head were used too (%1 distances, the nearest at %2 cm). Distances in between are interpolated.");
     I18n::reg("srir_h_e1", "このビルドは SOFA (HDF5) を読めません。", "This build cannot read SOFA (HDF5).");
     I18n::reg("srir_h_e2", "SOFA ファイルを開けません。場所を確かめてください。", "Cannot open the SOFA file. Check where it is.");
     I18n::reg("srir_h_e3", "SOFA ファイルではありません。", "This is not a SOFA file.");
@@ -253,7 +256,8 @@ QStringList SpatialRirPanel::headNotes(const HeadChoice &h)
     QStringList w;
     if (h.directions == 0) return w;
     w << I18n::tr("srir_h_used").arg(h.directions);
-    if (h.skipped > 0) w << I18n::tr("srir_h_skip");
+    if (h.rings > 0) w << I18n::tr("srir_h_near").arg(h.rings).arg(num(100.0 * h.nearest_m, 0));
+    if (h.skipped > 0) w << I18n::tr("srir_h_skip").arg(h.skipped);
     if (h.gap_deg > 20.0) w << I18n::tr("srir_h_gap").arg(num(h.gap_deg, 0));
     return w;
 }
