@@ -5,7 +5,8 @@
 //   高さ方向に一様 : z は 1 セルの周期境界。端は Mur (周期境界と PML は一緒に使えない)
 //   板           : 厚みのある板。端は PML
 // 曲がり (phcFdtdBend) は、−x から原点へ来た導波路が次の格子の向き (四角格子 +y、三角格子 60°) へ
-// 折れる形。角は円を 1 つ変えただけの、丸めも調整もしない曲がり。高さ方向に一様なときだけ作れる。
+// 折れる形。角の円だけは半径を変え、曲がりの二等分線に
+// 沿ってずらせる (鏡映対称を保つので phcBend で読める)。高さ方向に一様なときだけ作れる。
 // 結晶のまわりには格子定数 1 個ぶんの一様な余白を置く。結晶や板が計算領域の端で切れていると、
 // 端の吸収条件が発散する (OpenRCWA で確認した) ため、板も端の a/2 手前で終わらせる。
 #pragma once
@@ -24,7 +25,7 @@ struct TouchstoneData;
 class Project;
 
 struct PhcScene {
-    enum class Error { None, Input, Honeycomb, Overlap, SameIndex, Width, Same, NoSlabMode, NoGap, BendSlab, BendWidth, BendShort };
+    enum class Error { None, Input, Honeycomb, Overlap, SameIndex, Width, Same, NoSlabMode, NoGap, BendSlab, BendWidth, BendShort, Corner };
     Error  error = Error::Input;
     MeshAxis mesh[3];
     QVector<Material> materials;       // 使う材料。Geometry::materialId はこの並びで 2 から (0 = 空気)

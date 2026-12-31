@@ -22,6 +22,7 @@ const bool kReg = [] {
     I18n::reg("phx_u_bottom", "板の下", "Below the slab");
     I18n::reg("phx_u_back", "円の外", "Outside the circles");
     I18n::reg("phx_u_circle", "円", "Circle");
+    I18n::reg("phx_u_corner", "円 (曲がりの角)", "Circle (corner of the bend)");
     I18n::reg("phx_u_line", "円 (変えた列)", "Circle (changed row)");
     return true;
 }();
@@ -135,14 +136,26 @@ PhcScene phcScene(const OpticalOpts &o)
     const int back = material(outside), circle = material(inside);
     const double inset = slab ? 0.5 * a : 0.0;
     if (back) add(1, back, "phx_u_back", s.mesh[0].min() + inset, s.mesh[0].max() - inset, s.mesh[1].min() + inset, s.mesh[1].max() - inset, z0, z1);
+    // 角の円。外側 = 二つの腕の間の狭いほうと反対の向き
+    const double corner = o.phcFdtdCornerR > 0.0 ? o.phcFdtdCornerR : line;
+    const double outX = tri ? 0.5 : std::sqrt(0.5), outY = tri ? -pitch : -std::sqrt(0.5);
+    const double cornerX = o.phcFdtdCornerShift * outX, cornerY = o.phcFdtdCornerShift * outY;
     for (int q = -rows; o.phcFdtdBend && q <= length; ++q) {
         const bool shifted = tri && q % 2;
         for (int m = -length; m <= 2 * length + rows; ++m) {
             const double x = (m + (shifted ? 0.5 : 0.0)) * a, y = pitch * q * a;
             if (x > right + 1e-6 * a) break;
             const bool changed = q == 0 ? x < 1e-6 * a : q > 0 && std::fabs(x - q * turnX * a) < 1e-6 * a;
-            const double r = (changed ? line : o.phcRoverA) * a;
+            const bool atCorner = q == 0 && std::fabs(x) < 1e-6 * a;
+            const double r = (atCorner ? corner : changed ? line : o.phcRoverA) * a;
             if (!(r > 0.0)) continue;
+            if (atCorner) {
+                const double cx = cornerX * a, cy = cornerY * a;
+                add(13, circle, "phx_u_corner", cx - r, cx + r, cy - r, cy + r, z0, z1);
+                ++s.circles;
+                continue;
+            }
+            if (corner > 0.0 && std::hypot(x / a - cornerX, y / a - cornerY) < corner + r / a - 1e-9) return fail(Error::Corner);
             add(13, circle, changed ? "phx_u_line" : "phx_u_circle", x - r, x + r, y - r, y + r, z0, z1);
             ++s.circles;
         }

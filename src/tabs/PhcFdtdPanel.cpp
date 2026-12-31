@@ -11,6 +11,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -58,8 +59,8 @@ static const bool s_keys = [] {
     I18n::reg("phx_f_old", "入力ファイルのほうが計算結果より新しいので、計算の後に入力を変えていないか確かめてください。", "The input file is newer than the result; check that the input was not changed after the run.");
     I18n::reg("phx_straight", "まっすぐ", "Straight");
     I18n::reg("phx_bend", "途中で曲げる", "With a bend");
-    I18n::reg("phx_note_bend", "導波路は途中で、四角格子なら 90°、三角格子なら 60° 曲がります。角は円を 1 つ変えただけで、反射を減らす調整はしていません。「長さ」は曲がりの前と後のそれぞれの長さです。",
-              "The waveguide turns by 90° in a square lattice and by 60° in a triangular one. The corner is a single changed circle with no tuning to reduce reflection. The length applies to each side of the bend.");
+    I18n::reg("phx_note_bend", "導波路は途中で、四角格子なら 90°、三角格子なら 60° 曲がります。角の円の半径とずらす量を変えると、反射を減らせることがあります。良い値は波長と結晶によって違い、自動では探しません。「長さ」は曲がりの前と後のそれぞれの長さです。",
+              "The waveguide turns by 90° in a square lattice and by 60° in a triangular one. Changing the radius and shift of the corner circle can reduce reflection. Good values depend on the wavelength and crystal and are not searched for. The length applies to each side of the bend.");
     I18n::reg("phx_bend_read", "曲がりの反射と透過を読む", "Read bend reflection and transmission");
     I18n::reg("phx_bend_next", "計算を実行した後、「曲がりの反射と透過を読む」を押すと、曲がりで跳ね返る割合と通り抜ける割合をグラフにします。両端で跳ね返る光は差し引きます。",
               "After the run, press \"Read bend reflection and transmission\" to plot how much light the bend reflects and passes. Light reflected at the two ends is removed.");
@@ -73,6 +74,9 @@ static const bool s_keys = [] {
     I18n::reg("phx_bend_r", "反射", "Reflection");
     I18n::reg("phx_bend_x", "波長 [nm]", "Wavelength [nm]");
     I18n::reg("phx_bend_y", "割合", "Fraction");
+    I18n::reg("phx_corner_r", "角の円の半径 r/a (0 = 変えた列と同じ)", "Corner circle radius r/a (0 = same as the changed row)");
+    I18n::reg("phx_corner_shift", "外側へずらす量 [a]", "Shift to the outer side [a]");
+    I18n::reg("phx_e_corner", "曲がりの角の円が、まわりの円と重なります。半径かずらす量を小さくしてください。", "The corner circle overlaps a neighbouring one. Reduce its radius or shift.");
     I18n::reg("phx_e_bend_slab", "曲がりは「高さ方向に一様」のときだけ作れます。", "A bend can only be built for the model that is uniform in height.");
     I18n::reg("phx_e_bend_width", "曲がりは、両側の列の間隔が 1 のときだけ作れます。", "A bend can only be built when the row spacing is 1.");
     I18n::reg("phx_e_bend_short", "曲がりを付けるときは、長さを 10 周期以上にしてください。", "With a bend, the length must be at least 10 periods.");
@@ -139,6 +143,25 @@ PhcFdtdPanel::PhcFdtdPanel(Project *project, QWidget *parent) : QWidget(parent),
     m_cells = spin("phxCells", "phx_cells", 8, 80, 1, &OpticalOpts::phcFdtdCells);
     row->addStretch(1);
     v->addLayout(row);
+    m_corner = new QWidget(this);
+    row = new QHBoxLayout(m_corner);
+    row->setContentsMargins(0, 0, 0, 0);
+    const auto real = [&](const char *name, const char *label, double lo, double hi, double OpticalOpts::*field) {
+        auto *s = new QDoubleSpinBox(m_corner);
+        s->setObjectName(QLatin1String(name));
+        s->setDecimals(3);
+        s->setRange(lo, hi);
+        s->setSingleStep(0.05);
+        s->setKeyboardTracking(false);
+        row->addWidget(new QLabel(I18n::tr(label), m_corner));
+        row->addWidget(s);
+        connect(s, &QDoubleSpinBox::valueChanged, this, [this, field](double x) { m_p->optical().*field = x; m_p->touch(); });
+        return s;
+    };
+    m_cornerR = real("phxCornerR", "phx_corner_r", 0.0, 0.99, &OpticalOpts::phcFdtdCornerR);
+    m_cornerShift = real("phxCornerShift", "phx_corner_shift", -1.0, 1.0, &OpticalOpts::phcFdtdCornerShift);
+    row->addStretch(1);
+    v->addWidget(m_corner);
     row = new QHBoxLayout;
     m_build = new QPushButton(I18n::tr("phx_build"), this);
     m_build->setObjectName("phxBuild");
@@ -173,14 +196,14 @@ static QString shapeOf(const OpticalOpts &o)
 {
     QStringList v;
     for (double x : { double(o.phcLattice), o.phcA_nm, o.phcRoverA, o.phcNCircle, o.phcNBack, o.phcLineR, o.phcLineW, double(o.phcSlabPol), double(o.phcFdtdSlab),
-                      double(o.phcFdtdBend), double(o.phcFdtdLength), double(o.phcFdtdRows), double(o.phcFdtdCells) }) v << QString::number(x, 'g', 12);
+                      double(o.phcFdtdBend), o.phcFdtdCornerR, o.phcFdtdCornerShift, double(o.phcFdtdLength), double(o.phcFdtdRows), double(o.phcFdtdCells) }) v << QString::number(x, 'g', 12);
     return v.join(' ');
 }
 
 void PhcFdtdPanel::refresh()
 {
     const OpticalOpts &o = m_p->optical();
-    const QSignalBlocker b1(m_kind), b2(m_pol), b3(m_length), b4(m_rows), b5(m_cells), b6(m_bend);
+    const QSignalBlocker b1(m_kind), b2(m_pol), b3(m_length), b4(m_rows), b5(m_cells), b6(m_bend), b7(m_cornerR), b8(m_cornerShift);
     m_kind->setCurrentIndex(o.phcFdtdSlab ? 1 : 0);
     m_pol->setCurrentIndex(o.phcSlabPol);
     m_length->setValue(o.phcFdtdLength);
@@ -188,6 +211,9 @@ void PhcFdtdPanel::refresh()
     m_cells->setValue(o.phcFdtdCells);
     m_bend->setCurrentIndex(o.phcFdtdBend ? 1 : 0);
     m_read->setVisible(o.phcFdtdBend);
+    m_corner->setVisible(o.phcFdtdBend);
+    m_cornerR->setValue(o.phcFdtdCornerR);
+    m_cornerShift->setValue(o.phcFdtdCornerShift);
     QStringList lines{ I18n::tr("phx_note_flat") };
     if (o.phcFdtdSlab) lines << I18n::tr("phx_note_slab");
     if (o.phcFdtdBend) lines << I18n::tr("phx_note_bend");
@@ -264,6 +290,7 @@ void PhcFdtdPanel::build(bool ask)
         case Error::NoSlabMode: say(I18n::tr("phx_e_mode")); break;
         case Error::BendSlab:   say(I18n::tr("phx_e_bend_slab")); break;
         case Error::BendWidth:  say(I18n::tr("phx_e_bend_width")); break;
+        case Error::Corner:     say(I18n::tr("phx_e_corner")); break;
         case Error::BendShort:  say(I18n::tr("phx_e_bend_short")); break;
         case Error::NoGap:      say(I18n::tr("phx_e_gap")); break;
         default:                say(I18n::tr("phg_e_input")); break;

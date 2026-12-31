@@ -4,6 +4,7 @@
 #include <functional>
 
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
 class QDateTime;
@@ -35,6 +36,8 @@ private:
     Project *m_p;
     std::function<void()> m_commit;
     QComboBox *m_kind, *m_pol, *m_bend;
+    QDoubleSpinBox *m_cornerR, *m_cornerShift;
+    QWidget *m_corner;
     QSpinBox *m_length, *m_rows, *m_cells;
     QPushButton *m_build, *m_read;
     QLabel *m_note, *m_status, *m_bendNote;
