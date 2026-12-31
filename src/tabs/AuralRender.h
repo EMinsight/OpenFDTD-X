@@ -22,7 +22,8 @@ struct AuralVoice {
 
 struct AuralRenderJob {
     // 空でなければ、dryPath と rirPath の代わりに使う。それぞれの平均の強さ (RMS) を
-    // レベルに合わせ、位置ごとの RIR と畳み込んで足す。レベルが最大の音源の大きさは変えない
+    // レベルに合わせ、位置ごとの RIR と畳み込んで足す。レベルが最大の音源の大きさは変えない。
+    // spatial.path があれば、最初の 1 つだけがその道筋で動く
     std::vector<AuralVoice> voices;
     QString dryPath, outPath;
     QString rirPath;                      // 空なら spatial から計算する

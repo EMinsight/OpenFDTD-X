@@ -257,30 +257,80 @@ int main(int argc, char **argv)
         check(old.success() && again.success() && again.value().channels == old.value().channels, "back to where it was");
     }
 
-    // ── 「音源の動き」は 1 音源のときだけ。混ぜるときは使わず、そう言う ──
+    // ── 「音源の動き」で動くのは、最初に鳴らす音源だけ ──
     {
-        const auto bytes = [&](const char *name) {
-            QFile f(dir.filePath(name));
-            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
-        };
-        const QByteArray before = bytes("mix.wav");
+        typedef AcousticOpts::ImageSource::Motion Motion;
         auto *motion = tab.findChild<QComboBox *>("motionKind");
-        const QString still = I18n::tr("asrc_mix_still");
-        check(motion && !motion->isEnabled() && !note->text().contains(still), "the motion cannot be set while mixing");
-        a.imageSource.motion.kind = AcousticOpts::ImageSource::Motion::Points;   // 点が無いので、動かすなら断られる設定
+        const auto play = [&] {
+            p.touch();
+            run();
+            const auto w = QtAcousticAdapter::readWav(dir.filePath("mix.wav"));
+            return w.success() ? w.value() : AudioBuffer();
+        };
+        const AudioBuffer still = play();
+        a.imageSource.faceSource = false;
+        a.imageSource.motion.kind = Motion::Points;
         p.touch();
-        check(note->text().contains(still), "a motion that is not used is mentioned");
+        check(motion && motion->isEnabled() && note->text().contains(I18n::tr("asrc_mix_moves").arg("left")), "the screen names the one that moves");
         run();
-        check(said->text().contains(I18n::tr("asrc_mix_done").arg(2).arg("right")) && !before.isEmpty() && bytes("mix.wav") == before,
-              "and the sound is the same as without it");
+        check(said->text() == I18n::tr("smot_none"), "points are needed");
+        a.imageSource.motion.points = { Motion::Point{ 0, { 0, 6, 1.5 } }, Motion::Point{ 0.002, { 0.1, 6, 1.5 } } };
+        a.sources[1].start_s = 0.1;                   // 動きの時刻は、その音源が鳴り始めてから
+        const AudioBuffer both = play();
+        check(said->text().contains(I18n::tr("smot_done").section("%1", 0, 0)) && said->text().contains(I18n::tr("asrc_mix_done").arg(2).arg("right")),
+              "the message says so");
+        // 別の経路: 動く音源だけを今までの「1 音源」の書き出しで、もう 1 つを止まった混合で作って足す
+        a.sources[1].enabled = false;
+        a.imageSource.motion.kind = Motion::Still;
+        const AudioBuffer rest = play();
+        a.sources[1].enabled = true;
+        a.sources[1].start_s = 0;
+        a.imageSource.motion.kind = Motion::Points;
+        mix->setChecked(false);
+        SpatialVoice v;
+        v.pos[0] = 0; v.pos[1] = 6; v.pos[2] = 1.5;
+        v.drive.directivity = 0.5;
+        v.drive.hasAim = true;
+        v.drive.aim[0] = 1;
+        AuralRenderJob one;
+        const bool ready = prepareSpatialRir(p, &one.spatial, true, { v }) == SpatialRirStatus::Ok && one.spatial.path;
+        mix->setChecked(true);
+        one.dryPath = w1;
+        one.outPath = dir.filePath("moving.wav");
+        one.format = acoustics::WavSampleFormat::Float32;
+        const AuralRenderResult moved = renderAural(one);
+        const auto m = QtAcousticAdapter::readWav(one.outPath);
+        double worst = ready && moved.ok && moved.moving && m.success() && both.sampleCount() > 0 && rest.sampleCount() > 0 ? 0.0 : 1.0, change = 0.0;
+        for (std::size_t c = 0; worst < 1.0 && c < 6; ++c)
+            for (std::size_t i = 0; i < both.sampleCount(); ++i) {
+                const auto at = [&](const AudioBuffer &b, std::size_t k) { return k < b.sampleCount() ? b.channels[c][k] : 0.0; };
+                const double l = i >= 4800 ? at(m.value(), i - 4800) * left / 0.1 : 0.0;
+                worst = std::max(worst, std::fabs(both.channels[c][i] - l - at(rest, i)));
+                change = std::max(change, std::fabs(l));
+            }
+        std::printf("moving + still: %.2e of %.3f\n", worst, change);
+        check(worst < 1e-6 && change > 1e-3, "the mix is the moving one plus the still one");
+        a.imageSource.motion.points[1].pos[0] = -50;
+        p.touch();
+        run();
+        check(said->text().startsWith(I18n::tr("smot_e_room").section("%1", 0, 0)) || said->text().startsWith(I18n::tr("smot_e_fast").section("%1", 0, 0)),
+              "a path that cannot be used is refused");
         QString err;
         Project q;
         const QString file = dir.filePath("both.ofdx");
         check(OfdxIO::save(file, p, &err) && OfdxIO::load(file, q, &err) && q.acoustic().imageSource == a.imageSource, "both settings are saved together");
-        mix->setChecked(false);
-        check(motion->isEnabled(), "it can be set again for one source");
-        a.imageSource.motion = AcousticOpts::ImageSource::Motion();
-        mix->setChecked(true);
+        a.imageSource.motion = Motion();
+        a.imageSource.faceSource = true;
+        check(play().channels == still.channels, "without motion, the sound is as before");
+        // 頭の中の音源も、音源リストの行番号で言う
+        a.imageSource.format = int(acoustics::SpatialFormat::Binaural);
+        const AcousticSourceRow was = a.sources[2];
+        a.sources[2].x_m = r.x; a.sources[2].y_m = r.y; a.sources[2].z_m = r.z;
+        p.touch();
+        run();
+        check(said->text() == I18n::tr("srir_e_inhead").arg(3), "a source inside the head, by its row");
+        a.sources[2] = was;
+        a.imageSource.format = int(acoustics::SpatialFormat::Surround51);
     }
 
     // ── 断る理由は、音源リストの行番号で言う ──
