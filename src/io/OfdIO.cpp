@@ -1105,6 +1105,13 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             if (o.*field != metaDef.*field) slab[QLatin1String(key)] = o.*field;
         if (o.phcSlabPol != metaDef.phcSlabPol) slab["polarization"] = o.phcSlabPol;
         if (!slab.isEmpty()) phcObj["slab"] = slab;
+        QJsonObject fdtd;
+        if (o.phcFdtdSlab != metaDef.phcFdtdSlab) fdtd["slab"] = o.phcFdtdSlab;
+        if (o.phcFdtdBend != metaDef.phcFdtdBend) fdtd["bend"] = o.phcFdtdBend;
+        if (o.phcFdtdLength != metaDef.phcFdtdLength) fdtd["length"] = o.phcFdtdLength;
+        if (o.phcFdtdRows != metaDef.phcFdtdRows) fdtd["rows"] = o.phcFdtdRows;
+        if (o.phcFdtdCells != metaDef.phcFdtdCells) fdtd["cells"] = o.phcFdtdCells;
+        if (!fdtd.isEmpty()) phcObj["fdtd"] = fdtd;
         opt["phc"] = phcObj;
         opt["nf2ff"] = QJsonObject{
             {"surface", o.nfffSurface},
@@ -1195,6 +1202,20 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         // 2 本が .ofd の全 feed を強度 1・t = 0 で同時発火した重ね合わせを
         // rir.wav に出す (両ソルバーが同じキーを読む — 対称が契約の一部)。
         if (a.multiSource) ac["multi_source"] = true;
+        // 取り込んだ材質 — 無ければキー自体を書かない (旧ファイルとバイト一致)
+        if (!a.materials.isEmpty()) {
+            QJsonArray list;
+            for (const RoomMaterial &m : a.materials) {
+                QJsonArray alpha;
+                for (double v : m.alpha) alpha.append(v);
+                QJsonObject o = m.extra;
+                o["name"] = m.name;
+                o["alpha"] = alpha;
+                list.append(o);
+            }
+            ac["materials"] = list;
+        }
+        if (!a.soundproof.isEmpty()) ac["soundproof"] = a.soundproof;
         // 角度依存吸音 (ADR-0011) — 既定 (false) ならキー自体を書かない
         // (旧ファイルとバイト一致。絶対規則 2)。acoustic 直下に置くのは
         // FDTD / 幾何音響の両ソルバーが読むため (片方だけ切り替わると
@@ -1250,8 +1271,14 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                 for (const Motion::Point &q : s.motion.points) list.append(QJsonArray{ q.t_s, q.pos[0], q.pos[1], q.pos[2] });
                 if (!list.isEmpty()) m["points"] = list;
                 if (s.motion.facesListener) m["faces_listener"] = true;
-                if (s.motion.headTurns != Motion().headTurns || s.motion.turn_deg != Motion().turn_deg || s.motion.turnPeriod_s != Motion().turnPeriod_s)
-                    m["head_turn"] = QJsonObject{ { "enabled", s.motion.headTurns }, { "angle_deg", s.motion.turn_deg }, { "period_s", s.motion.turnPeriod_s } };
+                QJsonObject head{ { "enabled", s.motion.headTurns }, { "angle_deg", s.motion.turn_deg }, { "period_s", s.motion.turnPeriod_s } };
+                if (s.motion.headListed) head["by_points"] = true;
+                QJsonArray poses;                                   // [時刻 s, 左右, 上下, 傾き °]
+                for (const Motion::Pose &q : s.motion.headPoints) poses.append(QJsonArray{ q.t_s, q.yaw, q.pitch, q.roll });
+                if (!poses.isEmpty()) head["points"] = poses;
+                if (s.motion.headTurns != Motion().headTurns || s.motion.turn_deg != Motion().turn_deg || s.motion.turnPeriod_s != Motion().turnPeriod_s
+                    || s.motion.headListed || !poses.isEmpty())
+                    m["head_turn"] = head;
                 o["motion"] = m;
             }
             ac["image_source"] = o;
@@ -2389,6 +2416,12 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             if (x > 0) o.*field = x;
         }
         o.phcSlabPol = qBound(0, slab.value("polarization").toInt(o.phcSlabPol), 1);
+        const QJsonObject fdtd = phc.value("fdtd").toObject();
+        o.phcFdtdSlab = fdtd.value("slab").toBool(o.phcFdtdSlab);
+        o.phcFdtdBend = fdtd.value("bend").toBool(o.phcFdtdBend);
+        o.phcFdtdLength = qBound(8, fdtd.value("length").toInt(o.phcFdtdLength), 200) / 2 * 2;
+        o.phcFdtdRows = qBound(1, fdtd.value("rows").toInt(o.phcFdtdRows), 20);
+        o.phcFdtdCells = qBound(8, fdtd.value("cells").toInt(o.phcFdtdCells), 80);
         const QJsonObject nfff = opt["nf2ff"].toObject();
         o.nfffSurface = qBound(0, nfff.value("surface").toInt(o.nfffSurface), 1);
         o.nfffDistance_lambda =
@@ -2491,6 +2524,11 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 t.headTurns = head.value("enabled").toBool(t.headTurns);
                 t.turn_deg = qBound(0.0, head.value("angle_deg").toDouble(t.turn_deg), 180.0);
                 t.turnPeriod_s = qBound(0.5, head.value("period_s").toDouble(t.turnPeriod_s), 3600.0);
+                t.headListed = head.value("by_points").toBool(t.headListed);
+                for (const QJsonValue &v : head.value("points").toArray()) {
+                    const QJsonArray q = v.toArray();
+                    if (q.size() == 4) t.headPoints.append(Motion::Pose{ q[0].toDouble(), q[1].toDouble(), q[2].toDouble(), q[3].toDouble() });
+                }
                 for (const QJsonValue &v : m.value("points").toArray()) {
                     const QJsonArray q = v.toArray();
                     if (q.size() == 4) t.points.append(Motion::Point{ q[0].toDouble(), { q[1].toDouble(), q[2].toDouble(), q[3].toDouble() } });
@@ -2779,6 +2817,25 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 a.absorption.push_back(r);
             }
         }
+        // 取り込んだ材質。名前か 6 帯域の値が欠けた行、負の値の行は使えないので読まない (CSV と同じ)
+        a.materials.clear();
+        for (const QJsonValue &v : ac.value("materials").toArray()) {
+            const QJsonObject o = v.toObject();
+            const QJsonArray alpha = o.value("alpha").toArray();
+            RoomMaterial m;
+            m.name = o.value("name").toString();
+            bool ok = !m.name.isEmpty() && alpha.size() == 6;
+            for (int i = 0; ok && i < 6; ++i) {
+                m.alpha[i] = alpha[i].toDouble(-1.0);
+                ok = m.alpha[i] >= 0.0;
+            }
+            if (!ok) continue;
+            m.extra = o;
+            m.extra.remove(QStringLiteral("name"));
+            m.extra.remove(QStringLiteral("alpha"));
+            a.materials.push_back(m);
+        }
+        a.soundproof = ac.value("soundproof").toObject();
         if (ac.contains("noise_levels")) {
             const QJsonArray noise = ac["noise_levels"].toArray();
             for (int i = 0; i < 7 && i < noise.size(); ++i)

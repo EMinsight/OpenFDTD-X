@@ -15,6 +15,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QWheelEvent>
@@ -206,12 +207,85 @@ static void testScattering()
     check(saved() == plain, "back to the room default: the file is as before");
 }
 
+// 取り込んだ材質がプロジェクトに残ること
+static void testImported()
+{
+    QTemporaryDir dir;
+    const auto csv = [&](const char *name, const char *text) {
+        QFile f(dir.filePath(name));
+        f.open(QIODevice::WriteOnly);
+        f.write(text);
+        return dir.filePath(name);
+    };
+    const auto bytes = [&](Project &p, const char *name) {
+        QString err;
+        check(p.save(dir.filePath(QString(name) + ".ofd"), &err), "save");
+        QFile f(dir.filePath(QString(name) + ".ofdx"));
+        f.open(QIODevice::ReadOnly);
+        return f.readAll();
+    };
+    QScopedPointer<Project> p(room());
+    const QByteArray plain = bytes(*p, "plain");
+    check(!plain.contains("\"materials\""), "no key without imported materials");
+
+    RoomAcousticsTab tab(p.data());
+    auto *t = tab.findChild<QTableWidget *>("raAlpha");
+    auto *off = tab.findChild<QPushButton *>("raMatRemove");
+    const auto choices = [&](RoomAcousticsTab &x) {
+        return qobject_cast<QComboBox *>(x.findChild<QTableWidget *>("mas_table")->cellWidget(0, 2));
+    };
+    const int own = t->rowCount();
+    check(!tab.importMaterialFile(csv("bad.csv", "nothing here\n")) && t->rowCount() == own && p->acoustic().materials.isEmpty(), "an unreadable file changes nothing");
+    check(tab.importMaterialFile(csv("a.csv", "Foam A,0.11,0.35,0.8,1.05,0.95,0.9\nPanel B,0.3,0.2,0.1,0.05,0.04,0.03\n"))
+              && t->rowCount() == own + 2 && choices(tab)->count() == 1 + own + 2, "imported materials are listed and can be assigned");
+    check(tab.importMaterialFile(csv("b.csv", "Panel B,0.4,0.2,0.1,0.05,0.04,0.03\nTile C,0.01,0.01,0.01,0.02,0.02,0.02\n"))
+              && t->rowCount() == own + 3 && p->acoustic().materials[1].alpha[0] == 0.4 && p->acoustic().materials[0].alpha[3] == 1.05 && t->item(own + 1, 1)->text() == "0.40",
+          "importing the same name again replaces it");
+    choose(tab.findChild<MaterialAssign *>(), 0, 1 + own);
+    const double foam[6] = { 0.11, 0.35, 0.8, 1.0, 0.95, 0.9 };   // 1 を超える値は、面へ書くときに上限になる
+    check(alphaIs(p->acoustic().absorption[0], foam), "an imported material is written to the surface");
+
+    // 保存して開き直す。知らないキーも残る
+    p->acoustic().materials[2].extra["maker"] = "X";
+    const QByteArray mine = bytes(*p, "mine");
+    Project q;
+    QString err;
+    check(q.load(dir.filePath("mine.ofd"), &err) && bytes(q, "again") == mine, "the list survives the round trip");
+    RoomAcousticsTab other(&q);
+    check(other.findChild<QTableWidget *>("raAlpha")->rowCount() == own + 3 && choices(other)->currentIndex() == 1 + own
+              && choices(other)->currentText() == "Foam A", "reopened, the surface still shows its material");
+    // 別のプロジェクトを開くと、前の材質は残らない
+    check(q.load(dir.filePath("plain.ofd"), &err), "load");
+    check(q.acoustic().materials.isEmpty() && other.findChild<QTableWidget *>("raAlpha")->rowCount() == own && choices(other)->count() == 1 + own,
+          "another project does not inherit the list");
+
+    // 消す: 選んだ取り込み分だけ。割り当て済みの値は変わらない
+    t->selectRow(0);
+    check(!off->isEnabled(), "built-in materials cannot be removed");
+    t->selectRow(own);
+    check(off->isEnabled(), "an imported one can");
+    off->click();
+    check(p->acoustic().materials.size() == 2 && p->acoustic().materials[0].name == "Panel B" && t->rowCount() == own + 2 && !off->isEnabled()
+              && alphaIs(p->acoustic().absorption[0], foam) && choices(tab)->currentIndex() == 0, "only the chosen one goes, the surface keeps its values");
+
+    // 壊れた行は読まない
+    QJsonObject root = QJsonDocument::fromJson(mine).object(), ac = root["acoustic"].toObject();
+    const QJsonArray six{ 0.1, 0.2, 0.3, 0.4, 0.5, 0.6 };
+    ac["materials"] = QJsonArray{ QJsonObject{ { "name", "short" }, { "alpha", QJsonArray{ 0.1 } } }, QJsonObject{ { "alpha", six } },
+                                  QJsonObject{ { "name", "minus" }, { "alpha", QJsonArray{ 0.1, 0.2, -0.3, 0.4, 0.5, 0.6 } } },
+                                  QJsonObject{ { "name", "good" }, { "alpha", six } }, 5 };
+    root["acoustic"] = ac;
+    csv("mine.ofdx", QJsonDocument(root).toJson().constData());
+    check(q.load(dir.filePath("mine.ofd"), &err) && q.acoustic().materials.size() == 1 && q.acoustic().materials[0].name == "good", "broken rows are not read");
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     testBudget();
     testAssign();
     testScattering();
+    testImported();
     std::printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

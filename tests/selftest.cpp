@@ -1081,7 +1081,7 @@ static void testRoomAcoustics()
     const double rcv[3] = { 9.0, 10.0, 1.2 };
     const QVector<Reflection> refl = echogram(b, src, rcv);
     check(refl.size() == 7, "echogram: direct + 6 reflections");
-    check(refl[0].surface.isEmpty() && refl[0].timeMs == 0.0,
+    check(refl[0].face < 0 && refl[0].timeMs == 0.0,
           "echogram: direct first");
     for (int i = 1; i < refl.size(); ++i) {
         check(refl[i].timeMs > 0, "reflection arrives after direct");

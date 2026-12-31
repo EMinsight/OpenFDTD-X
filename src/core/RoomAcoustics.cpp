@@ -380,14 +380,14 @@ QVector<Reflection> echogram(const AcousticOpts &a,
     for (int k = 0; k < 3; ++k) dirSnd.dir[k] = (rcv[k] - src[k]) / rd;
     out.push_back(dirSnd);
 
-    struct Face { int axis; double plane; const char *name; int role; };
+    struct Face { int axis; double plane; int role; };
     const Face faces[6] = {
-        { 2, 0.0, "床",    AbsorptionRow::Floor    },
-        { 2, H,   "天井",  AbsorptionRow::Ceiling  },
-        { 1, 0.0, "側壁L", AbsorptionRow::SideWall },
-        { 1, W,   "側壁R", AbsorptionRow::SideWall },
-        { 0, 0.0, "舞台側", AbsorptionRow::SideWall },
-        { 0, L,   "後壁",  AbsorptionRow::RearWall },
+        { 2, 0.0, AbsorptionRow::Floor    },
+        { 2, H,   AbsorptionRow::Ceiling  },
+        { 1, 0.0, AbsorptionRow::SideWall },
+        { 1, W,   AbsorptionRow::SideWall },
+        { 0, 0.0, AbsorptionRow::SideWall },
+        { 0, L,   AbsorptionRow::RearWall },
     };
     for (const Face &f : faces) {
         double img[3] = { src[0], src[1], src[2] };
@@ -399,7 +399,7 @@ QVector<Reflection> echogram(const AcousticOpts &a,
         r.timeMs = (ri - rd) / c0 * 1000.0;
         r.levelDb = 20.0 * std::log10(rd / ri)
                   + 10.0 * std::log10(std::max(1e-6, 1.0 - alpha));
-        r.surface = QString::fromUtf8(f.name);
+        r.face = int(&f - faces);
         r.early = r.timeMs <= 80.0;
         // 到来方向 = 鏡像音源 → 受音点 (反射経路の最終区間の向き)
         for (int k = 0; k < 3; ++k) r.dir[k] = (rcv[k] - img[k]) / riRaw;
@@ -431,7 +431,7 @@ LateralEnergy lateralEnergy(const AcousticOpts &a,
         if (r.timeMs > 80.0) continue;
         const double e = std::pow(10.0, r.levelDb / 10.0);
         den += e;
-        if (r.surface.isEmpty() || r.timeMs < 5.0) continue;   // 直接音を除く
+        if (r.face < 0 || r.timeMs < 5.0) continue;   // 直接音を除く
         const double c = r.dir[0] * lat[0] + r.dir[1] * lat[1]
                        + r.dir[2] * lat[2];
         num += e * c * c;
@@ -480,7 +480,7 @@ GainBeforeFeedback pagNag(double D0, double D1, double D2, double Ds,
 double itdgMs(const QVector<Reflection> &refl)
 {
     for (const Reflection &r : refl)
-        if (!r.surface.isEmpty())
+        if (r.face >= 0)
             return r.timeMs;      // ソート済み → 最初の反射
     return 0;
 }
@@ -698,23 +698,20 @@ QVector<Defect> detectDefects(const AcousticOpts &a,
     QVector<Defect> out;
 
     // フラッターエコー: 対向平行面がどちらも低吸音 (α@1k < 0.2)
-    struct Pair { int role1, role2; const char *place; const char *cause; };
+    struct Pair { int role1, role2; };
     const Pair pairs[3] = {
-        { AbsorptionRow::SideWall, AbsorptionRow::SideWall,
-          "側壁L-R間", "平行壁面の多重反射" },
-        { AbsorptionRow::Floor, AbsorptionRow::Ceiling,
-          "床-天井間", "平行面の多重反射" },
-        { AbsorptionRow::SideWall, AbsorptionRow::RearWall,
-          "舞台-後壁間", "前後面の多重反射" },
+        { AbsorptionRow::SideWall, AbsorptionRow::SideWall },
+        { AbsorptionRow::Floor, AbsorptionRow::Ceiling },
+        { AbsorptionRow::SideWall, AbsorptionRow::RearWall },
     };
     for (const Pair &pr : pairs) {
         const double a1 = faceAlpha1k(a, pr.role1);
         const double a2 = faceAlpha1k(a, pr.role2);
         if (a1 < 0.2 && a2 < 0.2) {
             Defect d;
-            d.name = QString::fromUtf8("フラッターエコー");
-            d.place = QString::fromUtf8(pr.place);
-            d.cause = QString::fromUtf8(pr.cause);
+            d.where = int(&pr - pairs);
+            d.role1 = pr.role1;
+            d.role2 = pr.role2;
             d.severity = (a1 < 0.12 && a2 < 0.12) ? 2 : 1;
             out.push_back(d);
         }
@@ -723,15 +720,16 @@ QVector<Defect> detectDefects(const AcousticOpts &a,
     // ロングディレイエコー: Δt > 50ms かつ直接音比 −10dB 以内の1次反射
     const QVector<Reflection> refl = echogram(a, src, rcv);
     for (const Reflection &r : refl) {
-        if (r.surface.isEmpty()) continue;
+        if (r.face < 0) continue;
         if (r.timeMs > 50.0 && r.levelDb > -10.0) {
             Defect d;
-            d.name = QString::fromUtf8("ロングディレイエコー");
-            d.place = r.surface;
-            d.cause = QString::fromUtf8("%1 からの強反射 (%2ms, %3dB)")
-                          .arg(r.surface)
-                          .arg(qRound(r.timeMs))
-                          .arg(QString::number(r.levelDb, 'f', 1));
+            static const int kRole[6] = { AbsorptionRow::Floor, AbsorptionRow::Ceiling, AbsorptionRow::SideWall,
+                                          AbsorptionRow::SideWall, AbsorptionRow::SideWall, AbsorptionRow::RearWall };
+            d.kind = Defect::LongDelay;
+            d.where = r.face;
+            d.role1 = d.role2 = kRole[r.face];
+            d.timeMs = r.timeMs;
+            d.levelDb = r.levelDb;
             d.severity = r.levelDb > -6.0 ? 2 : 1;
             out.push_back(d);
         }

@@ -136,7 +136,7 @@ GainBeforeFeedback pagNag(double D0, double D1, double D2, double Ds,
 struct Reflection {
     double  timeMs = 0;    // 直接音を 0 とした相対到達時刻
     double  levelDb = 0;   // 直接音を 0 dB とした相対レベル
-    QString surface;       // 床/天井/側壁L/側壁R/舞台側/後壁 ("" = 直接音)
+    int     face = -1;     // 0 床、1 天井、2 側壁 L、3 側壁 R、4 舞台側、5 後壁 (-1 = 直接音)
     bool    early = false; // 80ms 以内
     double  dir[3] = { 0, 0, 0 };  // 受音点への到来方向 (単位ベクトル)
 };
@@ -244,10 +244,12 @@ QVector<double> ncCurve(int nc);
 
 // ── 音響障害検出 ────────────────────────────────────────────────────────
 struct Defect {
-    QString name;      // フラッターエコー / ロングディレイエコー …
-    QString place;
-    QString cause;
-    int     severity;  // 0=低, 1=中, 2=高
+    enum Kind { Flutter, LongDelay };   // フラッターエコー / ロングディレイエコー
+    Kind   kind = Flutter;
+    int    where = 0;                   // Flutter: 0 側壁どうし、1 床と天井、2 舞台側と後壁。LongDelay: Reflection::face
+    int    role1 = 0, role2 = 0;        // 関わる面の AbsorptionRow::Role (LongDelay では同じ)
+    double timeMs = 0.0, levelDb = 0.0; // LongDelay: 直接音に対する遅れと大きさ
+    int    severity = 0;                // 0=低, 1=中, 2=高
 };
 QVector<Defect> detectDefects(const AcousticOpts &a,
                               const double src[3], const double rcv[3]);

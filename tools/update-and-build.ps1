@@ -32,10 +32,13 @@ macOS / Linux は同じディレクトリの update-and-build.sh を使う。
   ... -NoPull -Tests        pull せずビルドしてテストまで
   ... -Clone                無いリポジトリは clone してくる
   ... -SetupMpi             MS-MPI が無ければ管理者権限なしで用意する
+  ... -SetupVcpkg           HDF5 と Eigen3 が無ければ vcpkg で用意する
 
 事前に必要なもの (無い構成は自動で飛ばす):
   Visual Studio 2022 Build Tools / CMake / Ninja
   vcpkg      : hdf5[core,zlib] と eigen3 を x64-windows-static-md で入れておく
+               (-SetupVcpkg を付けると %USERPROFILE%\tools\vcpkg に用意する。
+                管理者権限は不要。OpenFDTD / OpenRCWA / OpenBPM のビルドに必要)
   Qt         : $env:QT_ROOT か C:\Qt\<版>\msvc*_64
   CUDA       : $env:CUDA_PATH か PATH の nvcc
   MS-MPI     : $env:MSMPI_BIN か "C:\Program Files\Microsoft MPI\Bin"
@@ -54,7 +57,8 @@ param(
     [switch] $Clone,
     [switch] $Clean,
     [switch] $Tests,
-    [switch] $SetupMpi
+    [switch] $SetupMpi,
+    [switch] $SetupVcpkg
 )
 
 $ErrorActionPreference = "Continue"
@@ -87,6 +91,7 @@ function Invoke-Logged($log, $append, [string[]] $cmdline) {
 }
 function Warn($text) { Write-Host "! $text" -ForegroundColor Yellow }
 function Fail($text) { Write-Host "x $text" -ForegroundColor Red }
+. "$scriptDir\kernel-deps.ps1"
 
 # ── 日本語版 MSVC + Ninja のヘッダ依存 ──────────────────────────────────────
 # cl は /showIncludes の行頭 (日本語版は「メモ: インクルード ファイル:」) を
@@ -183,6 +188,8 @@ function Import-VcVars {
 
 # ── 環境の検出 ────────────────────────────────────────────────────────────
 Head "環境の検出"
+# vcvars64.bat が VCPKG_ROOT を変えることがあるので、利用者の指定を先に控える
+$userVcpkg = $env:VCPKG_ROOT
 if (-not (Import-VcVars)) { Fail "Visual Studio 2022 の vcvars64.bat が見つかりません"; exit 1 }
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) { Fail "cmake が見つかりません"; exit 1 }
 
@@ -281,11 +288,16 @@ if (-not $env:QT_ROOT) {
     if ($qt) { $env:QT_ROOT = $qt.FullName }
 }
 # vcpkg (直列 HDF5 / Eigen3)
-if (-not $env:VCPKG_ROOT) {
-    foreach ($c in @("$env:USERPROFILE\tools\vcpkg", "C:\vcpkg", "C:\src\vcpkg")) {
-        if (Test-Path "$c\vcpkg.exe") { $env:VCPKG_ROOT = $c; break }
-    }
+$vcpkgOnPath = Get-Command vcpkg.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+$vcpkgCandidates = @($userVcpkg, $env:VCPKG_ROOT, "$env:USERPROFILE\tools\vcpkg", "$env:USERPROFILE\vcpkg",
+                     "C:\vcpkg", "C:\src\vcpkg", "C:\dev\vcpkg", "C:\tools\vcpkg")
+if ($vcpkgOnPath) { $vcpkgCandidates += Split-Path -Parent $vcpkgOnPath.Source }
+$env:VCPKG_ROOT = Select-VcpkgRoot $vcpkgCandidates
+if ($SetupVcpkg) {
+    $v = Install-VcpkgPackages $env:VCPKG_ROOT
+    if ($v) { $env:VCPKG_ROOT = $v } else { exit 1 }
 }
+$vcpkgMissing = @(Get-MissingVcpkgPackages $env:VCPKG_ROOT)
 $vcpkgToolchain = $null
 if ($env:VCPKG_ROOT) { $vcpkgToolchain = "$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" }
 
@@ -295,6 +307,9 @@ if ($haveCuda) { Write-Host "  CUDA    : $($nvcc.Source)" } else { Write-Host " 
 if ($haveMpi)  { Write-Host "  MPI     : $($mpiexec.Source)" } else { Write-Host "  MPI     : 無効 (mpiexec が見つかりません)" }
 Write-Host "  Qt      : $(if ($env:QT_ROOT) { $env:QT_ROOT } else { '見つかりません (GUI はビルドできません)' })"
 Write-Host "  vcpkg   : $(if ($vcpkgToolchain -and (Test-Path $vcpkgToolchain)) { $env:VCPKG_ROOT } else { '見つかりません' })"
+if ($vcpkgMissing.Count) {
+    Warn "vcpkg に $($vcpkgMissing -join ' と ') がありません。OpenFDTD / OpenRCWA / OpenBPM のビルドに失敗します。-SetupVcpkg を付けて実行すると用意します"
+}
 Write-Host "  並列数  : $Jobs"
 Write-Host "  親ディレクトリ: $Root"
 
@@ -415,13 +430,14 @@ function Build-Kernel($name, $cfg) {
 
     if ($Clean -and (Test-Path $bdir)) { Remove-Item -Recurse -Force $bdir }
     Reset-IfGeneratorDiffers $bdir "$name/$cfg"
+    Reset-IfToolchainDiffers $bdir "$name/$cfg" $(if ($needParallel) { "" } else { $vcpkgToolchain })
     $cf = Get-CleanFirstArg $bdir "$name/$cfg"
     Write-Host "  [$name/$cfg] configure"
     $rc = Invoke-Logged $log $false (@("cmake", "-S", $d, "-B", $bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release") + $opts)
-    if ($rc -ne 0) { Fail "[$name/$cfg] configure 失敗 — $log"; Record "NG" "$name/$cfg" "configure"; return }
+    if ($rc -ne 0) { Fail "[$name/$cfg] configure 失敗 — $log"; Show-FailureReason $log; Record "NG" "$name/$cfg" "configure"; return }
     Write-Host "  [$name/$cfg] build"
     $rc = Invoke-Logged $log $true (@("cmake", "--build", $bdir, "-j", "$Jobs") + $cf)
-    if ($rc -ne 0) { Fail "[$name/$cfg] ビルド失敗 — $log"; Record "NG" "$name/$cfg" "build"; return }
+    if ($rc -ne 0) { Fail "[$name/$cfg] ビルド失敗 — $log"; Show-FailureReason $log; Record "NG" "$name/$cfg" "build"; return }
 
     # MPI 版は msmpi.dll が隣に無いと単体起動が 0xC0000135 で落ちる
     if (($cfg -like "*mpi*") -and $env:MSMPI_BIN -and (Test-Path "$env:MSMPI_BIN\msmpi.dll")) {
@@ -449,34 +465,26 @@ function Build-Gui {
     }
     $opts = @("-DCMAKE_PREFIX_PATH=$env:QT_ROOT")
     # HDF5 があれば結果表示 (2D 断面 / H5 アニメ) を有効にする
-    if ($vcpkgToolchain -and (Test-Path $vcpkgToolchain)) {
+    $guiToolchain = ""
+    if ($vcpkgMissing -notcontains "hdf5" -and $vcpkgToolchain -and (Test-Path $vcpkgToolchain)) {
+        $guiToolchain = $vcpkgToolchain
         $opts += "-DCMAKE_TOOLCHAIN_FILE=$vcpkgToolchain"
         $opts += "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md"
         $opts += "-DUSE_HDF5=ON"
-    }
-    # ツールチェーンは初回 configure でしか効かない。既存の build が別設定で
-    # 作られていると、-DCMAKE_TOOLCHAIN_FILE を足しても読み込まれないまま
-    # USE_HDF5=ON だけ通り「HDF5 が見つからない」で落ちる。キャッシュに値が
-    # あるかではなく、**実際に適用されたか** (_VCPKG_INSTALLED_DIR が入るのは
-    # ツールチェーンが走ったときだけ) で判定して、違えば作り直す。
-    $cache = Join-Path $bdir "CMakeCache.txt"
-    $wantVcpkg = [bool]($opts | Where-Object { $_ -like "-DCMAKE_TOOLCHAIN_FILE=*" })
-    if ((Test-Path $cache) -and -not $Clean) {
-        $applied = [bool](Select-String -Path $cache -Pattern "^_VCPKG_INSTALLED_DIR" -ErrorAction SilentlyContinue)
-        if ($wantVcpkg -ne $applied) {
-            Warn "[gui] ツールチェーンの設定が変わったのでビルドディレクトリを作り直します"
-            Remove-Item -Recurse -Force $bdir
-        }
+    } else {
+        Warn "[gui] HDF5 が無いので、計算結果の表示 (2D 断面・H5 アニメ) なしでビルドします"
+        $opts += "-DUSE_HDF5=OFF"
     }
     if ($Clean -and (Test-Path $bdir)) { Remove-Item -Recurse -Force $bdir }
     Reset-IfGeneratorDiffers $bdir "gui"
+    Reset-IfToolchainDiffers $bdir "gui" $guiToolchain
     $cf = Get-CleanFirstArg $bdir "gui"
     Write-Host "  [gui] configure"
     $rc = Invoke-Logged $log $false (@("cmake", "-S", $d, "-B", $bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release") + $opts)
-    if ($rc -ne 0) { Fail "[gui] configure 失敗 — $log"; Record "NG" "gui" "configure"; return }
+    if ($rc -ne 0) { Fail "[gui] configure 失敗 — $log"; Show-FailureReason $log; Record "NG" "gui" "configure"; return }
     Write-Host "  [gui] build"
     $rc = Invoke-Logged $log $true (@("cmake", "--build", $bdir, "-j", "$Jobs") + $cf)
-    if ($rc -ne 0) { Fail "[gui] ビルド失敗 — $log"; Record "NG" "gui" "build"; return }
+    if ($rc -ne 0) { Fail "[gui] ビルド失敗 — $log"; Show-FailureReason $log; Record "NG" "gui" "build"; return }
 
     # Qt のランタイムを実行ファイルの隣へ。これをやらないとビルドに使った
     # シェル以外 (Explorer からのダブルクリック等) で 0xC0000135 になる。
@@ -535,7 +543,7 @@ function Build-Bellhop {
     $hook = "-DCMAKE_PROJECT_bellhoptoplevel_INCLUDE:FILEPATH=$scriptDir\bellhop-ninja.cmake"
     Write-Host "  [bellhop] configure"
     $rc = Invoke-Logged $log $false @("cmake", "-S", $d, "-B", $bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", $hook, $cudaOpt, "-DBHC_BUILD_EXAMPLES=OFF")
-    if ($rc -ne 0) { Fail "[bellhop] configure 失敗 — $log"; Record "NG" "bellhop" "configure"; return }
+    if ($rc -ne 0) { Fail "[bellhop] configure 失敗 — $log"; Show-FailureReason $log; Record "NG" "bellhop" "configure"; return }
     # 接頭辞を修正しても既存の .obj の依存は復元されない。空の記録がある時だけ作り直す。
     if (-not $cf -and (Test-Path -LiteralPath "$bdir\.ninja_deps") -and
         (ninja -C $bdir -t deps | Select-String -Pattern '^config/(cxx|cuda)/.*\.cpp\.obj: #deps 0,.*\(VALID\)\s*$' -Quiet)) {
@@ -546,7 +554,7 @@ function Build-Bellhop {
     $targets = @("--target", "bellhopcxx")
     if ($haveCuda) { $targets += "bellhopcuda" }
     $rc = Invoke-Logged $log $true (@("cmake", "--build", $bdir, "-j", "$Jobs") + $cf + $targets)
-    if ($rc -ne 0) { Fail "[bellhop] ビルド失敗 — $log"; Record "NG" "bellhop" "build"; return }
+    if ($rc -ne 0) { Fail "[bellhop] ビルド失敗 — $log"; Show-FailureReason $log; Record "NG" "bellhop" "build"; return }
     Record "OK" "bellhop" (Join-Path $d "bin")
 }
 
@@ -560,7 +568,7 @@ function Build-Acoustics {
     Write-Host "  [acoustics] configure / build (OpenMP のみ。CUDA / MPI 版はありません)"
     $rc = Invoke-Logged $log $false @("cmake", "-S", $d, "-B", $bdir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release")
     if ($rc -eq 0) { $rc = Invoke-Logged $log $true (@("cmake", "--build", $bdir, "-j", "$Jobs") + $cf) }
-    if ($rc -ne 0) { Fail "[acoustics] 失敗 — $log"; Record "NG" "acoustics" "build"; return }
+    if ($rc -ne 0) { Fail "[acoustics] 失敗 — $log"; Show-FailureReason $log; Record "NG" "acoustics" "build"; return }
     Record "OK" "acoustics" $bdir
 }
 

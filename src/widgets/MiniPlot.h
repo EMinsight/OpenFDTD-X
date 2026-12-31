@@ -23,6 +23,7 @@ struct MiniSeries {
     bool    dashed = false;
     bool    markers = false;
     QString label;
+    bool    line = true;       // false = 点だけを描く (markers と使う)
 };
 
 class MiniPlot : public QWidget {

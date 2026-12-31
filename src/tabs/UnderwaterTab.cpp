@@ -9,6 +9,7 @@
 #include "../io/ShdReader.h"
 #include "../io/SoundSpeedCsv.h"
 #include "../io/UnderwaterPe.h"
+#include "../core/SoundChannel.h"
 #include "../core/SourceDirectivity.h"
 #include "../widgets/MiniPlot.h"
 #include "../widgets/SectionBox.h"
@@ -131,6 +132,36 @@ const bool s_i18nUnderwater = [] {
     I18n::reg("uwx_calc_value", "(計算値)", "(computed)");
     I18n::reg("uwx_sofar_depth", "→ SOFARチャネル深度 ~%1m",
               "→ SOFAR channel axis ≈ %1 m");
+    I18n::reg("uwx_sofar_tip",
+              "0 km の音速と音源の深さから、海面にも海底にも触れずに進む音の範囲を求めて、音速の表の下に出します。"
+              "BELLHOP の計算には影響しません。",
+              "Uses the profile at 0 km and the source depth to find the sound that travels without touching the surface or the "
+              "bottom, shown under the sound-speed table. It does not affect the BELLHOP run.");
+    I18n::reg("uwx_src_depth", "音源の深さ", "Source depth");
+    I18n::reg("uwx_src_auto", "自動 (海底の深さの 10 %)", "Automatic (10 % of the bottom depth)");
+    I18n::reg("uwx_src_tip", "0 にすると自動です。海底より深い値は、海底の 1 m 上として計算します。",
+              "0 means automatic. A value below the bottom is taken as 1 m above it.");
+    I18n::reg("uwx_sofar_none", "→ 音速の最小が海面か海底にあるので、SOFARチャネルはありません。",
+              "→ No SOFAR channel: the sound speed is lowest at the surface or the bottom.");
+    I18n::reg("uwx_sofar_trapped",
+              "音源 (深さ %1 m、音速 %2 m/s) から水平 ±%3° 以内に出た音は、海面にも海底にも触れずに深さ %4〜%5 m の間を進みます。"
+              "これより急な音は%6に触れます。",
+              "Sound leaving the source (depth %1 m, %2 m/s) within ±%3° of horizontal stays between %4 and %5 m deep and touches "
+              "neither the surface nor the bottom. Steeper sound reaches the %6.");
+    I18n::reg("uwx_sofar_surface", "海面", "surface");
+    I18n::reg("uwx_sofar_bottom", "海底", "bottom");
+    I18n::reg("uwx_sofar_open", "音源 (深さ %1 m) から出た音は、どの角度でも海面か海底に触れます。音源を軸の深さに近づけると伝わりやすくなります。",
+              "Sound from the source (depth %1 m) always reaches the surface or the bottom. Move the source towards the axis depth.");
+    I18n::reg("uwx_sofar_fan", "いまの射出角 %1°〜%2° は、この範囲より広がっています。",
+              "The present launch angles, %1° to %2°, extend beyond this range.");
+    I18n::reg("uwx_sofar_crit", "臨界深度は %1 m で、海底はそれより %2 m 深い所にあります。海面の近くの音源でも、海底に触れない音が残ります。",
+              "The critical depth is %1 m and the bottom is %2 m deeper, so even a source near the surface keeps sound that avoids "
+              "the bottom.");
+    I18n::reg("uwx_sofar_nocrit", "海底が浅く、音速が海面近くの値まで戻りません。海面の近くの音源の音は海底に触れます。",
+              "The water is too shallow for the speed to return to its near-surface value, so sound from a source near the surface "
+              "reaches the bottom.");
+    I18n::reg("uwx_sofar_flat", "音速が距離で変わらず、海底が平らな場合の値です。",
+              "These values hold for a flat bottom and a profile that does not change with range.");
     // 距離で変わる音速 (断面を足したときだけ .ssp を書く)
     I18n::reg("uws_at", "断面の位置", "Profile at");
     I18n::reg("uws_source", "0 km (音源の位置)", "0 km (at the source)");
@@ -883,6 +914,8 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     c0Row->addWidget(mutedLabel(I18n::tr("uwx_calc_value"), se));
     c0Row->addStretch(1);
     se->form()->addRow(I18n::tr("uwx_c0"), c0Row);
+    m_sofar->setObjectName(QStringLiteral("uwSofar"));
+    m_sofar->setToolTip(I18n::tr("uwx_sofar_tip"));
     se->form()->addRow(I18n::tr("uw_sofar"), m_sofar);
     v->addWidget(se);
 
@@ -928,6 +961,8 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     sp->vbox()->addLayout(row);
     // SOFAR チャネル軸 (音速最小の深度) — mock の「→ SOFARチャネル深度 ~1200m」
     m_sofarHint = mutedLabel(QString(), sp);
+    m_sofarHint->setObjectName(QStringLiteral("uwSofarHint"));
+    m_sofarHint->setWordWrap(true);
     sp->vbox()->addWidget(m_sofarHint);
     // 音速プロファイル図 (mock の MiniPlot, 深度下向き)
     m_sspPlot = new UwSspPlot(sp);
@@ -1021,6 +1056,14 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     m_rangeMax = new QDoubleSpinBox(ss);
     m_rangeMax->setRange(0.1, 10000);
     ss->form()->addRow(I18n::tr("uw_freq"), m_sonarFreq);
+    m_srcDepth = new QDoubleSpinBox(ss);
+    m_srcDepth->setObjectName(QStringLiteral("uwSrcDepth"));
+    m_srcDepth->setRange(0.0, 12000.0);
+    m_srcDepth->setDecimals(2);
+    m_srcDepth->setSuffix(QStringLiteral(" m"));
+    m_srcDepth->setSpecialValueText(I18n::tr("uwx_src_auto"));
+    m_srcDepth->setToolTip(I18n::tr("uwx_src_tip"));
+    ss->form()->addRow(I18n::tr("uwx_src_depth"), m_srcDepth);
     // 指向性 / ビーム幅 (mock 追加分) — ローカル状態
     m_sonarDir = makeSeg(ss, { I18n::tr("uwx_dir_omni"), I18n::tr("uwx_dir_dir"),
                                I18n::tr("uwx_dir_array"),
@@ -1113,7 +1156,7 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
 
     auto applyCb = [this] { apply(); };
     for (auto *s : { m_temp, m_salinity, m_bottomC, m_bottomRho, m_bottomAlpha,
-                     m_sonarFreq, m_sonarSL, m_rangeMax })
+                     m_sonarFreq, m_srcDepth, m_sonarSL, m_rangeMax })
         connect(s, &QDoubleSpinBox::valueChanged, this, applyCb);
     connect(m_sofar, &QCheckBox::toggled, this, applyCb);
     connect(m_bottomType, &QComboBox::currentIndexChanged, this, applyCb);
@@ -1217,6 +1260,7 @@ UnderwaterTab::UnderwaterTab(Project *project, QWidget *parent)
     // (海の環境・音源・受信の各タブ)。音速の表の編集中に作り直さないよう、共有する値が変わったときだけ取り込む
     connect(project, &Project::changed, this, [this] {
         if (sharedState() != m_shared) refresh();
+        else updateChannel();
     });
     connect(project, &Project::loaded, this, [this] {
         // 前のプロジェクトの結果は残さない
@@ -1235,7 +1279,7 @@ QStringList UnderwaterTab::sharedState() const
     const UnderwaterOpts &u = m_p->underwater();
     const auto n = [](double x) { return QString::number(x, 'g', 17); };
     return { n(u.waterTemp_C), n(u.salinity_psu), u.sofar ? "1" : "0", u.bottomType, n(u.bottomC_mps), n(u.bottomRho_kgm3),
-             n(u.rangeMax_km), n(u.sonarSL_dB), u.runMode };
+             n(u.rangeMax_km), n(u.sonarSL_dB), u.runMode, n(u.srcDepth_m) };
 }
 
 void UnderwaterTab::apply()
@@ -1250,6 +1294,8 @@ void UnderwaterTab::apply()
     u.bottomRho_kgm3 = m_bottomRho->value();
     u.bottomAlpha_dBlambda = m_bottomAlpha->value();
     u.sonarFreq_kHz = m_sonarFreq->value();
+    // 欄の桁に丸めた値で、ファイルの細かい値を上書きしない
+    if (std::fabs(m_srcDepth->value() - u.srcDepth_m) > 0.0051) u.srcDepth_m = m_srcDepth->value();
     u.sonarSL_dB = m_sonarSL->value();
     u.rangeMax_km = m_rangeMax->value();
     // Bellhop 実行設定 (.env の RunType / NBEAMS / ALPHA へ渡る)。
@@ -1606,9 +1652,6 @@ void UnderwaterTab::updateDerived()
         for (const SSPPoint &s : p) out.push_back(QPointF(s.c_mps, s.depth_m));
         return out;
     };
-    int cMinIdx = -1;
-    for (int i = 0; i < ssp.size(); ++i)
-        if (cMinIdx < 0 || ssp[i].c_mps < ssp[cMinIdx].c_mps) cMinIdx = i;
     QVector<QVector<QPointF>> others;
     if (!u.sspSections.isEmpty()) others.push_back(curve(u.ssp));
     for (const SspSection &s : u.sspSections) others.push_back(curve(s.points));
@@ -1619,14 +1662,57 @@ void UnderwaterTab::updateDerived()
     if (!u.sspSections.isEmpty() && BellhopIO::propagation(u) > 0) note += QLatin1Char('\n') + I18n::tr("uws_3d");
     m_sspNote->setText(note);
 
+    updateChannel();
+}
+
+// SOFAR チャネルの説明。海の環境タブが地形だけを変えたときも呼ぶ
+void UnderwaterTab::updateChannel()
+{
+    const QVector<SSPPoint> &ssp = profile();
+    int cMinIdx = -1;
+    for (int i = 0; i < ssp.size(); ++i)
+        if (cMinIdx < 0 || ssp[i].c_mps < ssp[cMinIdx].c_mps) cMinIdx = i;
     // SOFAR チャネル軸 = 音速最小層の深度
     if (cMinIdx >= 0) {
-        m_sofarHint->setText(I18n::tr("uwx_sofar_depth")
-            .arg(qRound(ssp[cMinIdx].depth_m)));
+        // 表の端が最小なら音道ではない (値の無い深さは最後の音速が続くとみなす)
+        const bool inside = ssp.first().c_mps > ssp[cMinIdx].c_mps && ssp.last().c_mps > ssp[cMinIdx].c_mps;
+        QString text = inside ? I18n::tr("uwx_sofar_depth").arg(qRound(ssp[cMinIdx].depth_m)) : I18n::tr("uwx_sofar_none");
+        if (m_sofar->isChecked()) text += channelText();
+        m_sofarHint->setText(text);
         m_sofarHint->show();
     } else {
         m_sofarHint->hide();
     }
+}
+
+// 音源から見た音道 (0 km の音速で)。先頭に改行を付けて返す
+QString UnderwaterTab::channelText() const
+{
+    const UnderwaterOpts &u = m_p->underwater();
+    std::vector<channel::Sample> profile;
+    for (const SSPPoint &s : u.ssp) profile.push_back({ s.depth_m, s.c_mps });
+    const double src = BellhopIO::sourceDepth(u);
+    const channel::Result r = channel::analyse(profile, BellhopIO::bottomDepth(u), src);
+    if (!r.valid || !r.hasAxis) return QString();
+    const auto whole = [](double x) { return QString::number(x, 'f', 0); };
+    QString text(QLatin1Char('\n'));
+    if (r.trapped) {
+        text += I18n::tr("uwx_sofar_trapped")
+                    .arg(QString::number(src, 'g', 5), QString::number(r.sourceSpeed_mps, 'f', 1),
+                         QString::number(r.limitAngle_deg, 'f', 1), whole(r.upperTurn_m), whole(r.lowerTurn_m),
+                         I18n::tr(r.limitedBySurface ? "uwx_sofar_surface" : "uwx_sofar_bottom"));
+        double a1 = 0.0, a2 = 0.0;
+        BellhopIO::beamAngles(u, &a1, &a2);
+        if (std::max(std::fabs(a1), std::fabs(a2)) > r.limitAngle_deg)
+            text += I18n::tr("uwx_sofar_fan").arg(QString::number(a1, 'f', 1), QString::number(a2, 'f', 1));
+    } else {
+        text += I18n::tr("uwx_sofar_open").arg(QString::number(src, 'g', 5));
+    }
+    text += QLatin1Char('\n')
+        + (r.hasCriticalDepth ? I18n::tr("uwx_sofar_crit").arg(whole(r.criticalDepth_m), whole(r.depthExcess_m))
+                              : I18n::tr("uwx_sofar_nocrit"));
+    if (!u.sspSections.isEmpty() || !u.bathymetry.isEmpty()) text += QLatin1Char('\n') + I18n::tr("uwx_sofar_flat");
+    return text;
 }
 
 // 計測した指向パターン (CSV) の取り込み。読めなければ**何も変えない**
@@ -1861,6 +1947,7 @@ void UnderwaterTab::refresh()
     m_bottomRho->setValue(u.bottomRho_kgm3);
     m_bottomAlpha->setValue(u.bottomAlpha_dBlambda);
     m_sonarFreq->setValue(u.sonarFreq_kHz);
+    m_srcDepth->setValue(u.srcDepth_m);
     m_sonarSL->setValue(u.sonarSL_dB);
     m_rangeMax->setValue(u.rangeMax_km);
     m_tlRangeMax->setValue(u.rangeMax_km);

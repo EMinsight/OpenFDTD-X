@@ -257,6 +257,12 @@ struct OpticalOpts {
     double  phcSlabCore = 3.476, phcSlabTop = 1.0, phcSlabBottom = 1.0;   // 屈折率
     double  phcSlabThick_nm = 220.0, phcSlabLambda_nm = 1550.0;
     int     phcSlabPol = 0;          // 0 = H 偏光 (板の TE)、1 = E 偏光 (TM)
+    // 導波路を FDTD の形状にするとき (core/PhcScene)
+    bool    phcFdtdSlab = false;     // true = 厚みのある板、false = 高さ方向に一様
+    bool    phcFdtdBend = false;     // true = 途中で曲げる (四角格子 90°、三角格子 60°)
+    int     phcFdtdLength = 16;      // 導波路の長さ [周期] (偶数)
+    int     phcFdtdRows = 5;         // 導波路の片側の列の数
+    int     phcFdtdCells = 20;       // a あたりのセル数
     // 近接場/遠方場変換 (ofd_post 連携は未実装 — 設定の保存のみ)
     int     nfffSurface = 0;               // 変換面 0=直方体 1=球面
     double  nfffDistance_lambda = 1000.0;  // 観測距離 [λ]
@@ -496,6 +502,14 @@ struct AbsorptionRow {
     QJsonObject extra;
 };
 
+// 利用者が吸音率の表 (CSV) から取り込んだ材質。面へ割り当てる候補で、計算には
+// 割り当てた面の alpha だけが使われる。
+struct RoomMaterial {
+    QString name;
+    double  alpha[6] = { 0, 0, 0, 0, 0, 0 };     // 125..4k Hz
+    QJsonObject extra;                           // 知らないキーは保持して書き戻す
+};
+
 // 騒音源内訳の1行 (room-acoustics.jsx の騒音源テーブル)。
 // 寄与レベルは A 特性 [dB(A)]、対策は自由記述 ("—" = 対策なし)。
 struct NoiseSourceRow {
@@ -645,6 +659,8 @@ struct AcousticOpts {
     int     occupancy = 2;          // 0=空席, 1=半分, 2=満席 (客席行のα係数)
     int     rtFormula = 1;          // 0=Sabine, 1=Eyring, 2=Fitzroy (非均一)
     QVector<AbsorptionRow> absorption;   // 吸音バジェット
+    QVector<RoomMaterial> materials;     // 取り込んだ材質 (.ofdx "acoustic.materials"。空ならキーを書かない)
+    QJsonObject soundproof;              // 遮音タブの、既定と違う入力 (.ofdx "acoustic.soundproof"。空ならキーを書かない)
     double  noiseLevels[7] = { 42, 38, 33, 28, 24, 21, 18 };  // 63..4kHz [dB]
     // 騒音源内訳 (.ofdx "acoustic.noise_sources" — 追加キー。欠落時は既定4行)
     QVector<NoiseSourceRow> noiseSources = defaultNoiseSources();
@@ -839,10 +855,17 @@ struct AcousticOpts {
             bool   facesListener = false;   // 音源の指向性の軸を、いつも受音点へ
             bool   headTurns = false;       // 受音点の正面を左右に振る (音源が止まっていても)
             double turn_deg = 45.0, turnPeriod_s = 4.0;                // 片側の角度、1 往復
+            bool   headListed = false;      // 振る代わりに、headPoints の向きを順にたどる
+            struct Pose {                   // 時刻と頭の向き [°]。左 (受音点の正面から)・上・右への傾きが正
+                double t_s = 0.0, yaw = 0.0, pitch = 0.0, roll = 0.0;
+                bool operator==(const Pose &o) const { return t_s == o.t_s && yaw == o.yaw && pitch == o.pitch && roll == o.roll; }
+            };
+            QVector<Pose> headPoints;       // 時刻の順。間は近い方へまっすぐ
             bool operator==(const Motion &o) const {
                 return kind == o.kind && radius_m == o.radius_m && period_s == o.period_s && height_m == o.height_m
                     && clockwise == o.clockwise && points == o.points && facesListener == o.facesListener
-                    && headTurns == o.headTurns && turn_deg == o.turn_deg && turnPeriod_s == o.turnPeriod_s;
+                    && headTurns == o.headTurns && turn_deg == o.turn_deg && turnPeriod_s == o.turnPeriod_s
+                    && headListed == o.headListed && headPoints == o.headPoints;
             }
         };
         Motion motion;

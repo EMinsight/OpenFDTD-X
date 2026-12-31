@@ -18,6 +18,7 @@
 #include "tabs/GeometryTab.h"
 #include "tabs/H5ViewerTab.h"
 #include "tabs/PhotonicsSolversTab.h"
+#include "tabs/ReceivedSoundPanel.h"
 #include "tabs/ScriptsTab.h"
 #include "tabs/ThinFilmTab.h"
 
@@ -33,11 +34,11 @@ static void check(bool cond, const char *tab, const char *what)
     }
 }
 
-template <class Tab>
-static void teardown(const char *name)
+template <class Tab, class... Args>
+static void teardown(const char *name, Args... args)
 {
     ofd::Project project;
-    auto *tab = new Tab(&project);
+    auto *tab = new Tab(&project, args...);
     auto *proc = new QProcess(tab);
     bool delivered = false;
     QObject::connect(proc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
@@ -65,6 +66,7 @@ int main(int argc, char **argv)
     teardown<ofd::ScriptsTab>("ScriptsTab");
     teardown<ofd::H5ViewerTab>("H5ViewerTab");
     teardown<ofd::ThinFilmTab>("ThinFilmTab");
+    teardown<ofd::ReceivedSoundPanel>("ReceivedSoundPanel", [] { return ofd::SoundDrop(); });
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
