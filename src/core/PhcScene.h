@@ -69,4 +69,16 @@ struct PhcBend {
 };
 PhcBend phcBend(const TouchstoneData &d, const QVector<Probe> &probes, double a);
 
+// 曲がりの角の円の候補。先頭は調整なし (0, 0)。まわりの円と重なるものは含めない
+struct PhcCorner { double r = 0.0, shift = 0.0; };     // 半径 r/a、外側へずらす量 [a]
+QVector<PhcCorner> phcCorners(const OpticalOpts &o);
+
+// 周波数 lo 〜 hi (a/λ) で読めた点の平均。count = 平均した点の数
+struct PhcBendMean { double reflection = 0.0, transmission = 0.0; int count = 0; };
+PhcBendMean phcBendMean(const PhcBend &b, double lo, double hi);
+
+// 透過の平均の高い順に並べた番号。読めた点が最も多い候補の 7 割に満たないものは、
+// 読めた波長だけが良く見えることがあるので外す
+QVector<int> phcRank(const QVector<PhcBendMean> &m);
+
 } // namespace ofd

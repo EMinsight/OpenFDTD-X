@@ -372,4 +372,49 @@ PhcBend phcBend(const TouchstoneData &d, const QVector<Probe> &probes, double a)
     return out;
 }
 
+QVector<PhcCorner> phcCorners(const OpticalOpts &o)
+{
+    OpticalOpts q = o;
+    q.phcFdtdBend = true;
+    QVector<PhcCorner> out;
+    const auto tryOne = [&](double r, double shift) {
+        q.phcFdtdCornerR = r;
+        q.phcFdtdCornerShift = shift;
+        if (phcScene(q).error == PhcScene::Error::None) out.push_back({ r, shift });
+    };
+    tryOne(0.0, 0.0);
+    if (out.isEmpty()) return out;
+    for (int third = 1; third <= 3; ++third)
+        for (int shift = -1; shift <= 2; ++shift)
+            tryOne(std::round(1000.0 * o.phcRoverA * third / 3.0) / 1000.0, 0.2 * shift);
+    return out;
+}
+
+PhcBendMean phcBendMean(const PhcBend &b, double lo, double hi)
+{
+    PhcBendMean m;
+    for (const PhcBend::Point &p : b.points) {
+        if (p.frequency < lo || p.frequency > hi) continue;
+        m.reflection += p.reflection;
+        m.transmission += p.transmission;
+        ++m.count;
+    }
+    if (m.count) {
+        m.reflection /= m.count;
+        m.transmission /= m.count;
+    }
+    return m;
+}
+
+QVector<int> phcRank(const QVector<PhcBendMean> &m)
+{
+    int most = 0;
+    for (const PhcBendMean &q : m) most = std::max(most, q.count);
+    QVector<int> order;
+    for (int i = 0; i < m.size(); ++i)
+        if (m[i].count > 0 && 10 * m[i].count >= 7 * most) order.push_back(i);
+    std::stable_sort(order.begin(), order.end(), [&m](int x, int y) { return m[x].transmission > m[y].transmission; });
+    return order;
+}
+
 } // namespace ofd

@@ -1030,7 +1030,7 @@ OpticalTab::OpticalTab(Project *project, QWidget *parent)
     sph->vbox()->addWidget(bands);
     sph->vbox()->addWidget(new PhcDefectPanel(m_p, sph));
     sph->vbox()->addWidget(new PhcGuidePanel(m_p, sph));
-    auto *model = new PhcFdtdPanel(m_p, sph);
+    auto *model = m_phcFdtdPanel = new PhcFdtdPanel(m_p, sph);
     model->setCommit([this] { apply(); });
     sph->vbox()->addWidget(model);
     v->addWidget(sph);
@@ -1900,6 +1900,7 @@ void OpticalTab::setRunConfig(const RunConfig &cfg)
 {
     m_metaPhasePanel->setRunConfig(cfg);
     m_metaDesignPanel->setRunConfig(cfg);
+    m_phcFdtdPanel->setRunConfig(cfg);
 }
 
 void OpticalTab::updateMetaWidgetState()

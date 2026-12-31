@@ -4,6 +4,7 @@
 #include "core/Project.h"
 #include "io/OfdIO.h"
 #include "io/Touchstone.h"
+#include "kernel/SweepRunner.h"
 #include "optics/PhotonicBands.h"
 #include "tabs/OpticalTab.h"
 #include "tabs/PhcBandPanel.h"
@@ -672,6 +673,53 @@ int main(int argc, char **argv)
         check(note->isHidden(), "bend panel: a new index drops the result");
         read->click();
         check(note->text() == I18n::tr("phx_f_shape"), "bend panel: objects built from other settings are noticed");
+    }
+
+    {   // 曲がりの角の円を探す
+        OpticalOpts o;
+        o.phcFdtdBend = true;
+        o.phcFdtdLength = 10;
+        const QVector<PhcCorner> c = phcCorners(o);
+        bool ok = c.size() == 13 && c[0].r == 0.0 && c[0].shift == 0.0;
+        for (const PhcCorner &q : c) {
+            OpticalOpts x = o;
+            x.phcFdtdCornerR = q.r;
+            x.phcFdtdCornerShift = q.shift;
+            ok = ok && phcScene(x).error == PhcScene::Error::None;
+        }
+        check(ok, "corner search: every candidate can be built, the plain bend first");
+        o.phcRoverA = 0.42;
+        check(phcCorners(o).size() < 13, "corner search: overlapping candidates are left out");
+
+        PhcBend b;
+        b.points = { { 0.20, 0.9, 0.1 }, { 0.22, 0.4, 0.6 }, { 0.24, 0.2, 0.8 }, { 0.26, 1.0, 0.0 } };
+        const PhcBendMean m = phcBendMean(b, 0.21, 0.25);
+        check(m.count == 2 && near(m.transmission, 0.7, 1e-12) && near(m.reflection, 0.3, 1e-12) && phcBendMean(b, 0.3, 0.4).count == 0, "corner search: only the target wavelengths are averaged");
+        // 0: 普通  1: よく通る  2: 読めた点が少ない  3: 読めない  4: 0 と同点
+        const QVector<PhcBendMean> all{ { 0.5, 0.5, 20 }, { 0.1, 0.9, 14 }, { 0.0, 1.0, 13 }, {}, { 0.4, 0.5, 20 } };
+        check(phcRank(all) == QVector<int>({ 1, 0, 4 }), "corner search: candidates read at few wavelengths are not ranked");
+
+        Project p;
+        p.optical().phcFdtdBend = true;
+        p.optical().phcFdtdLength = 10;
+        SweepColumn r, shift;
+        r.param = SweepParam::PhcCornerR;
+        shift.param = SweepParam::PhcCornerShift;
+        check(SweepRunner::applySample(p, { r, shift }, { 0.2, 0.4 }) && p.optical().phcFdtdCornerR == 0.2 && matchesPhcScene(p, phcScene(p.optical())), "corner search: a sample builds its model");
+        const int before = int(p.geometries().size());
+        check(!SweepRunner::applySample(p, { r, shift }, { 0.3, 0.8 }) && p.geometries().size() == before, "corner search: an impossible sample is refused");
+
+        Project q;
+        PhcFdtdPanel panel(&q);
+        q.optical().phcFdtdBend = true;
+        q.optical().phcFdtdLength = 8;
+        q.touch();
+        panel.searchCorner();
+        auto *note = panel.findChild<QLabel *>("phxSearchNote");
+        check(!panel.searching() && note->text() == I18n::tr("phx_e_bend_short") && !panel.findChild<QPushButton *>("phxUse")->isEnabled(), "corner search: the reason is shown when no bend can be built");
+        q.optical().phcFdtdLength = 10;
+        q.touch();
+        check(note->isHidden(), "corner search: new settings drop the result");
     }
 
     {   // 欠陥モードの画面

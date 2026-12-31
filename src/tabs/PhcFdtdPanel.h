@@ -1,11 +1,16 @@
 // PhcFdtdPanel.h — フォトニック結晶の導波路を FDTD の形状として作る (光解析タブ)。中身は core/PhcScene。
 #pragma once
+#include "../core/PhcScene.h"
+#include "../kernel/Runner.h"
+
+#include <QElapsedTimer>
 #include <QWidget>
 #include <functional>
 
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QDateTime;
 class QSpinBox;
@@ -14,7 +19,9 @@ namespace ofd {
 
 class Project;
 class MiniPlot;
+struct SweepResult;
 struct TouchstoneData;
+class SweepRunner;
 
 // 今の設定から作った入力を計算した結果 (作業ディレクトリの test.snp) を読む。
 // 使えなければ理由の文を返し、使えれば空の文字列
@@ -30,6 +37,10 @@ public:
     void build(bool ask);
     // 計算した結果から、曲がりの反射率と透過率を出す
     void readBend();
+    // 角の円の候補を順に計算して、狙う波長でよく通るものを探す。計算中なら中止する
+    void searchCorner();
+    bool searching() const;
+    void setRunConfig(const RunConfig &cfg) { m_run = cfg; }
 
 private:
     void refresh();
@@ -40,6 +51,22 @@ private:
     QWidget *m_corner;
     QSpinBox *m_length, *m_rows, *m_cells;
     QPushButton *m_build, *m_read;
+    void cornerDone(int index, const SweepResult &r);
+    void showSearch();
+    SweepRunner *m_sweep;
+    RunConfig m_run;
+    QLineEdit *m_from, *m_to;            // 狙う波長 [nm] (空 = ギャップ全体)
+    QPushButton *m_search, *m_use;
+    QLabel *m_searchNote;
+    QVector<PhcCorner> m_corners;        // 計算中・計算済みの候補
+    QVector<PhcBend> m_cornerBends;
+    QVector<Probe> m_cornerProbes;
+    int m_cornerCount = 0;               // 終わった数
+    bool m_cornerStopped = false;
+    PhcCorner m_best;
+    QString m_searchDir;                 // 計算した場所
+    QString m_searchShape;               // 探したときの設定 (角の円を除く)
+    QElapsedTimer m_clock;
     QLabel *m_note, *m_status, *m_bendNote;
     MiniPlot *m_plot;
     QString m_shape;                     // 図を出したときの設定。変わったら消す

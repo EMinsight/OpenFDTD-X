@@ -1,5 +1,6 @@
 // SweepRunner.cpp
 #include "SweepRunner.h"
+#include "../core/PhcScene.h"
 #include "../core/Project.h"
 #include "../io/OfdIO.h"
 #include "../core/MeshAxis.h"
@@ -96,7 +97,7 @@ void SweepRunner::applyPoint(Project &p, SweepKind kind, double value,
 bool SweepRunner::applySample(Project &p, const QVector<SweepColumn> &columns,
                               const QVector<double> &values)
 {
-    bool allOk = true;
+    bool allOk = true, corner = false;
     const int n = qMin(columns.size(), values.size());
     for (int c = 0; c < n; ++c) {
         const SweepColumn &col = columns[c];
@@ -127,11 +128,21 @@ bool SweepRunner::applySample(Project &p, const QVector<SweepColumn> &columns,
             }
             break;
         }
+        case SweepParam::PhcCornerR:
+        case SweepParam::PhcCornerShift:
+            (col.param == SweepParam::PhcCornerR ? p.optical().phcFdtdCornerR : p.optical().phcFdtdCornerShift) = v;
+            corner = true;
+            break;
         case SweepParam::UnitSize:
             if (!resizeUnit(p, col.index, col.axis, v, col.anchor).ok())
                 allOk = false;
             break;
         }
+    }
+    if (corner) {
+        const PhcScene s = phcScene(p.optical());
+        if (s.error != PhcScene::Error::None) return false;
+        applyPhcScene(p, s);
     }
     return allOk;
 }
