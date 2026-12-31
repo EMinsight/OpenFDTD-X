@@ -7,11 +7,14 @@
 #include "tabs/PhcBandPanel.h"
 #include "tabs/PhcDefectPanel.h"
 #include "tabs/PhcGuidePanel.h"
+#include "tabs/PhcSlabPanel.h"
+#include "optics/SlabMode.h"
 #include "widgets/FieldHeatmap.h"
 #include "tabs/Worker.h"
 
 #include <QApplication>
 #include <QComboBox>
+#include <QPushButton>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLabel>
@@ -235,6 +238,58 @@ int main(int argc, char **argv)
         check(run(w, "phgStatus") == I18n::tr("phg_e_honey"), "waveguide panel: honeycomb is refused");
     }
 
+    {   // 板の実効屈折率。比べる値は、独立に作った 1 次元の有限差分 (芯を 100 と 200 に分けて外挿)
+        const struct { Slab s; std::vector<double> te, tm; } cases[] = {
+            { { 3.476, 1.0, 1.0, 220.0 }, { 2.81304 }, { 1.61491 } },
+            { { 3.476, 1.0, 1.444, 220.0 }, { 2.83088 }, { 1.89082 } },
+            { { 3.476, 1.444, 1.0, 220.0 }, { 2.83088 }, { 1.89082 } },
+            { { 3.4, 1.0, 1.0, 600.0 }, { 3.24112, 2.72831, 1.70212 }, { 3.15723, 2.30636, 1.04008 } },
+            { { 2.0, 1.0, 1.444, 150.0 }, { 1.46187 }, {} },
+        };
+        bool ok = true;
+        for (const auto &c : cases)
+            for (bool te : { true, false }) {
+                const std::vector<double> &want = te ? c.te : c.tm;
+                ok = ok && slabModeCount(c.s, 1550.0, te) == int(want.size()) && slabIndex(c.s, 1550.0, te, int(want.size())) == 0.0;
+                for (size_t m = 0; m < want.size(); ++m) ok = ok && near(slabIndex(c.s, 1550.0, te, int(m)), want[m], 2e-4);
+            }
+        check(ok, "slab modes agree with finite differences");
+        check(slabIndex({ 1.4, 1.0, 1.5, 220.0 }, 1550.0, true) == 0.0 && slabIndex({ 3.4, 1.0, 1.0, 0.0 }, 1550.0, true) == 0.0
+              && slabIndex({ 3.4, 1.0, 1.0, 220.0 }, 1550.0, true, -1) == 0.0, "unusable slabs give no index");
+        check(near(slabIndex({ 3.4, 1.0, 1.0, 1e6 }, 1550.0, true), 3.4, 1e-5), "a very thick slab has the index of its material");
+    }
+
+    {   // 実効屈折率の画面
+        Project p;
+        PhcSlabPanel w(&p);
+        auto *status = w.findChild<QLabel *>("phsStatus");
+        auto *apply = w.findChild<QPushButton *>("phsApply");
+        auto *pol = w.findChild<QComboBox *>("phsPol");
+        check(status->text().contains("2.8130") && status->text().contains("1.6149"), "slab panel: both polarisations are shown");
+        apply->click();
+        check(p.optical().phcNBack == 2.813 && p.optical().phcNCircle == 1.0, "slab panel: holes take the index outside the circles");
+        pol->setCurrentIndex(1);
+        apply->click();
+        check(p.optical().phcNBack == 1.6149 && p.optical().phcSlabPol == 1, "slab panel: E polarisation takes the TM mode");
+        p.optical().phcNCircle = 3.4;
+        p.optical().phcNBack = 1.0;
+        p.touch();
+        apply->click();
+        check(p.optical().phcNCircle == 1.6149 && p.optical().phcNBack == 1.0 && apply->text() == I18n::tr("phs_apply_in"), "slab panel: rods take the index inside the circles");
+        p.optical().phcSlabCore = 2.0;
+        p.optical().phcSlabBottom = 1.444;
+        p.optical().phcSlabThick_nm = 150.0;
+        p.touch();
+        check(!apply->isEnabled() && status->text().contains(I18n::tr("phs_cut")), "slab panel: a slab without a mode cannot be applied");
+        p.optical().phcSlabCore = 1.2;
+        p.touch();
+        check(!apply->isEnabled() && status->text() == I18n::tr("phs_e_order"), "slab panel: a slab below its cladding is explained");
+        p.optical().phcSlabCore = 3.4;
+        p.optical().phcSlabThick_nm = 600.0;
+        p.touch();
+        check(status->text().contains(I18n::tr("phs_many").arg(I18n::tr("phs_pol_e")).arg(slabModeCount({ 3.4, 1.0, 1.444, 600.0 }, 1550.0, false))), "slab panel: several modes are reported");
+    }
+
     {   // 欠陥モードの画面
         Project p;
         PhcDefectPanel w(&p);
@@ -268,7 +323,7 @@ int main(int argc, char **argv)
         QTemporaryDir dir;
         Project p;
         const QByteArray before = saved(p, dir.path());
-        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back") && !before.contains("defect_r") && !before.contains("line_r"), "default project file is unchanged");
+        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back") && !before.contains("defect_r") && !before.contains("line_r") && !before.contains("\"slab\""), "default project file is unchanged");
         PhcBandPanel w(&p);
         auto *status = w.findChild<QLabel *>("phbStatus");
         const QString text = run(w);
@@ -310,11 +365,13 @@ int main(int argc, char **argv)
         p.optical().phcNBack = 2.9;
         p.optical().phcDefectR = 0.15;
         p.optical().phcLineR = 0.12;
+        p.optical().phcSlabThick_nm = 250.0;
+        p.optical().phcSlabPol = 1;
         saved(p, dir.path());
         Project r;
-        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12, "indices survive save and load");
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476, "indices survive save and load");
         OpticalTab tab(&p);
-        check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>(), "the panels are on the optical tab");
+        check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>() && tab.findChild<PhcSlabPanel *>(), "the panels are on the optical tab");
     }
     std::printf("%d failures\n", g_failures);
     return g_failures;

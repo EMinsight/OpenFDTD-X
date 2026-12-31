@@ -494,6 +494,8 @@ set(CORE_SOURCES
     src/optics/PhotonicCircuit.h
     src/optics/PhotonicBands.cpp
     src/optics/PhotonicBands.h
+    src/optics/SlabMode.cpp
+    src/optics/SlabMode.h
     src/optics/WaveguideDevice.cpp
     src/optics/WaveguideDevice.h
     src/optics/PhotonicNetwork.cpp
@@ -705,6 +707,8 @@ set(GUI_SOURCES
     src/tabs/PhcDefectPanel.h
     src/tabs/PhcGuidePanel.cpp
     src/tabs/PhcGuidePanel.h
+    src/tabs/PhcSlabPanel.cpp
+    src/tabs/PhcSlabPanel.h
     src/tabs/WaveguideDevicePanel.cpp
     src/tabs/WaveguideDevicePanel.h
     src/tabs/PhotonicsSolversTab.h

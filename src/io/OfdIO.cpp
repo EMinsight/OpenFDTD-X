@@ -16,6 +16,11 @@
 
 using namespace ofd;
 
+// .ofdx の phc.slab (薄い板の実効屈折率)
+static const std::pair<const char *, double OpticalOpts::*> kPhcSlab[] = {
+    { "n_core", &OpticalOpts::phcSlabCore }, { "n_top", &OpticalOpts::phcSlabTop }, { "n_bottom", &OpticalOpts::phcSlabBottom },
+    { "thickness_nm", &OpticalOpts::phcSlabThick_nm }, { "lambda_nm", &OpticalOpts::phcSlabLambda_nm } };
+
 // ── helpers ─────────────────────────────────────────────────────────────────
 static QString num(double v)            { return QString::number(v, 'g', 10); }
 static QString joinNums(const double *v, int n) {
@@ -1091,6 +1096,11 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         if (o.phcNBack != metaDef.phcNBack) phcObj["n_back"] = o.phcNBack;
         if (o.phcDefectR != metaDef.phcDefectR) phcObj["defect_r_over_a"] = o.phcDefectR;
         if (o.phcLineR != metaDef.phcLineR) phcObj["line_r_over_a"] = o.phcLineR;
+        QJsonObject slab;
+        for (const auto &[key, field] : kPhcSlab)
+            if (o.*field != metaDef.*field) slab[QLatin1String(key)] = o.*field;
+        if (o.phcSlabPol != metaDef.phcSlabPol) slab["polarization"] = o.phcSlabPol;
+        if (!slab.isEmpty()) phcObj["slab"] = slab;
         opt["phc"] = phcObj;
         opt["nf2ff"] = QJsonObject{
             {"surface", o.nfffSurface},
@@ -2348,6 +2358,12 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.phcDefect = phc.value("defect").toBool(o.phcDefect);
         o.phcDefectR = std::max(0.0, phc.value("defect_r_over_a").toDouble(o.phcDefectR));
         o.phcLineR = std::max(0.0, phc.value("line_r_over_a").toDouble(o.phcLineR));
+        const QJsonObject slab = phc.value("slab").toObject();
+        for (const auto &[key, field] : kPhcSlab) {
+            const double x = slab.value(QLatin1String(key)).toDouble(o.*field);
+            if (x > 0) o.*field = x;
+        }
+        o.phcSlabPol = qBound(0, slab.value("polarization").toInt(o.phcSlabPol), 1);
         const QJsonObject nfff = opt["nf2ff"].toObject();
         o.nfffSurface = qBound(0, nfff.value("surface").toInt(o.nfffSurface), 1);
         o.nfffDistance_lambda =
