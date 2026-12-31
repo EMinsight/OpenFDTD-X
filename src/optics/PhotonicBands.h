@@ -71,6 +71,26 @@ struct PhcDefect {
 PhcDefect phcDefectModes(const PhotonicCrystal &c, double defectROverA, int cells, double cutoff,
                          int threads = 1, int grid = 0, double half = 3.0);
 
+// 線欠陥 (導波路): x 方向に並んだ円の 1 列だけ半径が違う結晶。列に垂直な方向に rows 列ごとに
+// 導波路が繰り返すセルで解く。三角と正方の格子だけ
+struct PhcGuide {
+    bool e = true;
+    bool odd = false;                     // 導波路の中心線に対して奇か (Ez か Hz)
+    std::vector<double> freq;             // PhcWaveguide::k の各点での a/λ
+    std::vector<bool>   guided;           // ギャップの中 (= 導波路に閉じ込められる) か
+};
+struct PhcWaveguide {
+    bool   valid = false;
+    PhcGap gap[2];                        // 0 = E 偏光、1 = H 偏光。結晶の最も低いギャップ
+    std::vector<double> k;                // 導波路に沿った波数 ka/2π (0〜0.5)
+    std::vector<double> lo[2], hi[2];     // その k で、結晶の中を進む波が居ない範囲
+    std::vector<PhcGuide> guides;
+    int    waves = 0;
+};
+PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, double cutoff, int points, int threads = 1);
+// k の at 番目での群屈折率 c/(dω/dk)。負は波数と逆向きに進む。両端 (群速度 0) では 0 を返す
+double phcGroupIndex(const PhcWaveguide &w, const PhcGuide &g, int at);
+
 // n×n の実対称行列 (行優先。破壊される) の固有値を小さい順に
 std::vector<double> symmetricEigenvalues(std::vector<double> &a, int n);
 

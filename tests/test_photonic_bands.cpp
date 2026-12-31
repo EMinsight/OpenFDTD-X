@@ -6,6 +6,7 @@
 #include "tabs/OpticalTab.h"
 #include "tabs/PhcBandPanel.h"
 #include "tabs/PhcDefectPanel.h"
+#include "tabs/PhcGuidePanel.h"
 #include "widgets/FieldHeatmap.h"
 #include "tabs/Worker.h"
 
@@ -176,6 +177,64 @@ int main(int argc, char **argv)
               && !phcDefectModes({ 0, 0.3, 1.0, 12.0 }, -0.1, 5, 3.0).valid, "honeycomb and overlapping defects are refused");
     }
 
+    {   // 線欠陥。比べる値は、独立に作った有限差分 (1a に 24 点と 48 点) を格子の極限へ外挿したもの
+        clearVectorState();
+        const auto at = [](const PhcWaveguide &w, bool e, bool odd, int k) {
+            std::vector<double> f;
+            for (const PhcGuide &g : w.guides) if (g.e == e && g.odd == odd && g.guided[size_t(k)]) f.push_back(g.freq[size_t(k)]);
+            return f;
+        };
+        const PhcWaveguide rods = phcWaveguide({ 1, 0.2, 8.9, 1.0 }, 0.0, 6, 5.0, 11, 4);
+        check(rods.guides.size() == 1 && worst(at(rods, true, false, 6), { 0.40566 }) < 5e-4, "a removed row of rods guides one even mode at the finite-difference frequency");
+        const PhcWaveguide holes = phcWaveguide({ 1, 0.48, 1.0, 12.0 }, 0.3, 4, 6.0, 11, 4);
+        check(worst(at(holes, false, false, 6), { 0.47592 }) < 2e-3 && worst(at(holes, false, true, 6), { 0.43653, 0.46927 }) < 2e-3,
+              "H polarisation: a row of smaller holes agrees with finite differences");
+        const PhcWaveguide w1 = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 6, 5.0, 21, 4), one = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 6, 5.0, 21, 1);
+        check(worst(at(w1, false, false, 12), { 0.23196 }) < 1e-3 && worst(at(w1, false, true, 12), { 0.24923 }) < 1e-3
+              && worst(at(w1, false, false, 18), { 0.21745 }) < 1e-3 && worst(at(w1, false, true, 18), { 0.23928 }) < 1e-3,
+              "triangular lattice: the W1 waveguide agrees with finite differences");
+        bool same = w1.guides.size() == one.guides.size();
+        for (size_t i = 0; same && i < one.guides.size(); ++i) same = w1.guides[i].freq == one.guides[i].freq;
+        check(same, "the waveguide does not depend on the number of threads");
+        const PhcGuide &even = w1.guides.front();
+        check(!even.odd && phcGroupIndex(w1, even, 0) == 0.0 && phcGroupIndex(w1, even, 20) == 0.0 && phcGroupIndex(w1, even, 10) < -2.0
+              && std::fabs(phcGroupIndex(w1, even, 19)) > 5.0 * std::fabs(phcGroupIndex(w1, even, 10)), "light slows down towards the zone edge");
+        check(phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.3, 7, 4.0, 11, 4).guides.empty(), "an unchanged row guides nothing");
+        check(!phcWaveguide({ 2, 0.2, 12.0, 1.0 }, 0.0, 5, 3.0, 11).valid && !phcWaveguide({ 0, 0.3, 1.0, 12.0 }, 0.6, 5, 3.0, 11).valid
+              && !phcWaveguide({ 0, 0.3, 1.0, 12.0 }, 0.0, 5, 3.0, 2).valid, "honeycomb, overlap and too few points are refused");
+    }
+
+    {   // 導波路の画面
+        Project p;
+        PhcGuidePanel w(&p);
+        auto *status = w.findChild<QLabel *>("phgStatus");
+        auto *pol = w.findChild<QComboBox *>("phgPol");
+        QTemporaryDir dir;
+        check(!w.exportCsv(dir.filePath("none.csv"), nullptr), "waveguide panel: nothing to save before the calculation");
+        const QString text = run(w, "phgStatus");
+        clearVectorState();
+        const PhcWaveguide d = phcWaveguide({ 0, 0.3, 1.0, 3.4 * 3.4 }, 0.0, 9, 4.0, 41, 4);
+        double lo = 1e9;
+        for (size_t k = 0; k < 41; ++k) if (d.guides[0].guided[k]) lo = std::min(lo, d.guides[0].freq[k]);
+        check(text.contains(QString::number(430.0 / lo, 'f', 1)) && pol->count() == 1 && pol->currentText() == I18n::tr("phg_hpol"), "waveguide panel: the modes are shown in nm");
+        QString err;
+        check(w.exportCsv(dir.filePath("w.csv"), &err), "waveguide panel: CSV is written");
+        QFile f(dir.filePath("w.csv"));
+        check(f.open(QIODevice::ReadOnly) && f.readLine().startsWith("polarization,parity,mode,k*a/2pi") && f.readLine().startsWith("H,even,1,"), "waveguide panel: CSV contents");
+        p.optical().phcLineR = 0.2;
+        p.touch();
+        check(status->text() == I18n::tr("phg_idle"), "waveguide panel: a changed structure drops the old result");
+        p.optical().phcLineR = 0.3;
+        check(run(w, "phgStatus") == I18n::tr("phg_e_same"), "waveguide panel: an unchanged radius is explained");
+        p.optical().phcLineR = 0.6;
+        check(run(w, "phgStatus").contains("0.5"), "waveguide panel: overlap is explained");
+        p.optical().phcLineR = 0.0;
+        p.optical().phcNBack = 1.2;
+        check(run(w, "phgStatus").startsWith(I18n::tr("phg_nogap")), "waveguide panel: a crystal without a gap");
+        p.optical().phcLattice = 2;
+        check(run(w, "phgStatus") == I18n::tr("phg_e_honey"), "waveguide panel: honeycomb is refused");
+    }
+
     {   // 欠陥モードの画面
         Project p;
         PhcDefectPanel w(&p);
@@ -209,7 +268,7 @@ int main(int argc, char **argv)
         QTemporaryDir dir;
         Project p;
         const QByteArray before = saved(p, dir.path());
-        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back") && !before.contains("defect_r"), "default project file is unchanged");
+        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back") && !before.contains("defect_r") && !before.contains("line_r"), "default project file is unchanged");
         PhcBandPanel w(&p);
         auto *status = w.findChild<QLabel *>("phbStatus");
         const QString text = run(w);
@@ -250,11 +309,12 @@ int main(int argc, char **argv)
 
         p.optical().phcNBack = 2.9;
         p.optical().phcDefectR = 0.15;
+        p.optical().phcLineR = 0.12;
         saved(p, dir.path());
         Project r;
-        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15, "indices survive save and load");
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12, "indices survive save and load");
         OpticalTab tab(&p);
-        check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>(), "the panels are on the optical tab");
+        check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>(), "the panels are on the optical tab");
     }
     std::printf("%d failures\n", g_failures);
     return g_failures;
