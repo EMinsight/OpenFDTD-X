@@ -115,7 +115,7 @@ private:
     void showEvent(QShowEvent *e) override;   // 他のタブで吸音率を変えたら追随する
     void applyBudgetCell(int row, int col);
     void importMaterials();   // 吸音率 α の表 (CSV) を読んで材質表へ足す
-    void importRoomModel();   // 室形状 (STL/OBJ/PLY/3MF) から V と S を数える
+    void importRoomModel();   // 室形状 (STL/OBJ/PLY/3MF/glTF) から V と S を数える
     void refreshBudgetDerived();
     void refreshIrPage();        // IR解析: 帯域別指標 / 減衰曲線 / 検証表
     void refreshSpatialPage();   // 空間印象: LF/LFC (幾何) / G_late / 未計算欄

@@ -441,7 +441,7 @@ const OssRow kOptOss[] = {
 const BridgeRow kAcIn[] = {
     { ".wav (IR)",   "REW / ARTA / 測定器",     "測ったインパルス応答 → 実測RIR分析",
       nullptr, BridgeAction::RirImport },
-    { ".stl / .obj / .ply / .3mf", "Blender / FreeCAD", "室・障害物の形 (形状タブ)",
+    { ".glb / .obj / .stl …", "Blender / FreeCAD", "室・障害物の形 (形状タブ)",
       nullptr, BridgeAction::GoGeometry },
     { ".sofa",       "HRTF DB / 測った頭",      "頭の伝達関数 (鏡像法・可聴化で使う)",
       nullptr, BridgeAction::HeadImport },

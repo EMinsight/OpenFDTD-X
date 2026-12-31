@@ -70,10 +70,10 @@ const bool s_i18n = [] {
     I18n::reg("chn_layout", "間取り/地形", "Floor plan / terrain");
     I18n::reg("chn_browse", "📁 参照…", "📁 Browse…");
     I18n::reg("chn_envm_hint",
-              "▸ 図面 (DXF) か 3D モデル (STL / OBJ / PLY / 3MF など) から壁を読みます。"
+              "▸ 図面 (DXF) か 3D モデル (STL / OBJ / PLY / 3MF / glTF など) から壁を読みます。"
               "3D モデルは水平に切った断面を使います。IFC・OpenStreetMap は読めません。"
               "地形の起伏は扱いません",
-              "▸ Reads walls from a drawing (DXF) or a 3D model (STL / OBJ / PLY / 3MF ...); "
+              "▸ Reads walls from a drawing (DXF) or a 3D model (STL / OBJ / PLY / 3MF / glTF ...); "
               "3D models are cut horizontally. IFC and OpenStreetMap cannot be read, and "
               "terrain relief is not modelled");
     I18n::reg("chn_plan_filter", "図面・3D モデル (%1)", "Drawings and 3D models (%1)");

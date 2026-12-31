@@ -174,7 +174,7 @@ ODB++ と OASIS は読めない。ODB++ は Gerber、OASIS は KLayout などで
 
 #### CAD (STEP / IGES) を取り込む場合 (BUILD_STEP2MESH)
 
-STL / OBJ / PLY / 3MF はそのまま取り込める。STEP / IGES / BREP には変換ツールが要る:
+STL / OBJ / PLY / 3MF / glTF はそのまま取り込める。STEP / IGES / BREP には変換ツールが要る:
 
 ```bash
 # Linux: apt-get install libocct-data-exchange-dev libocct-ocaf-dev libtbb-dev
@@ -186,7 +186,7 @@ cmake --build build -j
 `openfdtd_x` と同じ場所にできた `ofdx_step2mesh` は自動で見つかる。別の場所に
 置くときは環境変数 `OFDX_STEP2MESH` に実行ファイルのパスを設定する。長さは
 ファイルの単位 (mm / inch / m) から m へ換算され、部品名とアセンブリの階層が残る
-(部品ごとに材料番号を割り当ててボクセル化できる)。Parasolid / SAT / 3MF は未対応。
+(部品ごとに材料番号を割り当ててボクセル化できる)。Parasolid / SAT は未対応。
 **Windows でのビルドは未検証。** OpenCASCADE は LGPL-2.1 (例外条項つき) なので、
 ツールを配布するときは動的リンクのまま同梱すること。設計は
 [`docs/adr/0016-step-import.md`](docs/adr/0016-step-import.md)。
