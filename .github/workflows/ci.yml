@@ -14,9 +14,12 @@
 # OFF のジョブでは io/H5Reader・io/H5Writer のテストが丸ごと skip されるため)。
 name: CI
 
+# 作業ブランチは PR で 1 回だけ実行する。push でも動かすと、同じコミットを 2 回ずつ
+# 試すことになり、台数の少ない macOS の順番待ちが倍になる。PR の方は main と
+# 合わせた結果を試すので、残すならこちら。PR を出すまでは動かない。
 on:
   push:
-    branches: [ main, "claude/**" ]
+    branches: [ main ]
   pull_request:
     branches: [ main ]
 
