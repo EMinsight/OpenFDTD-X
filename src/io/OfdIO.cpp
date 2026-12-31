@@ -1195,6 +1195,19 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         // 2 本が .ofd の全 feed を強度 1・t = 0 で同時発火した重ね合わせを
         // rir.wav に出す (両ソルバーが同じキーを読む — 対称が契約の一部)。
         if (a.multiSource) ac["multi_source"] = true;
+        // 取り込んだ材質 — 無ければキー自体を書かない (旧ファイルとバイト一致)
+        if (!a.materials.isEmpty()) {
+            QJsonArray list;
+            for (const RoomMaterial &m : a.materials) {
+                QJsonArray alpha;
+                for (double v : m.alpha) alpha.append(v);
+                QJsonObject o = m.extra;
+                o["name"] = m.name;
+                o["alpha"] = alpha;
+                list.append(o);
+            }
+            ac["materials"] = list;
+        }
         // 角度依存吸音 (ADR-0011) — 既定 (false) ならキー自体を書かない
         // (旧ファイルとバイト一致。絶対規則 2)。acoustic 直下に置くのは
         // FDTD / 幾何音響の両ソルバーが読むため (片方だけ切り替わると
@@ -2770,6 +2783,24 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                     r.extra.remove(QLatin1String(k));
                 a.absorption.push_back(r);
             }
+        }
+        // 取り込んだ材質。名前か 6 帯域の値が欠けた行、負の値の行は使えないので読まない (CSV と同じ)
+        a.materials.clear();
+        for (const QJsonValue &v : ac.value("materials").toArray()) {
+            const QJsonObject o = v.toObject();
+            const QJsonArray alpha = o.value("alpha").toArray();
+            RoomMaterial m;
+            m.name = o.value("name").toString();
+            bool ok = !m.name.isEmpty() && alpha.size() == 6;
+            for (int i = 0; ok && i < 6; ++i) {
+                m.alpha[i] = alpha[i].toDouble(-1.0);
+                ok = m.alpha[i] >= 0.0;
+            }
+            if (!ok) continue;
+            m.extra = o;
+            m.extra.remove(QStringLiteral("name"));
+            m.extra.remove(QStringLiteral("alpha"));
+            a.materials.push_back(m);
         }
         if (ac.contains("noise_levels")) {
             const QJsonArray noise = ac["noise_levels"].toArray();

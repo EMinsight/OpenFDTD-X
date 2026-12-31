@@ -496,6 +496,14 @@ struct AbsorptionRow {
     QJsonObject extra;
 };
 
+// 利用者が吸音率の表 (CSV) から取り込んだ材質。面へ割り当てる候補で、計算には
+// 割り当てた面の alpha だけが使われる。
+struct RoomMaterial {
+    QString name;
+    double  alpha[6] = { 0, 0, 0, 0, 0, 0 };     // 125..4k Hz
+    QJsonObject extra;                           // 知らないキーは保持して書き戻す
+};
+
 // 騒音源内訳の1行 (room-acoustics.jsx の騒音源テーブル)。
 // 寄与レベルは A 特性 [dB(A)]、対策は自由記述 ("—" = 対策なし)。
 struct NoiseSourceRow {
@@ -645,6 +653,7 @@ struct AcousticOpts {
     int     occupancy = 2;          // 0=空席, 1=半分, 2=満席 (客席行のα係数)
     int     rtFormula = 1;          // 0=Sabine, 1=Eyring, 2=Fitzroy (非均一)
     QVector<AbsorptionRow> absorption;   // 吸音バジェット
+    QVector<RoomMaterial> materials;     // 取り込んだ材質 (.ofdx "acoustic.materials"。空ならキーを書かない)
     double  noiseLevels[7] = { 42, 38, 33, 28, 24, 21, 18 };  // 63..4kHz [dB]
     // 騒音源内訳 (.ofdx "acoustic.noise_sources" — 追加キー。欠落時は既定4行)
     QVector<NoiseSourceRow> noiseSources = defaultNoiseSources();

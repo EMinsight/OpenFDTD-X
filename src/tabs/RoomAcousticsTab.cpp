@@ -370,8 +370,8 @@ const bool s_i18n = [] {
               "geometrical acoustics the scattering coefficient governs sound-"
               "field quality.");
     I18n::reg("rah_mat_search", "🔎 材質を検索…", "🔎 Search materials…");
-    I18n::reg("rah_mat_import", "📁 材質DB取込 (.csv/EASE .xhn)",
-              "📁 Import DB (.csv/EASE .xhn)");
+    I18n::reg("rah_mat_import", "📁 材質の表を取り込む (.csv)",
+              "📁 Import materials (.csv)");
     I18n::reg("rah_alpha_section", "吸音率 α (オクターブバンド)",
               "Absorption α (octave bands)");
     I18n::reg("rah_col_material", "材質", "Material");
@@ -436,12 +436,13 @@ const bool s_i18n = [] {
               "CSV / TSV です (区切りは , ; TAB。名称に空白を含められるよう "
               "空白は区切りにしません)。NRC は取り込んだ α から ASTM C423 の "
               "定義で計算します。EASE の .xhn は書式が公開されていないため "
-              "取り込めません。",
+              "取り込めません。取り込んだ材質はプロジェクトに保存します。",
               "The importable form is \"name, a125, a250, a500, a1k, a2k, "
               "a4k\" as CSV / TSV (separated by , ; or TAB — a space is not a "
               "separator, so names may contain spaces). NRC is computed from "
               "the imported alpha values per ASTM C423. EASE .xhn files cannot "
-              "be read because the format is not published.");
+              "be read because the format is not published. Imported materials "
+              "are saved with the project.");
     I18n::reg("rah_mat_import_dlg", "吸音率の表を開く",
               "Open an absorption-coefficient table");
     I18n::reg("rah_mat_import_filter",
@@ -454,6 +455,15 @@ const bool s_i18n = [] {
               "a250, a500, a1k, a2k, a4k)");
     I18n::reg("rah_mat_import_ok", "%1 から %2 材質を取り込みました。",
               "Imported %2 material(s) from %1.");
+    I18n::reg("rah_mat_import_same", " うち %1 材質は、同じ名前の取り込み済みの材質を置き換えました。",
+              " %1 of them replaced imported material(s) of the same name.");
+    I18n::reg("rah_mat_remove", "取り込んだ材質を消す", "Remove imported");
+    I18n::reg("rah_mat_remove_tip",
+              "下の表で選んだ行のうち、取り込んだ材質を消します。内蔵の材質は消えません。",
+              "Removes the imported materials among the rows selected below. Built-in materials stay.");
+    I18n::reg("rah_mat_removed",
+              "取り込んだ材質を %1 件消しました。面へ割り当て済みの吸音率は変わりません。",
+              "Removed %1 imported material(s). Absorption already assigned to surfaces is unchanged.");
     I18n::reg("rah_mat_import_skip", " 読めなかった行が %1 行ありました。",
               " %1 row(s) could not be read.");
     // 残響室法では α > 1 が普通に出る。捨てずに、そう出ていることだけ伝える
@@ -2227,45 +2237,112 @@ void RoomAcousticsTab::importRoomModel()
 // 取り込んだ行と内蔵行で NRC の意味が食い違わない。
 void RoomAcousticsTab::importMaterials()
 {
-    if (!m_alphaTable) return;
     const QString path = QFileDialog::getOpenFileName(
         this, I18n::tr("rah_mat_import_dlg"), QString(),
         I18n::tr("rah_mat_import_filter"));
-    if (path.isEmpty()) return;
+    if (!path.isEmpty()) importMaterialFile(path);
+}
 
+bool RoomAcousticsTab::importMaterialFile(const QString &path)
+{
     const AbsorptionTable t = readAbsorptionCsv(path);
     if (!t.ok) {
         m_matImportNote->setText(I18n::tr("rah_mat_import_fail").arg(t.error));
         m_matImportNote->setStyleSheet("font-size:11px; color:#C0392B;");
-        return;
+        return false;
     }
 
-    int at = m_alphaTable->rowCount();
+    // 前に取り込んだ同じ名前の材質は置き換える (取り込み直しで二重にならない)
+    QVector<RoomMaterial> &list = m_p->acoustic().materials;
+    int replaced = 0;
+    const int before = int(list.size());
     for (const AbsorptionMaterial &m : t.materials) {
-        m_materials.push_back(m);
-        m_alphaTable->insertRow(at);
-        m_alphaTable->setItem(at, 0, new QTableWidgetItem(m.name));
-        for (int b = 0; b < 6; ++b)
-            m_alphaTable->setItem(at, b + 1,
-                                  numItem(QString::number(m.alpha[b], 'f', 2)));
-        auto *nrc = numItem(QString::number(nrcFromAlpha(m.alpha), 'f', 2));
-        QFont bold = nrc->font();
-        bold.setBold(true);
-        nrc->setFont(bold);
-        m_alphaTable->setItem(at, 7, nrc);
-        ++at;
+        int at = 0;
+        while (at < before && list[at].name != m.name) ++at;
+        if (at < before) ++replaced;
+        else { at = int(list.size()); list.push_back(RoomMaterial()); }
+        list[at].name = m.name;
+        std::copy(m.alpha, m.alpha + 6, list[at].alpha);
     }
-    m_alphaTable->setMinimumHeight(m_alphaTable->rowCount() * 30 + 42);
-
-    m_assign->setMaterials(m_materials);
+    showMaterials();
 
     QString note = I18n::tr("rah_mat_import_ok")
                        .arg(QFileInfo(path).fileName())
                        .arg(int(t.materials.size()));
+    if (replaced > 0)    note += I18n::tr("rah_mat_import_same").arg(replaced);
     if (t.skipped > 0)   note += I18n::tr("rah_mat_import_skip").arg(t.skipped);
     if (t.overUnity > 0) note += I18n::tr("rah_mat_import_over").arg(t.overUnity);
     m_matImportNote->setText(note);
     m_matImportNote->setStyleSheet("font-size:11px; color:#2E7D32;");
+    m_p->touch();
+    return true;
+}
+
+// 選んだ行のうち、取り込んだ材質を消す。面へ割り当てた吸音率は変わらない
+void RoomAcousticsTab::removeMaterials()
+{
+    QVector<RoomMaterial> &list = m_p->acoustic().materials;
+    int gone = 0;
+    for (int k = int(list.size()) - 1; k >= 0; --k) {
+        const QTableWidgetItem *it = m_alphaTable->item(kBuiltInMaterials + k, 0);
+        if (it && it->isSelected() && !m_alphaTable->isRowHidden(it->row())) { list.removeAt(k); ++gone; }
+    }
+    if (!gone) return;
+    showMaterials();
+    m_matImportNote->setText(I18n::tr("rah_mat_removed").arg(gone));
+    m_matImportNote->setStyleSheet("font-size:11px; color:#6B7280;");
+    m_p->touch();
+}
+
+// 内蔵の材質の下に、プロジェクトの取り込んだ材質を並べる
+void RoomAcousticsTab::showMaterials()
+{
+    const QVector<RoomMaterial> &list = m_p->acoustic().materials;
+    bool same = int(m_materials.size()) == kBuiltInMaterials + int(list.size());
+    for (int k = 0; same && k < list.size(); ++k) {
+        const AbsorptionMaterial &m = m_materials[std::size_t(kBuiltInMaterials + k)];
+        same = m.name == list[k].name && std::equal(m.alpha, m.alpha + 6, list[k].alpha);
+    }
+    if (same) return;
+    m_alphaTable->clearSelection();
+    m_materials.resize(kBuiltInMaterials);
+    m_alphaTable->setRowCount(kBuiltInMaterials + int(list.size()));
+    for (int k = 0; k < list.size(); ++k) {
+        AbsorptionMaterial m;
+        m.name = list[k].name;
+        std::copy(list[k].alpha, list[k].alpha + 6, m.alpha);
+        m_materials.push_back(m);
+        showMaterialRow(kBuiltInMaterials + k, m);
+    }
+    m_alphaTable->setMinimumHeight(m_alphaTable->rowCount() * 30 + 42);
+    filterMaterials();
+    m_assign->setMaterials(m_materials);
+}
+
+void RoomAcousticsTab::showMaterialRow(int row, const AbsorptionMaterial &m)
+{
+    m_alphaTable->setItem(row, 0, new QTableWidgetItem(m.name));
+    for (int b = 0; b < 6; ++b)
+        m_alphaTable->setItem(row, b + 1, numItem(QString::number(m.alpha[b], 'f', 2)));
+    // NRC は表に書いた値ではなく **α から計算する** (ASTM C423)。
+    // 表へ直接書くと定義とずれても誰も気付かない — 実際に内蔵表の
+    // コンクリートだけ別の流儀 (平均を小数 2 桁へ丸めた 0.02) が
+    // 入っていて、残り 8 行 (0.05 刻み) と定義が食い違っていた。
+    auto *nrc = numItem(QString::number(nrcFromAlpha(m.alpha), 'f', 2));
+    QFont bold = nrc->font();
+    bold.setBold(true);
+    nrc->setFont(bold);
+    m_alphaTable->setItem(row, 7, nrc);
+}
+
+// 材質名での絞り込み
+void RoomAcousticsTab::filterMaterials()
+{
+    const QString q = m_matSearch->text();
+    for (int r = 0; r < m_alphaTable->rowCount(); ++r) {
+        const QTableWidgetItem *it = m_alphaTable->item(r, 0);
+        m_alphaTable->setRowHidden(r, !q.isEmpty() && it && !it->text().contains(q, Qt::CaseInsensitive));
+    }
 }
 
 // 吸音材・散乱体DB — α / s のオクターブバンド表と面への割当 (EASE/ODEON 相当)。
@@ -2278,13 +2355,19 @@ QWidget *RoomAcousticsTab::buildMaterialsPage()
     auto *s = new SectionBox(I18n::tr("rah_mat_section"), page);
     s->vbox()->addWidget(makeHint(I18n::tr("rah_mat_hint"), s));
     auto *tools = new QHBoxLayout();
-    auto *search = new QLineEdit(s);
-    search->setPlaceholderText(I18n::tr("rah_mat_search"));
-    tools->addWidget(search, 1);
+    m_matSearch = new QLineEdit(s);
+    m_matSearch->setPlaceholderText(I18n::tr("rah_mat_search"));
+    tools->addWidget(m_matSearch, 1);
     auto *matImport = new QPushButton(I18n::tr("rah_mat_import"), s);
     connect(matImport, &QPushButton::clicked, this,
             &RoomAcousticsTab::importMaterials);
     tools->addWidget(matImport);
+    auto *matRemove = new QPushButton(I18n::tr("rah_mat_remove"), s);
+    matRemove->setObjectName(QStringLiteral("raMatRemove"));
+    matRemove->setToolTip(I18n::tr("rah_mat_remove_tip"));
+    matRemove->setEnabled(false);
+    connect(matRemove, &QPushButton::clicked, this, &RoomAcousticsTab::removeMaterials);
+    tools->addWidget(matRemove);
     s->vbox()->addLayout(tools);
     m_matImportNote = new QLabel(I18n::tr("rah_mat_import_hint"), s);
     m_matImportNote->setWordWrap(true);
@@ -2296,7 +2379,7 @@ QWidget *RoomAcousticsTab::buildMaterialsPage()
     auto *sa = new SectionBox(I18n::tr("rah_alpha_section"), page);
     // NRC は持たせない — α から計算する (nrcFromAlpha)。値を並記すると
     // 定義とずれても気付けないため、出所をひとつにする。
-    static const struct { const char *key; double a[6]; } kMat[9] = {
+    static const struct { const char *key; double a[6]; } kMat[kBuiltInMaterials] = {
         { "rah_m_concrete",    { 0.01, 0.01, 0.02, 0.02, 0.02, 0.03 } },
         { "rah_m_gypsum",      { 0.29, 0.10, 0.05, 0.04, 0.07, 0.09 } },
         { "rah_m_wood_floor",  { 0.15, 0.11, 0.10, 0.07, 0.06, 0.07 } },
@@ -2309,27 +2392,24 @@ QWidget *RoomAcousticsTab::buildMaterialsPage()
     };
     m_alphaTable = makeStaticTable(sa,
         { I18n::tr("rah_col_material"), "125", "250", "500", "1k", "2k", "4k",
-          "NRC" }, 9);
+          "NRC" }, kBuiltInMaterials);
+    m_alphaTable->setObjectName(QStringLiteral("raAlpha"));
     QTableWidget *alpha = m_alphaTable;
-    for (int r = 0; r < 9; ++r) {
+    for (int r = 0; r < kBuiltInMaterials; ++r) {
         AbsorptionMaterial m;
         m.name = I18n::tr(kMat[r].key);
         std::copy(kMat[r].a, kMat[r].a + 6, m.alpha);
         m_materials.push_back(m);
-        alpha->setItem(r, 0, new QTableWidgetItem(I18n::tr(kMat[r].key)));
-        for (int b = 0; b < 6; ++b)
-            alpha->setItem(r, b + 1,
-                           numItem(QString::number(kMat[r].a[b], 'f', 2)));
-        // NRC は表に書いた値ではなく **α から計算する** (ASTM C423)。
-        // 表へ直接書くと定義とずれても誰も気付かない — 実際に内蔵表の
-        // コンクリートだけ別の流儀 (平均を小数 2 桁へ丸めた 0.02) が
-        // 入っていて、残り 8 行 (0.05 刻み) と定義が食い違っていた。
-        auto *nrc = numItem(QString::number(nrcFromAlpha(kMat[r].a), 'f', 2));
-        QFont bold = nrc->font();
-        bold.setBold(true);
-        nrc->setFont(bold);
-        alpha->setItem(r, 7, nrc);
+        showMaterialRow(r, m);
     }
+    alpha->setSelectionBehavior(QAbstractItemView::SelectRows);
+    alpha->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    connect(alpha, &QTableWidget::itemSelectionChanged, this, [this, matRemove] {
+        bool any = false;
+        for (int r = kBuiltInMaterials; r < m_alphaTable->rowCount(); ++r)
+            if (const QTableWidgetItem *it = m_alphaTable->item(r, 0)) any = any || it->isSelected();
+        matRemove->setEnabled(any);
+    });
     sa->vbox()->addWidget(alpha);
     // NRC が α から計算されていることと、その定義を画面に書く。
     // 書かないと丸めで 0.00 になった行が「値が無い」に見える。
@@ -2366,14 +2446,8 @@ QWidget *RoomAcousticsTab::buildMaterialsPage()
     v->addWidget(sf);
     v->addStretch(1);
 
-    // 材質名でのインクリメンタル絞り込み
-    connect(search, &QLineEdit::textChanged, this, [alpha](const QString &q) {
-        for (int r = 0; r < alpha->rowCount(); ++r) {
-            const QTableWidgetItem *it = alpha->item(r, 0);
-            alpha->setRowHidden(r, !q.isEmpty() && it
-                                && !it->text().contains(q, Qt::CaseInsensitive));
-        }
-    });
+    connect(m_matSearch, &QLineEdit::textChanged, this, &RoomAcousticsTab::filterMaterials);
+    showMaterials();
     return page;
 }
 
@@ -2851,6 +2925,7 @@ void RoomAcousticsTab::refresh()
 
     m_updating = false;
     m_shownRows = a.absorption;
+    showMaterials();
     m_assign->refresh();
     refreshNoiseSources();
     refreshHallDerived();
