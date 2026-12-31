@@ -8,6 +8,10 @@
 // 時刻の基準は、両耳・全方向の平均が 0 (頭の中心に着く時刻とみなす)。
 // 大きさは、500 Hz〜2 kHz の全方向の平均を、剛な球の頭 (SphericalHead) にそろえる
 // (ファイルの大きさの基準は、測定ごとに違う)。
+//
+// 近い距離でも測ったデータは、距離ごとに 1 つの頭にして持つ (rings)。使う側は mix で、その距離をはさむ 2 つの
+// 測定と重みを得て、それぞれを球の比で目的の距離に直してから混ぜる。近い測定の時刻と大きさの基準は、最も遠い
+// 測定を球の比でその距離に直したものに、全方向の平均でそろえる (距離ごとの大きさはファイルの値を使わない)。
 #pragma once
 #include <cstddef>
 #include <memory>
@@ -32,7 +36,9 @@ struct HeadImpulses {
 class MeasuredHead {
 public:
     // sampleRateHz = 使う側のサンプリング周波数。測定と違えば変換する
-    static AcousticResult<std::shared_ptr<const MeasuredHead>> build(const HeadImpulses &in, double sampleRateHz);
+    // nearer = 近い距離での測定 (距離ごと、順は問わない)。使えないものは rings に入らない
+    static AcousticResult<std::shared_ptr<const MeasuredHead>> build(const HeadImpulses &in, double sampleRateHz,
+                                                                     const std::vector<HeadImpulses> &nearer = {});
 
     struct Blend { int at[3]; double weight[3]; };
     Blend blend(const double unit[3]) const;
@@ -49,7 +55,19 @@ public:
     double distance_m() const { return m_distance; }       // 測定の距離。0 なら不明
     double widestGap_deg() const { return m_gap; }         // 測った向きから最も離れた向きまでの角度
 
+    const std::vector<std::shared_ptr<const MeasuredHead>> &rings() const { return m_rings; }     // 近い順
+    // 向き unit・距離 distance の点音源に使う測定。limit = 点音源として扱う最も遠い距離 (ここでは最も遠い測定だけになる)。
+    // 近い測定で測っていない向きの重みは、最も遠い測定へ回す
+    struct Share { const MeasuredHead *head; Blend at; double weight; };
+    struct Mix { Share part[3]; int count; };
+    Mix mix(const double unit[3], double distance, double limit) const;
+
 private:
+    static AcousticResult<std::shared_ptr<MeasuredHead>> make(const HeadImpulses &in, double sampleRateHz, int taps);
+    bool settle(const MeasuredHead &far);                  // 時刻と大きさを far にそろえる
+    double trust(const double unit[3], const Blend &b) const;              // 測った向きの近くなら 1、離れると 0
+    std::vector<std::shared_ptr<const MeasuredHead>> m_rings;
+    double m_spacing = 0.0;                                // 隣の測った向きまでの角度 [rad] (中央値)
     double m_fs = 0.0, m_earliest = 0.0, m_gap = 0.0, m_distance = 0.0;
     int m_taps = 0, m_pre = 0;
     std::vector<double> m_dir, m_arrival;                  // 向き × 3、向き × 2

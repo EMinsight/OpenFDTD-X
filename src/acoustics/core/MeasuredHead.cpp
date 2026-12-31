@@ -98,9 +98,125 @@ double besselI0(double x)
 }
 } // namespace
 
-AcousticResult<std::shared_ptr<const MeasuredHead>> MeasuredHead::build(const HeadImpulses &in, double fs)
+AcousticResult<std::shared_ptr<const MeasuredHead>> MeasuredHead::build(const HeadImpulses &in, double fs, const std::vector<HeadImpulses> &nearer)
 {
     typedef AcousticResult<std::shared_ptr<const MeasuredHead>> R;
+    AcousticResult<std::shared_ptr<MeasuredHead>> far = make(in, fs, 0);
+    if (!far.success()) return R::error(far.errorCode(), far.message());
+    MeasuredHead &h = *far.value();
+    std::size_t room = 200000000u - std::min<std::size_t>(h.m_kernel.size(), 200000000u);
+    for (const HeadImpulses &q : nearer) {
+        // 頭の表面に近すぎるもの、最も遠い測定より遠いものは使わない
+        if (!(q.distance_m > 1.05 * SphericalHead().radius) || (h.m_distance > 0.0 && q.distance_m >= h.m_distance)) continue;
+        if (q.direction.size() / 3 * 2 * std::size_t(kPhases + 1) * std::size_t(h.m_taps) > room) continue;
+        AcousticResult<std::shared_ptr<MeasuredHead>> one = make(q, fs, h.m_taps);
+        if (!one.success() || !one.value()->settle(h)) continue;
+        room -= one.value()->m_kernel.size();
+        h.m_earliest = std::min(h.m_earliest, one.value()->m_earliest);
+        h.m_rings.push_back(one.value());
+    }
+    std::sort(h.m_rings.begin(), h.m_rings.end(), [](const std::shared_ptr<const MeasuredHead> &a, const std::shared_ptr<const MeasuredHead> &b) {
+        return a->m_distance < b->m_distance;
+    });
+    return R::ok(std::shared_ptr<const MeasuredHead>(far.value()));
+}
+
+bool MeasuredHead::settle(const MeasuredHead &far)
+{
+    const SphericalHead ball;
+    double ear[2][3], late = 0.0, want = 0.0, have = 0.0;
+    ball.earDirection(0, ear[0]);
+    ball.earDirection(1, ear[1]);
+    const auto power = [](const MeasuredHead &h, const Blend &b, int e, double hz) {
+        const std::complex<double> step = std::polar(1.0, -2.0 * kPi * hz / h.m_fs);
+        std::complex<double> turn = 1.0, sum = 0.0;
+        for (int i = 0; i < h.m_taps; ++i) {
+            double v = 0.0;
+            for (int k = 0; k < 3; ++k)
+                if (b.weight[k] != 0.0) v += b.weight[k] * h.m_kernel[(2 * std::size_t(b.at[k]) + std::size_t(e)) * std::size_t(kPhases + 1) * std::size_t(h.m_taps) + std::size_t(i)];
+            sum += v * turn;
+            turn *= step;
+        }
+        return std::norm(sum);
+    };
+    // 測った向きのうち 200 ほどで比べる。遠い測定に無い向きは除く
+    const std::size_t n = directions(), skip = std::max<std::size_t>(n / 200, 1);
+    int count = 0;
+    for (std::size_t i = 0; i < n; i += skip) {
+        const double *d = &m_dir[3 * i];
+        const Blend a = far.blend(d), b = blend(d);
+        if (far.trust(d, a) < 0.5) continue;
+        for (int e = 0; e < 2; ++e) {
+            const double mu = std::min(std::max(d[0] * ear[e][0] + d[1] * ear[e][1] + d[2] * ear[e][2], -1.0), 1.0);
+            const bool plane = !(far.m_distance > ball.radius);
+            late += arrival(b, e) - ball.arrival(mu, m_distance)
+                - (far.arrival(a, e) - (plane ? ball.arrival(mu) : ball.arrival(mu, far.m_distance)));
+            ++count;
+            for (int k = 0; k <= 4; ++k) {
+                const double hz = 500.0 * std::pow(2.0, 0.5 * k);
+                const double there = std::norm(plane ? ball.response(hz, mu) : ball.response(hz, mu, far.m_distance));
+                want += power(far, a, e, hz) * std::norm(ball.response(hz, mu, m_distance)) / std::max(there, 0.0025);
+                have += power(*this, b, e, hz);
+            }
+        }
+    }
+    if (count == 0 || !(have > 0.0) || !(want > 0.0)) return false;
+    const float gain = float(std::sqrt(want / have));
+    for (float &v : m_kernel) v *= gain;
+    m_earliest = 1e300;
+    for (double &t : m_arrival) { t -= late / count; m_earliest = std::min(m_earliest, t); }
+    return true;
+}
+
+double MeasuredHead::trust(const double u[3], const Blend &b) const
+{
+    double c = -1.0;
+    for (int k = 0; k < 3; ++k) {
+        const double *d = &m_dir[3 * std::size_t(b.at[k])];
+        if (b.weight[k] > 0.0) c = std::max(c, u[0] * d[0] + u[1] * d[1] + u[2] * d[2]);
+    }
+    const double away = std::acos(std::min(std::max(c, -1.0), 1.0));
+    return std::min(std::max(2.0 - away / std::max(m_spacing, 10.0 * kPi / 180.0), 0.0), 1.0);
+}
+
+MeasuredHead::Mix MeasuredHead::mix(const double u[3], double r, double limit) const
+{
+    Mix m;
+    m.count = 1;
+    m.part[0].head = this;
+    m.part[0].at = blend(u);
+    m.part[0].weight = 1.0;
+    const double end = m_distance > 0.0 ? std::min(m_distance, limit) : limit;
+    if (!(r < end)) return m;
+    // r をはさむ 2 つ。最も遠い測定は end の所にあるものとして、距離の対数でつなぐ
+    const MeasuredHead *low = nullptr, *high = nullptr;
+    for (const std::shared_ptr<const MeasuredHead> &h : m_rings) {
+        if (h->m_distance >= end) break;
+        if (h->m_distance <= r) low = h.get();
+        else { high = h.get(); break; }
+    }
+    const double top = high ? high->m_distance : end;
+    const double w = low ? std::log(r / low->m_distance) / std::log(top / low->m_distance) : 1.0;
+    const auto add = [&](const MeasuredHead *h, double weight) {
+        if (!h || !(weight > 0.0)) return;
+        const Blend b = h->blend(u);
+        weight *= h->trust(u, b);
+        if (!(weight > 0.0)) return;
+        m.part[0].weight -= weight;
+        m.part[m.count].head = h;
+        m.part[m.count].at = b;
+        m.part[m.count++].weight = weight;
+    };
+    add(low, 1.0 - w);
+    add(high, w);
+    m.part[0].weight = std::max(m.part[0].weight, 0.0);
+    if (m.part[0].weight < 1e-12 && m.count > 1) m.part[0] = m.part[--m.count];
+    return m;
+}
+
+AcousticResult<std::shared_ptr<MeasuredHead>> MeasuredHead::make(const HeadImpulses &in, double fs, int length)
+{
+    typedef AcousticResult<std::shared_ptr<MeasuredHead>> R;
     const auto bad = [](const char *why) { return R::error(AcousticErrorCode::InvalidArgument, why); };
     const std::size_t count = in.direction.size() / 3, taps = in.taps;
     if (count < 4 || in.direction.size() != 3 * count || taps < 16 || in.impulse.size() != 2 * count * taps
@@ -182,7 +298,7 @@ AcousticResult<std::shared_ptr<const MeasuredHead>> MeasuredHead::build(const He
     const double ratio = in.sampleRateHz / fs, cut = std::min(1.0, 1.0 / ratio);
     h->m_pre = int(std::ceil(0.001 * fs));
     const double tail = std::min((double(taps) - first) / in.sampleRateHz, 0.011);
-    h->m_taps = h->m_pre + int(std::ceil(tail * fs)) + 17;
+    h->m_taps = length > 0 ? length : h->m_pre + int(std::ceil(tail * fs)) + 17;
     const std::size_t width = std::size_t(h->m_taps), size = 2 * n * std::size_t(kPhases + 1) * width;
     if (size > 200000000u) return bad("measured head: too large");
     h->m_kernel.assign(size, 0.0f);
@@ -272,7 +388,20 @@ AcousticResult<std::shared_ptr<const MeasuredHead>> MeasuredHead::build(const He
     if (!(total > 0.0)) return bad("measured head: silent response");
     const float gain = float(std::sqrt(want * area / total));
     for (float &v : h->m_kernel) v *= gain;
-    return R::ok(std::shared_ptr<const MeasuredHead>(h));
+    // 隣の測った向きまでの角度の中央値 (200 ほどの向きで見る)
+    std::vector<double> next;
+    for (std::size_t i = 0; i < n; i += std::max<std::size_t>(n / 200, 1)) {
+        double c = -1.0;
+        const double *a = &h->m_dir[3 * i];
+        for (std::size_t k = 0; k < n; ++k) {
+            const double *b = &h->m_dir[3 * k];
+            if (k != i) c = std::max(c, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+        }
+        next.push_back(std::acos(std::min(c, 1.0)));
+    }
+    std::nth_element(next.begin(), next.begin() + std::ptrdiff_t(next.size() / 2), next.end());
+    h->m_spacing = next[next.size() / 2];
+    return R::ok(h);
 }
 
 MeasuredHead::Blend MeasuredHead::blend(const double u[3]) const

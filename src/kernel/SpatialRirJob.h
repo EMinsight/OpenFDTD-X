@@ -21,8 +21,10 @@ class Project;
 // 測定した頭 (SOFA)。file が空なら剛な球。計算の初めに読む
 struct HeadChoice {
     QString file;
-    int     directions = 0, skipped = 0;            // 読んだ向きの数、ほかの距離で使わなかった数
-    double  distance_m = 0.0;                       // 測定の距離
+    int     directions = 0, skipped = 0;            // 最も遠い距離の向きの数、ほかの距離で使わなかった向きの数
+    double  distance_m = 0.0;                       // 測定の距離 (最も遠いもの)
+    int     rings = 0;                              // ほかに使った、近い距離の数
+    double  nearest_m = 0.0;                        // そのうち最も近い距離
     double  gap_deg = 0.0;                          // 測った向きから最も離れた向き
 };
 

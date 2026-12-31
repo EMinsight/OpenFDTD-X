@@ -261,7 +261,7 @@ AcousticResult<MovingAudio> renderMovingSource(const ShoeboxRoom &room, const Is
                 std::copy(u, u + 3, e->d);
                 e->near = model.isNear(len);
                 for (int k = 0; k < 2; ++k) {
-                    e->extra[k] = model.measuredDelay(k, u);
+                    e->extra[k] = model.measuredDelay(k, u, len);
                     e->fir[k].resize(std::size_t(model.taps()));
                     model.fir(k, u, len, e->fir[k].data());
                 }

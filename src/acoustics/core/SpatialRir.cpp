@@ -134,31 +134,55 @@ KernelTable headTable(const SphericalHead &h, double fs)
     return t;
 }
 
-// この距離までの経路は、点音源の式で 1 本ずつ計算する。ここでの平面波との差は低い音で 0.5 dB ほど
-const double kNearMeters = 2.5;
+// 球を distance (0 = 不明、遠いとみなす) の音源で測ったときの、波面の着く時刻
+double measuredSphereArrival(const SphericalHead &h, double mu, double distance)
+{
+    return distance > h.radius ? h.arrival(mu, distance) : h.arrival(mu);
+}
+
+// 測定した頭での着く時刻から、球の頭での着く時刻を引いたもの
+double measuredLateness(const SphericalHead &h, double mu, const MeasuredHead::Mix &m, int ear)
+{
+    double t = 0.0;
+    for (int q = 0; q < m.count; ++q)
+        t += m.part[q].weight * (m.part[q].head->arrival(m.part[q].at, ear) - measuredSphereArrival(h, mu, m.part[q].head->distance_m()));
+    return t;
+}
 
 // 近い点音源の耳の FIR。波面の着く時刻を除いて pre + phase サンプル遅らせる (表と同じ形)。
-// measured (測定した頭の FIR、taps 点) があれば、それに「球の近い音源 ÷ 球の測定の距離」を掛ける
-// (distance variation function: Kan, Jin, van Schaik, J. Acoust. Soc. Am. 125(4), 2233 (2009))
+// real (測定した頭) があれば、その FIR に「球の近い音源 ÷ 球の測定の距離」を掛ける
+// (distance variation function: Kan, Jin, van Schaik, J. Acoust. Soc. Am. 125(4), 2233 (2009))。
+// 距離の違う測定が何通りかあれば、それぞれを目的の距離に直してから混ぜる
 void nearKernel(const SphericalHead &h, double fs, double mu, double r, double phase, int pre, int taps,
-                const double *measured, double measuredAt, double *out)
+                const MeasuredHead::Mix *real, int ear, double *out)
 {
+    const bool measured = real != nullptr;
     const std::size_t n = nextPowerOfTwo(std::size_t(measured ? taps + taps / 2 : 4 * taps));
-    std::vector<C> x(n), spectrum;
-    if (measured) {
-        spectrum.assign(n, C(0.0, 0.0));
-        for (int i = 0; i < taps; ++i) spectrum[std::size_t(i)] = measured[i];
-        fftForward(spectrum);
+    const int parts = real ? real->count : 0;
+    std::vector<C> x(n), spectrum[3];
+    double was[3] = { 0.0, 0.0, 0.0 };
+    std::vector<double> base(std::size_t(measured ? taps : 0));
+    for (int q = 0; q < parts; ++q) {
+        const MeasuredHead::Share &s = real->part[q];
+        s.head->kernel(s.at, ear, phase, base.data());
+        spectrum[q].assign(n, C(0.0, 0.0));
+        for (int i = 0; i < taps; ++i) spectrum[q][std::size_t(i)] = base[std::size_t(i)];
+        fftForward(spectrum[q]);
+        was[q] = measuredSphereArrival(h, mu, s.head->distance_m());
     }
-    const bool far = !(measuredAt > h.radius);
-    const double at = h.arrival(mu, r), was = far ? h.arrival(mu) : h.arrival(mu, measuredAt);
+    const double at = h.arrival(mu, r);
     for (std::size_t i = 0; i <= n / 2; ++i) {
         const double f = double(i) * fs / double(n), edge = f / (0.5 * fs);
         C v = h.response(f, mu, r) * std::polar(1.0, 2.0 * kPi * f * at);
         if (measured) {
             // 陰の側の谷で割って大きくなり過ぎないように、分母を 0.05 より小さくしない
-            const C d = (far ? h.response(f, mu) : h.response(f, mu, measuredAt)) * std::polar(1.0, 2.0 * kPi * f * was);
-            v *= std::conj(d) / std::max(std::norm(d), 0.0025) * spectrum[i];
+            C sum(0.0, 0.0);
+            for (int q = 0; q < parts; ++q) {
+                const double from = real->part[q].head->distance_m();
+                const C d = (from > h.radius ? h.response(f, mu, from) : h.response(f, mu)) * std::polar(1.0, 2.0 * kPi * f * was[q]);
+                sum += real->part[q].weight * (std::conj(d) / std::max(std::norm(d), 0.0025) * spectrum[q][i]);
+            }
+            v *= sum;
         } else {
             v *= (edge < 0.9 ? 1.0 : 0.5 * (1.0 + std::cos(kPi * std::min((edge - 0.9) / 0.1, 1.0))))
                  * std::polar(1.0, -2.0 * kPi * double(i) / double(n) * (pre + phase));
@@ -544,18 +568,16 @@ AcousticResult<SpatialRir> renderSpatialRir(const ShoeboxRoom &room, const std::
         }
     };
     // 頭の近くの点音源 (鏡像も)。頭の中に入った音源は、遠い音源として扱う
-    std::vector<double> base(kernel.size());
     const auto placeNear = [&](double t, const double d[3], double r, const double *g) {
-        const MeasuredHead::Blend b = real ? real->blend(d) : MeasuredHead::Blend();
+        MeasuredHead::Mix mix;
+        if (real) mix = real->mix(d, r, kNearMeters);
         for (int e = 0; e < 2; ++e) {
             const double mu = d[0] * ear[e][0] + d[1] * ear[e][1] + d[2] * ear[e][2], at0 = head.arrival(mu, r);
-            const double away = real ? real->distance_m() : 0.0;
-            const double shift = !real ? at0 : real->arrival(b, e) + at0 - (away > head.radius ? head.arrival(mu, away) : head.arrival(mu));
+            const double shift = !real ? at0 : at0 + measuredLateness(head, mu, mix, e);
             const double at = (t + shift) * fs, whole = std::floor(at);
             const long long start = (long long)whole + (long long)(lead) - before;
             if (start < 0 || std::size_t(start) + std::size_t(width) > total) continue;
-            if (real) real->kernel(b, e, at - whole, base.data());
-            nearKernel(head, fs, mu, r, at - whole, before, width, real ? base.data() : nullptr, away, kernel.data());
+            nearKernel(head, fs, mu, r, at - whole, before, width, real ? &mix : nullptr, e, kernel.data());
             for (int q = 0; q < kIsmBands; ++q) {
                 float *o = &buf[std::size_t(e * kIsmBands + q)][std::size_t(start)];
                 for (int i = 0; i < width; ++i) o[i] += float(g[q] * kernel[std::size_t(i)]);
@@ -854,37 +876,31 @@ double EarModel::cosine(int e, const double from[3], double *turned) const
     return std::min(std::max(from[0] * m_ear[e][0] + from[1] * m_ear[e][1] + from[2] * m_ear[e][2], -1.0), 1.0);
 }
 
-double EarModel::sphereArrival(bool near, int e, const double from[3], double r) const
+double EarModel::sphereArrival(bool nearField, int e, const double from[3], double r) const
 {
     const double mu = cosine(e, from);
-    if (near) return m_head.arrival(mu, r);
-    const double away = m_measured ? m_measured->distance_m() : 0.0;
-    return away > m_head.radius ? m_head.arrival(mu, away) : m_head.arrival(mu);
+    return nearField ? m_head.arrival(mu, r) : measuredSphereArrival(m_head, mu, m_measured ? m_measured->distance_m() : 0.0);
 }
 
-double EarModel::measuredDelay(int e, const double from[3]) const
+double EarModel::measuredDelay(int e, const double from[3], double r) const
 {
     if (!m_measured) return 0.0;
     double d[3];
-    cosine(e, from, d);
-    return m_measured->arrival(m_measured->blend(d), e) - sphereArrival(false, e, from, 0.0);
+    const double mu = cosine(e, from, d);
+    return measuredLateness(m_head, mu, m_measured->mix(d, isNear(r) ? r : kNearMeters, kNearMeters), e);
 }
 
 void EarModel::fir(int e, const double from[3], double r, double *out) const
 {
     double d[3];
     const double mu = cosine(e, from, d);
-    std::vector<double> base;
-    if (m_measured) {
-        base.resize(std::size_t(m_taps));
-        m_measured->kernel(m_measured->blend(d), e, 0.0, base.data());
-    }
     if (isNear(r)) {
-        nearKernel(m_head, m_fs, mu, r, 0.0, m_pre, m_taps, m_measured ? base.data() : nullptr,
-                   m_measured ? m_measured->distance_m() : 0.0, out);
+        MeasuredHead::Mix mix;
+        if (m_measured) mix = m_measured->mix(d, r, kNearMeters);
+        nearKernel(m_head, m_fs, mu, r, 0.0, m_pre, m_taps, m_measured ? &mix : nullptr, e, out);
         return;
     }
-    if (m_measured) { std::copy(base.begin(), base.end(), out); return; }
+    if (m_measured) { m_measured->kernel(m_measured->blend(d), e, 0.0, out); return; }
     const KernelTable &t = *static_cast<const KernelTable *>(m_table.get());
     const double deg = std::acos(mu) / kDeg;
     const int a = std::min(int(deg), 179);
