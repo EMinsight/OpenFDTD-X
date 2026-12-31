@@ -1,5 +1,6 @@
 // ReceivedSoundPanel.cpp — 壁や囲いを通った後の音
 #include "ReceivedSoundPanel.h"
+#include "../kernel/ChildProcess.h"
 
 #include "../I18n.h"
 #include "../acoustics/core/BandGain.h"
@@ -137,6 +138,9 @@ ReceivedSoundPanel::ReceivedSoundPanel(Project *project, std::function<SoundDrop
     connect(m_playOut, &QPushButton::clicked, this, [this] { play(m_written); });
     connect(m_stop, &QPushButton::clicked, this, [this] { if (m_player) m_player->kill(); });
 }
+
+// 再生中に消すと、先に消えた停止ボタンへ finished が届いて落ちる
+ReceivedSoundPanel::~ReceivedSoundPanel() { stopChildProcesses(this); }
 
 void ReceivedSoundPanel::play(const QString &path)
 {

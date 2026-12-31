@@ -25,6 +25,7 @@ class ReceivedSoundPanel : public QWidget {
     Q_OBJECT
 public:
     ReceivedSoundPanel(Project *project, std::function<SoundDrop()> drop, QWidget *parent = nullptr);
+    ~ReceivedSoundPanel() override;
     bool running() const { return m_busy; }
     void allowOverwrite(const QString &path) { m_mine = path; }
 
