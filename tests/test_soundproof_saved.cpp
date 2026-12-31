@@ -95,7 +95,6 @@ static void changeAll(SoundproofTab &tab, Project &p)
                 QTableWidgetItem *it = t->item(r, c);
                 if (!it) continue;
                 const bool box = it->flags() & Qt::ItemIsUserCheckable && it->data(Qt::CheckStateRole).isValid();
-                if (box && t->item(r, 1) && t->item(r, 1)->text() == I18n::tr("sp_add_layer")) continue;   // 飾りの行
                 if (box) it->setCheckState(it->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);
                 else if (it->flags() & Qt::ItemIsEditable) it->setText(other(it->text()));
                 else continue;
@@ -153,7 +152,8 @@ static void presets(const QString &dir)
     Project p;
     SoundproofTab tab(&p);
     QMenu *menu = nullptr;
-    for (auto *b : tab.findChildren<QPushButton *>()) if (b->menu()) menu = b->menu();
+    for (auto *b : tab.findChildren<QPushButton *>())
+        if (b->menu() && b->objectName() != "spLayerAdd") menu = b->menu();
     check(menu && menu->actions().size() == 5, "the wall presets");
     if (!menu) return;
     menu->actions().at(3)->trigger();       // RC 200 (層の数が変わる)
@@ -180,6 +180,59 @@ static void presets(const QString &dir)
         check(ofdx(e) == ofdx(p), "and the file does not");
     }
     I18n::instance().setLanguage("ja");
+}
+
+static QStringList materials(QTableWidget *t)
+{
+    QStringList s;
+    for (int r = 0; r < t->rowCount() - 1; ++r) s << t->item(r, 2)->text() + " " + t->item(r, 3)->text();
+    return s;
+}
+
+static void layers(const QString &dir)
+{
+    Project p;
+    SoundproofTab tab(&p);
+    auto *t = tab.findChild<QTableWidget *>("spLayers");
+    auto button = [&](const char *name) { return tab.findChild<QPushButton *>(name); };
+    const QString gb = I18n::tr("sp_gypsum") + " 12.5", gw = I18n::tr("sp_glasswool") + " 50",
+                  air = I18n::tr("sp_airgap") + " 25", alc = I18n::tr("sp_alc") + " 100";
+    check(materials(t) == QStringList({ gb, gw, air, gw, gb }), "the default wall");
+    check(!button("spLayerDel")->isEnabled() && !button("spLayerUp")->isEnabled(), "nothing selected");
+
+    const auto add = button("spLayerAdd")->menu()->actions();
+    add.at(4)->trigger();
+    check(materials(t) == QStringList({ gb, gw, air, gw, gb, alc }), "added at the bottom");
+    // 合計: 12.5+50+25+50+12.5+100 mm、9+1.6+1.6+9+60 kg/m²
+    check(t->item(6, 3)->text() == "250" && t->item(6, 5)->text() == "81.2", "the totals follow");
+    check(!button("spLayerDown")->isEnabled(), "the bottom layer cannot go down");
+    t->setCurrentCell(0, 2);
+    check(!button("spLayerUp")->isEnabled(), "the top layer cannot go up");
+    add.at(2)->trigger();
+    check(materials(t) == QStringList({ gb, air, gw, air, gw, gb, alc }), "added below the selected layer");
+    button("spLayerDown")->click();
+    check(materials(t) == QStringList({ gb, gw, air, air, gw, gb, alc }), "moved down");
+    check(t->currentRow() == 2 && t->item(2, 1)->text() == "3", "the moved layer stays selected");
+    t->item(2, 3)->setText("40");
+    button("spLayerUp")->click();
+    check(materials(t).at(1) == I18n::tr("sp_airgap") + " 40", "an edited layer moves with its values");
+    const QStringList now = materials(t);
+    QString err;
+    check(p.save(dir + "/c.ofd", &err), "save");
+    Project q;
+    SoundproofTab tab2(&q);
+    check(q.load(dir + "/c.ofd", &err) && materials(tab2.findChild<QTableWidget *>("spLayers")) == now,
+          "the layers come back");
+
+    button("spLayerDel")->click();
+    check(materials(t) == QStringList({ gb, gw, air, gw, gb, alc }), "deleted");
+    t->setCurrentCell(5, 2);
+    button("spLayerDel")->click();
+    check(!acoustic(p).contains("soundproof"), "back to the default wall, nothing is written");
+    while (button("spLayerDel")->isEnabled()) button("spLayerDel")->click();
+    check(t->rowCount() == 2, "one layer always remains");
+    t->setCurrentCell(1, 2);
+    check(!button("spLayerDel")->isEnabled(), "the total row is not a layer");
 }
 
 static void damaged()
@@ -219,6 +272,7 @@ int main(int argc, char **argv)
     QTemporaryDir dir;
     roundTrip(dir.path());
     presets(dir.path());
+    layers(dir.path());
     damaged();
     std::printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

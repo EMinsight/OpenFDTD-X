@@ -120,7 +120,14 @@ const bool s_i18n = [] {
     I18n::reg("sp_glasswool", "グラスウール 32K", "Glass wool 32K");
     I18n::reg("sp_airgap", "空気層", "Air gap");
     I18n::reg("sp_total", "合計", "Total");
-    I18n::reg("sp_add_layer", "＋ 層を追加…", "+ Add layer…");
+    I18n::reg("sp_add_layer", "＋ 層を追加", "+ Add layer");
+    I18n::reg("sp_add_layer_tip", "選んでいる層の下に入れます (選んでいなければ一番下)。"
+              "入る値は代表値なので、使う材料に合わせて直してください。",
+              "Inserted below the selected layer (at the bottom if none is selected). "
+              "The values are typical ones; change them to match your material.");
+    I18n::reg("sp_del_layer", "層を削除", "Delete layer");
+    I18n::reg("sp_layer_up", "↑ 上へ", "↑ Up");
+    I18n::reg("sp_layer_down", "↓ 下へ", "↓ Down");
     I18n::reg("sp_preset_btn", "📚 標準工法プリセット", "📚 Standard build presets");
     I18n::reg("sp_dxf_btn", "📁 .dxf 取込", "📁 Import .dxf");
     // .dxf 取込 — 閉じた LWPOLYLINE の囲む面積を仕切壁面積 S に入れる
@@ -947,13 +954,13 @@ const PresetLayer kDefaultLayers[5] = {
 enum LayerCol { LcCheck = 0, LcIndex, LcMat, LcThick, LcRho, LcSurf,
                 LcYoung, LcEta, LcCount };
 
-// 層テーブルの合計行 (下から 2 行目) を算術更新する。面密度列は
+// 層テーブルの合計行 (一番下) を算術更新する。面密度列は
 // 厚さ × 密度から再計算する (密度が数値でない層 = 空気層は質量 0)。
 // 合計はチェック ON の層のみ。
 void recomputeLayerTotals(QTableWidget *t)
 {
     QSignalBlocker block(t);   // 計算セルの書込で itemChanged を再発火させない
-    const int nLayers = t->rowCount() - 2;   // 末尾 2 行 = 合計・「＋層を追加…」
+    const int nLayers = t->rowCount() - 1;   // 末尾は合計
     double sumTh = 0, sumSd = 0;
     for (int r = 0; r < nLayers; ++r) {
         bool okTh = false, okRho = false;
@@ -979,7 +986,7 @@ void recomputeLayerTotals(QTableWidget *t)
 std::vector<ins::Layer> layersFromTable(const QTableWidget *t)
 {
     std::vector<ins::Layer> out;
-    const int nLayers = t->rowCount() - 2;
+    const int nLayers = t->rowCount() - 1;
     for (int r = 0; r < nLayers; ++r) {
         const QTableWidgetItem *chk = t->item(r, LcCheck);
         if (!chk || chk->checkState() != Qt::Checked) continue;
@@ -1021,14 +1028,14 @@ QVector<LayerRow> presetRows(const PresetLayer *layers, int n)
     return rows;
 }
 
-// 層テーブルを層構成で埋め直し、末尾に合計行と「＋層を追加…」行を再構築する
+// 層テーブルを層構成で埋め直し、末尾に合計行を付ける
 void populateLayerTable(QTableWidget *t, const QVector<LayerRow> &rows)
 {
     const int n = int(rows.size());
     QSignalBlocker block(t);
     t->clearSpans();
     t->clearContents();
-    t->setRowCount(n + 2);
+    t->setRowCount(n + 1);
     for (int i = 0; i < n; ++i) {
         t->setItem(i, LcCheck, checkItem(rows[i].on));
         t->setItem(i, LcIndex, lockItem(numItem(QString::number(i + 1))));
@@ -1053,33 +1060,42 @@ void populateLayerTable(QTableWidget *t, const QVector<LayerRow> &rows)
     t->setItem(n, LcSurf, tsd);
     t->setItem(n, LcYoung, lockItem(textItem("—")));
     t->setItem(n, LcEta, lockItem(textItem("—")));
-    // ＋ 層を追加… (行追加は未実装のまま — 層構成の変更はプリセット/編集で)
-    t->setItem(n + 1, LcCheck, checkItem(false));
-    t->setSpan(n + 1, 1, 1, LcCount - 1);
-    auto *add = lockItem(textItem(I18n::tr("sp_add_layer")));
-    QFont itf = add->font();
-    itf.setItalic(true);
-    add->setFont(itf);
-    t->setItem(n + 1, LcIndex, add);
     recomputeLayerTotals(t);
 }
+
+// 表のいまの層
+QVector<LayerRow> layerRows(const QTableWidget *t)
+{
+    QVector<LayerRow> rows;
+    for (int r = 0; r < t->rowCount() - 1; ++r)
+        rows.push_back({ t->item(r, LcCheck)->checkState() == Qt::Checked,
+                         t->item(r, LcMat)->text(), t->item(r, LcThick)->text(),
+                         t->item(r, LcRho)->text(), t->item(r, LcYoung)->text(),
+                         t->item(r, LcEta)->text() });
+    return rows;
+}
+
+// 「層を追加」で入れる層 (標準工法プリセットと同じ値)
+const PresetLayer kNewLayers[] = {
+    { "sp_gypsum", 12.5, 720, 2.5, 0.015 },
+    { "sp_glasswool", 50, 32, 0, 0 },
+    { "sp_airgap", 25, 0, 0, 0 },
+    { "sp_rc", 150, 2400, 30, 0.006 },
+    { "sp_alc", 100, 600, 1.7, 0.01 },
+};
 
 // 材質名は画面の言語で変わるので、用意してある材質は符号で書く
 const char *const kLayerMaterials[] = { "gypsum", "glasswool", "airgap", "rc", "alc" };
 
-QJsonArray layersToJson(const QTableWidget *t)
+QJsonArray layersToJson(const QVector<LayerRow> &rows)
 {
     QJsonArray a;
-    for (int r = 0; r < t->rowCount() - 2; ++r) {
-        QJsonObject o{ { "on", t->item(r, LcCheck)->checkState() == Qt::Checked },
-                       { "thickness_mm", t->item(r, LcThick)->text() },
-                       { "density", t->item(r, LcRho)->text() },
-                       { "young_GPa", t->item(r, LcYoung)->text() },
-                       { "eta", t->item(r, LcEta)->text() } };
-        const QString mat = t->item(r, LcMat)->text();
+    for (const LayerRow &row : rows) {
+        QJsonObject o{ { "on", row.on }, { "thickness_mm", row.th }, { "density", row.rho },
+                       { "young_GPa", row.young }, { "eta", row.eta } };
         for (const char *m : kLayerMaterials)
-            if (mat == I18n::tr(QByteArray("sp_") + m)) o["material"] = QLatin1String(m);
-        if (!o.contains("material")) o["name"] = mat;
+            if (row.mat == I18n::tr(QByteArray("sp_") + m)) o["material"] = QLatin1String(m);
+        if (!o.contains("material")) o["name"] = row.mat;
         a.append(o);
     }
     return a;
@@ -1423,10 +1439,24 @@ QWidget *SoundproofTab::buildPartitionPage()
     auto *t = makeTable({ "", "#", I18n::tr("sp_h_material"),
                           I18n::tr("sp_h_thick"), I18n::tr("sp_h_density"),
                           I18n::tr("sp_h_surfdens"), I18n::tr("sp_h_young"),
-                          I18n::tr("sp_h_eta") }, 7, sb, 230);
+                          I18n::tr("sp_h_eta") }, 0, sb, 230);
+    t->setObjectName(QStringLiteral("spLayers"));
     enableTableEdit(t);   // 材質/厚さ/密度/E/η は編集可 (面密度・合計は計算列)
     populateLayerTable(t, presetRows(kDefaultLayers, 5));
     sb->vbox()->addWidget(t);
+    auto *hl = new QHBoxLayout();
+    auto *addBtn = new QPushButton(I18n::tr("sp_add_layer"), sb);
+    addBtn->setToolTip(I18n::tr("sp_add_layer_tip"));
+    auto *delBtn = new QPushButton(I18n::tr("sp_del_layer"), sb);
+    auto *upBtn = new QPushButton(I18n::tr("sp_layer_up"), sb);
+    auto *downBtn = new QPushButton(I18n::tr("sp_layer_down"), sb);
+    addBtn->setObjectName(QStringLiteral("spLayerAdd"));
+    delBtn->setObjectName(QStringLiteral("spLayerDel"));
+    upBtn->setObjectName(QStringLiteral("spLayerUp"));
+    downBtn->setObjectName(QStringLiteral("spLayerDown"));
+    for (QPushButton *b : { addBtn, delBtn, upBtn, downBtn }) hl->addWidget(b);
+    hl->addStretch(1);
+    sb->vbox()->addLayout(hl);
     auto *hb = new QHBoxLayout();
     auto *presetBtn = new QPushButton(I18n::tr("sp_preset_btn"), sb);
     hb->addWidget(presetBtn);
@@ -1637,16 +1667,24 @@ QWidget *SoundproofTab::buildPartitionPage()
             if (auto *it = rt->item(i, 1)) it->setText(vals[i]);
     };
 
-    // 標準工法プリセット: 層構成を書込み、二重壁チェックと参考値も切替える
+    // 層構成を入れ替える。標準工法のままなら、その公表値も出す
+    auto setRows = [t, rwRefLabel, recompute](const QVector<LayerRow> &rows) {
+        populateLayerTable(t, rows);
+        rwRefLabel->setText(I18n::tr("sp_rw_ref_none"));
+        const QJsonArray now = layersToJson(rows);
+        for (const WallPreset &p : kWallPresets)
+            if (layersToJson(presetRows(p.layers, p.n)) == now)
+                rwRefLabel->setText(I18n::tr("sp_rw_ref_fmt").arg(p.rw));
+        recompute();
+    };
+
+    // 標準工法プリセット: 層構成を書込み、二重壁チェックも切替える
     auto *presetMenu = new QMenu(presetBtn);
     for (const WallPreset &preset : kWallPresets) {
         const WallPreset *p = &preset;   // 静的配列要素 → ポインタで値キャプチャ
-        presetMenu->addAction(I18n::tr(p->name), this,
-                              [this, t, rwRefLabel, doubleChk, recompute, p]() {
-            populateLayerTable(t, presetRows(p->layers, p->n));
+        presetMenu->addAction(I18n::tr(p->name), this, [this, doubleChk, setRows, p]() {
+            setRows(presetRows(p->layers, p->n));
             doubleChk->setChecked(p->decoupled);
-            rwRefLabel->setText(I18n::tr("sp_rw_ref_fmt").arg(p->rw));
-            recompute();
             m_saved->edited(QStringLiteral("partition.layers"));
         });
     }
@@ -1665,24 +1703,59 @@ QWidget *SoundproofTab::buildPartitionPage()
                 [recompute](const QString &) { recompute(); });
     recompute();
 
+    // 層の追加・削除・並べ替え
+    auto updateButtons = [t, delBtn, upBtn, downBtn] {
+        const int n = t->rowCount() - 1, r = t->currentRow();
+        const bool layer = r >= 0 && r < n;
+        delBtn->setEnabled(layer && n > 1);      // 層の無い壁は計算できない
+        upBtn->setEnabled(layer && r > 0);
+        downBtn->setEnabled(layer && r < n - 1);
+    };
+    auto change = [this, t, setRows, updateButtons](const QVector<LayerRow> &rows, int select) {
+        setRows(rows);
+        t->setCurrentCell(select, LcMat);
+        updateButtons();
+        m_saved->edited(QStringLiteral("partition.layers"));
+    };
+    auto *addMenu = new QMenu(addBtn);
+    for (const PresetLayer &layer : kNewLayers) {
+        const PresetLayer *p = &layer;
+        addMenu->addAction(I18n::tr(p->mat), this, [t, change, p] {
+            QVector<LayerRow> rows = layerRows(t);
+            const int r = t->currentRow();
+            const int at = r >= 0 && r < rows.size() ? r + 1 : int(rows.size());
+            rows.insert(at, presetRows(p, 1).first());
+            change(rows, at);
+        });
+    }
+    addBtn->setMenu(addMenu);
+    connect(delBtn, &QPushButton::clicked, this, [t, change] {
+        QVector<LayerRow> rows = layerRows(t);
+        const int r = t->currentRow();
+        rows.removeAt(r);
+        change(rows, std::min(r, int(rows.size()) - 1));
+    });
+    for (QPushButton *b : { upBtn, downBtn }) {
+        const int step = b == upBtn ? -1 : 1;
+        connect(b, &QPushButton::clicked, this, [t, change, step] {
+            QVector<LayerRow> rows = layerRows(t);
+            const int r = t->currentRow();
+            rows.swapItemsAt(r, r + step);
+            change(rows, r + step);
+        });
+    }
+    connect(t, &QTableWidget::currentCellChanged, this, updateButtons);
+    updateButtons();
+
     m_saved->add("partition.source_room", srcEdit);
     m_saved->add("partition.receiving_room", rcvEdit);
     m_saved->add("partition.area_m2", areaEdit);
-    m_saved->add("partition.layers", [t] { return QJsonValue(layersToJson(t)); },
-                 [t, rwRefLabel, recompute](const QJsonValue &j) {
+    m_saved->add("partition.layers", [t] { return QJsonValue(layersToJson(layerRows(t))); },
+                 [setRows, updateButtons](const QJsonValue &j) {
         const QVector<LayerRow> rows = layersFromJson(j);
         if (rows.isEmpty()) return false;
-        populateLayerTable(t, rows);
-        // 標準工法のままなら、その公表値も出す
-        rwRefLabel->setText(I18n::tr("sp_rw_ref_none"));
-        const QJsonArray now = layersToJson(t);
-        QTableWidget probe(0, LcCount);
-        for (const WallPreset &p : kWallPresets) {
-            populateLayerTable(&probe, presetRows(p.layers, p.n));
-            if (layersToJson(&probe) == now)
-                rwRefLabel->setText(I18n::tr("sp_rw_ref_fmt").arg(p.rw));
-        }
-        recompute();
+        setRows(rows);
+        updateButtons();
         return true;
     });
     connect(t, &QTableWidget::itemChanged, this,
