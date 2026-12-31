@@ -34,7 +34,7 @@ void check(bool ok, const char *what)
     std::fflush(stdout);
     if (!ok) ++g_failures;
 }
-bool near(double a, double b, double rel = 1e-5)
+bool isNear(double a, double b, double rel = 1e-5)
 {
     return std::fabs(a - b) <= rel * std::max(1.0, std::fabs(b));
 }
@@ -203,18 +203,18 @@ void testNew(const QString &path)
     check(H5Reader::readOfdSeriesFrame(path, "E", 1, 1, 2, c, rows, cols,
                                        nullptr, nullptr, 1)
               && rows == NZ + 1 && cols == NX + 1
-              && near(c[0], value(1, 0, 2, NZ, 1)),
+              && isNear(c[0], value(1, 0, 2, NZ, 1)),
           "a component keeps its sign");
     check(H5Reader::ofdFramePlaneRange(path, "E", 1, 0, 0, lo, hi)
-              && near(lo[0][3], 32.0) && near(hi[0][3], 32.0)
-              && near(lo[2][0], 8.0) && near(hi[2][0], 56.0),
+              && isNear(lo[0][3], 32.0) && isNear(hi[0][3], 32.0)
+              && isNear(lo[2][0], 8.0) && isNear(hi[2][0], 56.0),
           "the range is taken plane by plane");
     QVector<double> h[3];
     const int node[3] = { 5, 1, 2 };
     bool same = H5Reader::readOfdNodeSeries(path, "E", node, h);
     for (int t = 0; same && t < NT; ++t)
         for (int k = 0; k < 3; ++k)
-            same = same && near(h[k][t], value(t, 5, 1, 2, k));
+            same = same && isNear(h[k][t], value(t, 5, 1, 2, k));
     check(same, "the history of one node has the right component and frame");
 
     // ── 画面 ──
@@ -232,12 +232,12 @@ void testNew(const QString &path)
           "coordinates in /geometry allow the 3-D overlay");
     if (!scene) return;
     scene->setChecked(true);
-    check(got.size() == 1 && got[0].axis == 2 && near(got[0].pos_m, 1.0)
+    check(got.size() == 1 && got[0].axis == 2 && isNear(got[0].pos_m, 1.0)
               && got[0].uNodes == QVector<double>(kX.begin(), kX.end()),
           "the slice carries its position and the node coordinates");
     // z 中央 (k = 1) の |E| の最大: コマ 1、i = 6, j = 4
     const double top = 8.0 * std::sqrt(49.0 + 25.0 + 4.0);
-    check(got.size() == 1 && near(got[0].scaleMax, top),
+    check(got.size() == 1 && isNear(got[0].scaleMax, top),
           "all frames share the maximum of the loudest frame");
     check(tab.findChild<QLabel *>("h5ScaleNote")->text().contains("12.5 %"),
           "the note says how strong this frame is against the range");
@@ -253,8 +253,8 @@ void testNew(const QString &path)
           "magnitude and three components are offered");
     part->setCurrentIndex(2);                       // Ey
     settle(tab);
-    check(got[0].signedValues && near(got[0].scaleMax, 40.0)
-              && near(got[0].cells[0], -5.0)
+    check(got[0].signedValues && isNear(got[0].scaleMax, 40.0)
+              && isNear(got[0].cells[0], -5.0)
               && got[0].label.contains("Ey"),
           "Ey is passed on signed, with a range symmetric about zero");
     part->setCurrentIndex(0);
@@ -272,11 +272,11 @@ void testNew(const QString &path)
     for (QComboBox *b : tab.findChildren<QComboBox *>())
         if (b->count() == 3 && b->itemText(2).contains("YZ"))
             b->setCurrentIndex(2);
-    check(near(got[0].scaleMax, top),
+    check(isNear(got[0].scaleMax, top),
           "the common scale covers the three planes");
     multi->setChecked(false);
     check(got.size() == 1 && got[0].axis == 0
-              && near(got[0].scaleMax, 8.0 * std::sqrt(16.0 + 25.0 + 16.0)),
+              && isNear(got[0].scaleMax, 8.0 * std::sqrt(16.0 + 25.0 + 16.0)),
           "a single plane uses the maximum of that plane");
     for (QComboBox *b : tab.findChildren<QComboBox *>())
         if (b->count() == 3 && b->itemText(2).contains("YZ"))
@@ -315,7 +315,7 @@ void testOld(const QString &path)
     int rows = 0, cols = 0;
     check(H5Reader::readOfdSeriesFrame(path, "E", 1, 2, 0, c, rows, cols,
                                        nullptr, nullptr, 0, 1)
-              && near(c[3], 100.0),
+              && isNear(c[3], 100.0),
           "a complex component is shown as its magnitude, at that frequency");
     check(!H5Reader::readOfdSeriesFrame(path, "E", 1, 2, 0, c, rows, cols,
                                         nullptr, nullptr, 0, 2),
@@ -353,10 +353,10 @@ void testBpm(const QString &path)
     for (QPushButton *b : tab.findChildren<QPushButton *>())
         if (b->isEnabled() && b->text().contains(QStringLiteral("⏭")))
             b->click();
-    check(got.size() == 1 && near(got[0].pos_m * 1e5, 3.0)
+    check(got.size() == 1 && isNear(got[0].pos_m * 1e5, 3.0)
               && got[0].cells[0] == 30.0 && got[0].cells[4] == 0.0,
           "the last frame sits at its z, with +y on top");
-    check(got.size() == 1 && near(got[0].scaleMax, 39.0),
+    check(got.size() == 1 && isNear(got[0].scaleMax, 39.0),
           "the frames share one scale");
     for (FieldCanvas *cv : tab.findChildren<FieldCanvas *>()) {
         if (!cv->isVisible()) continue;
