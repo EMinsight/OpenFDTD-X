@@ -467,7 +467,7 @@ void testScattering()
     const AcousticResult<SpatialRir> none = renderSpatialRir(r, s, at, c);
     const double t0 = decay(none.value().rir, 0.4 * T, 1.2 * T);
     ShoeboxRoom u = r;
-    for (int b = 0; b < kIsmBands; ++b) u.scatter[b] = 0.4;
+    for (int b = 0; b < kIsmBands; ++b) u.setScatter(b, 0.4);
     const AcousticResult<SpatialRir> some = renderSpatialRir(u, s, at, c);
     const AudioBuffer &x = some.value().rir;
     const double t1 = decay(x, 0.6 * T, 1.6 * T);
@@ -527,7 +527,7 @@ void testScattering()
     c.maxOrder = 1;
     c.durationSeconds = 4;
     const AcousticResult<SpatialRir> a = renderSpatialRir(one, s, far, c);
-    for (int b = 0; b < kIsmBands; ++b) one.scatter[b] = 0.25;
+    for (int b = 0; b < kIsmBands; ++b) one.setScatter(b, 0.25);
     const AcousticResult<SpatialRir> q = renderSpatialRir(one, s, far, c);
     CHECK_REL(energy(q.value().rir, 0, 0, 4), energy(a.value().rir, 0, 0, 4), 0.01);
     double peak[2] = { 0, 0 };
@@ -542,7 +542,7 @@ void testScattering()
     });
     CHECK_REL(peak[1] / peak[0], 0.75, 0.01);
     // 全部散乱すると、鏡面反射は残らない。散乱係数の範囲
-    for (int b = 0; b < kIsmBands; ++b) u.scatter[b] = 1.0;
+    for (int b = 0; b < kIsmBands; ++b) u.setScatter(b, 1.0);
     s[0].pos[0] = 2.3; s[0].pos[1] = 1.7; s[0].pos[2] = 1.4;
     c.maxOrder = -1;
     c.durationSeconds = 0;
@@ -553,10 +553,78 @@ void testScattering()
     c.format = SpatialFormat::Ambisonics1;
     const AcousticResult<SpatialRir> again = renderSpatialRir(u, s, at, c);
     CHECK(again.value().rir.channels[0] == full.value().rir.channels[0]);
-    u.scatter[2] = 1.2;
+    u.setScatter(2, 1.2);
     CHECK(!renderSpatialRir(u, s, at, c).success());
-    u.scatter[2] = -0.1;
+    u.setScatter(2, -0.1);
     CHECK(!renderSpatialRir(u, s, at, c).success());
+}
+
+// 面ごとに違う散乱係数
+void testScatterPerWall()
+{
+    const double sc[6] = { 0.0, 0.1, 0.2, 0.3, 0.4, 0.5 };
+    ShoeboxRoom r;
+    r.size[0] = 400; r.size[1] = 370; r.size[2] = 330;                             // 反射が離れて届く
+    for (int w = 0; w < 6; ++w) for (int b = 0; b < kIsmBands; ++b) r.alpha[w][b] = 0.2;
+    std::vector<IsmSource> s(1);
+    s[0].pos[0] = 100; s[0].pos[1] = 143; s[0].pos[2] = 177;   // 同じ時刻に届く反射が無い位置
+    const double at[3] = { 210, 250, 260 };
+    SpatialRirConfig c;
+    c.format = SpatialFormat::Mono;
+    c.maxOrder = 2;
+    c.durationSeconds = 5;
+    const AcousticResult<SpatialRir> a = renderSpatialRir(r, s, at, c);
+    for (int w = 0; w < 6; ++w) for (int b = 0; b < kIsmBands; ++b) r.scatter[w][b] = sc[w];
+    const AcousticResult<SpatialRir> q = renderSpatialRir(r, s, at, c);
+    // 鏡面反射として残るエネルギーは、当たった面の 1 − s の積
+    int seen = 0, good = 0;
+    forEachImage(r, s[0], at, 2, 1e4, [&](const ImagePath &p) {
+        const std::size_t i = std::size_t(std::floor(p.delaySeconds * 48000 + 0.5));
+        double e[2] = { 0, 0 }, want = 1;
+        for (std::size_t j = i - 3; j < i + 4; ++j) {
+            e[0] += std::pow(a.value().rir.channels[0][j], 2);
+            e[1] += std::pow(q.value().rir.channels[0][j], 2);
+        }
+        int hits = 0;
+        for (int w = 0; w < 6; ++w) { want *= std::pow(1 - sc[w], p.hit[w]); hits += p.hit[w]; }
+        CHECK(hits == p.order);
+        ++seen;
+        if (std::fabs(e[1] / e[0] / want - 1) < 0.02) ++good;
+        else std::printf("  order %d: %.3f, expected %.3f\n", p.order, e[1] / e[0], want);
+        return true;
+    });
+    std::printf("per wall: %d of %d paths\n", good, seen);
+    CHECK(seen == 25 && good == seen);
+
+    // 鏡面反射だけの減り方では、散乱は同じ面の吸音と区別がつかない: 1 − α' = (1 − α)(1 − s)
+    r.size[0] = 9.7; r.size[1] = 7.1; r.size[2] = 4.3;
+    ShoeboxRoom same = r;
+    for (int w = 0; w < 6; ++w) {
+        for (int b = 0; b < kIsmBands; ++b) {
+            same.alpha[w][b] = 1 - (1 - r.alpha[w][b]) * (1 - sc[w]);
+            same.scatter[w][b] = 0;
+        }
+    }
+    CHECK_REL(specularDecayTime(r, 3, 60), specularDecayTime(same, 3, 60), 1e-9);
+
+    // 散乱した音の減り方は、面で違っても Eyring の式
+    s[0].pos[0] = 2.3; s[0].pos[1] = 1.7; s[0].pos[2] = 1.4;
+    const double in[3] = { 6.9, 4.4, 1.9 };
+    for (int w = 0; w < 6; ++w) {
+        for (int b = 0; b < kIsmBands; ++b) { r.alpha[w][b] = 0.12; r.scatter[w][b] = sc[w] + 0.2; }
+    }
+    const double T = eyringTime(r, 3);
+    c.maxOrder = -1;
+    c.durationSeconds = 2 * T;
+    const AcousticResult<SpatialRir> t = renderSpatialRir(r, s, in, c);
+    const auto energy = [&](double from, double to) {
+        double e = 0;
+        for (std::size_t i = std::size_t(from * 48000); i < std::size_t(to * 48000); ++i) e += std::pow(t.value().rir.channels[0][i], 2);
+        return e;
+    };
+    CHECK_REL(6.0 * 0.5 * T / std::log10(energy(0.5 * T, T) / energy(T, 1.5 * T)), T, 0.06);
+    r.scatter[4][0] = 1.5;
+    CHECK(!renderSpatialRir(r, s, in, c).success());
 }
 
 void testMetrics()
@@ -618,6 +686,7 @@ int main()
     testSpeakers();
     testRender();
     testScattering();
+    testScatterPerWall();
     testMetrics();
     return testutil::summary("spatial");
 }
