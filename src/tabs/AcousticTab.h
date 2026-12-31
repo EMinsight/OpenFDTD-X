@@ -203,6 +203,7 @@ private:
 
     QComboBox *m_auralSource;
     QCheckBox *m_outMono, *m_outStereo, *m_outAmbi, *m_outSurround;
+    QLabel       *m_playNote = nullptr;
     QLabel    *m_auralDry = nullptr;      // 現在のドライ音源 (実データの表示)
     QLabel    *m_outNote = nullptr;       // 出力形式が何で決まるかの説明
     // このセッションで生成したクリックのパス (ソース音源の選択表示に使う。

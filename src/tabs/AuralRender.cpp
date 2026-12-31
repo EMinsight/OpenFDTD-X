@@ -8,6 +8,74 @@
 
 namespace ofd {
 
+namespace {
+
+// 音源ごとに RIR を計算して畳み込み、足す。頼まれた RIR の長さは音源ごとに違ってよい
+acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob &job, AuralRenderResult *out,
+                                                             const std::atomic<bool> *cancel,
+                                                             const std::function<void(double)> &progress)
+{
+    using namespace acoustics;
+    typedef AcousticResult<AudioBuffer> Result;
+    const std::size_t n = job.voices.size();
+    const auto named = [&](std::size_t i, const std::string &why) {
+        return job.voices[i].name.toStdString() + ": " + why;
+    };
+    if (job.spatial.sources.size() != n) return Result::error(AcousticErrorCode::InvalidArgument, "sources");
+    std::vector<AudioBuffer> dry(n);
+    std::vector<double> rms(n, 0.0);
+    std::size_t loud = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const AcousticResult<AudioBuffer> r = QtAcousticAdapter::readWav(job.voices[i].path);
+        if (!r.success()) return Result::error(r.errorCode(), named(i, r.message()));
+        AcousticResult<AudioBuffer> q = resampleBuffer(r.value(), job.rate);
+        if (!q.success()) return Result::error(q.errorCode(), named(i, q.message()));
+        // 畳み込みと同じく、全チャンネルの平均を鳴らす
+        AudioBuffer &b = q.value();
+        std::vector<double> mono(b.sampleCount(), 0.0);
+        for (const std::vector<double> &c : b.channels)
+            for (std::size_t k = 0; k < mono.size(); ++k) mono[k] += c[k] / double(b.channels.size());
+        for (double x : mono) rms[i] += x * x;
+        rms[i] = mono.empty() ? 0.0 : std::sqrt(rms[i] / double(mono.size()));
+        if (!(rms[i] > 0.0)) return Result::error(AcousticErrorCode::EmptyInput, named(i, "silent"));
+        dry[i].sampleRateHz = job.rate;
+        dry[i].channels.assign(1, std::move(mono));
+        if (job.voices[i].level_dB > job.voices[loud].level_dB) loud = i;
+    }
+    out->reference = int(loud);
+    AudioBuffer sum;
+    sum.sampleRateHz = job.rate;
+    for (std::size_t i = 0; i < n; ++i) {
+        SpatialRirJob s = job.spatial;
+        s.config.sampleRateHz = job.rate;
+        s.sources = { job.spatial.sources[i] };
+        // 整数サンプルの分は足す位置をずらし、端数だけを RIR の遅れに入れる
+        const double start = std::max(0.0, job.voices[i].start_s) * job.rate;
+        const std::size_t shift = std::size_t(start + 1e-6);
+        const double rest = start - double(shift);
+        if (rest > 1e-6) s.sources[0].delaySeconds += rest / job.rate;
+        SpatialRirResult r = runSpatialRir(s, false, cancel, [&](double q) { if (progress) progress((double(i) + q) / double(n)); });
+        out->status = r.status;
+        if (r.status != SpatialRirStatus::Ok) { out->rir = std::move(r); return Result::error(AcousticErrorCode::InvalidArgument, "rir"); }
+        const double gain = std::pow(10.0, (job.voices[i].level_dB - job.voices[loud].level_dB) / 20.0) * rms[loud] / rms[i];
+        const AcousticResult<ConvolvedAudio> wet = ConvolutionEngine().convolve(dry[i], r.rir.rir);
+        if (!wet.success()) return Result::error(wet.errorCode(), named(i, wet.message()));
+        const AudioBuffer &w = wet.value().audio;
+        sum.channels.resize(w.channelCount());
+        for (std::size_t c = 0; c < w.channelCount(); ++c) {
+            sum.channels[c].resize(std::max(sum.channels[c].size(), shift + w.sampleCount()), 0.0);
+            for (std::size_t k = 0; k < w.sampleCount(); ++k) sum.channels[c][shift + k] += gain * w.channels[c][k];
+        }
+        // 画面に出す注意 (短くした・頭の情報) は、どれか 1 つの音源で起きたら残す
+        const bool cut = i > 0 && out->rir.rir.shortened;
+        if (i == 0) out->rir = std::move(r);
+        else out->rir.rir.shortened = cut || r.rir.shortened;
+    }
+    return Result::ok(std::move(sum));
+}
+
+} // namespace
+
 AuralRenderResult renderAural(const AuralRenderJob &job, const std::atomic<bool> *cancel,
                               const std::function<void(double)> &progress)
 {
@@ -17,16 +85,27 @@ AuralRenderResult renderAural(const AuralRenderJob &job, const std::atomic<bool>
         out.error = QStringLiteral("%1: %2").arg(QLatin1String(what), QString::fromStdString(why));
         return out;
     };
-    const AcousticResult<AudioBuffer> dry = QtAcousticAdapter::readWav(job.dryPath);
-    if (!dry.success()) return fail("dry", dry.message());
-    const AcousticResult<AudioBuffer> in = resampleBuffer(audioedit::prepareSource(dry.value(), job.prep), job.rate);
-    if (!in.success()) return fail("dry", in.message());
-
-    if (job.rirPath.isEmpty() && job.spatial.path) {
-        const std::size_t ways = in.value().channelCount(), n = in.value().sampleCount();
+    AudioBuffer in, rir;
+    if (!job.voices.empty()) {
+        AcousticResult<AudioBuffer> sum = mixVoices(job, &out, cancel, [&](double q) { if (progress) progress(0.9 * q); });
+        if (out.status != SpatialRirStatus::Ok) return out;
+        if (!sum.success()) return fail("mix", sum.message());
+        // 高さ 1 の 1 サンプルと畳み込んでも変わらない。ゲインと書き出しは 1 音源のときと同じ処理を通す
+        rir = std::move(sum.value());
+        in.sampleRateHz = job.rate;
+        in.channels.assign(1, std::vector<double>(1, 1.0));
+    } else {
+        const AcousticResult<AudioBuffer> dry = QtAcousticAdapter::readWav(job.dryPath);
+        if (!dry.success()) return fail("dry", dry.message());
+        AcousticResult<AudioBuffer> q = resampleBuffer(audioedit::prepareSource(dry.value(), job.prep), job.rate);
+        if (!q.success()) return fail("dry", q.message());
+        in = std::move(q.value());
+    }
+    if (job.voices.empty() && job.rirPath.isEmpty() && job.spatial.path) {
+        const std::size_t ways = in.channelCount(), n = in.sampleCount();
         if (n > kMovingMaxSamples) return fail("dry", "too long for a moving source");
         std::vector<double> x(n, 0.0);
-        for (const std::vector<double> &c : in.value().channels) for (std::size_t i = 0; i < n; ++i) x[i] += c[i] / double(ways);
+        for (const std::vector<double> &c : in.channels) for (std::size_t i = 0; i < n; ++i) x[i] += c[i] / double(ways);
         SpatialRirJob s = job.spatial;
         s.config.sampleRateHz = job.rate;
         MovingRender m = runMovingSource(s, x, cancel, [&](double q) { if (progress) progress(0.95 * q); });
@@ -58,15 +137,14 @@ AuralRenderResult renderAural(const AuralRenderJob &job, const std::atomic<bool>
         return out;
     }
 
-    AudioBuffer rir;
-    if (job.rirPath.isEmpty()) {
+    if (job.voices.empty() && job.rirPath.isEmpty()) {
         SpatialRirJob s = job.spatial;
         s.config.sampleRateHz = job.rate;
         out.rir = runSpatialRir(s, false, cancel, [&](double q) { if (progress) progress(0.8 * q); });
         out.status = out.rir.status;
         if (out.status != SpatialRirStatus::Ok) return out;
         rir = out.rir.rir.rir;
-    } else {
+    } else if (job.voices.empty()) {
         AcousticResult<AudioBuffer> r = QtAcousticAdapter::readWav(job.rirPath);
         if (!r.success()) return fail("RIR", r.message());
         rir = std::move(r.value());
@@ -74,7 +152,7 @@ AuralRenderResult renderAural(const AuralRenderJob &job, const std::atomic<bool>
     // ここで止めれば、前に書いたファイルは残る
     if (cancel && *cancel) { out.status = SpatialRirStatus::Cancelled; return out; }
     const AcousticResult<ConvolutionInfo> done = QtAcousticAdapter::convolveBuffers(
-        in.value(), rir, job.outPath, job.gainMode, nullptr, nullptr, nullptr, &out.note, job.format);
+        in, rir, job.outPath, job.gainMode, nullptr, nullptr, nullptr, &out.note, job.format);
     if (!done.success()) return fail("WAV", done.message());
     out.info = done.value();
     out.channels = int(rir.channelCount());

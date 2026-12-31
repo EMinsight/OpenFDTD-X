@@ -13,10 +13,9 @@
 #include "../acoustics/core/MovingSource.h"
 #include "../acoustics/core/RirAnalyzer.h"
 #include "../acoustics/core/SpatialRir.h"
+#include "../core/Project.h"
 
 namespace ofd {
-
-class Project;
 
 // 測定した頭 (SOFA)。file が空なら剛な球。計算の初めに読む
 struct HeadChoice {
@@ -45,8 +44,15 @@ enum class SpatialRirStatus {
     BadInput, BadHead, SourceInHead, Cancelled, Failed
 };
 
-// moving = true なら、動きの設定 (image_source.motion) を path に入れる
-SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool moving = false);
+// 音源の位置 (.ofd と同じ座標) と駆動。feeds() の代わりに使うとき
+struct SpatialVoice {
+    double pos[3] = { 0, 0, 0 };
+    AcousticOpts::FeedDrive drive;
+};
+// moving = true なら、動きの設定 (image_source.motion) を path に入れる。
+// voices が空なら feeds() を使う。job->number は voices の並びの番号 (1 起点)
+SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool moving = false,
+                                   const std::vector<SpatialVoice> &voices = {});
 
 struct SpatialRirResult {
     SpatialRirStatus status = SpatialRirStatus::Failed;

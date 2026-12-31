@@ -192,11 +192,11 @@ const bool s_i18nBatch = [] {
                    "Dry source set from source %1 — press “▶ Run” to convolve.");
     ofd::I18n::reg("aurd_note",
         "▸ ドライ音源は 1 音源 = 1 ファイルです。複数音源の同時再生 "
-        "(ミックス) は未実装 — 混ぜたい場合は「🎚 音響編集・解析」タブで"
-        "合成してから、その WAV を選んでください。",
+        "(ミックス) は、音源/WAV/指向性タブの「可聴化」ページにある"
+        "「音源リストの音源を、それぞれの位置から同時に鳴らす」で行えます。",
         "▸ The dry source is one file for one source. Simultaneous playback of "
-        "several sources (mixing) is not implemented — mix them in the Audio "
-        "Editor tab first and choose the resulting WAV here.");
+        "several sources is available on the Auralization page of the "
+        "Source/WAV/Directivity tab (Play the listed sources together).");
     ofd::I18n::reg("aurb_auto_only_unset", "未設定の行のみ",
                    "Only rows without an RIR");
     ofd::I18n::reg("aurb_auto_only_unset_tip",
@@ -287,7 +287,7 @@ AuralizationTab::AuralizationTab(Project *project, QWidget *parent)
     dryBtnRow->addWidget(m_dryFromSrcBtn);
     dryBtnRow->addStretch(1);
     sIn->form()->addRow(QString(), dryBtnRow);
-    // 1 音源 = 1 ドライ音源 (ミックスは未実装) を UI に明記する
+    // 1 音源 = 1 ドライ音源を UI に明記する (同時に鳴らすのは音源モデリングタブ)
     auto *dryNote = new QLabel(I18n::tr("aurd_note"), sIn);
     dryNote->setWordWrap(true);
     dryNote->setStyleSheet(QStringLiteral("color:#888888;"));
@@ -516,8 +516,8 @@ void AuralizationTab::browseDry()
 // ① 音源リスト (.ofdx acoustic.sources) の信号をドライ音源として取り込む。
 // 音源が「スピーカーから流れる音」を持っていても可聴化に効かなければ
 // 意味が無いため、ここで 1 音源を選んで auralizationDryFile に入れる。
-// ミックスは行わない (1 音源 = 1 ドライ音源 — 規則 5: 未実装を実装済みに
-// 見せない)。合成が要る場合は音響編集・解析タブで作った WAV を選ぶ。
+// ここではミックスしない (1 音源 = 1 ドライ音源)。位置ごとの RIR が要るので、
+// 同時に鳴らすのは音源モデリングタブの「可聴化」で行う。
 void AuralizationTab::chooseDryFromSource()
 {
     const QVector<AcousticSourceRow> &src = m_p->acoustic().sources;

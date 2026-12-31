@@ -850,6 +850,7 @@ void Viewport3D::paintEvent(QPaintEvent *)
 
     // geometry units
     int unit = 0;
+    QVector<QPair<QPointF, QString>> labels[2];   // 名前のあるもの、番号だけのもの
     // 塗るかどうかは表示形式だけで決める (別の変数に持つと、選択欄と描画がずれる)
     const bool solid = m_viewStyle != ViewStyle::Wireframe;
     for (const Geometry &g : m_project->geometries()) {
@@ -901,10 +902,18 @@ void Viewport3D::paintEvent(QPaintEvent *)
             p.drawPolyline(poly);
         }
 
-        p.setPen(QColor(255,255,255,140));
-        p.drawText(label + QPointF(3,-3),
-                   g.name.isEmpty() ? QStringLiteral("#%1").arg(unit) : g.name);
+        labels[g.name.isEmpty()].append({ label + QPointF(3, -3), g.name.isEmpty() ? QStringLiteral("#%1").arg(unit) : g.name });
     }
+    // 名前、番号の順に、先に描いた文字と重なるものは省く (細かい部品をつないだ形で読めなくなる)
+    p.setPen(QColor(255,255,255,140));
+    QVector<QRectF> used;
+    for (const auto &group : labels)
+        for (const auto &l : group) {
+            const QRectF r = QRectF(p.fontMetrics().boundingRect(l.second)).translated(l.first);
+            if (std::any_of(used.cbegin(), used.cend(), [&](const QRectF &u) { return u.intersects(r); })) continue;
+            used.append(r);
+            p.drawText(l.first, l.second);
+        }
 
     // feeds (red diamonds) and probes (green circles)
     p.setPen(Qt::NoPen);

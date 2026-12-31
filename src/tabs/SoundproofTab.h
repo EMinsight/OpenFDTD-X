@@ -19,6 +19,7 @@
 #include <QVector>
 
 #include "../io/BandSpectrumCsv.h"
+#include "ReceivedSoundPanel.h"
 
 class QButtonGroup;
 class QStackedWidget;
@@ -63,6 +64,7 @@ private:
     // 曲線を描くたびに更新し、書出はここから読む。曲線が引けない入力では
     // isValid() が false になり、書出は「まだ計算されていない」と言う
     QVector<io::BandSpectrum> m_spectra;
+    QVector<SoundDrop> m_drops;       // 同じ並び。受音側の音を作るための、帯域ごとの下がり方
 };
 
 } // namespace ofd

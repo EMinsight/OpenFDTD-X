@@ -521,6 +521,8 @@ struct AcousticSourceRow {
     QString aim;
     QString signal;
     double  level_dB = 94.0;
+    static constexpr double kMaxStart_s = 600.0;
+    double  start_s = 0.0;       // 音源を混ぜる可聴化で、鳴り始める時刻 (0..kMaxStart_s)。0 でないときだけ書く
 };
 
 // 新規プロジェクト / .ofdx 欠落時の既定音源。値は「初期値」であり測定結果では
@@ -821,6 +823,7 @@ struct AcousticOpts {
         bool   faceSource = true;   // 受音点の正面を 1 番目の音源へ向ける
         double facing_deg = 0.0;    // faceSource = false のときの方位 (+x から反時計回り)
         int    probe = 0;           // probes() の 0 起点
+        bool   mixSources = false;  // 可聴化で、音源リストの信号をそれぞれの位置から同時に鳴らす。真のときだけ書く
         QString hrtf;               // 測定した頭 (SOFA ファイル)。空なら剛な球。空でないときだけ書く
         // 可聴化の書き出しで、1 番目の音源を動かす ("motion" — 既定のままなら書かない)。角度は受音点の正面から
         struct Motion {
@@ -840,7 +843,7 @@ struct AcousticOpts {
         };
         Motion motion;
         bool operator==(const ImageSource &o) const {
-            return hrtf == o.hrtf && motion == o.motion && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
+            return mixSources == o.mixSources && hrtf == o.hrtf && motion == o.motion && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
                 && faceSource == o.faceSource && facing_deg == o.facing_deg && probe == o.probe;
         }
     };
