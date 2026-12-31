@@ -202,6 +202,21 @@ int main(int argc, char **argv)
         const PhcGuide &even = w1.guides.front();
         check(!even.odd && phcGroupIndex(w1, even, 0) == 0.0 && phcGroupIndex(w1, even, 20) == 0.0 && phcGroupIndex(w1, even, 10) < -2.0
               && std::fabs(phcGroupIndex(w1, even, 19)) > 5.0 * std::fabs(phcGroupIndex(w1, even, 10)), "light slows down towards the zone edge");
+        // 両側の列の間隔を変える。比べる値は同じ作りの有限差分 (1a に 64 点。32 点との差は 1e-4 ほど)
+        const PhcWaveguide narrow = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 6, 5.0, 21, 4, 0.8);
+        check(worst(at(narrow, false, false, 12), { 0.22032, 0.25445 }) < 2e-3 && worst(at(narrow, false, true, 12), { 0.28646 }) < 2e-3, "a narrowed W0.8 waveguide agrees with finite differences");
+        const PhcWaveguide small = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.2, 6, 5.0, 21, 4, 1.2);
+        check(worst(at(small, false, false, 14), { 0.23457, 0.27919 }) < 2e-3 && worst(at(small, false, true, 14), { 0.23857, 0.26294 }) < 2e-3, "a widened guide with a row of small holes agrees with finite differences");
+        const PhcWaveguide apart = phcWaveguide({ 1, 0.2, 8.9, 1.0 }, 0.0, 6, 5.0, 11, 4, 1.3);
+        check(worst(at(apart, true, false, 4), { 0.31651 }) < 1e-3 && worst(at(apart, true, true, 4), { 0.43995 }) < 1e-3, "a widened guide between rods agrees with finite differences");
+        const PhcWaveguide nudged = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 6, 5.0, 21, 4, 1.0 + 1e-9);
+        bool close = nudged.guides.size() == w1.guides.size();
+        for (size_t i = 0; close && i < w1.guides.size(); ++i) for (size_t k = 0; k < w1.k.size(); ++k) close = close && near(nudged.guides[i].freq[k], w1.guides[i].freq[k], 1e-6);
+        check(close, "the widened cell reduces to the plain one");
+        check(near(phcMinWidth({ 0, 0.3, 1.0, 11.56 }, 0.0), 0.34641, 1e-4) && near(phcMinWidth({ 0, 0.3, 1.0, 11.56 }, 0.2), 0.34641, 1e-4)
+              && near(phcMinWidth({ 0, 0.5, 1.0, 11.56 }, 0.5), 1.0, 1e-12) && near(phcMinWidth({ 1, 0.2, 8.9, 1.0 }, 0.3), 0.5, 1e-12)
+              && !phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 5, 3.0, 11, 1, 0.3).valid && !phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 5, 3.0, 11, 1, 3.5).valid,
+              "a spacing that makes circles overlap is refused");
         check(phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.3, 7, 4.0, 11, 4).guides.empty(), "an unchanged row guides nothing");
         check(!phcWaveguide({ 2, 0.2, 12.0, 1.0 }, 0.0, 5, 3.0, 11).valid && !phcWaveguide({ 0, 0.3, 1.0, 12.0 }, 0.6, 5, 3.0, 11).valid
               && !phcWaveguide({ 0, 0.3, 1.0, 12.0 }, 0.0, 5, 3.0, 2).valid, "honeycomb, overlap and too few points are refused");
@@ -229,6 +244,12 @@ int main(int argc, char **argv)
         check(status->text() == I18n::tr("phg_idle"), "waveguide panel: a changed structure drops the old result");
         p.optical().phcLineR = 0.3;
         check(run(w, "phgStatus") == I18n::tr("phg_e_same"), "waveguide panel: an unchanged radius is explained");
+        p.optical().phcLineW = 1.25;
+        check(run(w, "phgStatus").contains("nm") && !status->text().contains(I18n::tr("phg_none")), "waveguide panel: spacing alone makes a waveguide");
+        p.optical().phcLineR = 0.0;
+        p.optical().phcLineW = 0.3;
+        check(run(w, "phgStatus") == I18n::tr("phg_e_width").arg("0.347"), "waveguide panel: too narrow a spacing is explained");
+        p.optical().phcLineW = 1.0;
         p.optical().phcLineR = 0.6;
         check(run(w, "phgStatus").contains("0.5"), "waveguide panel: overlap is explained");
         p.optical().phcLineR = 0.0;
@@ -323,7 +344,7 @@ int main(int argc, char **argv)
         QTemporaryDir dir;
         Project p;
         const QByteArray before = saved(p, dir.path());
-        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back") && !before.contains("defect_r") && !before.contains("line_r") && !before.contains("\"slab\""), "default project file is unchanged");
+        check(!before.isEmpty() && !before.contains("n_circle") && !before.contains("n_back") && !before.contains("defect_r") && !before.contains("line_r") && !before.contains("line_width") && !before.contains("\"slab\""), "default project file is unchanged");
         PhcBandPanel w(&p);
         auto *status = w.findChild<QLabel *>("phbStatus");
         const QString text = run(w);
@@ -365,11 +386,12 @@ int main(int argc, char **argv)
         p.optical().phcNBack = 2.9;
         p.optical().phcDefectR = 0.15;
         p.optical().phcLineR = 0.12;
+        p.optical().phcLineW = 0.9;
         p.optical().phcSlabThick_nm = 250.0;
         p.optical().phcSlabPol = 1;
         saved(p, dir.path());
         Project r;
-        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476, "indices survive save and load");
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476, "indices survive save and load");
         OpticalTab tab(&p);
         check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>() && tab.findChild<PhcSlabPanel *>(), "the panels are on the optical tab");
     }

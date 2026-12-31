@@ -1096,6 +1096,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         if (o.phcNBack != metaDef.phcNBack) phcObj["n_back"] = o.phcNBack;
         if (o.phcDefectR != metaDef.phcDefectR) phcObj["defect_r_over_a"] = o.phcDefectR;
         if (o.phcLineR != metaDef.phcLineR) phcObj["line_r_over_a"] = o.phcLineR;
+        if (o.phcLineW != metaDef.phcLineW) phcObj["line_width"] = o.phcLineW;
         QJsonObject slab;
         for (const auto &[key, field] : kPhcSlab)
             if (o.*field != metaDef.*field) slab[QLatin1String(key)] = o.*field;
@@ -2373,6 +2374,8 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         o.phcDefect = phc.value("defect").toBool(o.phcDefect);
         o.phcDefectR = std::max(0.0, phc.value("defect_r_over_a").toDouble(o.phcDefectR));
         o.phcLineR = std::max(0.0, phc.value("line_r_over_a").toDouble(o.phcLineR));
+        const double width = phc.value("line_width").toDouble(o.phcLineW);
+        if (width > 0) o.phcLineW = width;
         const QJsonObject slab = phc.value("slab").toObject();
         for (const auto &[key, field] : kPhcSlab) {
             const double x = slab.value(QLatin1String(key)).toDouble(o.*field);

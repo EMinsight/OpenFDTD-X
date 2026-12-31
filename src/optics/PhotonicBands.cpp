@@ -31,15 +31,15 @@ void reciprocal(int lattice, Vec *b1, Vec *b2)
 
 struct Wave { int i, j; Vec g; };
 
-// 単位セルを cx×cy 個並べた大きなセルでは、逆格子の間隔が 1/cx, 1/cy になる
-std::vector<Wave> waves(int lattice, double cutoff, int cx = 1, int cy = 1)
+// 単位セルを cx×cy 個並べた大きなセルでは、逆格子の間隔が 1/cx, 1/cy になる。stretch はセルの高さの倍率
+std::vector<Wave> waves(int lattice, double cutoff, int cx = 1, int cy = 1, double stretch = 1.0)
 {
     Vec b1, b2;
     reciprocal(lattice, &b1, &b2);
     const double limit = cutoff * std::hypot(b2.x, b2.y) * (1.0 + 1e-9);
-    b1 = { b1.x / cx, b1.y / cx };
-    b2 = { b2.x / cy, b2.y / cy };
-    const int n = int(std::ceil(cutoff * cx * 1.2)) + 1, m = int(std::ceil(cutoff * cy * 1.2)) + 1;   // 斜めの格子でも取りこぼさない
+    b1 = { b1.x / cx, b1.y / cx / stretch };
+    b2 = { b2.x / cy, b2.y / cy / stretch };
+    const int n = int(std::ceil(cutoff * cx * 1.2)) + 1, m = int(std::ceil(cutoff * cy * 1.2 * std::max(1.0, stretch))) + 1;   // 斜めの格子でも取りこぼさない
     std::vector<Wave> out;
     for (int i = -n; i <= n; ++i)
         for (int j = -m; j <= m; ++j) {
@@ -113,6 +113,9 @@ template <class F> void parallel(int jobs, int threads, F f)
     work();
     for (std::thread &t : pool) t.join();
 }
+
+// x 方向に並んだ円の列の間隔
+double rowPitch(int lattice) { return lattice == 1 ? 1.0 : 0.5 * kRoot3; }
 
 // 正定値の対称行列の逆行列 (コレスキー分解)
 bool invert(std::vector<double> &a, int n)
@@ -460,7 +463,8 @@ void solveShifted(Matrix &a, double shift, std::vector<double> &x)
     }
 }
 
-// 円の並びのうち、大きなセルごとに原点の 1 つだけ半径が違う結晶。cx = 1 なら x 方向の 1 列になる
+// 円の並びのうち、大きなセルごとに原点の 1 つだけ半径が違う結晶。cx = 1 なら x 方向の 1 列
+// になる。width は、その列を挟む両側の列の間隔の倍率 (cx = 1 のときだけ 1 以外にできる)
 struct SuperCell {
     int cx, cy, mirrors;                 // mirrors: 使う鏡 (1 = x、2 = y の和)
     int lattice, count = 0;              // count = 平面波の数
@@ -468,9 +472,11 @@ struct SuperCell {
     Folded f;
     Matrix eta[4], diff[4], xx[4], yy[4], xy[4];
 
-    SuperCell(int lattice_, int cx_, int cy_, double cutoff) : cx(cx_), cy(cy_), mirrors(cx_ == cy_ ? 3 : 2), lattice(lattice_)
+    double width, stretch;
+    SuperCell(int lattice_, int cx_, int cy_, double cutoff, double width_ = 1.0)
+        : cx(cx_), cy(cy_), mirrors(cx_ == cy_ ? 3 : 2), lattice(lattice_), width(width_), stretch(1.0 + 2.0 * (width_ - 1.0) / cy_)
     {
-        const std::vector<Wave> all = waves(lattice, cutoff, cx, cy);
+        const std::vector<Wave> all = waves(lattice, cutoff, cx, cy, stretch);
         count = int(all.size());
         for (const Wave &w : all) {
             si = std::max(si, std::abs(w.i));
@@ -520,7 +526,7 @@ struct SuperCell {
     // 波数によらない部分。needH = H 偏光も解く
     bool build(const PhotonicCrystal &c, double defectROverA, double cutoff, bool needH, int threads)
     {
-        // 係数: 結晶全体 (cx, cy の倍数の波だけ) − 原点の円 + 欠陥の円
+        // 係数: 原点の円 + ほかの円すべて
         std::vector<double> table[5];        // ε, 1/ε, n·nᵀ の xx, yy, xy
         for (auto &t : table) t.assign(size_t(4 * si + 1) * size_t(4 * sj + 1), 0.0);
         Vec b1, b2;
@@ -528,22 +534,33 @@ struct SuperCell {
         const double longest = 2.0 * cutoff * std::hypot(b2.x, b2.y) * (1.0 + 1e-6);
         Circles host(c), defect(c);
         defect.r = defectROverA;
-        const double one = 1.0 / (double(cx) * cy);            // Circles::sum に 1/面積 が入っている
+        // 法線の重みが、いちばん近い隣の円の縁に届かないようにする
+        const double skew = lattice == 1 ? 0.0 : 0.5, pitch = rowPitch(lattice);
+        const double apart = std::min(1.0, std::hypot(skew, width * pitch));
+        host.touching = std::max(host.r, std::min(host.touching, defect.r > 0.0 ? apart - defect.r : 2.0 * width * pitch - host.r));
+        defect.touching = std::max(defect.r, std::min(defect.touching, apart - host.r));
+        const double one = 1.0 / (double(cx) * cy * stretch);            // Circles::sum に 1/面積 が入っている
         const double deps = c.epsCircle - c.epsBack, dinv = 1.0 / c.epsCircle - 1.0 / c.epsBack;
         for (int i = -2 * si; i <= 2 * si; ++i)
             for (int j = -2 * sj; j <= 2 * sj; ++j) {
-                const Vec g{ i * b1.x / cx + j * b2.x / cy, i * b1.y / cx + j * b2.y / cy };
+                const Vec g{ i * b1.x / cx + j * b2.x / cy, (i * b1.y / cx + j * b2.y / cy) / stretch };
                 if (std::hypot(g.x, g.y) > longest) continue;
                 const size_t k = at(i, j);
-                const bool whole = i % cx == 0 && j % cy == 0;
-                const double change = one * host.sum(g) * (defect.disk(g) - host.disk(g));
-                table[0][k] = (whole ? host.step(g, c.epsCircle, c.epsBack) : 0.0) + deps * change;
-                table[1][k] = (whole ? host.step(g, 1.0 / c.epsCircle, 1.0 / c.epsBack) : 0.0) + dinv * change;
+                // 原点以外の円の位置の和。幅を変えなければ、結晶全体 (cx, cy の倍数の波だけ残る) から原点を引いたもの
+                double others = i % cx == 0 && j % cy == 0 ? double(cx) * cy - 1.0 : -1.0;
+                if (width != 1.0) {
+                    others = 0.0;
+                    for (int row = 1; row < cy; ++row) others += std::cos(g.x * skew * row + g.y * pitch * (row + width - 1.0));
+                }
+                const double fill = one * host.sum(g) * (host.disk(g) * others + defect.disk(g));
+                const bool zero = i == 0 && j == 0;
+                table[0][k] = (zero ? c.epsBack : 0.0) + deps * fill;
+                table[1][k] = (zero ? 1.0 / c.epsBack : 0.0) + dinv * fill;
                 if (!needH) continue;
                 double n[3], d[3] = { 0.0, 0.0, 0.0 };
                 host.normal(g, &n[0], &n[1], &n[2]);
                 if (defectROverA > 0.0) defect.normal(g, &d[0], &d[1], &d[2]);
-                for (int q = 0; q < 3; ++q) table[2 + q][k] = (whole ? n[q] : 0.0) + one * (d[q] - n[q]);
+                for (int q = 0; q < 3; ++q) table[2 + q][k] = one * (n[q] * others + d[q]);
             }
         std::atomic<bool> ok{ true };
         parallel(4, threads, [&](int set) {
@@ -719,12 +736,22 @@ PhcDefect phcDefectModes(const PhotonicCrystal &c, double defectROverA, int cell
     return out;
 }
 
-PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, double cutoff, int points, int threads)
+double phcMinWidth(const PhotonicCrystal &c, double rowROverA)
+{
+    const double pitch = rowPitch(c.lattice), skew = c.lattice == 1 ? 0.0 : 0.5;
+    const double facing = c.rOverA / pitch;                      // 向かい合う両側の円が触れる
+    const double reach = c.rOverA + rowROverA;                   // 間の列の円に触れる
+    if (!(rowROverA > 0.0) || reach <= skew) return facing;
+    return std::max(facing, std::sqrt(reach * reach - skew * skew) / pitch);
+}
+
+PhcWaveguide phcWaveguide(const PhotonicCrystal &c, double rowROverA, int rows, double cutoff, int points, int threads, double width)
 {
     PhcWaveguide out;
-    if (!usable(c, rowROverA, rows, cutoff) || points < 3) return out;
+    if (!usable(c, rowROverA, rows, cutoff) || points < 3 || !(width > 0.0 && width <= 3.0)
+        || width < std::min(1.0, phcMinWidth(c, rowROverA)) * (1.0 - 1e-9)) return out;
     lowestGaps(c, cutoff, threads, &out.gap[0], &out.gap[1]);
-    SuperCell cell(c.lattice, 1, rows, cutoff);
+    SuperCell cell(c.lattice, 1, rows, cutoff, width);
     out.waves = cell.count;
     out.valid = true;
     for (int k = 0; k < points; ++k) out.k.push_back(0.5 * k / (points - 1));
