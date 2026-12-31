@@ -548,6 +548,21 @@ int main(int argc, char **argv)
         check(note->isHidden(), "overlay: a new lattice constant drops the overlay");
         w.overlayFdtd();
         check(note->text() == I18n::tr("phx_f_shape"), "overlay: objects built for another lattice constant are noticed");
+
+        // 厚みのある板: 分散を材料そのものの屈折率で計算していたら、差の理由を出す
+        p.optical().phcA_nm = 430.0;
+        p.optical().phcFdtdSlab = true;
+        applyPhcScene(p, phcScene(p.optical()));
+        write(1.0);
+        run(w, "phgStatus");
+        w.overlayFdtd();
+        const QString hint = I18n::tr("phg_f_index").section("%1", 0, 0);
+        check(note->text().contains(hint) && note->text().contains("2.813") && note->text().contains(I18n::tr("phs_apply_out")), "overlay: a dispersion calculated without the effective index is pointed out");
+        p.optical().phcNBack = 2.813;
+        p.touch();
+        run(w, "phgStatus");
+        w.overlayFdtd();
+        check(!note->text().contains(hint) && note->text().contains(I18n::tr("phx_approx")), "overlay: the effective index is accepted");
     }
 
     {   // 曲がり: 形状と、反射・透過の読み取り
