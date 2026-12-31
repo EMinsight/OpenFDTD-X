@@ -37,8 +37,8 @@ static const bool s_keys = [] {
               "This replaces the current %1 objects, %2 sources and %3 observation points with the photonic-crystal waveguide. The mesh, frequencies, boundary conditions and iteration count change too. This cannot be undone. Continue?");
     I18n::reg("phx_done", "円 %1 個、%2 セル、%3 ステップの入力を作りました。周波数は最も低いギャップの λ = %4 〜 %5 nm です。",
               "Built an input with %1 circles, %2 cells and %3 steps. The frequencies cover the lowest gap, λ = %4 to %5 nm.");
-    I18n::reg("phx_probes", "観測点 2・3・4 は中央で 1 周期ずつ離れています。S パラメータの S21・S31・S41 の位相が 1 周期ごとに進む量が、分散のグラフの ka/2π に当たります (360° で 1)。両端で光が反射するので、波長によって値が揺れます。S11 は一様な線路を仮定した値なので、ここでは使えません。",
-              "Observation points 2, 3 and 4 are one period apart at the middle. The phase that S21, S31 and S41 advance per period corresponds to ka/2π in the dispersion graph (1 for 360°). Light reflects at both ends, so the values ripple with wavelength. S11 assumes a uniform line and cannot be used here.");
+    I18n::reg("phx_probes", "計算を実行した後、上の導波路の欄で分散を計算して「FDTD の結果を重ねる」を押すと、中央で 1 周期ずつ離れた観測点から読んだ波数をグラフに重ねます。S パラメータの S11 は一様な線路を仮定した値なので、ここでは使えません。",
+              "After the run, calculate the dispersion in the waveguide section above and press \"Overlay the FDTD result\" to plot the wavenumber read from the observation points, which are one period apart at the middle. S11 assumes a uniform line and cannot be used here.");
     I18n::reg("phx_stair", "円は階段状になるので、波長はバンド計算から 1 % ほどずれます。a あたりのセルを増やすと減ります。",
               "The circles are staircased, so wavelengths differ from the band calculation by about 1 %. More cells per a reduce this.");
     I18n::reg("phx_approx", "バンド計算は板を実効屈折率で置き換えた近似なので、厚みのある板の FDTD とは波長が数 % ずれます。周波数の範囲も、その近似で求めたギャップです。",

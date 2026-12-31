@@ -3,6 +3,7 @@
 
 #include "Project.h"
 #include "../I18n.h"
+#include "../io/Touchstone.h"
 #include "../optics/PhotonicBands.h"
 #include "../optics/SlabMode.h"
 
@@ -135,7 +136,7 @@ PhcScene phcScene(const OpticalOpts &o)
     const QChar dir = h ? 'Y' : 'Z';
     s.feed.dir = dir;
     s.feed.x = (2 - length / 2) * a;
-    for (int m : { 3 - length / 2, -1, 0, 1, length / 2 - 2 }) {
+    for (int m : { 3 - length / 2, -3, -2, -1, 0, 1, 2, 3, length / 2 - 2 }) {
         if (!s.probes.isEmpty() && m * a <= s.probes.last().x) continue;   // 短い導波路では中央と重なる
         Probe p;
         p.dir = dir;
@@ -205,6 +206,53 @@ void applyPhcScene(Project &p, const PhcScene &s)
     n.pos = 0.0;
     p.post().near2d = { n };
     p.optical().solver = OpticalSolver::FDTD;
+}
+
+bool matchesPhcScene(const Project &p, const PhcScene &s)
+{
+    if (s.error != PhcScene::Error::None || p.geometries().size() != s.units.size() || p.probes().size() != s.probes.size()) return false;
+    const double tiny = 1e-6 * (s.mesh[0].max() - s.mesh[0].min());      // ファイルは 10 桁
+    for (int i = 0; i < s.units.size(); ++i) {
+        const Geometry &g = p.geometries()[i], &q = s.units[i];
+        if (g.shape != q.shape || (g.materialId < 2) != (q.materialId < 2)) return false;
+        for (int k = 0; k < 6; ++k)
+            if (std::fabs(g.g[k] - q.g[k]) > tiny) return false;
+        if (q.materialId < 2) continue;
+        if (g.materialId - 2 >= p.materials().size()) return false;
+        const Material &m = p.materials()[g.materialId - 2];
+        const double want = s.materials[q.materialId - 2].epsr;
+        if (m.type != 1 || std::fabs(m.epsr - want) > 1e-8 * want) return false;
+    }
+    for (int i = 0; i < s.probes.size(); ++i)
+        if (p.probes()[i].dir != s.probes[i].dir || std::fabs(p.probes()[i].x - s.probes[i].x) > tiny) return false;
+    return true;
+}
+
+PhcMeasured phcMeasure(const TouchstoneData &d, const QVector<Probe> &probes, double a)
+{
+    PhcMeasured out;
+    if (d.ports != probes.size() || !(a > 0.0)) return out;
+    QVector<int> center;                     // 前後に 1 周期離れた点がある観測点。S11 だけは電場の比ではないので除く
+    for (int i = 2; i + 1 < probes.size(); ++i)
+        if (std::fabs(probes[i].x - probes[i - 1].x - a) < 1e-3 * a && std::fabs(probes[i + 1].x - probes[i].x - a) < 1e-3 * a) center.push_back(i);
+    if (center.isEmpty()) return out;
+    for (int f = 0; f < d.freqHz.size(); ++f) {
+        std::complex<double> cross = 0.0;
+        double power = 0.0, rest = 0.0;
+        for (int i : center) {
+            const std::complex<double> u = d.at(f, i + 1, 1);
+            cross += std::conj(u) * (d.at(f, i, 1) + d.at(f, i + 2, 1));
+            power += std::norm(u);
+        }
+        const std::complex<double> c = power > 0.0 ? 0.5 * cross / power : 0.0;      // cos ka
+        for (int i : center) rest += std::norm(0.5 * (d.at(f, i, 1) + d.at(f, i + 2, 1)) - c.real() * d.at(f, i + 1, 1));
+        if (!(power > 0.0) || std::fabs(c.real()) > 1.0 || rest > 0.01 * power) {
+            ++out.dropped;
+            continue;
+        }
+        out.points.push_back({ std::acos(c.real()) / (2.0 * std::acos(-1.0)), d.freqHz[f] * a / kC });
+    }
+    return out;
 }
 
 } // namespace ofd

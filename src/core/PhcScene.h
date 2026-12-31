@@ -7,6 +7,7 @@
 // 結晶のまわりには格子定数 1 個ぶんの一様な余白を置く。結晶や板が計算領域の端で切れていると、
 // 端の吸収条件が発散する (OpenRCWA で確認した) ため、板も端の a/2 手前で終わらせる。
 #pragma once
+#include <QPointF>
 #include <QVector>
 
 #include "Geometry.h"
@@ -17,6 +18,7 @@
 namespace ofd {
 
 struct OpticalOpts;
+struct TouchstoneData;
 class Project;
 
 struct PhcScene {
@@ -26,7 +28,7 @@ struct PhcScene {
     QVector<Material> materials;       // 使う材料。Geometry::materialId はこの並びで 2 から (0 = 空気)
     QVector<Geometry> units;
     Feed   feed;
-    QVector<Probe> probes;             // 1 = 入口側、2〜4 = 中央で 1 周期ずつ離れた点、5 = 出口側
+    QVector<Probe> probes;             // 1 = 入口側、中央で 1 周期ずつ離れた最大 7 点、最後 = 出口側
     double fLo = 0.0, fHi = 0.0;       // 最も低いギャップ [Hz]
     int    circles = 0, steps = 0;
     qint64 cells() const { return qint64(mesh[0].totalCells()) * mesh[1].totalCells() * mesh[2].totalCells(); }
@@ -38,5 +40,18 @@ PhcScene phcScene(const OpticalOpts &o);
 // p の形状・格子・波源・観測点・集中定数・平面波・解析条件を s に置き換える。材料は消さず、同じ物が
 // あればそれを使う。シグナルは出さない
 void applyPhcScene(Project &p, const PhcScene &s);
+
+// p の形状と観測点が s のままか (作った後に設定か形状を変えていれば false)
+bool matchesPhcScene(const Project &p, const PhcScene &s);
+
+// 計算した S パラメータから、導波路に沿った波数を読む。1 周期ずつ離れた点の電場 u は、両向きに進む
+// 1 つのモードだけなら u(n−1) + u(n+1) = 2 cos(ka) u(n) を満たす (両端の反射があってもよい)。
+// 3 点の組すべてで最小二乗に解き、合わない周波数 (モードが無いか 2 つある) は捨てる。
+// points は (ka/2π, a/λ)。dropped = 捨てた周波数の数
+struct PhcMeasured {
+    QVector<QPointF> points;
+    int dropped = 0;
+};
+PhcMeasured phcMeasure(const TouchstoneData &d, const QVector<Probe> &probes, double a);
 
 } // namespace ofd

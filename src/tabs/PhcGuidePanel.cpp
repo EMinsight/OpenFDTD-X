@@ -1,6 +1,9 @@
 // PhcGuidePanel.cpp
 #include "PhcGuidePanel.h"
+#include "../core/PhcScene.h"
 #include "../core/Project.h"
+#include "../io/Touchstone.h"
+#include "../kernel/Runner.h"
 #include "../I18n.h"
 #include "../optics/PhotonicBands.h"
 #include "../widgets/FieldHeatmap.h"
@@ -8,10 +11,14 @@
 #include "Worker.h"
 
 #include <QComboBox>
+#include <QDateTime>
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSignalBlocker>
@@ -76,6 +83,18 @@ static const bool s_keys = [] {
     I18n::reg("phg_ng_stop", "群速度 0", "zero group velocity");
     I18n::reg("phg_map", "%1 の分布 (6a × 6a。導波路は横向き。線は円の縁)", "%1 (6a × 6a; the guide runs horizontally; the lines are the edges of the circles)");
     I18n::reg("phg_selected", "下の図の点", "point shown below");
+    I18n::reg("phg_fdtd", "FDTD の結果を重ねる", "Overlay the FDTD result");
+    I18n::reg("phg_fdtd_label", "FDTD", "FDTD");
+    I18n::reg("phg_f_shape", "今の形状は、上の設定から作ったものではありません。下の「FDTD の形状を作る」で作って計算してから、もう一度押してください。",
+              "The current objects were not built from the settings above. Build them with \"Build the FDTD model\" below, run the solver, then press this again.");
+    I18n::reg("phg_f_none", "FDTD の計算結果がまだありません。計算を実行してから、もう一度押してください。", "There is no FDTD result yet. Run the solver, then press this again.");
+    I18n::reg("phg_f_other", "計算結果 (%1) の観測点か周波数が、今の入力と合いません。計算し直してください。", "The observation points or frequencies of the result (%1) do not match the current input. Run the solver again.");
+    I18n::reg("phg_f_empty", "計算結果から波数を読める周波数がありませんでした。導波路を長くするか、両側の列を増やしてください。",
+              "No frequency of the result gives a clear wavenumber. Make the waveguide longer or add rows on each side.");
+    I18n::reg("phg_f_done", "FDTD (%1 の計算): %2 個の周波数で波数を読みました。モードが無いか 2 つ以上重なる %3 個は除いています。",
+              "FDTD (run at %1): the wavenumber was read at %2 frequencies. %3 were left out because no mode, or more than one, is present.");
+    I18n::reg("phg_f_diff", "バンド計算との周波数の差は中央値 %1 %、最大 %2 % です (%3 個で比較)。", "The frequency differs from the band calculation by %1 % (median) and at most %2 % (%3 points compared).");
+    I18n::reg("phg_f_old", "入力ファイルのほうが計算結果より新しいので、計算の後に入力を変えていないか確かめてください。", "The input file is newer than the result; check that the input was not changed after the run.");
     I18n::reg("phg_write", "書き込めません: %1", "Cannot write: %1");
     return true;
 }();
@@ -162,8 +181,18 @@ PhcGuidePanel::PhcGuidePanel(Project *project, QWidget *parent) : QWidget(parent
     m_pol->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     connect(m_pol, &QComboBox::currentIndexChanged, this, &PhcGuidePanel::showModes);
     pick->addWidget(m_pol);
+    m_fdtd = new QPushButton(I18n::tr("phg_fdtd"), this);
+    m_fdtd->setObjectName("phgFdtd");
+    connect(m_fdtd, &QPushButton::clicked, this, &PhcGuidePanel::overlayFdtd);
+    pick->addWidget(m_fdtd);
     pick->addStretch(1);
     v->addLayout(pick);
+    m_fdtdNote = new QLabel(this);
+    m_fdtdNote->setObjectName("phgFdtdNote");
+    m_fdtdNote->setWordWrap(true);
+    m_fdtdNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_fdtdNote->hide();
+    v->addWidget(m_fdtdNote);
     m_plot = new MiniPlot(this);
     m_plot->setMinimumHeight(300);
     v->addWidget(m_plot);
@@ -210,7 +239,7 @@ PhcGuidePanel::PhcGuidePanel(Project *project, QWidget *parent) : QWidget(parent
     fv->addWidget(m_map);
     v->addWidget(m_fieldBox);
     connect(m_p, &Project::changed, this, &PhcGuidePanel::refresh);
-    connect(m_p, &Project::loaded, this, [this] { m_note.clear(); refresh(); });
+    connect(m_p, &Project::loaded, this, [this] { m_note.clear(); clearFdtd(); refresh(); });
     refresh();
 }
 
@@ -232,6 +261,7 @@ void PhcGuidePanel::compute()
 {
     if (m_thread) return;
     m_note.clear();
+    clearFdtd();
     m_result.reset();
     m_shown = nullptr;
     auto r = std::make_unique<Result>();
@@ -287,6 +317,7 @@ void PhcGuidePanel::compute()
     m_save->setEnabled(false);
     m_status->setText(I18n::tr("phg_running"));
     m_pol->hide();
+    m_fdtd->hide();
     m_plot->hide();
     m_fieldBox->hide();
     m_thread->start();
@@ -311,6 +342,8 @@ void PhcGuidePanel::show_()
     const bool gaps = done && (m_result->w.gap[0].below || m_result->w.gap[1].below);
     m_pol->setVisible(gaps);
     m_plot->setVisible(gaps);
+    m_fdtd->setVisible(gaps);
+    if (!gaps || a != m_fdtdA) clearFdtd();
     if (!gaps) m_fieldBox->hide();
     m_save->setEnabled(done && !m_result->w.guides.empty());
     QStringList lines;
@@ -386,6 +419,63 @@ void PhcGuidePanel::showModes()
     m_fieldBox->setVisible(m_mode->count() > 0);
     if (same || m_mode->count() == 0) showPlot();
     else m_mode->setCurrentIndex(0);
+}
+
+void PhcGuidePanel::clearFdtd()
+{
+    m_fdtdPoints.clear();
+    m_fdtdNote->clear();
+    m_fdtdNote->hide();
+}
+
+void PhcGuidePanel::overlayFdtd()
+{
+    if (!m_result || !m_result->error.isEmpty()) return;
+    clearFdtd();
+    const OpticalOpts &o = m_p->optical();
+    m_fdtdA = o.phcA_nm;
+    const auto say = [this](const QString &text) {
+        m_fdtdNote->setText(text);
+        m_fdtdNote->show();
+        showPlot();
+    };
+    if (!matchesPhcScene(*m_p, phcScene(o))) return say(I18n::tr("phg_f_shape"));
+    const QFileInfo file(QDir(Runner::resolveWorkingDir(m_p, RunConfig{})).filePath(QStringLiteral("test.snp")));
+    if (!file.exists()) return say(I18n::tr("phg_f_none"));
+    TouchstoneData d;
+    const GeneralOpts &q = m_p->general();
+    const auto same = [](double x, double y) { return std::fabs(x - y) <= 1e-4 * std::fabs(y); };
+    if (!Touchstone::read(file.filePath(), &d, nullptr, int(m_p->probes().size())) || d.ports != m_p->probes().size()
+        || d.freqHz.size() != q.f1div + 1 || !same(d.freqHz.first(), q.f1min) || !same(d.freqHz.last(), q.f1max))
+        return say(I18n::tr("phg_f_other").arg(file.fileName()));
+    const PhcMeasured m = phcMeasure(d, m_p->probes(), o.phcA_nm * 1e-9);
+    if (m.points.isEmpty()) return say(I18n::tr("phg_f_empty"));
+    m_fdtdPoints = m.points;
+    m_fdtdPol = o.phcSlabPol == 0 ? 1 : 0;
+    // 同じ波数で最も近い偶モード (波源が励振するもの) と比べる
+    std::vector<double> diff;
+    const opt::PhcWaveguide &w = m_result->w;
+    for (const QPointF &p : m.points) {
+        const double x = p.x() / 0.5 * double(w.k.size() - 1);
+        const size_t i = std::min(w.k.size() - 2, size_t(x));
+        double best = -1.0;
+        for (const opt::PhcGuide &g : w.guides) {
+            if (g.odd || g.e != (m_fdtdPol == 0) || !g.guided[i] || !g.guided[i + 1]) continue;
+            const double f = g.freq[i] + (x - double(i)) * (g.freq[i + 1] - g.freq[i]), e = std::fabs(p.y() / f - 1.0);
+            if (best < 0.0 || e < best) best = e;
+        }
+        if (best >= 0.0) diff.push_back(best);
+    }
+    std::sort(diff.begin(), diff.end());
+    QStringList lines{ I18n::tr("phg_f_done").arg(QLocale().toString(file.lastModified(), QLocale::ShortFormat)).arg(m.points.size()).arg(m.dropped) };
+    if (!diff.empty()) lines << I18n::tr("phg_f_diff").arg(num(100.0 * diff[diff.size() / 2], 2), num(100.0 * diff.back(), 2)).arg(diff.size());
+    if (o.phcFdtdSlab) lines << I18n::tr("phx_approx");
+    if (QFileInfo(m_p->filePath()).lastModified() > file.lastModified()) lines << I18n::tr("phg_f_old");
+    {   // 重ねた偏光のグラフを出す
+        const int row = m_pol->findData(m_fdtdPol);
+        if (row >= 0) m_pol->setCurrentIndex(row);
+    }
+    say(lines.join('\n'));
 }
 
 int PhcGuidePanel::at() const
@@ -494,6 +584,15 @@ void PhcGuidePanel::showPlot()
         s.markers = true;
         s.label = I18n::tr("phg_selected");
         s.pts = { { w.k[size_t(k)], w.guides[size_t(m_mode->currentData().toInt())].freq[size_t(k)] } };
+        series.push_back(s);
+    }
+    if (!m_fdtdPoints.isEmpty() && m_fdtdPol == pol) {
+        MiniSeries s;
+        s.color = QColor("#8764B8");
+        s.markers = true;
+        s.line = false;
+        s.label = I18n::tr("phg_fdtd_label");
+        s.pts = m_fdtdPoints;
         series.push_back(s);
     }
     m_plot->setLabels(I18n::tr("phg_x"), I18n::tr("phg_y"));

@@ -182,7 +182,7 @@ void MiniPlot::paintEvent(QPaintEvent *)
             for (const QPointF &pt : s.pts)
                 p.drawLine(QPointF(X(pt.x()), plot.bottom()),
                            QPointF(X(pt.x()), Y(pt.y())));
-        } else {
+        } else if (s.line) {
             QPainterPath path;
             for (int i = 0; i < s.pts.size(); ++i) {
                 const QPointF sp(X(s.pts[i].x()), Y(s.pts[i].y()));

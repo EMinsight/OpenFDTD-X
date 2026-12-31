@@ -3,6 +3,7 @@
 #include "core/PhcScene.h"
 #include "core/Project.h"
 #include "io/OfdIO.h"
+#include "io/Touchstone.h"
 #include "optics/PhotonicBands.h"
 #include "tabs/OpticalTab.h"
 #include "tabs/PhcBandPanel.h"
@@ -26,6 +27,7 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 
 using namespace ofd;
@@ -401,9 +403,9 @@ int main(int argc, char **argv)
             return n - std::floor(n + 1e-6);
         };
         check(near(cell(s.mesh[1], 0.0), 0.5, 1e-6) && std::fabs(cell(s.mesh[0], s.feed.x)) < 1e-5, "FDTD model: the source is on the centre line");
-        bool period = s.probes.size() == 5 && s.probes[0].propagation == "+X";
-        for (int i = 1; period && i < 3; ++i) period = near(s.probes[i + 1].x - s.probes[i].x, a, 1e-9);
-        check(period, "FDTD model: three observation points one period apart");
+        bool period = s.probes.size() == 9 && s.probes[0].propagation == "+X";
+        for (int i = 1; period && i < 7; ++i) period = near(s.probes[i + 1].x - s.probes[i].x, a, 1e-9);
+        check(period, "FDTD model: seven observation points one period apart");
 
         o.phcLattice = 1;
         o.phcRoverA = 0.2;
@@ -457,7 +459,7 @@ int main(int argc, char **argv)
         check(p.materials().size() == 2 && p.geometries().size() == 1 + 5 * 13 * 2 - 3 * 2, "FDTD panel: building again adds nothing");
         const QString file = dir.filePath("m.ofd");
         Project r;
-        check(p.save(file) && r.load(file) && r.geometries().size() == p.geometries().size() && r.probes().size() == 5 && r.general().pbcZ && r.mesh(1).totalCells() == p.mesh(1).totalCells(), "FDTD panel: the model survives save and load");
+        check(p.save(file) && r.load(file) && r.geometries().size() == p.geometries().size() && r.probes().size() == p.probes().size() && matchesPhcScene(r, phcScene(p.optical())) && r.general().pbcZ && r.mesh(1).totalCells() == p.mesh(1).totalCells(), "FDTD panel: the model survives save and load");
         panel.findChild<QComboBox *>("phxKind")->setCurrentIndex(1);
         panel.build(false);
         check(p.general().abc == 1 && !p.general().pbcZ && p.mesh(2).totalCells() > 10 && status->text().contains(I18n::tr("phx_approx")), "FDTD panel: a slab uses PML");
@@ -465,6 +467,85 @@ int main(int argc, char **argv)
         p.optical().phcLattice = 2;
         panel.build(false);
         check(status->text() == I18n::tr("phg_e_honey") && p.geometries().size() == objects, "FDTD panel: a refused crystal leaves the model alone");
+    }
+
+    {   // FDTD の結果から波数を読んで分散に重ねる
+        const double a = 430e-9, pi = std::acos(-1.0);
+        const auto wave = [&](double k, double n, double back) {
+            const std::complex<double> i(0.0, 1.0);
+            return std::exp(2.0 * pi * i * k * n) + back * std::exp(-2.0 * pi * i * (k * n + 0.13));
+        };
+        QTemporaryDir dir;
+        Project p;
+        p.optical().phcFdtdLength = 12;
+        applyPhcScene(p, phcScene(p.optical()));
+        check(p.save(dir.filePath("m.ofd")), "overlay: the input is saved");
+        const QVector<Probe> probes = p.probes();
+        // 進む波と、両端で反射して戻る波。2 つの k が混ざった周波数と、減衰するだけの周波数は捨てる
+        TouchstoneData d;
+        d.ports = int(probes.size());
+        d.freqHz = { 1.0e14, 1.1e14, 1.2e14, 1.3e14 };
+        for (int f = 0; f < 4; ++f) {
+            QVector<std::complex<double>> m(d.ports * d.ports);
+            for (int i = 0; i < d.ports; ++i) {
+                const double n = probes[i].x / a;
+                m[i * d.ports] = f == 0 ? wave(0.31, n, 0.0) : f == 1 ? wave(0.07, n, 0.9) : f == 2 ? wave(0.1, n, 0.0) + wave(0.4, n, 0.0) : std::exp(-0.8 * n);
+            }
+            m[0] = 5.0;                                          // S11 は電場の比ではない
+            d.s.push_back(m);
+        }
+        PhcMeasured m = phcMeasure(d, probes, a);
+        check(m.points.size() == 2 && m.dropped == 2 && near(m.points[0].x(), 0.31, 1e-9) && near(m.points[1].x(), 0.07, 1e-9)
+              && near(m.points[0].y(), 1.0e14 * a / 2.99792458e8, 1e-9), "measured wavenumber: standing waves are read, mixed and decaying ones left out");
+        d.ports = 3;
+        check(phcMeasure(d, probes, a).points.isEmpty(), "measured wavenumber: a result with other points is refused");
+
+        PhcGuidePanel w(&p);
+        auto *note = w.findChild<QLabel *>("phgFdtdNote");
+        run(w, "phgStatus");
+        w.overlayFdtd();
+        check(note->text() == I18n::tr("phg_f_none") && !note->isHidden(), "overlay: no result yet");
+        // 偶モードの分散どおりの結果を作る
+        const PhcWaveguide g = phcWaveguide({ 0, 0.3, 1.0, 11.56 }, 0.0, 9, 4.0, 41, 4);
+        const PhcGuide &even = g.guides.front();
+        const auto write = [&](double shift) {
+            QFile f(dir.filePath("test.snp"));
+            if (!f.open(QIODevice::WriteOnly)) return;
+            f.write("# Hz S MA R 50\n");
+            for (int i = 0; i <= p.general().f1div; ++i) {
+                const double hz = p.general().f1min + (p.general().f1max - p.general().f1min) * i / p.general().f1div;
+                const double want = hz * a / 2.99792458e8 / shift;
+                double k = -1.0;
+                for (size_t q = 0; q + 1 < even.freq.size(); ++q)
+                    if (even.guided[q] && even.guided[q + 1] && (even.freq[q] - want) * (even.freq[q + 1] - want) <= 0.0 && even.freq[q] != even.freq[q + 1])
+                        k = g.k[q] + (g.k[q + 1] - g.k[q]) * (want - even.freq[q]) / (even.freq[q + 1] - even.freq[q]);
+                QByteArray line = QByteArray::number(hz, 'e', 6);
+                for (const Probe &o : probes) {
+                    const std::complex<double> u = k < 0.0 ? std::exp(-o.x / a) : wave(k, o.x / a, 0.3);
+                    line += ' ' + QByteArray::number(std::abs(u), 'e', 6) + ' ' + QByteArray::number(std::arg(u) * 180.0 / pi, 'e', 6);
+                }
+                f.write(line + '\n');
+            }
+        };
+        write(1.01);
+        w.overlayFdtd();
+        check(even.e == false && !even.odd && note->text().contains(I18n::tr("phg_f_diff").arg("1.00", "1.00").section('(', 0, 0)), "overlay: a 1 % shift of the frequency is reported");
+        if (!note->text().contains("1.00")) std::printf("  %s\n", note->text().toUtf8().constData());
+        p.general().f1max *= 1.1;
+        w.overlayFdtd();
+        check(note->text() == I18n::tr("phg_f_other").arg("test.snp"), "overlay: a result at other frequencies is refused");
+        p.general().f1max /= 1.1;
+        p.geometries()[5].g[0] += 1e-8;
+        w.overlayFdtd();
+        check(note->text() == I18n::tr("phg_f_shape"), "overlay: edited objects are noticed");
+        p.geometries()[5].g[0] -= 1e-8;
+        w.overlayFdtd();
+        check(note->text().contains("1.00"), "overlay: the original objects are accepted again");
+        p.optical().phcA_nm = 400.0;
+        p.touch();
+        check(note->isHidden(), "overlay: a new lattice constant drops the overlay");
+        w.overlayFdtd();
+        check(note->text() == I18n::tr("phg_f_shape"), "overlay: objects built for another lattice constant are noticed");
     }
 
     {   // 欠陥モードの画面
