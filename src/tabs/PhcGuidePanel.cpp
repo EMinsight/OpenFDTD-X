@@ -436,6 +436,7 @@ void PhcGuidePanel::overlayFdtd()
         m_fdtdNote->show();
         showPlot();
     };
+    if (o.phcFdtdCavity) return say(I18n::tr("phx_f_shape"));
     TouchstoneData d;
     QDateTime when;
     if (const QString why = readPhcResult(*m_p, &d, &when); !why.isEmpty()) return say(why);

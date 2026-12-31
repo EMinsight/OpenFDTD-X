@@ -37,6 +37,8 @@ public:
     void build(bool ask);
     // 計算した結果から、曲がりの反射率と透過率を出す
     void readBend();
+    // 計算した波形から、共振器の共振の波長と Q 値を出す
+    void readCavity();
     // 角の円の候補を順に計算して、狙う波長でよく通るものを探す。計算中なら中止する
     void searchCorner();
     bool searching() const;
@@ -50,7 +52,7 @@ private:
     QDoubleSpinBox *m_cornerR, *m_cornerShift;
     QWidget *m_corner;
     QSpinBox *m_length, *m_rows, *m_cells;
-    QPushButton *m_build, *m_read;
+    QPushButton *m_build, *m_read, *m_readQ;
     void cornerDone(int index, const SweepResult &r);
     void showSearch();
     SweepRunner *m_sweep;

@@ -1108,6 +1108,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         QJsonObject fdtd;
         if (o.phcFdtdSlab != metaDef.phcFdtdSlab) fdtd["slab"] = o.phcFdtdSlab;
         if (o.phcFdtdBend != metaDef.phcFdtdBend) fdtd["bend"] = o.phcFdtdBend;
+        if (o.phcFdtdCavity != metaDef.phcFdtdCavity) fdtd["cavity"] = o.phcFdtdCavity;
         if (o.phcFdtdCornerR != metaDef.phcFdtdCornerR) fdtd["corner_r"] = o.phcFdtdCornerR;
         if (o.phcFdtdCornerShift != metaDef.phcFdtdCornerShift) fdtd["corner_shift"] = o.phcFdtdCornerShift;
         if (o.phcFdtdLength != metaDef.phcFdtdLength) fdtd["length"] = o.phcFdtdLength;
@@ -2407,6 +2408,7 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
         const QJsonObject fdtd = phc.value("fdtd").toObject();
         o.phcFdtdSlab = fdtd.value("slab").toBool(o.phcFdtdSlab);
         o.phcFdtdBend = fdtd.value("bend").toBool(o.phcFdtdBend);
+        o.phcFdtdCavity = fdtd.value("cavity").toBool(o.phcFdtdCavity);
         o.phcFdtdCornerR = qBound(0.0, fdtd.value("corner_r").toDouble(o.phcFdtdCornerR), 0.99);
         o.phcFdtdCornerShift = qBound(-1.0, fdtd.value("corner_shift").toDouble(o.phcFdtdCornerShift), 1.0);
         o.phcFdtdLength = qBound(8, fdtd.value("length").toInt(o.phcFdtdLength), 200) / 2 * 2;

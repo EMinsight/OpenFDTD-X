@@ -3,10 +3,12 @@
 #include "../core/PhcScene.h"
 #include "../core/Project.h"
 #include "../I18n.h"
+#include "../io/H5Reader.h"
 #include "../io/Touchstone.h"
 #include "../kernel/Runner.h"
 #include "../kernel/SweepRunner.h"
 #include "../optics/PhotonicBands.h"
+#include "../optics/Ringdown.h"
 #include "../widgets/MiniPlot.h"
 
 #include <QComboBox>
@@ -30,7 +32,7 @@
 using namespace ofd;
 
 static const bool s_keys = [] {
-    I18n::reg("phx_title", "導波路を FDTD の形状にする", "Waveguide as an FDTD model");
+    I18n::reg("phx_title", "導波路か共振器を FDTD の形状にする", "Waveguide or cavity as an FDTD model");
     I18n::reg("phx_flat", "高さ方向に一様", "Uniform in height");
     I18n::reg("phx_slab", "厚みのある板", "Slab of finite thickness");
     I18n::reg("phx_h", "H 偏光", "H polarisation");
@@ -43,8 +45,8 @@ static const bool s_keys = [] {
               "Turns the waveguide above into an FDTD input: objects, mesh, source, observation points and frequencies. The source is on the centre line, so it excites only modes that are even about it.");
     I18n::reg("phx_note_slab", "板の屈折率・厚みと上下の材料は「薄い板の実効屈折率」の欄の値を使います (円の屈折率の大きいほうが板の材料になります)。",
               "The slab index, thickness and the materials above and below come from the effective-index section (the slab material replaces the larger of the two indices).");
-    I18n::reg("phx_ask", "今の形状 %1 個、波源 %2 個、観測点 %3 個を消して、フォトニック結晶の導波路に置き換えます。格子・周波数・境界条件・反復回数も変わります。元には戻せません。続けますか?",
-              "This replaces the current %1 objects, %2 sources and %3 observation points with the photonic-crystal waveguide. The mesh, frequencies, boundary conditions and iteration count change too. This cannot be undone. Continue?");
+    I18n::reg("phx_ask", "今の形状 %1 個、波源 %2 個、観測点 %3 個を消して、フォトニック結晶の形状に置き換えます。格子・周波数・境界条件・反復回数も変わります。元には戻せません。続けますか?",
+              "This replaces the current %1 objects, %2 sources and %3 observation points with the photonic-crystal model. The mesh, frequencies, boundary conditions and iteration count change too. This cannot be undone. Continue?");
     I18n::reg("phx_done", "円 %1 個、%2 セル、%3 ステップの入力を作りました。周波数は最も低いギャップの λ = %4 〜 %5 nm です。",
               "Built an input with %1 circles, %2 cells and %3 steps. The frequencies cover the lowest gap, λ = %4 to %5 nm.");
     I18n::reg("phx_probes", "計算を実行した後、上の導波路の欄で分散を計算して「FDTD の結果を重ねる」を押すと、中央で 1 周期ずつ離れた観測点から読んだ波数をグラフに重ねます。S パラメータの S11 は一様な線路を仮定した値なので、ここでは使えません。",
@@ -62,6 +64,23 @@ static const bool s_keys = [] {
     I18n::reg("phx_f_old", "入力ファイルのほうが計算結果より新しいので、計算の後に入力を変えていないか確かめてください。", "The input file is newer than the result; check that the input was not changed after the run.");
     I18n::reg("phx_straight", "まっすぐ", "Straight");
     I18n::reg("phx_bend", "途中で曲げる", "With a bend");
+    I18n::reg("phx_cavity", "中央の円を変えた共振器", "Cavity: central circle changed");
+    I18n::reg("phx_note_cavity", "中央の円だけを変え (半径は欠陥モードの欄の値、今は r/a = %1)、まわりを「両側の列」の数だけ円で囲みます。「長さ」は使いません。",
+              "Only the central circle is changed (its radius comes from the defect-mode section, now r/a = %1). It is surrounded by as many rings as the rows on each side. The length is not used.");
+    I18n::reg("phx_cavity_next", "計算を実行した後、「共振の波長と Q 値を読む」を押すと、光が抜けていく速さから Q 値を求めます。",
+              "After the run, press \"Read resonance and Q\" to find Q from how fast the light escapes.");
+    I18n::reg("phx_q_read", "共振の波長と Q 値を読む", "Read resonance and Q");
+    I18n::reg("phx_q_head", "計算 %1: ギャップの中の共振", "Run at %1: resonances inside the gap");
+    I18n::reg("phx_q_row", "λ = %1 nm: Q = %2、光が 1/e に減る時間 %3 ps、強さ %4 %", "λ = %1 nm: Q = %2, energy falls to 1/e in %3 ps, strength %4 %");
+    I18n::reg("phx_q_least", "%1 以上", "at least %1");
+    I18n::reg("phx_q_note", "Q 値は、まわりの円を通り抜けて横へ漏れる分だけで、両側の列を増やすと上がります。実際の薄い板では上下にも漏れるので、これより低くなります。格子の細かさで 20 % ほど変わることがあります。強さは、最も強いものとの比です。波源と観測点の位置で変わります。",
+              "Q counts only light leaking sideways through the surrounding circles, so more rows raise it. A real slab also leaks up and down and has a lower Q. The mesh can change the value by about 20 %. Strength is relative to the strongest one and depends on where the source and observation points are.");
+    I18n::reg("phx_q_pair", "波長がほとんど同じ 2 つは、本来は同じ波長のモードの組が、階段状の円のために分かれたものかもしれません。",
+              "Two resonances at almost the same wavelength may be one degenerate pair split by the staircased circles.");
+    I18n::reg("phx_q_least_note", "「以上」と付いたものは、計算した時間の中でほとんど減らなかったので、正確な値は分かりません。", "Values marked \"at least\" hardly decayed in the simulated time, so the exact value is unknown.");
+    I18n::reg("phx_q_none", "ギャップの中に共振が見つかりませんでした。欠陥モードの欄で、この円の半径にモードがあるか確かめてください。", "No resonance was found inside the gap. Check in the defect-mode section that this radius has a mode.");
+    I18n::reg("phx_q_nohdf", "この版は HDF5 を読めないので、Q 値を求められません。", "This build cannot read HDF5, so Q cannot be found.");
+    I18n::reg("phx_e_cavity_slab", "共振器は「高さ方向に一様」のときだけ作れます。", "A cavity can only be built for the model that is uniform in height.");
     I18n::reg("phx_note_bend", "導波路は途中で、四角格子なら 90°、三角格子なら 60° 曲がります。角の円の半径とずらす量を変えると、反射を減らせることがあります。良い値は波長と結晶によって違います。「長さ」は曲がりの前と後のそれぞれの長さです。",
               "The waveguide turns by 90° in a square lattice and by 60° in a triangular one. Changing the radius and shift of the corner circle can reduce reflection. Good values depend on the wavelength and crystal. The length applies to each side of the bend.");
     I18n::reg("phx_bend_read", "曲がりの反射と透過を読む", "Read bend reflection and transmission");
@@ -142,7 +161,12 @@ PhcFdtdPanel::PhcFdtdPanel(Project *project, QWidget *parent) : QWidget(parent),
     m_kind = combo("phxKind", "phx_flat", "phx_slab");
     m_pol = combo("phxPol", "phx_h", "phx_e");
     m_bend = combo("phxBend", "phx_straight", "phx_bend");
-    connect(m_bend, &QComboBox::currentIndexChanged, this, [this](int i) { m_p->optical().phcFdtdBend = i == 1; m_p->touch(); });
+    m_bend->addItem(I18n::tr("phx_cavity"));
+    connect(m_bend, &QComboBox::currentIndexChanged, this, [this](int i) {
+        m_p->optical().phcFdtdBend = i == 1;
+        m_p->optical().phcFdtdCavity = i == 2;
+        m_p->touch();
+    });
     connect(m_kind, &QComboBox::currentIndexChanged, this, [this](int i) { m_p->optical().phcFdtdSlab = i == 1; m_p->touch(); });
     connect(m_pol, &QComboBox::currentIndexChanged, this, [this](int i) { m_p->optical().phcSlabPol = i; m_p->touch(); });
     const auto spin = [&](const char *name, const char *label, int lo, int hi, int step, int OpticalOpts::*field) {
@@ -243,6 +267,10 @@ PhcFdtdPanel::PhcFdtdPanel(Project *project, QWidget *parent) : QWidget(parent),
     m_read->setObjectName("phxBendRead");
     connect(m_read, &QPushButton::clicked, this, &PhcFdtdPanel::readBend);
     row->addWidget(m_read);
+    m_readQ = new QPushButton(I18n::tr("phx_q_read"), this);
+    m_readQ->setObjectName("phxCavityRead");
+    connect(m_readQ, &QPushButton::clicked, this, &PhcFdtdPanel::readCavity);
+    row->addWidget(m_readQ);
     row->addStretch(1);
     v->addLayout(row);
     for (QLabel **l : { &m_note, &m_status, &m_bendNote }) {
@@ -277,6 +305,7 @@ static QString errorText(PhcScene::Error error, const OpticalOpts &o)
         return I18n::tr("phg_e_width").arg(std::ceil(std::min(1.0, optics::phcMinWidth(c, o.phcLineR)) * 1e3) / 1e3, 0, 'f', 3);
     case Error::Same:       return I18n::tr("phg_e_same");
     case Error::NoSlabMode: return I18n::tr("phx_e_mode");
+    case Error::CavitySlab: return I18n::tr("phx_e_cavity_slab");
     case Error::BendSlab:   return I18n::tr("phx_e_bend_slab");
     case Error::BendWidth:  return I18n::tr("phx_e_bend_width");
     case Error::Corner:     return I18n::tr("phx_e_corner");
@@ -290,7 +319,7 @@ static QString shapeOf(const OpticalOpts &o)
 {
     QStringList v;
     for (double x : { double(o.phcLattice), o.phcA_nm, o.phcRoverA, o.phcNCircle, o.phcNBack, o.phcLineR, o.phcLineW, double(o.phcSlabPol), double(o.phcFdtdSlab),
-                      double(o.phcFdtdBend), o.phcFdtdCornerR, o.phcFdtdCornerShift, double(o.phcFdtdLength), double(o.phcFdtdRows), double(o.phcFdtdCells) }) v << QString::number(x, 'g', 12);
+                      double(o.phcFdtdBend), double(o.phcFdtdCavity), o.phcFdtdCavity ? o.phcDefectR : 0.0, o.phcFdtdCornerR, o.phcFdtdCornerShift, double(o.phcFdtdLength), double(o.phcFdtdRows), double(o.phcFdtdCells) }) v << QString::number(x, 'g', 12);
     return v.join(' ');
 }
 
@@ -303,14 +332,17 @@ void PhcFdtdPanel::refresh()
     m_length->setValue(o.phcFdtdLength);
     m_rows->setValue(o.phcFdtdRows);
     m_cells->setValue(o.phcFdtdCells);
-    m_bend->setCurrentIndex(o.phcFdtdBend ? 1 : 0);
-    m_read->setVisible(o.phcFdtdBend);
-    m_corner->setVisible(o.phcFdtdBend);
+    m_bend->setCurrentIndex(o.phcFdtdCavity ? 2 : o.phcFdtdBend ? 1 : 0);
+    const bool bend = o.phcFdtdBend && !o.phcFdtdCavity;
+    m_read->setVisible(bend);
+    m_readQ->setVisible(o.phcFdtdCavity);
+    m_corner->setVisible(bend);
+    m_length->setEnabled(!o.phcFdtdCavity);
     m_cornerR->setValue(o.phcFdtdCornerR);
     m_cornerShift->setValue(o.phcFdtdCornerShift);
-    QStringList lines{ I18n::tr("phx_note_flat") };
-    if (o.phcFdtdSlab) lines << I18n::tr("phx_note_slab");
-    if (o.phcFdtdBend) lines << I18n::tr("phx_note_bend");
+    QStringList lines{ o.phcFdtdCavity ? I18n::tr("phx_note_cavity").arg(o.phcDefectR) : I18n::tr("phx_note_flat") };
+    if (o.phcFdtdSlab && !o.phcFdtdCavity) lines << I18n::tr("phx_note_slab");
+    if (bend) lines << I18n::tr("phx_note_bend");
     m_note->setText(lines.join('\n'));
     OpticalOpts plain = o;
     plain.phcFdtdCornerR = plain.phcFdtdCornerShift = 0.0;
@@ -490,6 +522,60 @@ void PhcFdtdPanel::readBend()
     say(lines.join('\n'));
 }
 
+void PhcFdtdPanel::readCavity()
+{
+    if (m_commit) m_commit();
+    m_plot->hide();
+    m_shape = shapeOf(m_p->optical());
+    const auto say = [this](const QString &text) {
+        m_bendNote->setText(text);
+        m_bendNote->show();
+    };
+    if (!H5Reader::available()) return say(I18n::tr("phx_q_nohdf"));
+    if (!matchesPhcScene(*m_p, phcScene(m_p->optical()))) return say(I18n::tr("phx_f_shape"));
+    const QFileInfo file(QDir(Runner::resolveWorkingDir(m_p, RunConfig{})).filePath(QStringLiteral("time_series_data.h5")));
+    if (!file.exists()) return say(I18n::tr("phx_f_none"));
+    const QString path = file.filePath();
+    const auto get = [&path](const char *name) {
+        QVector<double> v;
+        QVector<qlonglong> dims;
+        if (!H5Reader::isHdf5(path) || !H5Reader::readAll(path, QStringLiteral("/metadata/") + QLatin1String(name), v, dims)) v.clear();
+        return v;
+    };
+    const GeneralOpts &g = m_p->general();
+    const auto same = [](double x, double y) { return std::fabs(x - y) <= 1e-4 * std::fabs(y); };
+    const int points = int(m_p->probes().size());
+    const QVector<double> n = get("NPoint"), f = get("Freq1"), dt = get("Dt"), steps = get("Ntime");
+    QVector<double> v;
+    if (n.size() == 1 && n[0] == points && f.size() == g.f1div + 1 && same(f.first(), g.f1min) && same(f.last(), g.f1max) && dt.size() == 1 && dt[0] > 0.0 && steps.size() == 1)
+        v = get("VPoint");
+    const qsizetype length = v.size() / std::max(1, points);
+    if (v.isEmpty() || length * points != v.size() || length != qsizetype(g.maxiter) + 1) return say(I18n::tr("phx_f_other").arg(file.fileName()));
+    // 途中で止まった計算では、残りは 0 のまま
+    const qsizetype used = std::clamp(qsizetype(steps[0]), qsizetype(0), length);
+    std::vector<std::vector<double>> wave;
+    for (int i = 0; i < points; ++i) wave.emplace_back(v.begin() + i * length, v.begin() + i * length + used);
+    // 波源のパルス (a/c の 7 倍ほど) が終わり、ギャップの外の光が逃げるのを待ってから使う
+    const double c0 = 2.99792458e8;
+    const std::vector<optics::RingMode> modes = optics::ringdown(wave, dt[0], g.f1min, g.f1max, 30.0 * m_p->optical().phcA_nm * 1e-9 / c0);
+    if (modes.empty()) return say(I18n::tr("phx_q_none"));
+    QStringList lines{ I18n::tr("phx_q_head").arg(QLocale().toString(file.lastModified(), QLocale::ShortFormat)) };
+    bool pair = false, least = false;
+    for (size_t i = modes.size(); i-- > 0;) {            // 波長の昇順
+        const optics::RingMode &m = modes[i];
+        const auto bound = [&m](const QString &x) { return m.atLeast ? I18n::tr("phx_q_least").arg(x) : x; };
+        lines << I18n::tr("phx_q_row").arg(QString::number(c0 / m.freq * 1e9, 'f', 1), bound(QLocale().toString(m.q < 1000.0 ? std::round(m.q) : 10.0 * std::round(0.1 * m.q), 'f', 0)),
+                                           bound(QString::number(m.q / (2.0 * 3.14159265358979323846 * m.freq) * 1e12, 'g', 3)), QString::number(100.0 * m.amplitude, 'f', 0));
+        least = least || m.atLeast;
+        pair = pair || (i > 0 && m.freq - modes[i - 1].freq < 0.01 * m.freq);
+    }
+    lines << I18n::tr("phx_q_note");
+    if (pair) lines << I18n::tr("phx_q_pair");
+    if (least) lines << I18n::tr("phx_q_least_note");
+    if (QFileInfo(m_p->filePath()).lastModified() > file.lastModified()) lines << I18n::tr("phx_f_old");
+    say(lines.join('\n'));
+}
+
 void PhcFdtdPanel::build(bool ask)
 {
     using Error = PhcScene::Error;
@@ -511,7 +597,7 @@ void PhcFdtdPanel::build(bool ask)
     emit m_p->changed();
     const auto nm = [](double f) { return QString::number(2.99792458e17 / f, 'f', 1); };
     QStringList lines{ I18n::tr("phx_done").arg(s.circles).arg(QLocale().toString(s.cells())).arg(s.steps).arg(nm(s.fHi), nm(s.fLo)),
-                       I18n::tr(o.phcFdtdBend ? "phx_bend_next" : "phx_probes"), I18n::tr(o.phcFdtdSlab ? "phx_approx" : "phx_stair") };
+                       I18n::tr(o.phcFdtdCavity ? "phx_cavity_next" : o.phcFdtdBend ? "phx_bend_next" : "phx_probes"), I18n::tr(o.phcFdtdSlab ? "phx_approx" : "phx_stair") };
     if (s.cells() > 2000000) lines << I18n::tr("phx_heavy");
     say(lines.join('\n'));
 }

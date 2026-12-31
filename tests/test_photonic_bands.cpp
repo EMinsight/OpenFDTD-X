@@ -6,6 +6,7 @@
 #include "io/Touchstone.h"
 #include "kernel/SweepRunner.h"
 #include "optics/PhotonicBands.h"
+#include "optics/Ringdown.h"
 #include "tabs/OpticalTab.h"
 #include "tabs/PhcBandPanel.h"
 #include "tabs/PhcDefectPanel.h"
@@ -31,6 +32,9 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#ifdef OFD_USE_HDF5
+#include <hdf5.h>
+#endif
 
 using namespace ofd;
 using namespace ofd::optics;
@@ -690,6 +694,125 @@ int main(int argc, char **argv)
         check(note->text() == I18n::tr("phx_f_shape"), "bend panel: objects built from other settings are noticed");
     }
 
+    {   // 減衰する波から周波数と Q 値
+        const double pi = std::acos(-1.0), dt = 0.02;
+        struct Wave { double f, q, a, b; };                    // a, b = 2 つの観測点での振幅
+        const auto signal = [&](const std::vector<Wave> &w, int n) {
+            std::vector<std::vector<double>> v(2, std::vector<double>(size_t(n)));
+            for (int i = 0; i < n; ++i)
+                for (const Wave &x : w) {
+                    const double t = i * dt, u = std::exp(-pi * x.f * t / x.q) * std::cos(2.0 * pi * x.f * t + 0.3);
+                    v[0][size_t(i)] += x.a * u;
+                    v[1][size_t(i)] += x.b * u;
+                }
+            return v;
+        };
+        // 縮退がわずかに分かれた 2 つ、弱いもの、帯域の外の強いもの
+        const std::vector<Wave> w{ { 0.2416, 105, 1.0, 0.2 }, { 0.2424, 110, -0.3, 0.8 }, { 0.265, 900, 0.2, 0.1 }, { 0.40, 60, 2.0, 1.0 } };
+        const std::vector<RingMode> m = ringdown(signal(w, 20000), dt, 0.21, 0.28, 30.0);
+        bool ok = m.size() == 3;
+        for (size_t i = 0; ok && i < 3; ++i) ok = near(m[i].freq, w[i].f, 1e-5) && near(m[i].q, w[i].q, 0.01) && !m[i].atLeast;
+        check(ok, "ringdown: three resonances, two of them 0.3 % apart");
+        if (!ok) for (const RingMode &x : m) std::printf("  f %.5f Q %.1f a %.3f\n", x.freq, x.q, x.amplitude);
+        const std::vector<RingMode> edge = ringdown(signal({ { 0.245, 500, 1.0, 1.0 }, { 0.278, 1e5, 0.5, 0.5 } }, 20000), dt, 0.21, 0.28, 0.0);
+        check(edge.size() == 2 && near(edge[1].amplitude, 0.5, 0.02) && edge[1].atLeast && edge[1].q < 1e5 && near(edge[0].q, 500, 0.01), "ringdown: strength near the band edge, and a lower bound for a wave that hardly decays");
+        check(ringdown(signal({}, 20000), dt, 0.21, 0.28, 30.0).empty() && ringdown(signal(w, 2000), dt, 0.21, 0.28, 30.0).empty()
+              && ringdown({}, dt, 0.21, 0.28, 0.0).empty(), "ringdown: nothing to read");
+    }
+
+    {   // 共振器: 形状と、Q 値の読み取り
+        const double a = 430e-9, pi = std::acos(-1.0);
+        const auto count = [](const PhcScene &s, double x, double y) {
+            return std::count_if(s.units.begin(), s.units.end(), [&](const Geometry &g) {
+                return g.shape == 13 && std::fabs(0.5 * (g.g[0] + g.g[1]) - x) < 1e-12 && std::fabs(0.5 * (g.g[2] + g.g[3]) - y) < 1e-12; });
+        };
+        OpticalOpts o;
+        o.phcFdtdCavity = true;
+        o.phcFdtdBend = true;                                  // 共振器が優先
+        o.phcFdtdRows = 3;
+        PhcScene s = phcScene(o);
+        const double row = std::sqrt(0.75);
+        check(s.error == PhcScene::Error::None && s.circles == 36 && s.ringing && s.probes.size() == 2 && !count(s, 0, 0) && count(s, 3 * a, 0) == 1 && count(s, 1.5 * a, 3 * row * a) == 1 && !count(s, 2.5 * a, 3 * row * a)
+              && count(s, -0.5 * a, -row * a) == 1, "cavity: three hexagonal rings around a missing hole");
+        const double edge = 3 * a + o.phcRoverA * a;
+        check(s.mesh[0].max() > edge + 0.9 * a && s.mesh[1].max() > 3 * row * a + 0.9 * a && near(s.mesh[0].max(), -s.mesh[0].min(), 1e-12) && s.mesh[2].totalCells() == 1, "cavity: open space around the crystal");
+        o.phcDefectR = 0.2;
+        o.phcLattice = 1;
+        o.phcNCircle = 3.0;
+        o.phcNBack = 1.0;
+        o.phcRoverA = 0.18;
+        o.phcSlabPol = 1;
+        s = phcScene(o);
+        check(s.error == PhcScene::Error::None && s.circles == 49 && count(s, 0, 0) == 1 && count(s, 3 * a, -3 * a) == 1, "cavity: a square lattice with a changed centre");
+        const auto error = [](auto change) { OpticalOpts q; q.phcFdtdCavity = true; change(q); return phcScene(q).error; };
+        using E = PhcScene::Error;
+        check(error([](OpticalOpts &q) { q.phcFdtdSlab = true; }) == E::CavitySlab && error([](OpticalOpts &q) { q.phcDefectR = q.phcRoverA; }) == E::Same
+              && error([](OpticalOpts &q) { q.phcDefectR = 0.6; }) == E::Overlap && error([](OpticalOpts &q) { q.phcLineW = 0.3; }) == E::None, "cavity: refused where it cannot be built");
+
+        QTemporaryDir dir;
+        Project p;
+        PhcFdtdPanel panel(&p);
+        auto *read = panel.findChild<QPushButton *>("phxCavityRead");
+        auto *note = panel.findChild<QLabel *>("phxBendNote");
+        check(read->isHidden(), "cavity panel: nothing to read for a waveguide");
+        auto *shape = panel.findChild<QComboBox *>("phxBend");
+        shape->setCurrentIndex(1);
+        shape->setCurrentIndex(2);
+        check(p.optical().phcFdtdCavity && !p.optical().phcFdtdBend && !read->isHidden() && panel.findChild<QPushButton *>("phxBendRead")->isHidden() && !panel.findChild<QSpinBox *>("phxLength")->isEnabled(), "cavity panel: the cavity is chosen");
+        panel.build(false);
+        check(p.save(dir.filePath("m.ofd")) && p.general().converg < 1e-10, "cavity panel: the model is built");
+        Project again;
+        check(again.load(dir.filePath("m.ofd")) && matchesPhcScene(again, phcScene(p.optical())), "cavity panel: the model survives save and load");
+#ifndef OFD_USE_HDF5
+        read->click();
+        check(note->text() == I18n::tr("phx_q_nohdf"), "cavity panel: a build without HDF5 says so");
+#else
+        read->click();
+        check(note->text() == I18n::tr("phx_f_none"), "cavity panel: no result yet");
+        const auto write = [&](int points, int used) {
+            const GeneralOpts &g = p.general();
+            const int n = g.maxiter + 1;
+            const double dt = a / 2.99792458e8 / 40.0, f = 0.5 * (g.f1min + g.f1max);
+            std::vector<double> v(size_t(points) * size_t(n)), freq;
+            for (int i = 0; i < points; ++i)
+                for (int k = 0; k < used; ++k) v[size_t(i) * size_t(n) + size_t(k)] = std::exp(-pi * f * k * dt / 250.0) * std::sin(2.0 * pi * f * k * dt);
+            for (int k = 0; k <= g.f1div; ++k) freq.push_back(g.f1min + (g.f1max - g.f1min) * k / g.f1div);
+            const hid_t file = H5Fcreate(dir.filePath("time_series_data.h5").toLocal8Bit().constData(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+            const hid_t group = H5Gcreate2(file, "metadata", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            const auto put = [&](const char *name, const std::vector<double> &x) {
+                const hsize_t size = x.size();
+                const hid_t space = x.size() == 1 ? H5Screate(H5S_SCALAR) : H5Screate_simple(1, &size, nullptr);
+                const hid_t set = H5Dcreate2(group, name, H5T_NATIVE_DOUBLE, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+                H5Dwrite(set, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, x.data());
+                H5Dclose(set);
+                H5Sclose(space);
+            };
+            put("NPoint", { double(points) });
+            put("Ntime", { double(used) });
+            put("Dt", { dt });
+            put("Freq1", freq);
+            put("VPoint", v);
+            H5Gclose(group);
+            H5Fclose(file);
+            return 2.99792458e17 / f;
+        };
+        const int all = p.general().maxiter;
+        const QString nm = QString::number(write(2, all), 'f', 1);
+        read->click();
+        check(note->text().contains("Q = 250") && note->text().contains(nm) && !note->text().contains(I18n::tr("phx_q_pair")), "cavity panel: wavelength and Q are reported");
+        if (!note->text().contains("Q = 250")) std::printf("  %s\n", note->text().toUtf8().constData());
+        write(2, all / 2);
+        read->click();
+        check(note->text().contains("Q = 250"), "cavity panel: a run stopped half way");
+        write(9, all);
+        read->click();
+        check(note->text() == I18n::tr("phx_f_other").arg("time_series_data.h5"), "cavity panel: a result with other points is refused");
+#endif
+        p.optical().phcDefectR = 0.1;
+        p.touch();
+        check(note->isHidden(), "cavity panel: a new radius drops the result");
+    }
+
     {   // 曲がりの角の円を探す
         OpticalOpts o;
         o.phcFdtdBend = true;
@@ -819,12 +942,13 @@ int main(int argc, char **argv)
         p.optical().phcFdtdLength = 24;
         p.optical().phcFdtdRows = 4;
         p.optical().phcFdtdBend = true;
+        p.optical().phcFdtdCavity = true;
         p.optical().phcFdtdCornerR = 0.2;
         p.optical().phcFdtdCornerShift = -0.15;
         p.optical().phcFdtdCells = 16;
         saved(p, dir.path());
         Project r;
-        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476 && r.optical().phcFdtdSlab && r.optical().phcFdtdBend && r.optical().phcFdtdCornerR == 0.2 && r.optical().phcFdtdCornerShift == -0.15 && r.optical().phcFdtdLength == 24 && r.optical().phcFdtdRows == 4 && r.optical().phcFdtdCells == 16, "indices survive save and load");
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476 && r.optical().phcFdtdSlab && r.optical().phcFdtdBend && r.optical().phcFdtdCavity && r.optical().phcFdtdCornerR == 0.2 && r.optical().phcFdtdCornerShift == -0.15 && r.optical().phcFdtdLength == 24 && r.optical().phcFdtdRows == 4 && r.optical().phcFdtdCells == 16, "indices survive save and load");
         OpticalTab tab(&p);
         check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>() && tab.findChild<PhcSlabPanel *>() && tab.findChild<PhcFdtdPanel *>(), "the panels are on the optical tab");
     }
