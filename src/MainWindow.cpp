@@ -702,7 +702,9 @@ void MainWindow::buildLeftNav(QWidget *parent)
     m_tabVocal        = new VocalAnalysisTab(P, m_pages);
     m_tabAuralization = new AuralizationTab(P, m_pages);
     m_tabSoundproof   = new SoundproofTab(P, m_pages);
-    m_tabOutdoor      = new OutdoorNoiseTab(P, m_pages);
+    auto *outdoor     = new OutdoorNoiseTab(P, m_pages);
+    m_tabOutdoor      = outdoor;
+    static_cast<SoundproofTab *>(m_tabSoundproof)->setOutdoor([outdoor] { return outdoor->received(); });
     m_tabCabin        = new CabinAcousticsTab(P, m_pages);
     m_tabUltrasound   = new UltrasoundTab(P, m_pages);
     // ── Solve ──
