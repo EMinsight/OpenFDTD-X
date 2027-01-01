@@ -73,14 +73,17 @@ static const bool s_keys = [] {
     I18n::reg("phx_q_head", "計算 %1: ギャップの中の共振", "Run at %1: resonances inside the gap");
     I18n::reg("phx_q_row", "λ = %1 nm: Q = %2、光が 1/e に減る時間 %3 ps、強さ %4 %", "λ = %1 nm: Q = %2, energy falls to 1/e in %3 ps, strength %4 %");
     I18n::reg("phx_q_least", "%1 以上", "at least %1");
-    I18n::reg("phx_q_note", "Q 値は、まわりの円を通り抜けて横へ漏れる分だけで、両側の列を増やすと上がります。実際の薄い板では上下にも漏れるので、これより低くなります。格子の細かさで 20 % ほど変わることがあります。強さは、最も強いものとの比です。波源と観測点の位置で変わります。",
-              "Q counts only light leaking sideways through the surrounding circles, so more rows raise it. A real slab also leaks up and down and has a lower Q. The mesh can change the value by about 20 %. Strength is relative to the strongest one and depends on where the source and observation points are.");
+    I18n::reg("phx_q_flat", "Q 値は、まわりの円を通り抜けて横へ漏れる分だけで、両側の列を増やすと上がります。実際の薄い板では上下にも漏れるので、これより低くなります。「厚みのある板」で作ると、上下への漏れも含む値になります。格子の細かさで 20 % ほど変わることがあります。",
+              "Q counts only light leaking sideways through the surrounding circles, so more rows raise it. A real slab also leaks up and down and has a lower Q. Build it as a slab of finite thickness to include that leakage. The mesh can change the value by about 20 %.");
+    I18n::reg("phx_q_slab", "Q 値には、横への漏れと、板の上下への漏れの両方が入っています。両側の列を増やしても上がらなくなったら、残りは上下への漏れです。格子の細かさで 30 〜 50 % 変わることがあり、両側の列が少ないほど大きく動きます。a あたりのセルは 14 以上にして、変えても値が保たれるか確かめてください。",
+              "Q includes both the light leaking sideways and the light leaking above and below the slab. When more rows no longer raise it, what remains is the leakage up and down. The mesh can change the value by 30 to 50 %, more with few rows. Use at least 14 cells per a and check that the value holds when you change it.");
+    I18n::reg("phx_q_note", "強さは、最も強いものとの比です。波源と観測点の位置で変わります。",
+              "Strength is relative to the strongest one and depends on where the source and observation points are.");
     I18n::reg("phx_q_pair", "波長がほとんど同じ 2 つは、本来は同じ波長のモードの組が、階段状の円のために分かれたものかもしれません。",
               "Two resonances at almost the same wavelength may be one degenerate pair split by the staircased circles.");
     I18n::reg("phx_q_least_note", "「以上」と付いたものは、計算した時間の中でほとんど減らなかったので、正確な値は分かりません。", "Values marked \"at least\" hardly decayed in the simulated time, so the exact value is unknown.");
     I18n::reg("phx_q_none", "ギャップの中に共振が見つかりませんでした。欠陥モードの欄で、この円の半径にモードがあるか確かめてください。", "No resonance was found inside the gap. Check in the defect-mode section that this radius has a mode.");
     I18n::reg("phx_q_nohdf", "この版は HDF5 を読めないので、Q 値を求められません。", "This build cannot read HDF5, so Q cannot be found.");
-    I18n::reg("phx_e_cavity_slab", "共振器は「高さ方向に一様」のときだけ作れます。", "A cavity can only be built for the model that is uniform in height.");
     I18n::reg("phx_note_bend", "導波路は途中で、四角格子なら 90°、三角格子なら 60° 曲がります。角の円の半径とずらす量を変えると、反射を減らせることがあります。良い値は波長と結晶によって違います。「長さ」は曲がりの前と後のそれぞれの長さです。",
               "The waveguide turns by 90° in a square lattice and by 60° in a triangular one. Changing the radius and shift of the corner circle can reduce reflection. Good values depend on the wavelength and crystal. The length applies to each side of the bend.");
     I18n::reg("phx_bend_read", "曲がりの反射と透過を読む", "Read bend reflection and transmission");
@@ -305,7 +308,6 @@ static QString errorText(PhcScene::Error error, const OpticalOpts &o)
         return I18n::tr("phg_e_width").arg(std::ceil(std::min(1.0, optics::phcMinWidth(c, o.phcLineR)) * 1e3) / 1e3, 0, 'f', 3);
     case Error::Same:       return I18n::tr("phg_e_same");
     case Error::NoSlabMode: return I18n::tr("phx_e_mode");
-    case Error::CavitySlab: return I18n::tr("phx_e_cavity_slab");
     case Error::BendSlab:   return I18n::tr("phx_e_bend_slab");
     case Error::BendWidth:  return I18n::tr("phx_e_bend_width");
     case Error::Corner:     return I18n::tr("phx_e_corner");
@@ -341,7 +343,7 @@ void PhcFdtdPanel::refresh()
     m_cornerR->setValue(o.phcFdtdCornerR);
     m_cornerShift->setValue(o.phcFdtdCornerShift);
     QStringList lines{ o.phcFdtdCavity ? I18n::tr("phx_note_cavity").arg(o.phcDefectR) : I18n::tr("phx_note_flat") };
-    if (o.phcFdtdSlab && !o.phcFdtdCavity) lines << I18n::tr("phx_note_slab");
+    if (o.phcFdtdSlab) lines << I18n::tr("phx_note_slab");
     if (bend) lines << I18n::tr("phx_note_bend");
     m_note->setText(lines.join('\n'));
     OpticalOpts plain = o;
@@ -569,7 +571,7 @@ void PhcFdtdPanel::readCavity()
         least = least || m.atLeast;
         pair = pair || (i > 0 && m.freq - modes[i - 1].freq < 0.01 * m.freq);
     }
-    lines << I18n::tr("phx_q_note");
+    lines << I18n::tr(m_p->optical().phcFdtdSlab ? "phx_q_slab" : "phx_q_flat") + ' ' + I18n::tr("phx_q_note");
     if (pair) lines << I18n::tr("phx_q_pair");
     if (least) lines << I18n::tr("phx_q_least_note");
     if (QFileInfo(m_p->filePath()).lastModified() > file.lastModified()) lines << I18n::tr("phx_f_old");
@@ -598,6 +600,6 @@ void PhcFdtdPanel::build(bool ask)
     const auto nm = [](double f) { return QString::number(2.99792458e17 / f, 'f', 1); };
     QStringList lines{ I18n::tr("phx_done").arg(s.circles).arg(QLocale().toString(s.cells())).arg(s.steps).arg(nm(s.fHi), nm(s.fLo)),
                        I18n::tr(o.phcFdtdCavity ? "phx_cavity_next" : o.phcFdtdBend ? "phx_bend_next" : "phx_probes"), I18n::tr(o.phcFdtdSlab ? "phx_approx" : "phx_stair") };
-    if (s.cells() > 2000000) lines << I18n::tr("phx_heavy");
+    if (s.cells() > 2000000 || double(s.cells()) * s.steps > 1.5e10) lines << I18n::tr("phx_heavy");
     say(lines.join('\n'));
 }

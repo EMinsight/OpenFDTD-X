@@ -48,7 +48,6 @@ PhcScene phcScene(const OpticalOpts &o)
     if (inside == outside) return fail(Error::SameIndex);
     if (!opt::isValidCrystal(c) || (cavity ? o.phcDefectR : line) > opt::phcTouchingRadius(c.lattice) * (1.0 + 1e-9)) return fail(Error::Overlap);
     if (cavity) {
-        if (slab) return fail(Error::CavitySlab);
         if (!(o.phcDefectR >= 0.0)) return s;
         if (o.phcDefectR == o.phcRoverA) return fail(Error::Same);
     } else if (w < std::min(1.0, opt::phcMinWidth(c, line)) || !(w <= 3.0)) return fail(Error::Width);
@@ -144,8 +143,9 @@ PhcScene phcScene(const OpticalOpts &o)
         s.units.push_back(g);
     };
     if (slab) {
-        if (const int id = material(o.phcSlabBottom)) add(1, id, "phx_u_bottom", -X, X, -Y, Y, -zTop, z0);
-        if (const int id = material(o.phcSlabTop)) add(1, id, "phx_u_top", -X, X, -Y, Y, z1, zTop);
+        const double x1 = s.mesh[0].min(), x2 = s.mesh[0].max(), y1 = s.mesh[1].min(), y2 = s.mesh[1].max();
+        if (const int id = material(o.phcSlabBottom)) add(1, id, "phx_u_bottom", x1, x2, y1, y2, -zTop, z0);
+        if (const int id = material(o.phcSlabTop)) add(1, id, "phx_u_top", x1, x2, y1, y2, z1, zTop);
     }
     const int back = material(outside), circle = material(inside);
     const double inset = slab ? 0.5 * a : 0.0;

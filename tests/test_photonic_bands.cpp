@@ -746,8 +746,23 @@ int main(int argc, char **argv)
         check(s.error == PhcScene::Error::None && s.circles == 49 && count(s, 0, 0) == 1 && count(s, 3 * a, -3 * a) == 1, "cavity: a square lattice with a changed centre");
         const auto error = [](auto change) { OpticalOpts q; q.phcFdtdCavity = true; change(q); return phcScene(q).error; };
         using E = PhcScene::Error;
-        check(error([](OpticalOpts &q) { q.phcFdtdSlab = true; }) == E::CavitySlab && error([](OpticalOpts &q) { q.phcDefectR = q.phcRoverA; }) == E::Same
+        check(error([](OpticalOpts &q) { q.phcFdtdSlab = true; q.phcSlabCore = 1.0; }) == E::NoSlabMode && error([](OpticalOpts &q) { q.phcDefectR = q.phcRoverA; }) == E::Same
               && error([](OpticalOpts &q) { q.phcDefectR = 0.6; }) == E::Overlap && error([](OpticalOpts &q) { q.phcLineW = 0.3; }) == E::None, "cavity: refused where it cannot be built");
+
+        OpticalOpts t;                                         // 板: ガラスの上、円は板の厚みだけ
+        t.phcFdtdCavity = t.phcFdtdSlab = true;
+        t.phcFdtdRows = 2;
+        t.phcSlabBottom = 1.444;
+        s = phcScene(t);
+        const double thick = 0.5 * t.phcSlabThick_nm * 1e-9;
+        {
+            bool ok = s.error == PhcScene::Error::None && s.circles == 18 && s.units.size() == 20 && s.mesh[2].totalCells() > 3 && s.mesh[2].max() > thick + 0.3 * a;
+            for (const Geometry &g : s.units)
+                if (g.shape == 13) ok = ok && near(g.g[4], -thick, 1e-9) && near(g.g[5], thick, 1e-9);
+            ok = ok && near(s.units[0].g[0], s.mesh[0].min(), 1e-9) && near(s.units[0].g[3], s.mesh[1].max(), 1e-9) && near(s.units[0].g[5], -thick, 1e-9)   // 下の材料は領域いっぱい
+                 && near(s.units[1].g[1], s.mesh[0].max() - 0.5 * a, 1e-9);                                                                                  // 板は端の手前まで
+            check(ok, "cavity: a slab on glass");
+        }
 
         QTemporaryDir dir;
         Project p;
@@ -801,12 +816,20 @@ int main(int argc, char **argv)
         read->click();
         check(note->text().contains("Q = 250") && note->text().contains(nm) && !note->text().contains(I18n::tr("phx_q_pair")), "cavity panel: wavelength and Q are reported");
         if (!note->text().contains("Q = 250")) std::printf("  %s\n", note->text().toUtf8().constData());
+        check(note->text().contains(I18n::tr("phx_q_flat")), "cavity panel: a uniform model has no leakage up and down");
         write(2, all / 2);
         read->click();
         check(note->text().contains("Q = 250"), "cavity panel: a run stopped half way");
         write(9, all);
         read->click();
         check(note->text() == I18n::tr("phx_f_other").arg("time_series_data.h5"), "cavity panel: a result with other points is refused");
+#endif
+#ifdef OFD_USE_HDF5
+        p.optical().phcFdtdSlab = true;
+        panel.build(false);
+        write(2, p.general().maxiter);
+        read->click();
+        check(p.general().abc == 1 && !p.general().pbcZ && note->text().contains("Q = 250") && note->text().contains(I18n::tr("phx_q_slab")), "cavity panel: Q of a slab includes the leakage up and down");
 #endif
         p.optical().phcDefectR = 0.1;
         p.touch();
