@@ -815,12 +815,14 @@ set(GUI_SOURCES
     src/tabs/SpatialRirPanel.h
     src/tabs/SourceMotionBox.h
     src/tabs/AuralRender.cpp
+    src/tabs/HeadMicBox.cpp
     src/tabs/RirPhase.cpp
     src/tabs/AbxPanel.cpp
     src/tabs/ReceivedSoundPanel.cpp
     src/tabs/MaterialAssign.cpp
     src/tabs/ImpactRatingPanel.cpp
     src/tabs/AuralRender.h
+    src/tabs/HeadMicBox.h
     src/tabs/RirPhase.h
     src/tabs/AbxPanel.h
     src/tabs/ReceivedSoundPanel.h
@@ -1033,6 +1035,7 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/ImageSource.cpp
     src/acoustics/core/SphericalHead.cpp
     src/acoustics/core/MeasuredHead.cpp
+    src/acoustics/core/HeadMicrophone.cpp
     src/acoustics/core/SpatialRir.cpp
     src/acoustics/core/MovingSource.cpp
     # スピーカーの指向性 (水平・垂直の測定値と公称の指向角)
@@ -1131,6 +1134,7 @@ if(BUILD_TESTS)
         convolution
         measured_head
         moving_source
+        head_microphone
         direct_sound
         estimator
         fft
@@ -1419,6 +1423,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.aural_mix COMMAND ofdx_test_aural_mix)
     if(UNIX)
         set_tests_properties(acoustics.aural_mix PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # ダミーヘッドのマイクで録った音にする可聴化
+    qt_add_executable(ofdx_test_head_mic tests/test_head_mic.cpp)
+    target_include_directories(ofdx_test_head_mic PRIVATE src)
+    target_link_libraries(ofdx_test_head_mic PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_head_mic PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.head_mic COMMAND ofdx_test_head_mic)
+    if(UNIX)
+        set_tests_properties(acoustics.head_mic PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

@@ -1309,6 +1309,10 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
                     m["head_turn"] = head;
                 o["motion"] = m;
             }
+            const AcousticOpts::ImageSource::Microphone &mic = s.microphone;
+            if (!(mic == AcousticOpts::ImageSource::Microphone()))
+                o["microphone"] = QJsonObject{ { "enabled", mic.on }, { "diffuse_field_flat", mic.flat }, { "source_db", mic.source_dB },
+                                               { "noise_dba", mic.noise_dBA }, { "max_db", mic.most_dB } };
             ac["image_source"] = o;
         }
         if (!(a.sourceDirectivity == AcousticOpts::SourceDirectivity())) {
@@ -2539,6 +2543,15 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.probe = qMax(0, o.value("probe").toInt(s.probe));
             s.hrtf = o.value("hrtf").toString();
             s.mixSources = o.value("mix_sources").toBool(false);
+            if (o.value("microphone").isObject()) {
+                const QJsonObject m = o["microphone"].toObject();
+                AcousticOpts::ImageSource::Microphone &t = s.microphone;
+                t.on = m.value("enabled").toBool(t.on);
+                t.flat = m.value("diffuse_field_flat").toBool(t.flat);
+                t.source_dB = qBound(-20.0, m.value("source_db").toDouble(t.source_dB), 180.0);
+                t.noise_dBA = qBound(0.0, m.value("noise_dba").toDouble(t.noise_dBA), 80.0);
+                t.most_dB = qBound(60.0, m.value("max_db").toDouble(t.most_dB), 200.0);
+            }
             if (o.value("motion").isObject()) {
                 typedef AcousticOpts::ImageSource::Motion Motion;
                 const QJsonObject m = o["motion"].toObject();
