@@ -14,7 +14,8 @@
 //            型のサイズぶん読み飛ばす。面はリストプロパティを同じ規則で三角形化
 //
 //   - 3MF  : io/Mesh3mf (ZIP の展開は io/ZipReader)。長さの単位をファイルが持つ
-//            唯一の形式なので、m へ換算して返す (inMetres)
+//            ので、m へ換算して返す (inMetres)
+//   - glTF : io/MeshGltf (.glb / .gltf)。長さは規格で m。y 上向きを z 上向きに直す
 //
 // STEP / IGES / BREP は CAD カーネルが
 // 要るので、外部ツールで OBJ に変換してからここで読む (io/CadConverter)。
@@ -49,7 +50,7 @@ struct ImportedMesh {
     // 埋まっていれば groupNames と同じ長さ
     QVector<QRgb>    groupColors;
 
-    // 頂点が m に換算済み (単位を持つ形式 = 3MF)。false なら単位は利用者が決める
+    // 頂点が m に換算済み (単位を持つ形式 = 3MF / glTF)。false なら単位は利用者が決める
     bool             inMetres = false;
     // 読み飛ばしたものなど、取り込めたが知らせるべきこと
     QStringList      notes;

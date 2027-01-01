@@ -2,7 +2,10 @@
 #include "InteropTab.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
+#include "SpatialRirPanel.h"
+#include "../io/AcousticExport.h"
 #include "../io/Touchstone.h"
+#include "../kernel/ExternalTool.h"
 #include "../widgets/SectionBox.h"
 #include "../I18n.h"
 #include "../Theme.h"
@@ -22,10 +25,12 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 using namespace ofd;
@@ -35,11 +40,10 @@ namespace {
 const bool s_i18n = [] {
     ofd::I18n::reg("iop_detect_title", "🧰 インストール済みツール検出", "🧰 Detected tools");
     ofd::I18n::reg("iop_detect_hint",
-        "起動時にローカル環境をスキャン。未検出のツール連携はファイル形式変換のみ "
-        "(相手ツールの起動・実行は不可) として動作します。",
-        "The local environment is scanned at start-up. For tools that are not "
-        "detected, only file-format conversion is available (the tool itself "
-        "cannot be launched or run).");
+        "手元に入っているツールを探します。見つかったものは、ここから起動できます。"
+        "見つからなくても、下の表のファイルの読み書きは使えます。",
+        "Looks for the tools installed on this computer. The ones found can be "
+        "started from here; the file import/export below works either way.");
     ofd::I18n::reg("iop_h_tool", "ツール", "Tool");
     ofd::I18n::reg("iop_h_kind", "種別", "Type");
     ofd::I18n::reg("iop_h_found", "検出", "Detected");
@@ -51,10 +55,11 @@ const bool s_i18n = [] {
     ofd::I18n::reg("iop_watch_ph", "監視フォルダを選択…",
                    "Choose a folder to watch…");
     ofd::I18n::reg("iop_probe_tip",
-        "PATH 上の実行ファイルと Python モジュール (importlib) で検出します。"
+        "PATH と標準のインストール先の実行ファイル、Python モジュール (importlib) で検出します。"
         "GUI 専用の商用ツールは自動検出できないため、実行体を手動設定 (📁) "
         "しない限り「未検出」表示です",
-        "Detected via executables on PATH and Python modules (importlib). "
+        "Detected via executables on PATH and in the standard install locations, and "
+        "Python modules (importlib). "
         "GUI-only commercial tools cannot be auto-detected and show "
         "\"Not found\" unless their executable is set manually (📁)");
     ofd::I18n::reg("iop_kind_oss", "OSS", "OSS");
@@ -101,7 +106,100 @@ const bool s_i18n = [] {
     ofd::I18n::reg("iop_h_what", "内容", "Contents");
     ofd::I18n::reg("iop_h_support", "対応", "Support");
     ofd::I18n::reg("iop_sup_ok", "対応", "Supported");
-    ofd::I18n::reg("iop_sup_partial", "一部対応", "Partial");
+    ofd::I18n::reg("iop_sup_other", "別のタブ", "Other tab");
+    ofd::I18n::reg("iop_sup_none", "未対応", "Not yet");
+    ofd::I18n::reg("iop_go", "→ 開く", "→ Open");
+    ofd::I18n::reg("iop_go_geometry", "形状タブを開きます。モデルを取り込んで「室にする」を押します。",
+                   "Opens the geometry tab. Import the model and turn it into the room there.");
+    ofd::I18n::reg("iop_go_acoustic",
+        "音響タブを開きます。鏡像法の欄で出力を Ambisonics にして計算し、WAV を保存します "
+        "(チャネルの順は ACN、規格化は SN3D)。",
+        "Opens the acoustics tab. In the image-source section, set the output to "
+        "Ambisonics, run it and save the WAV (ACN order, SN3D normalisation).");
+    ofd::I18n::reg("iop_why_mesh",
+        "読み手がありません。元のツールで STL か OBJ に書き出せば、形状タブで読めます",
+        "there is no reader. Export STL or OBJ from that tool and load it on the "
+        "geometry tab");
+    ofd::I18n::reg("iop_why_sofa",
+        "SOFA の書き出しはありません。Ambisonics の WAV (上の行) なら渡せます",
+        "there is no SOFA writer. The Ambisonics WAV (row above) can be used instead");
+    ofd::I18n::reg("iop_why_irtext",
+        "テキスト形式の書き出しはありません。どちらも .wav のインパルス応答を読めます",
+        "there is no text writer. Both tools read the impulse response as .wav");
+    ofd::I18n::reg("iop_why_elsewhere_3382",
+        "この画面からは実行できません (実測RIR分析タブで CSV / JSON を書き出せます)",
+        "it cannot be run from this screen (the RIR analysis tab writes CSV / JSON)");
+    ofd::I18n::reg("iop_rir_in", "RIR の取込", "Import RIR");
+    ofd::I18n::reg("iop_rir_in_tip",
+        "REW や ARTA で書き出した .wav のインパルス応答を、実測 RIR に設定します。",
+        "Uses a .wav impulse response exported from REW or ARTA as the measured RIR.");
+    ofd::I18n::reg("iop_rir_in_ok",
+        "実測 RIR に設定しました: %1\n%2 チャネル / %3 Hz / %4 秒。\n"
+        "実測RIR分析タブと可聴化タブで使えます。",
+        "Set as the measured RIR: %1\n%2 channel(s) / %3 Hz / %4 s.\n"
+        "The RIR analysis and auralization tabs can use it.");
+    ofd::I18n::reg("iop_rir_out", "RIR の書出", "Export RIR");
+    ofd::I18n::reg("iop_rir_out_tip",
+        "今の RIR を 32 bit 浮動小数点の .wav に書きます。REW では Import Impulse Response、"
+        "DAW では畳み込みリバーブで読みます。大きさは変えません。",
+        "Writes the current RIR as a 32-bit float .wav. Load it with Import Impulse "
+        "Response in REW or a convolution reverb in a DAW. The level is unchanged.");
+    ofd::I18n::reg("iop_rir_out_none",
+        "書き出す RIR がまだありません。計算するか、実測の .wav を取り込んでください。",
+        "There is no RIR to export yet. Compute one or import a measured .wav.");
+    ofd::I18n::reg("iop_room_out", "室の形の書出", "Export room shape");
+    ofd::I18n::reg("iop_room_out_tip",
+        "室と障害物の形を .obj (単位 m、Z が上) に書きます。Blender が見つかっていれば、"
+        "そのまま開けます。",
+        "Writes the room and the objects as .obj (metres, Z up). If Blender was found, "
+        "it can open the file right away.");
+    ofd::I18n::reg("iop_room_out_ok",
+        "書き出しました: %1 (室と、障害物 %2 個)\n\n"
+        "Blender で読み書きするときは、Forward を Y、Up を Z にしてください。",
+        "Written: %1 (the room and %2 object(s))\n\n"
+        "When importing or exporting in Blender, set Forward to Y and Up to Z.");
+    ofd::I18n::reg("iop_room_out_open", "\n\nBlender で開きますか。", "\n\nOpen it in Blender?");
+    ofd::I18n::reg("iop_py_out", "pyroomacoustics の台本", "pyroomacoustics script");
+    ofd::I18n::reg("iop_py_out_tip",
+        "同じ室・障害物・吸音率・音源・受音点で RIR を計算する Python の台本を書きます。"
+        "pyroomacoustics と scipy が入っていれば、続けて計算もできます。",
+        "Writes a Python script that computes the RIR for the same room, objects, "
+        "absorption, sources and receivers. With pyroomacoustics and scipy installed it can also be "
+        "run right away.");
+    ofd::I18n::reg("iop_py_out_ok",
+        "書き出しました: %1 (障害物 %2 個)\n\n台本に入らないもの: 回折、面ごとの散乱係数、"
+        "室からはみ出す障害物 (この計算では %3 個)。",
+        "Written: %1 (%2 object(s))\n\nNot in the script: diffraction, per-surface scattering "
+        "and objects that stick out of the room (%3 here).");
+    ofd::I18n::reg("iop_py_run", "\n\n続けて計算しますか。", "\n\nRun it now?");
+    ofd::I18n::reg("iop_py_busy", "pyroomacoustics で計算しています…", "Running pyroomacoustics…");
+    ofd::I18n::reg("iop_py_stop", "■ 中止", "■ Stop");
+    ofd::I18n::reg("iop_py_ng", "計算できませんでした。\n%1", "The run failed.\n%1");
+    ofd::I18n::reg("iop_py_done",
+        "計算しました。\n%1\n\n受音点 1 の RIR を、実測 RIR に設定しますか。",
+        "Done.\n%1\n\nUse the RIR of receiver 1 as the measured RIR?");
+    ofd::I18n::reg("iop_ng", "できませんでした: %1", "Failed: %1");
+    ofd::I18n::reg("iop_e_write", "%1 に書けません", "cannot write %1");
+    ofd::I18n::reg("iop_e_room", "計算領域 (メッシュ) がありません", "there is no computational domain (mesh)");
+    ofd::I18n::reg("iop_e_badroom", "三角形メッシュの室が閉じていません (形状タブで確かめてください)",
+                   "the triangle-mesh room is not closed (check the geometry tab)");
+    ofd::I18n::reg("iop_e_fill",
+        "「室の一部」の物体で形を作った室は、台本に書けません。形状タブで三角形メッシュの室に"
+        "すれば書けます",
+        "a room shaped by objects marked as part of the room cannot be written. Use a "
+        "triangle-mesh room (geometry tab) instead");
+    ofd::I18n::reg("iop_e_nosrc", "波源 (feed) がありません", "there is no feed");
+    ofd::I18n::reg("iop_e_norcv", "観測点 (point) がありません", "there is no observation point");
+    ofd::I18n::reg("iop_e_srcout", "波源 %1 が室の外にあります", "feed %1 is outside the room");
+    ofd::I18n::reg("iop_e_rcvout", "観測点 %1 が室の外にあります", "observation point %1 is outside the room");
+    ofd::I18n::reg("iop_e_dir", "波源 %1 の指向性が読めないか、向きがありません (音響ソルバ連携タブ)",
+        "the directivity of feed %1 cannot be read or has no direction (acoustic solver tab)");
+    ofd::I18n::reg("iop_e_abs", "使える吸音率がありません (ホール解析タブの吸音表)",
+                   "there is no usable absorption (table on the hall analysis tab)");
+    ofd::I18n::reg("iop_h_launch", "起動", "Launch");
+    ofd::I18n::reg("iop_launch", "▶ 起動", "▶ Launch");
+    ofd::I18n::reg("iop_launch_ng", "%1 を起動できませんでした。", "Could not start %1.");
+    ofd::I18n::reg("iop_found_at", "場所: %1", "Location: %1");
     ofd::I18n::reg("iop_do_import", "📁 取込…", "📁 Import…");
     ofd::I18n::reg("iop_do_export", "💾 書出…", "💾 Export…");
     // 行ごとの「できない理由」。実装がある機能は「どこでできるか」まで書く
@@ -156,15 +254,12 @@ const bool s_i18n = [] {
         "\nOnly the first column (S_n1) was computed in this file, so the "
         "other elements are not written as columns.");
     ofd::I18n::reg("iop_bridge_note",
-        "▸ 対応列は目標仕様です。この画面から実行できるのは Touchstone (.s*p) の"
-        "取込だけで、ほかの行はボタンのツールチップに理由を書いています (別の"
-        "タブで実装済みの書式はその場所を示します)。取込/書出は本体内蔵の"
-        "パーサ・ライタで処理し、対象ツールのインストールは不要です。",
-        "▸ The Support column shows the target spec. Only the Touchstone (.s*p) "
-        "import runs from this screen; the button tooltip of every other row "
-        "gives the reason (and points to the tab for formats implemented "
-        "elsewhere). Import/export uses built-in parsers and writers; no "
-        "installation of the target tool is required.");
+        "▸ 対応列が「対応」の行は、この画面から実行できます。「別のタブ」は実装のある"
+        "場所を、「未対応」は理由を、ボタンのツールチップに書いています。ファイルの"
+        "読み書きに、相手のツールは要りません。",
+        "▸ Rows marked Supported run from this screen. For Other tab, the button "
+        "tooltip says where the feature is; for Not yet, it gives the reason. Reading "
+        "and writing files does not need the other tool.");
 
     ofd::I18n::reg("iop_batch_title", "一括変換", "Batch conversion");
     ofd::I18n::reg("iop_watch", "監視フォルダ", "Watch folder");
@@ -210,15 +305,30 @@ QLabel *makeBadge(const QString &text, const char *kind, QWidget *parent)
     return b;
 }
 
-// 表セル内バッジ (左寄せ)
-QWidget *badgeCell(const QString &text, const char *kind)
+// 表の中のバッジ。ウィジェットを置くと、まだ画面に出ていない間の大きさで列の幅が
+// 決まって文字が切れるので、色を付けた項目にする
+QTableWidgetItem *badgeItem(const QString &text, const char *kind)
 {
-    auto *w = new QWidget;
-    auto *h = new QHBoxLayout(w);
-    h->setContentsMargins(4, 2, 4, 2);
-    h->addWidget(makeBadge(text, kind, w));
-    h->addStretch(1);
-    return w;
+    auto *it = new QTableWidgetItem(text);
+    it->setTextAlignment(Qt::AlignCenter);
+    if (qstrcmp(kind, "ok") == 0) {
+        it->setBackground(QColor("#DFF6DD")); it->setForeground(QColor("#0F7B0F"));
+    } else if (qstrcmp(kind, "warn") == 0) {
+        it->setBackground(QColor("#FFF4CE")); it->setForeground(QColor("#9D5D00"));
+    } else if (qstrcmp(kind, "acc") == 0) {
+        it->setBackground(QColor("#DEECF9")); it->setForeground(QColor("#0078D4"));
+    }
+    return it;
+}
+
+// 行の高さを今の列の幅に合わせ、表の高さを中身ちょうどにする
+void fitRows(QTableWidget *t)
+{
+    t->resizeRowsToContents();
+    int h = t->horizontalHeader()->height() + 2 * t->frameWidth();
+    for (int r = 0; r < t->rowCount(); ++r) h += t->rowHeight(r);
+    if (t->horizontalScrollBar()->maximum() > 0) h += t->horizontalScrollBar()->sizeHint().height();
+    if (t->height() != h || t->minimumHeight() != h) t->setFixedHeight(h);
 }
 
 QLabel *hintLabel(const QString &text, QWidget *parent)
@@ -230,44 +340,49 @@ QLabel *hintLabel(const QString &text, QWidget *parent)
 
 // ── mock の DATA / 検出表 / OSS表を転記 (検出列のみ実機スキャンに変更) ──────
 // 取込/書出の実処理。既定は無し (無効化 + 理由)
-enum class BridgeAction { None = 0, TouchstoneImport };
+// Go… は、実装のあるタブを開く
+enum class BridgeAction { None = 0, TouchstoneImport,
+                          RirImport, HeadImport, RirExport, RoomExport, PyroomExport,
+                          GoGeometry, GoAcoustic };
 // why: この行だけの「できない理由」(I18n キー)。nullptr なら汎用の理由。
 // **行ごとに事情が違う**ので、全部まとめて「パーサが無い」にしない
 // (実際にはパーサを持っている書式が混ざっていた)
-struct BridgeRow { const char *fmt, *tool, *what; bool ok;
+struct BridgeRow { const char *fmt, *tool, *what;
                    const char *why = nullptr;
-                   BridgeAction action = BridgeAction::None; };   // ok=false → 一部対応
+                   BridgeAction action = BridgeAction::None; };
 // exe: PATH から探す実行ファイル名の候補 (';' 区切り)。pymod: python の
 // import で探すモジュール名。どちらも nullptr のツール (GUI 専用の商用製品
 // 等) は自動検出できず常に「未検出」表示になる — モックの固定 true/false は
 // 使わない (実機と異なる「✓検出」を見せない)。
+// app / vst: 標準の置き場所で探す形 (';' 区切り。exttool::findUnder の書き方)。
 struct ToolRow   { const char *name; const char *kindKey;
-                   const char *exe;  const char *pymod; const char *alt; };
+                   const char *exe;  const char *pymod; const char *alt;
+                   const char *app = nullptr; const char *vst = nullptr; };
 struct OssRow    { const char *commercial, *oss, *role; };
 
 // EM
 const BridgeRow kEmIn[] = {
-    { ".hfss / .aedt",   "Ansys HFSS/AEDT", "形状・材料・ポート",       true  },
-    { ".cst",            "CST Studio",      "形状・境界条件",           true  },
-    { ".pre / .cfx",     "FEKO",            "形状・MoM設定",            false },
-    { ".kicad_pcb",      "KiCad",           "PCB導体層 → FDTD",    true,
+    { ".hfss / .aedt",   "Ansys HFSS/AEDT", "形状・材料・ポート" },
+    { ".cst",            "CST Studio",      "形状・境界条件" },
+    { ".pre / .cfx",     "FEKO",            "形状・MoM設定" },
+    { ".kicad_pcb",      "KiCad",           "PCB導体層 → FDTD",
       "iop_why_elsewhere_board" },
-    { "Gerber / ドリル",  "Altium/Eagle",    "PCB導体層 → FDTD",    true,
+    { "Gerber / ドリル",  "Altium/Eagle",    "PCB導体層 → FDTD",
       "iop_why_elsewhere_board" },
-    { "ODB++",           "Altium/Eagle",    "PCBスタックアップ",        true  },
-    { ".s*p Touchstone", "VNA実測/他ソルバ", "測定Sパラ (検証比較)",     true,
+    { "ODB++",           "Altium/Eagle",    "PCBスタックアップ" },
+    { ".s*p Touchstone", "VNA実測/他ソルバ", "測定Sパラ (検証比較)",
       nullptr, BridgeAction::TouchstoneImport },
 };
 const BridgeRow kEmOut[] = {
-    { ".s*p Touchstone",   "ADS / AWR / QUCS",   "Sパラメータ",              true,
+    { ".s*p Touchstone",   "ADS / AWR / QUCS",   "Sパラメータ",
       "iop_why_elsewhere_snp" },
-    { ".ffe / .ffs",       "FEKO / CST",         "遠方界パターン",           true,
+    { ".ffe / .ffs",       "FEKO / CST",         "遠方界パターン",
       "iop_why_nospec" },
-    { ".msi (MSI Planet)", "電波伝搬ツール",      "アンテナパターン",         true  },
-    { ".cir / .subckt",    "SPICE系",            "等価回路 (PEEC)",          true,
+    { ".msi (MSI Planet)", "電波伝搬ツール",      "アンテナパターン" },
+    { ".cir / .subckt",    "SPICE系",            "等価回路 (PEEC)",
       "iop_why_elsewhere_spice" },
-    { ".uan",              "Savant/EMIT",        "3D放射パターン",           false },
-    { "EMC report",        "CISPR32/FCC測定所",  "放射エミッション比較表",    true  },
+    { ".uan",              "Savant/EMIT",        "3D放射パターン" },
+    { "EMC report",        "CISPR32/FCC測定所",  "放射エミッション比較表" },
 };
 const ToolRow kEmTools[] = {
     { "ngspice",   "iop_kind_oss",  "ngspice",          nullptr, "— (内蔵)" },
@@ -285,23 +400,23 @@ const OssRow kEmOss[] = {
 
 // Optical
 const BridgeRow kOptIn[] = {
-    { ".zmx / .zar", "Zemax OpticStudio",   "レンズ系 → Lens Editor",    true  },
-    { ".agf / .xml", "Zemax/CODE V ガラス", "ガラスカタログ (取込済)",    true  },
-    { ".seq",        "CODE V",              "順次光学系",                false },
-    { ".fsp",        "Lumerical FDTD",      "形状・波源・モニター",       true  },
-    { ".py (MEEP)",  "MEEP",                "Python形状定義の解釈",       false },
-    { "GDSII/OASIS", "KLayout/SiEPIC",      "フォトニックICレイアウト",   true,
+    { ".zmx / .zar", "Zemax OpticStudio",   "レンズ系 → Lens Editor" },
+    { ".agf / .xml", "Zemax/CODE V ガラス", "ガラスカタログ (取込済)" },
+    { ".seq",        "CODE V",              "順次光学系" },
+    { ".fsp",        "Lumerical FDTD",      "形状・波源・モニター" },
+    { ".py (MEEP)",  "MEEP",                "Python形状定義の解釈" },
+    { "GDSII/OASIS", "KLayout/SiEPIC",      "フォトニックICレイアウト",
       "iop_why_elsewhere_gds" },
 };
 const BridgeRow kOptOut[] = {
-    { ".json (td.Simulation)", "tidy3d",              "クラウド解析 (専用タブ)",       true,
+    { ".json (td.Simulation)", "tidy3d",              "クラウド解析 (専用タブ)",
       "iop_why_elsewhere_tidy3d" },
-    { ".zmx",                  "Zemax OpticStudio",   "設計逆輸出 (レンズ)",           false },
-    { ".s*p / .dat",           "INTERCONNECT/Aspic",  "光Sパラ・コンパクトモデル",     true  },
-    { ".fsp",                  "Lumerical",           "相互検証用",                    false },
-    { "GDSII",                 "ファウンドリ (AMF等)", "製造テープアウト (DRC済)",      true,
+    { ".zmx",                  "Zemax OpticStudio",   "設計逆輸出 (レンズ)" },
+    { ".s*p / .dat",           "INTERCONNECT/Aspic",  "光Sパラ・コンパクトモデル" },
+    { ".fsp",                  "Lumerical",           "相互検証用" },
+    { "GDSII",                 "ファウンドリ (AMF等)", "製造テープアウト (DRC済)",
       "iop_why_elsewhere_gds" },
-    { ".mat / .npz",           "MATLAB / Python",     "場データ・スペクトル",          true  },
+    { ".mat / .npz",           "MATLAB / Python",     "場データ・スペクトル" },
 };
 const ToolRow kOptTools[] = {
     { "tidy3d client",       "iop_kind_cloud", nullptr, "tidy3d",
@@ -326,56 +441,76 @@ const OssRow kOptOss[] = {
 
 // Acoustic
 const BridgeRow kAcIn[] = {
-    { ".xhn / .frd", "AFMG EASE",              "ホールモデル・スピーカー設定", true  },
-    { ".par / .odm", "Odeon",                   "室形状・材料割当",            false },
-    { ".geo / .md9", "CATT-Acoustic",           "室形状",                      false },
-    { ".ifc",        "Revit / ArchiCAD (BIM)",  "建築モデル+材料属性",         true  },
-    { ".skp / .dae", "SketchUp",                "ホール3D形状",                true  },
-    { ".gll / .clf", "スピーカーメーカー",       "指向性 (音源タブ)",           true  },
-    { ".sofa",       "HRTF DB (可聴化タブ)",     "個人化HRTF",                  true  },
+    { ".wav (IR)",   "REW / ARTA / 測定器",     "測ったインパルス応答 → 実測RIR分析",
+      nullptr, BridgeAction::RirImport },
+    { ".glb / .obj / .stl …", "Blender / FreeCAD", "室・障害物の形 (形状タブ)",
+      nullptr, BridgeAction::GoGeometry },
+    { ".sofa",       "HRTF DB / 測った頭",      "頭の伝達関数 (鏡像法・可聴化で使う)",
+      nullptr, BridgeAction::HeadImport },
+    { ".xhn / .frd", "AFMG EASE",              "ホールモデル・スピーカー設定" },
+    { ".par / .odm", "Odeon",                   "室形状・材料割当" },
+    { ".geo / .md9", "CATT-Acoustic",           "室形状" },
+    { ".ifc",        "Revit / ArchiCAD (BIM)",  "建築モデル+材料属性", "iop_why_mesh" },
+    { ".skp / .dae", "SketchUp",                "ホール3D形状", "iop_why_mesh" },
+    { ".gll / .clf", "スピーカーメーカー",       "指向性 (音源タブ)" },
 };
 const BridgeRow kAcOut[] = {
-    { ".wav (IR)",        "REW / Smaart / DAW",   "インパルス応答 (畳込リバーブ)",         true  },
-    { ".sofa",            "SPARTA / Reaper",      "空間IR (Ambisonics/バイノーラル)",      true  },
-    { ".etx / .txt",      "EASERA / ARTA",        "実測解析ツールとの比較",                true  },
-    { ".xhn",             "AFMG EASE",            "モデル逆輸出",                          false },
-    { "ISO 3382 report",  "報告書 (PDF/HTML)",    "全指標の準拠レポート",                  true  },
+    { ".wav (IR)",        "REW / Smaart / DAW",   "インパルス応答 (比較・畳込リバーブ)",
+      nullptr, BridgeAction::RirExport },
+    { ".obj",             "Blender / FreeCAD",    "室と障害物の形 (部位は材料名)",
+      nullptr, BridgeAction::RoomExport },
+    { ".py",              "pyroomacoustics",      "同じ室の RIR を計算する台本 (相互検証)",
+      nullptr, BridgeAction::PyroomExport },
+    { ".wav (AmbiX)",     "SPARTA / Reaper",      "Ambisonics 1〜3 次の空間 IR (音響タブの鏡像法)",
+      nullptr, BridgeAction::GoAcoustic },
+    { ".sofa",            "SPARTA / Reaper",      "空間IR", "iop_why_sofa" },
+    { ".etx / .txt",      "EASERA / ARTA",        "実測解析ツールとの比較", "iop_why_irtext" },
+    { ".xhn",             "AFMG EASE",            "モデル逆輸出", "iop_why_nospec" },
+    { "ISO 3382 report",  "報告書 (CSV/JSON)",    "全指標の表", "iop_why_elsewhere_3382" },
 };
 const ToolRow kAcTools[] = {
+    { "REW",           "iop_kind_free", "roomeqwizard;rew", nullptr,
+      "— (RIR は .wav で受け渡し)",
+      "REW/roomeqwizard.exe;REW/roomeqwizard;REW/REW.app;REW.app" },
+    { "Blender",       "iop_kind_oss",  "blender", nullptr,
+      "— (室の形は .obj で受け渡し)",
+      "Blender Foundation/Blender*/blender.exe;Blender.app;blender*/blender" },
+    { "FreeCAD",       "iop_kind_oss",  "freecad;FreeCAD", nullptr,
+      "— (室の形は .obj / .stl で受け渡し)",
+      "FreeCAD*/bin/freecad.exe;FreeCAD*/bin/FreeCAD.exe;FreeCAD.app" },
+    { "pyroomacoustics", "iop_kind_oss", nullptr, "pyroomacoustics",
+      "内蔵の鏡像法・外部ソルバー (入れ方は、書き出した台本の先頭に書いてあります)" },
+    { "SPARTA (VST)",  "iop_kind_oss",  nullptr, nullptr,
+      "内蔵バイノーラルレンダラで可聴化 (Reaper などの中で使うので、ここからは起動しない)", nullptr,
+      "sparta_*;SPARTA*/sparta_*" },
     { "AFMG EASE",     "iop_kind_comm", nullptr, nullptr,
-      "内蔵幾何音響+電気音響タブで代替 / .xhn取込は可" },
+      "内蔵幾何音響+電気音響タブで代替" },
     { "Odeon",         "iop_kind_comm", nullptr, nullptr,
       "内蔵レイトレース/ISMで同等解析" },
-    { "REW",           "iop_kind_free", "roomeqwizard;rew", nullptr,
-      "— (IR検証に推奨)" },
-    { "SPARTA (VST)",  "iop_kind_oss",  nullptr, nullptr,
-      "内蔵バイノーラルレンダラで可聴化" },
     { "SketchUp",      "iop_kind_comm", nullptr, nullptr,
-      ".skpは直接パース (起動不要) / IFC・STL経由も可" },
-    { "Blender",       "iop_kind_oss",  "blender", nullptr,
-      "— (形状編集に推奨)" },
+      "SketchUp から STL で書き出して、形状タブで読む" },
 };
 const OssRow kAcOss[] = {
-    { "EASE / Odeon / CATT", "内蔵ソルバ + pyroomacoustics, RAVEN(学術)",
+    { "EASE / Odeon / CATT", "外部ソルバー (OpenAcoustics) / 鏡像法 + pyroomacoustics, RAVEN(学術)",
       "本体で完結、OSS で追検証" },
     { "EASERA / Smaart",     "REW (無償), ARTA(シェアウェア)", "実測IRの取得・比較" },
-    { "SketchUp Pro",        "Blender, FreeCAD",               "形状編集→STL/IFC取込" },
+    { "SketchUp Pro",        "Blender, FreeCAD",               "形状編集→OBJ/STL取込" },
 };
 
 // Underwater
 const BridgeRow kUwIn[] = {
-    { ".env / .bty",   "Bellhop (AT)",       "SSP・海底地形・レイ設定",       true },
-    { ".in (RAM)",     "RAM PE",             "放物線方程式入力",              true },
-    { ".nc (NetCDF)",  "WOA/CMEMS/HYCOM",    "水温・塩分格子 (海洋環境タブ)", true },
-    { ".xyz / .grd",   "GEBCO/ETOPO",        "海底地形 (海洋環境タブ)",       true },
-    { ".csv (CTD)",    "CTD観測データ",       "実測プロファイル → SSP",        true },
+    { ".env / .bty",   "Bellhop (AT)",       "SSP・海底地形・レイ設定" },
+    { ".in (RAM)",     "RAM PE",             "放物線方程式入力" },
+    { ".nc (NetCDF)",  "WOA/CMEMS/HYCOM",    "水温・塩分格子 (海洋環境タブ)" },
+    { ".xyz / .grd",   "GEBCO/ETOPO",        "海底地形 (海洋環境タブ)" },
+    { ".csv (CTD)",    "CTD観測データ",       "実測プロファイル → SSP" },
 };
 const BridgeRow kUwOut[] = {
-    { ".env",         "Bellhop / Kraken",    "解析条件の相互検証",              true },
-    { ".shd",         "AT plotshd",          "伝搬損失場",                      true },
-    { ".nc (NetCDF)", "MATLAB/Python/GIS",   "TL格子・時系列",                  true },
-    { ".wav",         "ソナー信号処理",       "受信波形 (整合フィルタ検証)",     true },
-    { ".h5",          "本体H5アニメ/外部",   "時系列場データ",                  true },
+    { ".env",         "Bellhop / Kraken",    "解析条件の相互検証" },
+    { ".shd",         "AT plotshd",          "伝搬損失場" },
+    { ".nc (NetCDF)", "MATLAB/Python/GIS",   "TL格子・時系列" },
+    { ".wav",         "ソナー信号処理",       "受信波形 (整合フィルタ検証)" },
+    { ".h5",          "本体H5アニメ/外部",   "時系列場データ" },
 };
 const ToolRow kUwTools[] = {
     // bellhopcxx は PATH に加えて $BELLHOPCUDA_HOME (と bin/) も探索する
@@ -408,14 +543,12 @@ struct ToolScanCache {
 ToolScanCache g_toolScan;
 
 // 検出対象の Python モジュール (全ドメインの ToolRow.pymod の合併)
-const char *kPyMods = "skrf meep rayoptics netCDF4 tidy3d";
+const char *kPyMods = "skrf meep rayoptics netCDF4 tidy3d pyroomacoustics";
 
 void scanPythonModules()
 {
     g_toolScan.pymods.clear();
-    const QString py = QStandardPaths::findExecutable("python3").isEmpty()
-        ? QStandardPaths::findExecutable("python")
-        : QStandardPaths::findExecutable("python3");
+    const QString py = exttool::python();
     if (py.isEmpty()) return;   // Python 自体が無い → 全モジュール未検出
     // 1 回の起動で全モジュールをまとめて確認する (起動コスト削減)
     QStringList args{ QStringLiteral("-c"),
@@ -433,11 +566,18 @@ void scanPythonModules()
     for (const QString &m : found) g_toolScan.pymods.insert(m);
 }
 
-bool exeFound(const char *candidates)
+QStringList split(const char *list)
+{
+    return QString::fromUtf8(list ? list : "").split(QLatin1Char(';'), Qt::SkipEmptyParts);
+}
+
+// 見つかった場所 (無ければ空)
+QString exeFound(const char *candidates)
 {
     for (const QString &name :
          QString::fromLatin1(candidates).split(';', Qt::SkipEmptyParts)) {
-        if (!QStandardPaths::findExecutable(name).isEmpty()) return true;
+        const QString hit = QStandardPaths::findExecutable(name);
+        if (!hit.isEmpty()) return hit;
         // bellhopcxx はカーネルと同じく $BELLHOPCUDA_HOME (直下と bin/) も見る
         if (name == QLatin1String("bellhopcxx")) {
             const QString home = qEnvironmentVariable("BELLHOPCUDA_HOME");
@@ -448,12 +588,12 @@ bool exeFound(const char *candidates)
 #ifdef Q_OS_WIN
                     full += QLatin1String(".exe");
 #endif
-                    if (QFileInfo::exists(full)) return true;
+                    if (QFileInfo::exists(full)) return full;
                 }
             }
         }
     }
-    return false;
+    return QString();
 }
 
 // ── ユーザ指定パス (手動設定) ───────────────────────────────────────────────
@@ -475,17 +615,24 @@ QString manualToolPath(const char *name)
 // 検出結果: 未検出 / 自動検出 (PATH・python) / 手動設定パス
 enum class Detect { NotFound, Auto, Manual };
 
-Detect toolDetect(const ToolRow &t)
+// where = 起動できる実行ファイル。プラグインと Python モジュールでは空
+Detect toolDetect(const ToolRow &t, QString *where = nullptr)
 {
+    const auto at = [where](const QString &path) { if (where) *where = path; };
     // ユーザが手動設定したパスを最優先 (実在すれば検出扱い)。
     // 消えている場合は無視して自動検出へフォールバックする。
     const QString mp = manualToolPath(t.name);
-    if (!mp.isEmpty() && QFileInfo(mp).isFile()) return Detect::Manual;
+    // macOS の .app はフォルダー
+    if (!mp.isEmpty() && (QFileInfo(mp).isFile() || mp.endsWith(QLatin1String(".app")))
+        && QFileInfo::exists(mp)) { at(mp); return Detect::Manual; }
     if (!g_toolScan.scanned) {
         scanPythonModules();
         g_toolScan.scanned = true;
     }
-    if (t.exe && exeFound(t.exe)) return Detect::Auto;
+    QString exe = t.exe ? exeFound(t.exe) : QString();
+    if (exe.isEmpty() && t.app) exe = exttool::findUnder(exttool::appRoots(), split(t.app));
+    if (!exe.isEmpty()) { at(exe); return Detect::Auto; }
+    if (t.vst && !exttool::findUnder(exttool::vstRoots(), split(t.vst)).isEmpty()) return Detect::Auto;
     if (t.pymod && g_toolScan.pymods.contains(QString::fromLatin1(t.pymod)))
         return Detect::Auto;
     return Detect::NotFound;
@@ -499,17 +646,21 @@ struct DomainData {
     const OssRow    *oss;     int nOss;
 };
 
+// 行数は配列から数える (手で書いていた頃、行を足しても表に出ないことがあった)
+template <int A, int B, int C, int D>
+DomainData pack(const BridgeRow (&in)[A], const BridgeRow (&out)[B],
+                const ToolRow (&tools)[C], const OssRow (&oss)[D])
+{
+    return { in, A, out, B, tools, C, oss, D };
+}
+
 DomainData dataFor(ofd::Domain d)
 {
     switch (d) {
-    case ofd::Domain::Optical:
-        return { kOptIn, 6, kOptOut, 6, kOptTools, 6, kOptOss, 3 };
-    case ofd::Domain::Acoustic:
-        return { kAcIn, 7, kAcOut, 5, kAcTools, 6, kAcOss, 3 };
-    case ofd::Domain::Underwater:
-        return { kUwIn, 5, kUwOut, 5, kUwTools, 5, kUwOss, 2 };
-    default:
-        return { kEmIn, 6, kEmOut, 6, kEmTools, 6, kEmOss, 3 };
+    case ofd::Domain::Optical:    return pack(kOptIn, kOptOut, kOptTools, kOptOss);
+    case ofd::Domain::Acoustic:   return pack(kAcIn, kAcOut, kAcTools, kAcOss);
+    case ofd::Domain::Underwater: return pack(kUwIn, kUwOut, kUwTools, kUwOss);
+    default:                      return pack(kEmIn, kEmOut, kEmTools, kEmOss);
     }
 }
 
@@ -553,17 +704,17 @@ InteropTab::InteropTab(Project *project, QWidget *parent)
     // 🧰 インストール済みツール検出 / Detected tools
     auto *sd = new SectionBox(I18n::tr("iop_detect_title"), body);
     sd->vbox()->addWidget(hintLabel(I18n::tr("iop_detect_hint"), sd));
-    m_detected = new QTableWidget(0, 4, sd);
+    m_detected = new QTableWidget(0, 5, sd);
     m_detected->setToolTip(I18n::tr("iop_probe_tip"));
     m_detected->setHorizontalHeaderLabels({ I18n::tr("iop_h_tool"),
                                             I18n::tr("iop_h_kind"),
                                             I18n::tr("iop_h_found"),
-                                            I18n::tr("iop_h_alt") });
+                                            I18n::tr("iop_h_alt"),
+                                            I18n::tr("iop_h_launch") });
     m_detected->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     m_detected->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
     m_detected->verticalHeader()->setVisible(false);
     m_detected->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_detected->setWordWrap(false);
     // 手動パス設定の対象ツールを行選択で指定する
     m_detected->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_detected->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -621,6 +772,21 @@ InteropTab::InteropTab(Project *project, QWidget *parent)
     m_bridges->verticalHeader()->setVisible(false);
     m_bridges->setEditTriggers(QAbstractItemView::NoEditTriggers);
     sb->vbox()->addWidget(m_bridges);
+    m_runBar = new QWidget(sb);
+    auto *run = new QHBoxLayout(m_runBar);
+    run->setContentsMargins(0, 0, 0, 0);
+    m_runNote = new QLabel(m_runBar);
+    run->addWidget(m_runNote);
+    auto *stop = new QPushButton(I18n::tr("iop_py_stop"), m_runBar);
+    connect(stop, &QPushButton::clicked, this, [this] {
+        if (!m_script) return;
+        m_scriptStopped = true;
+        m_script->kill();
+    });
+    run->addWidget(stop);
+    run->addStretch(1);
+    m_runBar->setVisible(false);
+    sb->vbox()->addWidget(m_runBar);
     sb->vbox()->addWidget(hintLabel(I18n::tr("iop_bridge_note"), sb));
     v->addWidget(sb);
 
@@ -685,6 +851,18 @@ InteropTab::InteropTab(Project *project, QWidget *parent)
     setWidgetResizable(true);
     setFrameShape(QFrame::NoFrame);
 
+    // 列の幅が変わったら行の高さを合わせ直す。作った直後の狭い幅で決めた高さの
+    // まま残ると、行が何倍にも伸びて見える
+    m_fit = new QTimer(this);
+    m_fit->setSingleShot(true);
+    m_fit->setInterval(0);
+    connect(m_fit, &QTimer::timeout, this, [this] {
+        for (QTableWidget *t : { m_detected, m_bridges, m_oss }) fitRows(t);
+    });
+    for (QTableWidget *t : { m_detected, m_bridges, m_oss })
+        connect(t->horizontalHeader(), &QHeaderView::sectionResized, this,
+                [this] { m_fit->start(); });
+
     // ── 接続 ──
     connect(dirGroup, &QButtonGroup::idClicked, this, [this](int id) {
         m_dir = id;
@@ -695,6 +873,15 @@ InteropTab::InteropTab(Project *project, QWidget *parent)
     refresh();
 }
 
+InteropTab::~InteropTab()
+{
+    // 計算中に閉じたら止める。終わりの知らせで、壊れかけの画面に触らせない
+    if (!m_script) return;
+    m_script->disconnect(this);
+    m_script->kill();
+    m_script->waitForFinished(1000);
+}
+
 void InteropTab::refresh()
 {
     m_updating = true;
@@ -702,6 +889,13 @@ void InteropTab::refresh()
     rebuildBridges();
     rebuildOss();
     m_updating = false;
+    m_fit->start();
+}
+
+void InteropTab::showEvent(QShowEvent *e)
+{
+    QScrollArea::showEvent(e);
+    m_fit->start();
 }
 
 // 🧰 インストール済みツール検出 (mock: domain 分岐の配列)
@@ -713,33 +907,33 @@ void InteropTab::rebuildDetected()
     for (int r = 0; r < d.nTools; ++r) {
         const ToolRow &t = d.tools[r];
         m_detected->setItem(r, 0, new QTableWidgetItem(QString::fromUtf8(t.name)));
-        m_detected->setCellWidget(r, 1,
-            badgeCell(I18n::tr(t.kindKey), kindIsFree(t.kindKey) ? "ok" : ""));
+        m_detected->setItem(r, 1, badgeItem(I18n::tr(t.kindKey), kindIsFree(t.kindKey) ? "ok" : ""));
         // 検出バッジ: 手動設定パスを最優先。ツールチップに実パスを出し、
         // 設定済みなのにファイルが消えている場合はその旨も明示する。
         const QString mp = manualToolPath(t.name);
-        QWidget *cell = nullptr;
-        switch (toolDetect(t)) {
-        case Detect::Manual:
-            cell = badgeCell(I18n::tr("iop_found_manual"), "ok");
-            cell->setToolTip(I18n::tr("iop_manual_at").arg(mp));
-            break;
-        case Detect::Auto:
-            cell = badgeCell(I18n::tr("iop_found"), "ok");
-            if (!mp.isEmpty())
-                cell->setToolTip(I18n::tr("iop_manual_missing").arg(mp));
-            break;
-        default:
-            cell = badgeCell(I18n::tr("iop_notfound"), "warn");
-            if (!mp.isEmpty())
-                cell->setToolTip(I18n::tr("iop_manual_missing").arg(mp));
-            break;
+        QString where;
+        const Detect how = toolDetect(t, &where);
+        QTableWidgetItem *cell = badgeItem(I18n::tr(how == Detect::Manual ? "iop_found_manual"
+                                                    : how == Detect::Auto ? "iop_found" : "iop_notfound"),
+                                           how == Detect::NotFound ? "warn" : "ok");
+        if (how == Detect::Manual)  cell->setToolTip(I18n::tr("iop_manual_at").arg(mp));
+        else if (!mp.isEmpty())     cell->setToolTip(I18n::tr("iop_manual_missing").arg(mp));
+        else if (!where.isEmpty())  cell->setToolTip(I18n::tr("iop_found_at").arg(where));
+        m_detected->setItem(r, 2, cell);
+        m_detected->setItem(r, 4, new QTableWidgetItem());
+        if (!where.isEmpty()) {
+            auto *go = new QPushButton(I18n::tr("iop_launch"), m_detected);
+            go->setToolTip(where);
+            const QString name = QString::fromUtf8(t.name);
+            connect(go, &QPushButton::clicked, this, [this, where, name] {
+                if (!exttool::launch(where))
+                    QMessageBox::warning(this, name, I18n::tr("iop_launch_ng").arg(name));
+            });
+            m_detected->setCellWidget(r, 4, go);
         }
-        m_detected->setCellWidget(r, 2, cell);
         m_detected->setItem(r, 3, mutedItem(QString::fromUtf8(t.alt)));
     }
-    m_detected->resizeRowsToContents();
-    m_detected->setMinimumHeight(30 * d.nTools + 38);
+    m_fit->start();
     updatePathButtons();    // 再構築で選択が消えるためボタン状態も追従させる
 }
 
@@ -820,6 +1014,176 @@ void InteropTab::importTouchstone()
     QMessageBox::information(this, I18n::tr("iop_snp_title"), msg);
 }
 
+// ── 室内音響の受け渡し ──────────────────────────────────────────────────────
+namespace {
+QString problemText(const acexport::Text &t)
+{
+    using P = acexport::Problem;
+    switch (t.problem) {
+    case P::None:            break;
+    case P::NoRoom:          return I18n::tr("iop_e_room");
+    case P::BadRoom:         return I18n::tr("iop_e_badroom");
+    case P::FilledRoom:      return I18n::tr("iop_e_fill");
+    case P::NoSource:        return I18n::tr("iop_e_nosrc");
+    case P::NoReceiver:      return I18n::tr("iop_e_norcv");
+    case P::SourceOutside:   return I18n::tr("iop_e_srcout").arg(t.number);
+    case P::ReceiverOutside: return I18n::tr("iop_e_rcvout").arg(t.number);
+    case P::NoAbsorption:    return I18n::tr("iop_e_abs");
+    case P::BadDirectivity:  return I18n::tr("iop_e_dir").arg(t.number);
+    }
+    return QString();
+}
+
+QString baseName(const Project &p)
+{
+    const QString s = QFileInfo(p.filePath()).completeBaseName();
+    return s.isEmpty() ? QStringLiteral("room") : s;
+}
+
+QString startDir(const Project &p)
+{
+    return p.filePath().isEmpty() ? QString() : QFileInfo(p.filePath()).absolutePath() + QLatin1Char('/');
+}
+} // namespace
+
+bool InteropTab::setRir(const QString &path, QString *info)
+{
+    const auto wav = QtAcousticAdapter::readWav(path);
+    if (!wav.success() || wav.value().sampleCount() == 0) {
+        if (info) *info = QString::fromStdString(wav.message());
+        return false;
+    }
+    OperaAcousticSettings &o = m_p->operaAcoustic();
+    o.enabled = true;
+    o.rirPath = path;
+    m_p->touch();
+    emit rirAssigned(path);
+    if (info) *info = I18n::tr("iop_rir_in_ok").arg(QFileInfo(path).fileName())
+        .arg(wav.value().channelCount()).arg(wav.value().sampleRateHz)
+        .arg(wav.value().durationSeconds(), 0, 'f', 2);
+    return true;
+}
+
+void InteropTab::importRir()
+{
+    const QString title = I18n::tr("iop_rir_in");
+    const QString path = QFileDialog::getOpenFileName(this, title, startDir(*m_p),
+        QStringLiteral("WAV (*.wav);;") + I18n::tr("flt_all"));
+    if (path.isEmpty()) return;
+    QString info;
+    if (setRir(path, &info)) QMessageBox::information(this, title, info);
+    else QMessageBox::warning(this, title, I18n::tr("iop_ng").arg(info));
+}
+
+void InteropTab::importHead()
+{
+    const QString file = SpatialRirPanel::askHead(this, m_p->acoustic().imageSource.hrtf);
+    if (file.isEmpty()) return;
+    m_p->acoustic().imageSource.hrtf = file;
+    m_p->touch();
+    emit navigateRequested(QStringLiteral("acoustic"));
+}
+
+bool InteropTab::saveRir(const QString &path, QString *why)
+{
+    const auto wav = QtAcousticAdapter::readWav(m_p->operaAcoustic().rirPath);
+    if (!wav.success()) { *why = QString::fromStdString(wav.message()); return false; }
+    const auto done = QtAcousticAdapter::writeWav(path, wav.value(), acoustics::WavSampleFormat::Float32);
+    if (!done.success()) *why = QString::fromStdString(done.message());
+    return done.success();
+}
+
+void InteropTab::exportRir()
+{
+    const QString title = I18n::tr("iop_rir_out"), rir = m_p->operaAcoustic().rirPath;
+    if (rir.isEmpty()) { QMessageBox::information(this, title, I18n::tr("iop_rir_out_none")); return; }
+    const QString path = QFileDialog::getSaveFileName(this, title,
+        startDir(*m_p) + QFileInfo(rir).completeBaseName() + QStringLiteral("_ir.wav"), QStringLiteral("WAV (*.wav)"));
+    if (path.isEmpty()) return;
+    QString why;
+    if (!saveRir(path, &why)) QMessageBox::warning(this, title, I18n::tr("iop_ng").arg(why));
+}
+
+void InteropTab::exportRoom()
+{
+    const QString title = I18n::tr("iop_room_out");
+    const acexport::Text t = acexport::roomObj(*m_p);
+    if (t.problem != acexport::Problem::None) {
+        QMessageBox::warning(this, title, I18n::tr("iop_ng").arg(problemText(t)));
+        return;
+    }
+    const QString path = tabhelp::saveTextFile(this, title, baseName(*m_p) + QStringLiteral("_room.obj"),
+                                               QStringLiteral("Wavefront OBJ (*.obj)"), t.text);
+    if (path.isEmpty()) return;
+    const QString note = I18n::tr("iop_room_out_ok").arg(QFileInfo(path).fileName()).arg(t.objects);
+    QString blender;
+    for (const ToolRow &tool : kAcTools)
+        if (qstrcmp(tool.name, "Blender") == 0) toolDetect(tool, &blender);
+    if (blender.isEmpty()) { QMessageBox::information(this, title, note); return; }
+    if (QMessageBox::question(this, title, note + I18n::tr("iop_room_out_open")) != QMessageBox::Yes) return;
+    if (!exttool::launch(blender, exttool::blenderOpenObj(path)))
+        QMessageBox::warning(this, title, I18n::tr("iop_launch_ng").arg(QStringLiteral("Blender")));
+}
+
+void InteropTab::exportPyroom()
+{
+    const QString title = I18n::tr("iop_py_out");
+    if (m_script) return;                       // 計算中
+    const acexport::Text t = acexport::pyroomScript(*m_p);
+    if (t.problem != acexport::Problem::None) {
+        QMessageBox::warning(this, title, I18n::tr("iop_ng").arg(problemText(t)));
+        return;
+    }
+    const QString path = tabhelp::saveTextFile(this, title, baseName(*m_p) + QStringLiteral("_pyroom.py"),
+                                               QStringLiteral("Python (*.py)"), t.text);
+    if (path.isEmpty()) return;
+    const QString note = I18n::tr("iop_py_out_ok").arg(QFileInfo(path).fileName()).arg(t.objects).arg(t.omitted);
+    if (!g_toolScan.pymods.contains(QStringLiteral("pyroomacoustics"))) {
+        QMessageBox::information(this, title, note);
+        return;
+    }
+    if (QMessageBox::question(this, title, note + I18n::tr("iop_py_run")) == QMessageBox::Yes)
+        runScript(path);
+}
+
+void InteropTab::runScript(const QString &path)
+{
+    const QString title = I18n::tr("iop_py_out");
+    m_script = new QProcess(this);
+    m_script->setProcessChannelMode(QProcess::MergedChannels);
+    m_script->setWorkingDirectory(QFileInfo(path).absolutePath());
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+    m_script->setProcessEnvironment(env);
+    m_runNote->setText(I18n::tr("iop_py_busy"));
+    m_runBar->setVisible(true);
+    const auto end = [this, title, path](bool ok) {
+        if (!m_script) return;
+        const QString log = QString::fromUtf8(m_script->readAllStandardOutput()).trimmed();
+        const bool stopped = m_scriptStopped;
+        const QString why = log.isEmpty() ? m_script->errorString() : log.right(1500);
+        m_script->deleteLater();
+        m_script = nullptr;
+        m_scriptStopped = false;
+        m_runBar->setVisible(false);
+        if (stopped) return;
+        const QFileInfo fi(path);
+        const QString wav = fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + QStringLiteral("_R1.wav");
+        if (!ok || !QFileInfo::exists(wav)) {
+            QMessageBox::warning(this, title, I18n::tr("iop_py_ng").arg(why));
+            return;
+        }
+        if (QMessageBox::question(this, title, I18n::tr("iop_py_done").arg(why)) != QMessageBox::Yes) return;
+        QString info;
+        if (!setRir(wav, &info)) QMessageBox::warning(this, title, I18n::tr("iop_ng").arg(info));
+    };
+    connect(m_script, &QProcess::finished, this,
+            [end](int code, QProcess::ExitStatus s) { end(code == 0 && s == QProcess::NormalExit); });
+    connect(m_script, &QProcess::errorOccurred, this,
+            [end](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) end(false); });
+    m_script->start(exttool::python(), { path });
+}
+
 // 🔗 インポート / エクスポート形式 (dir トグルで rows を差し替え)
 void InteropTab::rebuildBridges()
 {
@@ -834,26 +1198,43 @@ void InteropTab::rebuildBridges()
         m_bridges->setItem(r, 0, monoItem(QString::fromUtf8(rows[r].fmt)));
         m_bridges->setItem(r, 1, new QTableWidgetItem(QString::fromUtf8(rows[r].tool)));
         m_bridges->setItem(r, 2, new QTableWidgetItem(QString::fromUtf8(rows[r].what)));
-        m_bridges->setCellWidget(r, 3,
-            rows[r].ok ? badgeCell(I18n::tr("iop_sup_ok"), "ok")
-                       : badgeCell(I18n::tr("iop_sup_partial"), "warn"));
-        auto *doBtn = new QPushButton(btn, m_bridges);
-        if (rows[r].action == BridgeAction::TouchstoneImport) {
-            // 読み手 (io/Touchstone) を持っている書式なので実際に取り込める
-            doBtn->setToolTip(I18n::tr("iop_snp_tip"));
+        const BridgeAction act = rows[r].action;
+        const bool go = act == BridgeAction::GoGeometry || act == BridgeAction::GoAcoustic;
+        const bool other = go || (rows[r].why && qstrncmp(rows[r].why, "iop_why_elsewhere", 17) == 0);
+        m_bridges->setItem(r, 3, other ? badgeItem(I18n::tr("iop_sup_other"), "acc")
+                               : act != BridgeAction::None ? badgeItem(I18n::tr("iop_sup_ok"), "ok")
+                                                           : badgeItem(I18n::tr("iop_sup_none"), "warn"));
+        m_bridges->setItem(r, 4, new QTableWidgetItem());
+        auto *doBtn = new QPushButton(go ? I18n::tr("iop_go") : btn, m_bridges);
+        const auto wire = [this, doBtn](const char *tip, void (InteropTab::*slot)()) {
+            doBtn->setToolTip(I18n::tr(tip));
+            connect(doBtn, &QPushButton::clicked, this, slot);
+        };
+        const auto open = [this, doBtn](const char *tip, const char *key) {
+            doBtn->setToolTip(I18n::tr(tip));
             connect(doBtn, &QPushButton::clicked, this,
-                    &InteropTab::importTouchstone);
-        } else {
+                    [this, key] { emit navigateRequested(QString::fromLatin1(key)); });
+        };
+        switch (act) {
+        case BridgeAction::TouchstoneImport: wire("iop_snp_tip", &InteropTab::importTouchstone); break;
+        case BridgeAction::RirImport:    wire("iop_rir_in_tip", &InteropTab::importRir); break;
+        case BridgeAction::HeadImport:   wire("srir_h_tip", &InteropTab::importHead); break;
+        case BridgeAction::RirExport:    wire("iop_rir_out_tip", &InteropTab::exportRir); break;
+        case BridgeAction::RoomExport:   wire("iop_room_out_tip", &InteropTab::exportRoom); break;
+        case BridgeAction::PyroomExport: wire("iop_py_out_tip", &InteropTab::exportPyroom); break;
+        case BridgeAction::GoGeometry:   open("iop_go_geometry", "geometry"); break;
+        case BridgeAction::GoAcoustic:   open("iop_go_acoustic", "acoustic"); break;
+        case BridgeAction::None:
             // 実処理は未実装 — 無効化して明示する (絶対規則 5)。
             // 理由は行ごとに違うので、指定があればそれを使う
             ofd::tabhelp::markNotImplemented(
                 doBtn, I18n::tr(rows[r].why ? rows[r].why
                                             : tabhelp::notimpl::kParser));
+            break;
         }
         m_bridges->setCellWidget(r, 4, doBtn);
     }
-    m_bridges->resizeRowsToContents();
-    m_bridges->setMinimumHeight(30 * n + 38);
+    m_fit->start();
 }
 
 // OSS代替スタック (mock: domain 分岐の配列)
@@ -868,6 +1249,5 @@ void InteropTab::rebuildOss()
         m_oss->setItem(r, 1, mutedItem(QString::fromUtf8(d.oss[r].oss)));
         m_oss->setItem(r, 2, mutedItem(QString::fromUtf8(d.oss[r].role)));
     }
-    m_oss->resizeRowsToContents();
-    m_oss->setMinimumHeight(30 * d.nOss + 38);
+    m_fit->start();
 }

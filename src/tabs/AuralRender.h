@@ -24,7 +24,8 @@ struct AuralRenderJob {
     // 空でなければ、dryPath と rirPath の代わりに使う。それぞれの平均の強さ (RMS) を
     // レベルに合わせ、位置ごとの RIR と畳み込んで足す。レベルが最大の音源の大きさは変えない。
     // spatial.moves があれば、道筋のある音源がそれぞれ動く (時刻はその音源が鳴り始めてから)。
-    // moves が空で spatial.path があれば、最初の 1 つだけが動く。頭の動きは、全体の始まりから数えて全部に効く
+    // moves が空で spatial.path があれば、最初の 1 つだけが動く。頭の動きは全部に効き、
+    // 時刻は最初の音源が鳴り始めてから数える
     std::vector<AuralVoice> voices;
     QString dryPath, outPath;
     QString rirPath;                      // 空なら spatial から計算する

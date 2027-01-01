@@ -44,6 +44,8 @@ private:
     int  roomRoleShown(int geometry) const;
 
 public:
+    // フォルダーにソルバーがあれば、全プロジェクト共通の既定にする。無ければ何も変えず false
+    bool useSolverDir(const QString &dir);
 
 signals:
     // 契約検証済みの rir.wav を operaAcoustic().rirPath へ書き込んだ直後に
@@ -54,6 +56,7 @@ signals:
     void rirAssigned(const QString &path);
 
 private:
+    void findSolver();         // 近くの OpenAcoustics/bin を探して設定する
     void updateResolution();   // 探索順どおりの解決結果をライブ表示
     // 実行前の入力準備: 現在のプロジェクトを作業ディレクトリへ .ofd + .ofdx
     // で書き出し、その .ofd の絶対パスを返す (失敗時は空 + err に理由)。
@@ -122,6 +125,9 @@ private:
     QCheckBox      *m_gaRadiusAuto = nullptr, *m_gaDurAuto = nullptr;
     QDoubleSpinBox *m_gaRadius = nullptr, *m_gaDur = nullptr;
     QPushButton  *m_btnRun = nullptr, *m_btnStop = nullptr;
+    QPushButton  *m_find = nullptr;        // 近くの OpenAcoustics/bin を探す
+    QLabel       *m_findNote = nullptr;    // その結果
+    QLabel       *m_pair = nullptr;        // ハイブリッドで使う 2 本
     QLabel       *m_resolved = nullptr;    // 解決されたバイナリ or 未検出
     QLabel       *m_status = nullptr;
     QProgressBar *m_progress = nullptr;

@@ -46,6 +46,7 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
     out->reference = int(loud);
     AudioBuffer sum;
     sum.sampleRateHz = job.rate;
+    std::size_t first = 0;                 // 最初の音源が鳴り始める位置
     for (std::size_t i = 0; i < n; ++i) {
         SpatialRirJob s = job.spatial;
         s.config.sampleRateHz = job.rate;
@@ -56,6 +57,7 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
         const double rest = start - double(shift);
         if (rest > 1e-6) s.sources[0].delaySeconds += rest / job.rate;
         const auto part = [&](double q) { if (progress) progress((double(i) + q) / double(n)); };
+        if (i == 0) first = shift;
         // 音源か頭が動けば 1 つの RIR で表せないので、直接鳴らす
         if (!s.moves.empty() || i > 0) {
             s.path = i < s.moves.size() ? s.moves[i].path : Trajectory();
@@ -64,8 +66,9 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
         const bool alone = !s.path;                     // 音源は止まっていて、頭だけが動く
         if (s.turn) {
             const std::function<HeadPose(double)> turn = s.turn;
-            const double late = double(shift) / job.rate;
-            if (late > 0.0) s.turn = [turn, late](double t) { return turn(t + late); };
+            // 頭は 1 つなので、時刻を最初の音源に合わせる (動きは、それが鳴り始めてから)
+            const double ahead = (double(shift) - double(first)) / job.rate;
+            if (i > 0) s.turn = [turn, ahead](double t) { return turn(std::max(t + ahead, 0.0)); };
             if (alone) {
                 const std::array<double, 3> at = { s.sources[0].pos[0], s.sources[0].pos[1], s.sources[0].pos[2] };
                 s.path = [at](double, double *p) { std::copy(at.begin(), at.end(), p); };

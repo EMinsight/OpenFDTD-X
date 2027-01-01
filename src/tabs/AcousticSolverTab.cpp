@@ -548,15 +548,49 @@ const bool s_i18n = [] {
               "Progress parsed from stdout \"progress a/b\" lines");
     I18n::reg("acs_resolved", "解決結果", "Resolved binary");
     I18n::reg("acs_resolved_none",
-        "⚠ ソルバーが見つかりません — 契約 (ADR-0007: metadata.json + rir.wav "
-        "→ metrics.json) を満たすソルバーを用意し、ツール → カーネルパス設定 "
-        "か $OFDX_ACOUSTIC_SOLVER で指定してください。それまで RIR は実測 WAV "
-        "の指定 (MeasuredRir) で分析・可聴化できます。",
-        "⚠ Solver not found — provide a solver satisfying the contract "
-        "(ADR-0007: metadata.json + rir.wav → metrics.json) and point to it "
-        "via Tools → Kernel paths or $OFDX_ACOUSTIC_SOLVER. Until then, a "
-        "measured WAV (MeasuredRir) still enables RIR analysis and "
-        "auralization.");
+        "⚠ ソルバーが見つかりません。GUI には入っていないので、OpenAcoustics の "
+        "ofdx_acoustic_fdtd と ofdx_acoustic_ga を用意して、下のボタンで場所を"
+        "教えてください。無くても、音響タブの鏡像法 (直方体の室) と、実測 WAV の"
+        "指定で RIR を使えます。",
+        "⚠ Solver not found. The GUI does not include one: get ofdx_acoustic_fdtd "
+        "and ofdx_acoustic_ga from OpenAcoustics and tell the GUI where they are "
+        "with the buttons below. Without them, the image-source method on the "
+        "acoustics tab (box rooms) and a measured WAV still give you an RIR.");
+    I18n::reg("acs_find", "🔍 自動で探す", "🔍 Find automatically");
+    I18n::reg("acs_find_tip",
+        "GUI の近くにある OpenAcoustics/bin を探します (tools/update-and-build で"
+        "作ると、その場所にできます)。見つかれば、全プロジェクト共通の既定にします。",
+        "Looks for OpenAcoustics/bin near the GUI (where tools/update-and-build "
+        "puts it). If found, it becomes the default for every project.");
+    I18n::reg("acs_folder", "📂 フォルダーを選ぶ…", "📂 Choose folder…");
+    I18n::reg("acs_folder_tip",
+        "2 本のソルバーが入ったフォルダーを選び、全プロジェクト共通の既定にします。"
+        "バックエンドに合う方が使われます。",
+        "Choose the folder that holds the two solvers and make it the default for "
+        "every project. The one that matches the backend is used.");
+    I18n::reg("acs_find_ok", "ソルバーの場所を設定しました: %1", "Solver location set: %1");
+    I18n::reg("acs_find_cleared",
+        " (このプロジェクトに書かれていた、存在しない指定 %1 は消しました)",
+        " (removed this project's own setting %1, which does not exist)");
+    I18n::reg("acs_find_own",
+        "\nこのプロジェクトには個別の指定があり、そちらが優先されます: %1",
+        "\nThis project has its own setting, which takes precedence: %1");
+    I18n::reg("acs_find_none",
+        "近くに見つかりませんでした。作るには、OpenFDTD-X のフォルダーで次を実行します "
+        "(git・CMake・C コンパイラが必要です):\n%1\n終わったら、もう一度「自動で探す」を"
+        "押してください。",
+        "Nothing found nearby. To build it, run this in the OpenFDTD-X folder (needs "
+        "git, CMake and a C compiler):\n%1\nThen press Find automatically again.");
+    I18n::reg("acs_folder_none",
+        "このフォルダー (と、その bin) に ofdx_acoustic_fdtd も ofdx_acoustic_ga も"
+        "ありません: %1",
+        "Neither ofdx_acoustic_fdtd nor ofdx_acoustic_ga is in this folder (or its "
+        "bin): %1");
+    I18n::reg("acs_pair", "低域 (FDTD): %1\n高域 (幾何音響): %2",
+              "Low band (FDTD): %1\nHigh band (geometric): %2");
+    I18n::reg("acs_pair_none", "— 見つかりません", "— not found");
+    I18n::reg("acs_pair_tip", "ハイブリッド実行で使う 2 本です。",
+              "The two solvers a hybrid run uses.");
     I18n::reg("acs_sec_resolve",
         "ソルバーの探索順 (ADR-0007 Decision 3)",
         "Solver resolution order (ADR-0007 Decision 3)");
@@ -602,14 +636,14 @@ const bool s_i18n = [] {
         "実音響ソルバーは別リポジトリ (OpenAcoustics) にある — "
         "ExternalFDTD = ofdx_acoustic_fdtd、ExternalGeometric = "
         "ofdx_acoustic_ga。GUI には同梱していないので、2 本を同じ場所に置いて "
-        "$OPENFDTD_ACOUSTICS_HOME かカーネルパスの設定でどちらか片方を"
-        "指定すれば両方解決する。CI は契約の番人としてモックソルバーで"
+        "そのフォルダー (か、どちらか片方) を上のボタン・カーネルパスの設定・"
+        "$OPENFDTD_ACOUSTICS_HOME で指定すれば両方解決する。CI は契約の番人としてモックソルバーで"
         "出力契約を検証している (docs/opera-acoustics-development-status.md §3)。",
         "The real acoustic solvers live in a separate repository "
         "(OpenAcoustics): ExternalFDTD = ofdx_acoustic_fdtd, "
         "ExternalGeometric = ofdx_acoustic_ga. Neither ships with the GUI — "
-        "put both in one directory and point $OPENFDTD_ACOUSTICS_HOME (or the "
-        "kernel-path setting) at either one; the other is found next to it. "
+        "put both in one folder and choose that folder (or either binary) with the "
+        "buttons above, the kernel-path setting or $OPENFDTD_ACOUSTICS_HOME. "
         "CI keeps validating the output contract with a mock solver.");
     I18n::reg("acs_preflight_head",
         "⚠ 入力に問題があるため実行しませんでした "
@@ -804,6 +838,38 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
     br->addWidget(btnBrowse);
     ev->addLayout(br);
 
+    // 解決結果のライブ表示 (実環境の探索結果 — サンプル値ではない)
+    auto *rr = new QHBoxLayout();
+    rr->addWidget(new QLabel(I18n::tr("acs_resolved"), m_extGroup));
+    m_resolved = new QLabel(m_extGroup);
+    m_resolved->setWordWrap(true);
+    m_resolved->setStyleSheet("font-family:monospace;");
+    rr->addWidget(m_resolved, 1);
+    ev->addLayout(rr);
+    auto *fr = new QHBoxLayout();
+    m_find = new QPushButton(I18n::tr("acs_find"), m_extGroup);
+    m_find->setToolTip(I18n::tr("acs_find_tip"));
+    connect(m_find, &QPushButton::clicked, this, [this] { findSolver(); });
+    fr->addWidget(m_find);
+    auto *folder = new QPushButton(I18n::tr("acs_folder"), m_extGroup);
+    folder->setToolTip(I18n::tr("acs_folder_tip"));
+    connect(folder, &QPushButton::clicked, this, [this] {
+        const QString dir = QFileDialog::getExistingDirectory(this, I18n::tr("acs_folder"));
+        if (!dir.isEmpty()) useSolverDir(dir);
+    });
+    fr->addWidget(folder);
+    fr->addStretch(1);
+    ev->addLayout(fr);
+    m_findNote = new QLabel(m_extGroup);
+    m_findNote->setWordWrap(true);
+    m_findNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_findNote->setVisible(false);
+    ev->addWidget(m_findNote);
+    m_pair = new QLabel(m_extGroup);
+    m_pair->setWordWrap(true);
+    m_pair->setToolTip(I18n::tr("acs_pair_tip"));
+    ev->addWidget(m_pair);
+
     auto *pr = new QHBoxLayout();
     pr->addWidget(new QLabel(I18n::tr("acs_parallel"), m_extGroup));
     pr->addWidget(new QLabel(I18n::tr("acs_threads"), m_extGroup));
@@ -964,15 +1030,6 @@ AcousticSolverTab::AcousticSolverTab(Project *project, QWidget *parent)
                                m_gaRadiusAuto, m_gaDurAuto })
             connect(cb, &QCheckBox::toggled, this, [this](bool) { apply(); });
     }
-
-    // 解決結果のライブ表示 (実環境の探索結果 — サンプル値ではない)
-    auto *rr = new QHBoxLayout();
-    rr->addWidget(new QLabel(I18n::tr("acs_resolved"), m_extGroup));
-    m_resolved = new QLabel(m_extGroup);
-    m_resolved->setWordWrap(true);
-    m_resolved->setStyleSheet("font-family:monospace;");
-    rr->addWidget(m_resolved, 1);
-    ev->addLayout(rr);
 
     auto *runRow = new QHBoxLayout();
     m_btnRun = new QPushButton(I18n::tr("acs_run"), m_extGroup);
@@ -1712,6 +1769,59 @@ void AcousticSolverTab::updateResolution()
         m_resolved->setText(path);
         m_btnRun->setEnabled(!m_runner->isRunning() && !m_hyBusy);
     }
+    const auto shown = [](AcousticBackend b) {
+        const QString bin = AcousticRunner::resolveSolverForHybrid(b);
+        return bin.isEmpty() ? I18n::tr("acs_pair_none") : bin;
+    };
+    m_pair->setText(I18n::tr("acs_pair").arg(shown(AcousticBackend::ExternalFDTD),
+                                             shown(AcousticBackend::ExternalGeometric)));
+}
+
+void AcousticSolverTab::findSolver()
+{
+    const QString dir = AcousticRunner::nearbySolverDir();
+    if (!dir.isEmpty()) { useSolverDir(dir); return; }
+#ifdef Q_OS_WIN
+    const QString how = QStringLiteral("powershell -ExecutionPolicy Bypass -File tools\\update-and-build.windows.ps1 -Repos acoustics -Clone");
+#else
+    const QString how = QStringLiteral("tools/update-and-build.sh --repos acoustics --clone");
+#endif
+    m_findNote->setText(I18n::tr("acs_find_none").arg(how));
+    m_findNote->setVisible(true);
+}
+
+bool AcousticSolverTab::useSolverDir(const QString &dir)
+{
+    m_findNote->setVisible(true);
+    // 明示の指定として解決してみて、中身を確かめてから設定する
+    bool any = false;
+    for (AcousticBackend b : { AcousticBackend::ExternalFDTD, AcousticBackend::ExternalGeometric }) {
+        AcousticRunConfig cfg;
+        cfg.backend = b;
+        cfg.executable = dir;
+        any = any || !AcousticRunner::resolveSolver(cfg).isEmpty();
+    }
+    if (!any) {
+        m_findNote->setText(I18n::tr("acs_folder_none").arg(dir));
+        return false;
+    }
+    AcousticRunner::setSolverPathSetting(dir);
+    QString note = I18n::tr("acs_find_ok").arg(dir);
+    // プロジェクト個別の指定は設定より優先される。実在しないものが残っていると
+    // 設定しても使えないままなので、消して、そう伝える
+    const QString own = m_p->operaAcoustic().solverExecutable;
+    if (!own.isEmpty()) {
+        if (QFileInfo::exists(own)) note += I18n::tr("acs_find_own").arg(own);
+        else {
+            note += I18n::tr("acs_find_cleared").arg(own);
+            m_execPath->clear();
+            apply();
+        }
+    }
+    m_findNote->setText(note);
+    updateResolution();
+    updateHybridUi();
+    return true;
 }
 
 // ── 実行 ────────────────────────────────────────────────────────────────────

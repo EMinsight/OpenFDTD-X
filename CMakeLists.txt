@@ -418,6 +418,8 @@ set(CORE_SOURCES
     src/io/ZipReader.h
     src/io/Mesh3mf.cpp
     src/io/Mesh3mf.h
+    src/io/MeshGltf.cpp
+    src/io/MeshGltf.h
     src/io/MeshImporter.cpp
     src/io/MeshImporter.h
     # STEP / IGES の変換ツール (外部プロセス) の引数・報告・探索
@@ -446,6 +448,9 @@ set(CORE_SOURCES
     # LayoutGDSTab の「FDTD へ渡す」の実体で、selftest から面積保存を検証する
     src/io/GdsGeometry.cpp
     src/io/GdsGeometry.h
+    # レイアウトの最小線幅・最小間隔 (階段にした直方体を図形にまとめて測る)
+    src/io/LayoutDrc.cpp
+    src/io/LayoutDrc.h
 
     src/kernel/Runner.cpp
     src/kernel/Runner.h
@@ -468,6 +473,8 @@ set(CORE_SOURCES
     src/kernel/FieldHeating.h
     src/io/SofaIO.cpp
     src/io/SofaIO.h
+    src/io/AcousticExport.cpp
+    src/io/AcousticExport.h
     src/kernel/SpatialRirJob.cpp
     src/kernel/SpatialRirJob.h
     src/kernel/ShieldingRun.cpp
@@ -763,6 +770,8 @@ set(GUI_SOURCES
     src/tabs/H5ViewerTab.h
     src/tabs/InteropTab.cpp
     src/tabs/InteropTab.h
+    src/kernel/ExternalTool.cpp
+    src/kernel/ExternalTool.h
     src/tabs/AntennaCharTab.cpp
     src/tabs/AntennaCharTab.h
     src/tabs/TransmissionLineTab.cpp
@@ -1363,6 +1372,38 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 外部ツール連携 (室内音響の書き出し・ツールの検出・ソルバーの場所)
+    qt_add_executable(ofdx_test_acoustic_tools tests/test_acoustic_tools.cpp)
+    target_include_directories(ofdx_test_acoustic_tools PRIVATE src)
+    target_link_libraries(ofdx_test_acoustic_tools PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_acoustic_tools PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    target_compile_definitions(ofdx_test_acoustic_tools PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    add_test(NAME acoustics.tools COMMAND ofdx_test_acoustic_tools)
+    if(UNIX)
+        set_tests_properties(acoustics.tools PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # glTF (.glb / .gltf) の取込
+    qt_add_executable(ofdx_test_gltf_import tests/test_gltf_import.cpp)
+    target_include_directories(ofdx_test_gltf_import PRIVATE src)
+    target_link_libraries(ofdx_test_gltf_import PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_gltf_import PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    target_compile_definitions(ofdx_test_gltf_import PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    add_test(NAME io.gltf_import COMMAND ofdx_test_gltf_import)
+    if(UNIX)
+        set_tests_properties(io.gltf_import PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 音源リストの音源を同時に鳴らす可聴化
     qt_add_executable(ofdx_test_aural_mix tests/test_aural_mix.cpp)
     target_include_directories(ofdx_test_aural_mix PRIVATE src)
@@ -1715,6 +1756,22 @@ if(BUILD_TESTS)
     add_test(NAME import.circuit_files COMMAND ofdx_test_circuit_files)
     if(UNIX)
         set_tests_properties(import.circuit_files PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # レイアウトの最小線幅・最小間隔 (io/LayoutDrc)
+    qt_add_executable(ofdx_test_layout_drc tests/test_layout_drc.cpp)
+    target_include_directories(ofdx_test_layout_drc PRIVATE src)
+    target_link_libraries(ofdx_test_layout_drc PRIVATE ofdx_gui)
+    target_compile_definitions(ofdx_test_layout_drc PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    set_target_properties(ofdx_test_layout_drc PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME layout.drc COMMAND ofdx_test_layout_drc)
+    if(UNIX)
+        set_tests_properties(layout.drc PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
