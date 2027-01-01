@@ -36,9 +36,9 @@ void loadStrings()
     once = true;
     I18n::reg("rcs_hint",
               "上で計算した帯域ごとの下がり方を WAV にかけて、受音側で聞こえる音を作ります。元の音との大きさの差も"
-              "そのまま残ります。使えるのは「間仕切壁」「ダクト・配管音」「設備機器囲い」「会話プライバシー」です。",
+              "そのまま残ります。使えるのは「間仕切壁」「外壁・窓」「ダクト・配管音」「設備機器囲い」「会話プライバシー」です。",
               "Applies the reduction computed above, band by band, to a WAV file to give the sound on the receiving side. "
-              "The difference in level from the original is kept. Available for the partition, the duct, the machine enclosure and speech privacy.");
+              "The difference in level from the original is kept. Available for the partition, the facade, the duct, the machine enclosure and speech privacy.");
     I18n::reg("rcs_in", "元の音 (WAV)", "Original sound (WAV)");
     I18n::reg("rcs_out", "受音側の音 (書き出す WAV)", "Received sound (WAV to write)");
     I18n::reg("rcs_browse", "選ぶ…", "Browse…");
@@ -68,10 +68,10 @@ void loadStrings()
     I18n::reg("rcs_play_out", "▶ 受音側の音", "▶ Received");
     I18n::reg("rcs_stop", "■ 止める", "■ Stop");
     I18n::reg("rcs_busy", "計算しています…", "Calculating…");
-    I18n::reg("rcs_e_drop", "この画面には帯域ごとの下がり方がありません。「間仕切壁」「ダクト・配管音」「設備機器囲い」「会話プライバシー」で、入力をそろえてください"
-              " (間仕切壁は、受音室の寸法と壁の面積も要ります)。",
-              "This page has no reduction per band. Use the partition, the duct, the machine enclosure or speech privacy with complete inputs "
-              "(the partition also needs the receiving room size and the wall area).");
+    I18n::reg("rcs_e_drop", "この画面には帯域ごとの下がり方がありません。「間仕切壁」「外壁・窓」「ダクト・配管音」「設備機器囲い」「会話プライバシー」で、入力をそろえてください"
+              " (間仕切壁は受音室の寸法と壁の面積が、外壁・窓は「周波数ごとに計算する」を入れることが要ります)。",
+              "This page has no reduction per band. Use the partition, the facade, the duct, the machine enclosure or speech privacy with complete inputs "
+              "(the partition also needs the receiving room size and the wall area; the facade needs \"Calculate per frequency band\").");
     I18n::reg("rcs_e_in", "元の音の WAV を選んでください。", "Choose the WAV of the original sound.");
     I18n::reg("rcs_e_out", "書き出す WAV の名前を入れてください。", "Enter a name for the WAV to write.");
     I18n::reg("rcs_e_same", "元の音と同じファイルには書けません。", "The original sound cannot be overwritten.");
