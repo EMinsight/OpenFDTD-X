@@ -24,5 +24,6 @@ if(BUILD_TESTING)
     add_executable(test_window test_window.cpp)
     target_link_libraries(test_window PRIVATE launcher)
     add_test(NAME launcher.window COMMAND test_window)
-    set_tests_properties(launcher.window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    # 初回の PowerShell 起動待ち (最大60秒) と全5ケースを含む全体の上限。
+    set_tests_properties(launcher.window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
 endif()

@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QLabel>
@@ -113,6 +114,8 @@ const char stub[] = R"PS(
 param([switch] $Clone, [switch] $Batch, [switch] $NoPull, [switch] $SkipTests,
       [switch] $Strict, [string] $Configs, [int] $Jobs)
 $ErrorActionPreference = 'Stop'
+[Console]::WriteLine('STUB_STARTED')
+[Console]::Out.Flush()
 $mode = Get-Content -LiteralPath "$PSScriptRoot\mode.txt" -Raw
 if (!$Clone -or !$Batch -or $SkipTests.IsPresent -eq ($mode -in 'pass','partial') -or $Configs -ne 'cpu' -or $Jobs -ne 1 -or
     $NoPull.IsPresent -ne ($mode -ne 'fail') -or $Strict.IsPresent -ne ($mode -eq 'fail')) {
@@ -169,26 +172,50 @@ int exercise(BuildWindow &window, const QDir &repo)
             return error("cannot set test mode");
         choice.close();
         QEventLoop loop;
+        QElapsedTimer elapsed;
+        QTimer deadline;
+        deadline.setSingleShot(true);
+        deadline.setTimerType(Qt::PreciseTimer);
+        qint64 startupMs = -1;
+        QString timeout;
         bool finished = false, canceled = false;
         int result = -1;
         QObject::connect(process, &BuildProcess::done, &loop, [&](int code, bool stopped) {
+            deadline.stop();
             result = code;
             canceled = stopped;
             finished = true;
             loop.quit();
         });
         QObject::connect(process, &BuildProcess::line, &loop, [&](const QString &line) {
+            // プロセス作成直後は PowerShell の初期化中。模擬スクリプトの開始で一度だけ切り替える。
+            if (line == "STUB_STARTED" && startupMs < 0 && timeout.isEmpty()) {
+                startupMs = elapsed.elapsed();
+                deadline.start(15000);
+            }
             if (mode == "cancel" && line == "READY")
                 QTimer::singleShot(0, process, &BuildProcess::cancel);
         });
-        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+        QObject::connect(&deadline, &QTimer::timeout, &loop, [&] {
+            const bool starting = startupMs < 0;
+            timeout = QString("%1: timeout during %2 after %3 ms")
+                .arg(QString::fromLatin1(mode), starting ? "PowerShell startup" : "stub execution")
+                .arg(elapsed.elapsed() - (starting ? 0 : startupMs));
+            // 中止が正常に完了してもタイムアウト自体は失敗として報告する。
+            QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+            process->cancel();
+        });
+        elapsed.start();
+        deadline.start(60000);
         run->click();
         const QString runningState = state->text();
         if (!finished && (run->isEnabled() || !process->running())) return error("run not locked");
         if (!finished) loop.exec();
+        const auto text = output->toPlainText();
+        if (!timeout.isEmpty()) return error(timeout + "\n" + text.right(1000));
+        if (startupMs < 0) return error("missing STUB_STARTED: " + text.right(1000));
         if (!finished || process->running() || !run->isEnabled() || state->text() == runningState)
             return error("window did not return to idle");
-        const auto text = output->toPlainText();
         if (!text.contains("分割した日本語の出力") || text.contains(QChar::ReplacementCharacter))
             return error("unexpected output: " + text);
         if (canceled != (mode == "cancel") || results->rowCount() != (canceled ? 0 : (mode == "ok" || mode == "pass") ? 2 : 1))
@@ -199,7 +226,9 @@ int exercise(BuildWindow &window, const QDir &repo)
         if (!canceled && (result != (mode == "fail" ? 7 : 0) ||
             results->findItems(mode == "fail" ? "configure" : "完了", Qt::MatchExactly).isEmpty()))
             return error("wrong exit code or missing final row: " + text);
-        std::printf("PASS %s: %s\n", mode.constData(), qUtf8Printable(state->text()));
+        std::printf("PASS %s: %s (startup %lld ms, execution %lld ms)\n", mode.constData(),
+                    qUtf8Printable(state->text()), startupMs, elapsed.elapsed() - startupMs);
+        std::fflush(stdout);
     }
     return 0;
 }

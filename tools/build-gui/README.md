@@ -63,6 +63,12 @@ cmake --build build-launcher
 ctest --test-dir build-launcher --output-on-failure
 ```
 
-通常のテストは一時フォルダーの模擬スクリプトを使います。実際に更新とビルドを行う場合は
+通常のテストは一時フォルダーの模擬スクリプトを使います。
+`ctest --test-dir build-launcher -V` で、各ケースの PowerShell 起動時間（`startup`）と
+模擬スクリプトの開始通知から終了までの時間（`execution`）を確認できます。
+起動待ちは最大60秒、開始通知後は最大15秒、5ケースを含む `launcher.window` 全体は最大150秒です。
+タイムアウト時は該当ケースと段階を記録し、再試行せず失敗を報告します。
+
+実際に更新とビルドを行う場合は
 `build-launcher\test_window.exe --live <OpenFDTD-Xのパス> <新規ログフォルダー>`
 で開始ボタンから結果表示まで確認できます。
