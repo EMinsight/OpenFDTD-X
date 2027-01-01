@@ -476,7 +476,9 @@ set(CORE_SOURCES
     src/kernel/FieldHeating.cpp
     src/kernel/FieldHeating.h
     src/io/SofaIO.cpp
+    src/io/ImpulseText.cpp
     src/io/SofaIO.h
+    src/io/ImpulseText.h
     src/io/AcousticExport.cpp
     src/io/AcousticExport.h
     src/kernel/SpatialRirJob.cpp

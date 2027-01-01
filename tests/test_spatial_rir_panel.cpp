@@ -1,6 +1,7 @@
 // test_spatial_rir_panel.cpp — 鏡像法の RIR の欄と、音源モデリングタブのレンダリングを動かす。
 #include "I18n.h"
 #include "acoustics/core/AirAbsorption.h"
+#include "acoustics/core/HeadMicrophone.h"
 #include "acoustics/qt/QtAcousticAdapter.h"
 #include "core/Project.h"
 #include "core/RoomAcoustics.h"
@@ -30,6 +31,7 @@
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 
 using namespace ofd;
@@ -323,6 +325,48 @@ int main(int argc, char **argv)
     const QString data = QStringLiteral(OFDX_TEST_DATA "/sofa/");
     if (H5Reader::available()) {
         q = withHead(data + "plain.sofa");
+        {
+            // ダミーヘッドのマイクの平坦化は、球ではなく、選んだファイルの頭から作る
+            QTemporaryDir d;
+            acoustics::AudioBuffer click, got[2];
+            click.sampleRateHz = 48000;
+            click.channels.assign(1, std::vector<double>(2000, 0.0));
+            click.channels[0][0] = 0.5;
+            AuralRenderJob job;
+            job.dryPath = d.filePath("click.wav");
+            check(QtAcousticAdapter::writeWav(job.dryPath, click, acoustics::WavSampleFormat::Float32).success()
+                      && prepareSpatialRir(p, &job.spatial, true) == SpatialRirStatus::Ok, "a click for the chosen head");
+            job.format = acoustics::WavSampleFormat::Float32;
+            job.mic.noise_dBA = 0;
+            bool done = true, used = false;
+            std::shared_ptr<const acoustics::MeasuredHead> chosenHead;
+            for (int i = 0; i < 2; ++i) {
+                job.mic.on = i == 1;
+                job.outPath = d.filePath(QString::number(i) + ".wav");
+                const AuralRenderResult r = renderAural(job);
+                const auto w = QtAcousticAdapter::readWav(job.outPath);
+                done = done && r.ok && w.success();
+                if (w.success()) got[i] = w.value();
+                chosenHead = r.rir.job.config.measured;
+                used = r.microphone;
+            }
+            check(done && used && chosenHead, "the microphones work with a measured head");
+            const auto fir = acoustics::diffuseFieldEqualizer(acoustics::SphericalHead(), chosenHead, 48000), ball = acoustics::diffuseFieldEqualizer(acoustics::SphericalHead(), nullptr, 48000);
+            const auto at = [](const std::vector<double> &x, double f) {
+                std::complex<double> s;
+                for (std::size_t k = 0; k < x.size(); ++k) s += x[k] * std::polar(1.0, -2 * 3.14159265358979323846 * f / 48000 * double(k));
+                return s;
+            };
+            double worst = 0, other = 0;
+            for (double f = 200; done && fir.success() && f < 14000; f *= 1.4)
+                for (int e = 0; e < 2; ++e) {
+                    const std::complex<double> g = at(got[1].channels[std::size_t(e)], f) / at(got[0].channels[std::size_t(e)], f);
+                    worst = std::max(worst, std::abs(g / at(fir.value(), f) - 1.0));
+                    other = std::max(other, std::abs(g / at(ball.value(), f) - 1.0));
+                }
+            std::printf("microphones with the chosen head: %.1e from its filter, %.1e from that of a sphere\n", worst, other);
+            check(done && worst < 1e-3 && other > 0.05, "and are equalised for that head");
+        }
         // 音源は正面から見て左。c = 向きの y 成分で、左右の差は 24c サンプル、比は (1 + c/2) / (1 − c/2)。
         // パルスの幅は 1.5 サンプルなので、頂点が標本の間に来ると最大の標本は 5 % まで低い
         const double dx = p.feeds()[0].x - p.probes()[0].x, dy = p.feeds()[0].y - p.probes()[0].y, dz = p.feeds()[0].z - p.probes()[0].z;
