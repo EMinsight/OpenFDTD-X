@@ -13,6 +13,9 @@
 #include <QColor>
 #include <QComboBox>
 #include <QFileDialog>
+#include <QDate>
+#include <QDateTime>
+#include <QDoubleSpinBox>
 #include <QFont>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -32,6 +35,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QTableWidget>
 #include <QUrl>
@@ -50,18 +55,25 @@ const bool s_i18n = [] {
     I18n::reg("oe_loc_hint",
               "緯度・経度から代表海域プロファイル (同梱の WOA 気候値近似) を"
               "選択し、Mackenzie 式で SSP を自動生成します。\n"
-              "代表プロファイルは海域ごとに 1 本で、季節変化を持ちません "
-              "(月別気候値を同梱していないため、月の選択は無効です)。\n"
-              "配置済みローカルデータセット (実ファイル) の照会は未実装です "
-              "(下の一覧は配置状態の表示のみ)。",
+              "代表プロファイルは海域ごとに 1 本で、季節変化を持ちません。\n"
+              "「データセット取得」で Argo の実測を取得すると、測点から 250 km 以内の、選んだ月の実測の平均に"
+              "替わります。水深のデータを取得すると、地形断面が実際の地形になります。",
               "Selects a representative sea-area profile (built-in WOA "
               "climatology approximation) for the latitude/longitude and "
               "generates the SSP with the Mackenzie formula.\n"
               "There is one representative profile per sea area and it has no "
-              "seasonal variation (no monthly climatology is bundled, so the "
-              "month selector is disabled).\n"
-              "Querying the staged local dataset files is not implemented "
-              "(the list below only shows staging state).");
+              "seasonal variation.\n"
+              "Once Argo measurements have been fetched with the dataset-fetch dialog, the mean of the casts within "
+              "250 km of the site in the chosen month replaces it. Fetched depth data make the section the real terrain.");
+    I18n::reg("oe_month_tip", "月で変わるのは Argo の実測を使うときだけです。測点の近くの実測を「データセット取得」で取得すると選べます。",
+              "The month only matters with Argo measurements. Fetch casts near the site with the dataset-fetch dialog to choose one.");
+    I18n::reg("oe_argo_use", "▸ Argo の実測の平均です: %1月の断面 %2 本 (%3〜%4 年、測点から 250 km 以内)。",
+              "▸ Mean of Argo measurements: %2 casts in month %1 (%3-%4, within 250 km of the site).");
+    I18n::reg("oe_argo_deep", " 実測は %1 m まで。それより下は、そこの水温と塩分のままとして音速を求めました。",
+              " Measured down to %1 m; below that, the temperature and salinity found there are kept.");
+    I18n::reg("oe_argo_nomonth", "▸ 測点の近くに Argo の実測がありますが (%1 本)、%2月のものがありません。代表プロファイルを使っています。",
+              "▸ There are Argo casts near the site (%1), but none in month %2. The representative profile is used.");
+    I18n::reg("oe_b_sst_m", "表層水温 %1°C (実測の平均)", "Surface temperature %1°C (mean of measurements)");
     I18n::reg("oe_lat", "緯度", "Latitude");
     I18n::reg("oe_lon", "経度", "Longitude");
     I18n::reg("oe_month", "月 (季節)", "Month (season)");
@@ -77,10 +89,10 @@ const bool s_i18n = [] {
     I18n::reg("oe_ds_hint",
               "データセットフォルダを走査し、実在するファイルだけを"
               "「配置済 (実サイズ)」として表示します。取得は"
-              "「データセット取得」から (公式配布ページ + フォルダへの取込)。",
+              "「データセット取得」から行います。",
               "The dataset folder is scanned and only files that actually "
               "exist are shown as staged (with their real size). Fetch via "
-              "the dataset-fetch dialog (official pages + folder import).");
+              "the dataset-fetch dialog.");
     I18n::reg("oe_col_dataset", "データセット", "Dataset");
     I18n::reg("oe_col_provider", "提供元", "Provider");
     I18n::reg("oe_col_content", "内容", "Content");
@@ -119,13 +131,10 @@ const bool s_i18n = [] {
     I18n::reg("oe_ds_fetch", "📦 データセット取得 (取込/配布ページ)",
               "📦 Fetch datasets (import / official pages)");
     I18n::reg("oe_ds_prio",
-              "▸ 実データ照会の実装方針 (将来): 実測 (JODC/Argo) > 再解析 "
-              "(CMEMS/HYCOM) > 気候値 (WOA23) の順に採用し出典を記録する。"
-              "現状は同梱の代表プロファイルのみを使用。",
-              "▸ Planned policy for real-data queries: measured (JODC/Argo) > "
-              "reanalysis (CMEMS/HYCOM) > climatology (WOA23), recording "
-              "provenance. Currently only the built-in representative "
-              "profiles are used.");
+              "▸ 計算に使うのは、水深の格子 (ETOPO・GEBCO・J-EGG500 など) と、「データセット取得」の①で取得した Argo の "
+              "CSV です。それ以外 (WOA・CMEMS・HYCOM・底質) は配置状態の表示だけで、計算には使いません。",
+              "▸ Used in the calculation: depth grids (ETOPO, GEBCO, J-EGG500 ...) and the Argo CSV fetched in section ① of "
+              "the dataset-fetch dialog. The others (WOA, CMEMS, HYCOM, sediment) are only listed, not used.");
     // query result
     I18n::reg("oe_result", "照会結果", "Query result");
     I18n::reg("oe_b_depth", "水深 %1 m", "Depth %1 m");
@@ -237,11 +246,40 @@ const bool s_i18n = [] {
     I18n::reg("oe_dl_title", "📦 データセット取得マネージャ",
               "📦 Dataset fetch manager");
     I18n::reg("oe_dl_standalone",
-              "スタンドアロン運用 (外部ネットワーク非接続前提)",
-              "Standalone operation (external network assumed disconnected)");
+              "通信するのは、取得・ダウンロードのボタンを押したときだけです。取得したデータは下のフォルダに残り、次からは通信なしで使えます。",
+              "Nothing is sent until you press a fetch or download button. Fetched data stay in the folder below and work offline afterwards.");
+    I18n::reg("oe_f_title", "① 地点を指定して取得 (おすすめ)", "① Fetch for a site (recommended)");
+    I18n::reg("oe_f_hint", "条件は、タブの測点と伝搬距離に合わせてあります。このまま「取得」を押せます。",
+              "The conditions follow the site and range of the tab. Press Fetch as is, or change them.");
+    I18n::reg("oe_f_kind", "取得するもの", "What to fetch");
+    I18n::reg("oe_f_bathy", "水深 (ETOPO 2022、NOAA)", "Depth (ETOPO 2022, NOAA)");
+    I18n::reg("oe_f_argo", "水温・塩分の実測 (Argo フロート、Ifremer)", "Measured temperature and salinity (Argo floats, Ifremer)");
+    I18n::reg("oe_f_site", "地点", "Site");
+    I18n::reg("oe_f_half", "範囲 (地点から四辺まで)", "Extent (site to each side)");
+    I18n::reg("oe_f_res", "格子の細かさ", "Grid spacing");
+    I18n::reg("oe_f_auto", "自動 (大きくなりすぎない細かさ)", "Automatic (keeps the size moderate)");
+    I18n::reg("oe_f_res_fmt", "%1 秒 (約 %2 m)", "%1 arc-seconds (about %2 m)");
+    I18n::reg("oe_f_years", "期間", "Years");
+    I18n::reg("oe_f_year_to", "年 から", "to");
+    I18n::reg("oe_f_year_end", "年 まで", " ");
+    I18n::reg("oe_f_pres", "深さの上限", "Deepest");
+    I18n::reg("oe_f_go", "⬇ 取得", "⬇ Fetch");
+    I18n::reg("oe_f_note_bathy", "%1 点 (約 %2 MB)、%3 秒間隔。「%4」として保存し、地形断面に使います。",
+              "%1 points (about %2 MB), %3 arc-seconds apart. Saved as \"%4\" and used for the section.");
+    I18n::reg("oe_f_note_argo", "「%1」として保存し、選んだ月の音速プロファイルに使います。量は測定の数で決まるので、受け取るまで分かりません "
+              "(数十 MB になることがあります)。月はタブで選ぶので、全部の月をまとめて取得します。",
+              "Saved as \"%1\" and used for the sound speed profile of the chosen month. The size depends on the number of casts and "
+              "is not known beforehand (it can be tens of MB). All months are fetched; choose the month in the tab.");
+    I18n::reg("oe_f_clip", " 範囲が日付変更線か極にかかるので、そこで切りました。", " The extent was cut at the date line or the pole.");
+    I18n::reg("oe_f_bad", "この条件では取得できません。年の順と、範囲を確かめてください。", "These conditions cannot be fetched. Check the years and the extent.");
+    I18n::reg("oe_f_none", "この範囲と年には測定がありませんでした。範囲か年を広げてください。",
+              "There are no measurements in this area and period. Widen the extent or the years.");
+    I18n::reg("oe_f_ok_bathy", " 水深の格子として読めました。", " It was read as a depth grid.");
+    I18n::reg("oe_f_ok_argo", " 断面 %1 本を読めました。", " %1 casts were read.");
+    I18n::reg("oe_f_unreadable", "受け取った内容をデータとして読めなかったので、保存しませんでした。", "What was received could not be read as data, so it was not kept.");
     I18n::reg("oe_dl_dest", "保存先: %1", "Destination: %1");
-    I18n::reg("oe_dl_s1", "① 取得済みファイルをフォルダへ取込",
-              "① Import fetched files into the folder");
+    I18n::reg("oe_dl_s1", "② 取得済みファイルをフォルダへ取込",
+              "② Import fetched files into the folder");
     I18n::reg("oe_dl_s1_hint",
               "別環境や下の配布ページで取得したデータファイル (.nc / .grd / "
               ".csv / .zip 等) をデータセットフォルダへコピーします。"
@@ -256,24 +294,25 @@ const bool s_i18n = [] {
     I18n::reg("oe_dl_s3", "③ URL から直接ダウンロード",
               "\u2462 Download directly from a URL");
     I18n::reg("oe_dl_pick", "データセット", "Dataset");
+    I18n::reg("oe_dl_pick_plan", "① の条件 (押すとそのまま保存)", "Conditions of ① (saved directly)");
     I18n::reg("oe_dl_s3_hint",
-              "データセットを選ぶと公式の配布ページの URL が入ります。"
+              "はじめは ① の条件の URL が入っています。ほかのデータセットを選ぶと公式の配布ページの URL が入ります。"
               "「探す」でそのページのデータへのリンクを一覧にします。"
               "配布ページで得た直リンクを貼り付けるとデータセットフォルダへ"
               "保存します。ファイル名は URL から決まります (既存ファイルは"
               "上書きしません)。全球グリッドは数 GB あるので回線と空き容量に"
               "注意してください。",
-              "Choosing a dataset fills in its official page; Find lists the "
+              "The field starts with the URL of section ①. Choosing another dataset fills in its official page; Find lists the "
               "data links on it. Paste a direct link obtained from a distribution page and the "
               "file is saved into the dataset folder. The name comes from the "
               "URL (an existing file is never overwritten). Global grids are "
               "several GB \u2014 mind your link and free space.");
     I18n::reg("oe_dl_s3_off",
               "このビルドは Qt6::Network 無しで構成されているため、"
-              "アプリ内ダウンロードは使えません (① の取込と ② の配布ページは"
+              "アプリ内ダウンロードは使えません (② の取込と ④ の配布ページは"
               "使えます)。",
               "This build was configured without Qt6::Network, so in-app "
-              "downloading is unavailable (\u2460 import and \u2461 pages still work).");
+              "downloading is unavailable (\u2461 import and \u2463 pages still work).");
     I18n::reg("oe_dl_go", "⬇ ダウンロード", "\u2b07 Download");
     I18n::reg("oe_dl_scan_short", "🔍", "\U0001f50d");
     I18n::reg("oe_dl_scan", "🔍 ページ内のデータを探す",
@@ -297,12 +336,12 @@ const bool s_i18n = [] {
     I18n::reg("oe_dl_scan_none",
               "%1 : データファイルへのリンクが見つかりませんでした。"
               "JavaScript で組み立てるページや検索フォーム経由の配布は"
-              "ここからは辿れません — 「②」でブラウザを開いて直リンクを"
+              "ここからは辿れません — 「④」でブラウザを開いて直リンクを"
               "取得してください。",
               "%1 : no links to data files were found. Pages that build their "
               "links with JavaScript, or distribute through a search form, "
               "cannot be followed from here \u2014 open the page in a browser "
-              "(section \u2461) and grab the direct link.");
+              "(section \u2463) and grab the direct link.");
     I18n::reg("oe_dl_scan_failed", "ページを取得できませんでした: %1",
               "Could not fetch the page: %1");
     I18n::reg("oe_dl_scan_trunc", " (先頭 %1 件のみ表示)",
@@ -322,14 +361,14 @@ const bool s_i18n = [] {
     I18n::reg("oe_dl_failed", "ダウンロードに失敗しました: %1",
               "Download failed: %1");
     I18n::reg("oe_dl_aborted", "中断しました", "Aborted");
-    I18n::reg("oe_dl_s2", "② 公式配布ページ (ブラウザで開く)",
-              "② Official distribution pages (opens in a browser)");
+    I18n::reg("oe_dl_s2", "④ 公式配布ページ (ブラウザで開く)",
+              "④ Official distribution pages (opens in a browser)");
     I18n::reg("oe_dl_s2_hint",
               "ボタンを押したときだけ既定ブラウザで公式配布ページを開きます "
-              "(ここでは通信しません)。取得したファイルは ① で取込んでください。"
+              "(ここでは通信しません)。取得したファイルは ② で取込んでください。"
               "URL が分かっていれば ③ でアプリ内から直接ダウンロードもできます。",
               "Pressing a button opens the official page in your default browser "
-              "(nothing is sent from here). Import the fetched files via ①. If "
+              "(nothing is sent from here). Import the fetched files via ②. If "
               "you know the URL, ③ downloads it directly in the app.");
     I18n::reg("oe_dl_open_page", "🌐 配布ページを開く", "🌐 Open page");
     I18n::reg("oe_col_src", "取得元", "Source");
@@ -342,21 +381,19 @@ const bool s_i18n = [] {
     I18n::reg("oe_job_hycom_sz", "~1.8GB (海域切出し)", "~1.8 GB (area subset)");
     I18n::reg("oe_job_seabed", "usSEABED 底質", "usSEABED sediment");
     I18n::reg("oe_dl_note",
-              "▸ 自動更新確認・定期通信は行いません (オフライン前提のため)。"
+              "▸ 自動更新確認・定期通信は行いません。"
               "GDEM-V は公開制限のため対象外。",
-              "▸ No automatic update checks or periodic traffic (offline by "
-              "design). GDEM-V is excluded because its distribution is "
+              "▸ No automatic update checks or periodic traffic."
+              " GDEM-V is excluded because its distribution is "
               "restricted.");
     I18n::reg("oe_close", "閉じる", "Close");
     // 照会結果の出典 (実データ照会は未実装であることの明示)
     I18n::reg("oe_src_note",
               "▸ 出典: 同梱の代表海域プロファイル (WOA 気候値を基にした近似) "
-              "と Mackenzie 音速式。ローカルデータセット (実ファイル) の照会は"
-              "未実装です。",
+              "と Mackenzie 音速式。Argo の実測を取得してあれば、その平均。水深と底質は代表値です。",
               "▸ Source: built-in representative sea-area profiles "
               "(approximation based on WOA climatology) and the Mackenzie "
-              "sound-speed formula. Querying the local dataset files is not "
-              "implemented yet.");
+              "sound-speed formula; the mean of Argo measurements once fetched. Depth and sediment are representative values.");
     I18n::reg("oe_bty_axis", "%1 km  /  最大水深 %2 m", "%1 km  /  max %2 m");
     I18n::reg("oe_track_out", "%1: 測線の大半が陸か、格子の外です",
               "%1: the track is mostly land or outside the grid");
@@ -841,7 +878,11 @@ void OeDownloadManager::startDownload()
         scanPage();
         return;
     }
-    QString name = QFileInfo(url.path()).fileName();
+    // 同じデータを置く別のサーバーに書き換えても、① の条件として扱う
+    const bool planned = !m_plan.url.isEmpty() && url.path() == m_plan.url.path()
+                         && url.query(QUrl::FullyEncoded) == m_plan.url.query(QUrl::FullyEncoded);
+    const bool argo = planned && m_fKind->currentIndex() == 1;
+    QString name = planned ? m_plan.fileName : QFileInfo(url.path()).fileName();
     if (name.isEmpty()) name = QStringLiteral("download.bin");
     const QString dir = oeDataDir();
     QDir().mkpath(dir);
@@ -863,6 +904,7 @@ void OeDownloadManager::startDownload()
                      QNetworkRequest::NoLessSafeRedirectPolicy);
     m_impl->reply = m_impl->nam.get(req);
     m_dlBtn->setEnabled(false);
+    m_fGo->setEnabled(false);
     m_abortBtn->setEnabled(true);
     m_dlProgress->setRange(0, 0);
     m_dlProgress->setValue(0);
@@ -886,7 +928,7 @@ void OeDownloadManager::startDownload()
                             .arg(QLocale().formattedDataSize(got)));
                 }
             });
-    connect(m_impl->reply, &QNetworkReply::finished, this, [this] {
+    connect(m_impl->reply, &QNetworkReply::finished, this, [this, planned, argo] {
         QNetworkReply *r = m_impl->reply;
         m_impl->reply = nullptr;
         m_impl->file.write(r->readAll());
@@ -894,16 +936,36 @@ void OeDownloadManager::startDownload()
         const bool aborted = (r->error() == QNetworkReply::OperationCanceledError);
         const bool ok = (r->error() == QNetworkReply::NoError);
         const QString errStr = r->errorString();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         r->deleteLater();
         m_dlBtn->setEnabled(true);
+        m_fGo->setEnabled(!m_plan.url.isEmpty());
         m_abortBtn->setEnabled(false);
         m_dlProgress->setRange(0, 100);
         if (!ok) {
             m_dlProgress->setValue(0);
             QFile::remove(m_impl->file.fileName());   // 途中のファイルは残さない
             m_dlResult->setText(aborted ? I18n::tr("oe_dl_aborted")
+                                 // 条件に合う測定が無いとき、ERDDAP は 404 を返す
+                                 : argo && status == 404 ? I18n::tr("oe_f_none")
                                         : I18n::tr("oe_dl_failed").arg(errStr));
             return;
+        }
+        // 取得した中身が、画面で約束したとおりに読めるかを先に確かめる
+        QString readBack;
+        if (planned) {
+            const QString part = m_impl->file.fileName();
+            BathyGrid grid;
+            const qsizetype casts = argo ? argocsv::load(part).size() : 0;
+            const bool readable = argo ? casts > 0
+                                       : BathymetryIO::readEsriGrid(part, m_plan.latMin, m_plan.latMax, m_plan.lonMin, m_plan.lonMax, grid);
+            if (!readable) {
+                QFile::remove(part);
+                m_dlProgress->setValue(0);
+                m_dlResult->setText(I18n::tr("oe_f_unreadable"));
+                return;
+            }
+            readBack = argo ? I18n::tr("oe_f_ok_argo").arg(casts) : I18n::tr("oe_f_ok_bathy");
         }
         QFile::remove(m_impl->finalPath);
         if (!QFile::rename(m_impl->file.fileName(), m_impl->finalPath)) {
@@ -916,22 +978,21 @@ void OeDownloadManager::startDownload()
             I18n::tr("oe_dl_done")
                 .arg(QFileInfo(m_impl->finalPath).fileName())
                 .arg(QLocale().formattedDataSize(
-                    QFileInfo(m_impl->finalPath).size())));
+                    QFileInfo(m_impl->finalPath).size()))
+            + readBack);
     });
 #endif
 }
 
 // ── OeDownloadManager — データセット取得マネージャ (オフラインファースト) ───
-// 実際に起きることだけを表示する:
-//   ① 取得済みファイルのフォルダ取込 = 実コピー
-//   ② 公式配布ページをブラウザで開く (アプリ内直接 DL は未実装)
+// 実際に起きることだけを表示する。
 // 旧実装の進捗シミュレーション (乱数で完了表示) は実環境と乖離するため廃止。
 OeDownloadManager::OeDownloadManager(QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(I18n::tr("oe_dl_title"));
     setModal(true);
-    resize(660, 560);
+    resize(700, 680);
 
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -954,7 +1015,112 @@ OeDownloadManager::OeDownloadManager(QWidget *parent)
     dest->setWordWrap(true);
     v->addWidget(dest);
 
-    // ── ① 取得済みファイルをフォルダへ取込 (実コピー) ────────────────────
+#ifdef OFD_USE_NETWORK
+    // ── ① 地点・範囲・年を指定して取得 ──────────────────────────────────
+    {
+        auto *sf = new SectionBox(I18n::tr("oe_f_title"), body);
+        auto *hint = new QLabel(I18n::tr("oe_f_hint"), sf);
+        hint->setWordWrap(true);
+        sf->vbox()->addWidget(hint);
+        m_fKind = new QComboBox(sf);
+        m_fKind->setObjectName("oeFetchKind");
+        m_fKind->addItems({ I18n::tr("oe_f_bathy"), I18n::tr("oe_f_argo") });
+        sf->form()->addRow(I18n::tr("oe_f_kind"), m_fKind);
+
+        const auto real = [sf](const char *name, double lo, double hi, int decimals, const QString &suffix) {
+            auto *e = new QDoubleSpinBox(sf);
+            e->setObjectName(QLatin1String(name));
+            e->setDecimals(decimals);
+            e->setRange(lo, hi);
+            e->setSuffix(suffix);
+            return e;
+        };
+        m_fLat = real("oeFetchLat", -89.0, 89.0, 4, QStringLiteral(" °N"));
+        m_fLon = real("oeFetchLon", -180.0, 180.0, 4, QStringLiteral(" °E"));
+        m_fHalf = real("oeFetchHalf", 5.0, 1000.0, 0, QStringLiteral(" km"));
+        auto *site = new QHBoxLayout();
+        site->addWidget(m_fLat);
+        site->addWidget(m_fLon);
+        site->addStretch(1);
+        sf->form()->addRow(I18n::tr("oe_f_site"), site);
+        sf->form()->addRow(I18n::tr("oe_f_half"), m_fHalf);
+
+        // 水深だけの条件と、Argo だけの条件。使わない方は隠す
+        auto *bathy = new QWidget(sf);
+        bathy->setObjectName("oeFetchBathy");
+        bathy->setStyleSheet("#oeFetchBathy{background:transparent;}");
+        auto *bl = new QHBoxLayout(bathy);
+        bl->setContentsMargins(0, 0, 0, 0);
+        bl->addWidget(new QLabel(I18n::tr("oe_f_res"), bathy));
+        m_fRes = new QComboBox(bathy);
+        m_fRes->setObjectName("oeFetchRes");
+        m_fRes->addItem(I18n::tr("oe_f_auto"), 0);
+        for (int stride : { 1, 2, 4, 8, 20 })
+            m_fRes->addItem(I18n::tr("oe_f_res_fmt").arg(15 * stride).arg(463 * stride), stride);
+        bl->addWidget(m_fRes);
+        bl->addStretch(1);
+        sf->vbox()->addWidget(bathy);
+        auto *argo = new QWidget(sf);
+        argo->setObjectName("oeFetchArgo");
+        argo->setStyleSheet("#oeFetchArgo{background:transparent;}");
+        auto *al = new QHBoxLayout(argo);
+        al->setContentsMargins(0, 0, 0, 0);
+        const auto whole = [argo](const char *name, int lo, int hi, int v) {
+            auto *e = new QSpinBox(argo);
+            e->setObjectName(QLatin1String(name));
+            e->setRange(lo, hi);
+            e->setValue(v);
+            return e;
+        };
+        const int now = QDate::currentDate().year();
+        m_fFrom = whole("oeFetchFrom", oceanfetch::kFirstArgoYear, now, now - 9);
+        m_fTo = whole("oeFetchTo", oceanfetch::kFirstArgoYear, now, now);
+        m_fPres = whole("oeFetchPres", 100, 6000, 2000);
+        m_fPres->setSingleStep(100);
+        m_fPres->setSuffix(QStringLiteral(" dbar (≈ m)"));
+        al->addWidget(new QLabel(I18n::tr("oe_f_years"), argo));
+        al->addWidget(m_fFrom);
+        al->addWidget(new QLabel(I18n::tr("oe_f_year_to"), argo));
+        al->addWidget(m_fTo);
+        al->addWidget(new QLabel(I18n::tr("oe_f_year_end"), argo));
+        al->addSpacing(12);
+        al->addWidget(new QLabel(I18n::tr("oe_f_pres"), argo));
+        al->addWidget(m_fPres);
+        al->addStretch(1);
+        argo->hide();
+        sf->vbox()->addWidget(argo);
+
+        auto *go = new QHBoxLayout();
+        m_fGo = new QPushButton(I18n::tr("oe_f_go"), sf);
+        m_fGo->setObjectName("oeFetchGo");
+        go->addWidget(m_fGo);
+        m_fNote = new QLabel(sf);
+        m_fNote->setObjectName("oeFetchNote");
+        m_fNote->setWordWrap(true);
+        go->addWidget(m_fNote, 1);
+        sf->vbox()->addLayout(go);
+        v->addWidget(sf);
+
+        connect(m_fKind, &QComboBox::currentIndexChanged, this, [this, bathy, argo](int i) {
+            bathy->setVisible(i == 0);
+            argo->setVisible(i == 1);
+            defaultHalf();
+            updatePlan();
+        });
+        for (QDoubleSpinBox *e : { m_fLat, m_fLon, m_fHalf })
+            connect(e, &QDoubleSpinBox::valueChanged, this, [this] { updatePlan(); });
+        for (QSpinBox *e : { m_fFrom, m_fTo, m_fPres })
+            connect(e, &QSpinBox::valueChanged, this, [this] { updatePlan(); });
+        connect(m_fRes, &QComboBox::currentIndexChanged, this, [this] { updatePlan(); });
+        connect(m_fGo, &QPushButton::clicked, this, [this] {
+            m_pick->setCurrentIndex(0);                    // URL 欄を別の用途に使っていても、この条件に戻す
+            updatePlan();
+            startDownload();
+        });
+    }
+#endif
+
+    // ── ② 取得済みファイルをフォルダへ取込 (実コピー) ────────────────────
     auto *s1 = new SectionBox(I18n::tr("oe_dl_s1"), body);
     auto *h1 = new QLabel(I18n::tr("oe_dl_s1_hint"), s1);
     h1->setWordWrap(true);
@@ -981,12 +1147,11 @@ OeDownloadManager::OeDownloadManager(QWidget *parent)
         // データセットを選ぶと、公式の配布ページの URL が入る
         auto *pickRow = new QHBoxLayout();
         pickRow->addWidget(new QLabel(I18n::tr("oe_dl_pick"), s3));
-        auto *pick = new QComboBox(s3);
+        auto *pick = m_pick = new QComboBox(s3);
         pick->setObjectName("oeUrlDataset");
-        int first = 0;
+        pick->addItem(I18n::tr("oe_dl_pick_plan"));
         for (const OeDatasetDef &def : kOeDatasets) {
             if (!def.url) continue;
-            if (qstrcmp(def.keywords, "gebco") == 0) first = pick->count();
             pick->addItem(oeDatasetName(def), QString::fromLatin1(def.url));
         }
         pickRow->addWidget(pick);
@@ -997,28 +1162,24 @@ OeDownloadManager::OeDownloadManager(QWidget *parent)
         m_url->setObjectName("oeUrl");
         // 同じ項目を選び直しても既定に戻せるよう activated でも入れる
         const auto fill = [this, pick](int i) {
-            m_url->setText(pick->itemData(i).toString());
+            m_url->setText(i == 0 ? QString::fromLatin1(m_plan.url.toEncoded()) : pick->itemData(i).toString());
             m_url->setCursorPosition(0);
         };
         connect(pick, &QComboBox::activated, this, fill);
         connect(pick, &QComboBox::currentIndexChanged, this, fill);
-        pick->setCurrentIndex(first);
-        fill(first);
         m_url->setPlaceholderText(QStringLiteral("https://…/GEBCO_2024.nc"));
         m_dlBtn = new QPushButton(I18n::tr("oe_dl_go"), s3);
         m_abortBtn = new QPushButton(I18n::tr("oe_dl_abort"), s3);
         m_abortBtn->setEnabled(false);
         urlRow->addWidget(m_url, 1);
         urlRow->addWidget(m_dlBtn);
-        urlRow->addWidget(m_abortBtn);
         s3->vbox()->addLayout(urlRow);
         m_dlProgress = new QProgressBar(s3);
         m_dlProgress->setRange(0, 100);
         m_dlProgress->setValue(0);
-        s3->vbox()->addWidget(m_dlProgress);
         m_dlResult = new QLabel(s3);
+        m_dlResult->setObjectName("oeDownloadResult");
         m_dlResult->setWordWrap(true);
-        s3->vbox()->addWidget(m_dlResult);
         connect(m_dlBtn, &QPushButton::clicked,
                 this, &OeDownloadManager::startDownload);
         connect(m_abortBtn, &QPushButton::clicked,
@@ -1027,7 +1188,7 @@ OeDownloadManager::OeDownloadManager(QWidget *parent)
         // 配布ページからデータ URL を探す
         auto *scanHint = new QLabel(I18n::tr("oe_dl_scan_hint"), s3);
         scanHint->setWordWrap(true);
-        scanHint->setStyleSheet("font-size:11px; color:palette(mid);");
+        scanHint->setStyleSheet("font-size:11px;");
         s3->vbox()->addWidget(scanHint);
         m_scanBtn = new QPushButton(I18n::tr("oe_dl_scan"), s3);
         urlRow->addWidget(m_scanBtn);
@@ -1062,7 +1223,7 @@ OeDownloadManager::OeDownloadManager(QWidget *parent)
         v->addWidget(s3);
     }
 
-    // ── ② 公式配布ページ (ブラウザで開く) ────────────────────────────────
+    // ── ④ 公式配布ページ (ブラウザで開く) ────────────────────────────────
     auto *s2 = new SectionBox(I18n::tr("oe_dl_s2"), body);
     auto *h2 = new QLabel(I18n::tr("oe_dl_s2_hint"), s2);
     h2->setWordWrap(true);
@@ -1117,6 +1278,19 @@ OeDownloadManager::OeDownloadManager(QWidget *parent)
     outer->addWidget(scroll, 1);
 
     // ── フッタ ──────────────────────────────────────────────────────────
+#ifdef OFD_USE_NETWORK
+    // 進み具合は ① と ③ の両方で使うので、いつも見えるところに置く
+    auto *progress = new QWidget(this);
+    auto *pv = new QVBoxLayout(progress);
+    pv->setContentsMargins(10, 8, 10, 0);
+    auto *barRow = new QHBoxLayout();
+    barRow->addWidget(m_dlProgress, 1);
+    barRow->addWidget(m_abortBtn);
+    pv->addLayout(barRow);
+    pv->addWidget(m_dlResult);
+    outer->addWidget(progress);
+    setSite(34.5, 139.2, m_range_km);
+#endif
     auto *foot = new QWidget(this);
     auto *fh = new QHBoxLayout(foot);
     fh->setContentsMargins(10, 8, 10, 8);
@@ -1125,6 +1299,55 @@ OeDownloadManager::OeDownloadManager(QWidget *parent)
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
     fh->addWidget(closeBtn);
     outer->addWidget(foot);
+}
+
+void OeDownloadManager::setSite(double lat_deg, double lon_deg, double range_km)
+{
+    if (!m_fKind) return;
+    if (range_km > 0.0) m_range_km = range_km;
+    {
+        const QSignalBlocker a(m_fLat), b(m_fLon);
+        m_fLat->setValue(lat_deg);
+        m_fLon->setValue(lon_deg > 180.0 ? lon_deg - 360.0 : lon_deg);
+    }
+    defaultHalf();
+    updatePlan();
+}
+
+void OeDownloadManager::defaultHalf()
+{
+    const QSignalBlocker block(m_fHalf);
+    // 3D 用の面の地形は、伝搬距離の四角の隅 (√2 倍) まで読む
+    m_fHalf->setValue(m_fKind->currentIndex() == 1 ? 150.0 : 10.0 * std::ceil(1.5 * (m_range_km + 1.0) / 10.0));
+}
+
+void OeDownloadManager::updatePlan()
+{
+    oceanfetch::Request r;
+    r.kind = m_fKind->currentIndex() == 1 ? oceanfetch::Request::Argo : oceanfetch::Request::Bathymetry;
+    r.lat_deg = m_fLat->value();
+    r.lon_deg = m_fLon->value();
+    r.half_km = m_fHalf->value();
+    r.stride = m_fRes->currentData().toInt();
+    r.yearFrom = m_fFrom->value();
+    r.yearTo = m_fTo->value();
+    r.maxPressure_dbar = m_fPres->value();
+    m_plan = oceanfetch::plan(r);
+    const bool ok = !m_plan.url.isEmpty();
+    m_fGo->setEnabled(ok && m_dlBtn->isEnabled());        // ダウンロード中は押せない
+    if (!ok) {
+        m_fNote->setText(I18n::tr("oe_f_bad"));
+        return;
+    }
+    QString note = r.kind == oceanfetch::Request::Argo
+        ? I18n::tr("oe_f_note_argo").arg(m_plan.fileName)
+        : I18n::tr("oe_f_note_bathy").arg(QLocale().toString(m_plan.points))
+              .arg(QString::number(9e-6 * double(m_plan.points), 'f', 1)).arg(15 * m_plan.stride).arg(m_plan.fileName);
+    if (m_plan.clipped) note += I18n::tr("oe_f_clip");
+    m_fNote->setText(note);
+    if (m_pick->currentIndex() != 0) return;
+    m_url->setText(QString::fromLatin1(m_plan.url.toEncoded()));
+    m_url->setCursorPosition(0);
 }
 
 // ファイル選択 → データセットフォルダへコピー。実際のコピー結果だけを表示する。
@@ -1182,11 +1405,10 @@ OceanEnvironmentTab::OceanEnvironmentTab(Project *project, QWidget *parent)
     for (int i = 1; i <= 12; ++i)
         m_month->addItem(I18n::tr("oe_month_fmt").arg(i));
     m_month->setCurrentIndex(6);          // 既定 7月
-    // 月そのものが SSP に効かない — `computeSsp()` は海域定数 (sst/sss/type)
-    // だけでプロファイルを作るので、月を変えても水温も音速も 1 桁も動かない
-    // (実測: 1月と7月で表層 24.0°C・105 m 22.6°C が完全一致)。月別気候値を
-    // 同梱していない以上、選べる形にしておくと「月別の値」に見えてしまう
-    tabhelp::markNotImplemented(m_month, I18n::tr(tabhelp::notimpl::kData));
+    // 代表プロファイルは月で変わらない。月が効くのは Argo の実測を使うときだけなので、
+    // 測点の近くに実測があるときだけ選べるようにする (applyMeasured)
+    m_month->setObjectName("oe_month");
+    m_month->setToolTip(I18n::tr("oe_month_tip"));
     monthRow->addWidget(m_month);
     auto *annualCk = new QCheckBox(I18n::tr("oe_annual"), sl);
     tabhelp::markNotImplemented(annualCk, I18n::tr(tabhelp::notimpl::kData));   // 年平均の併記は未実装 (どこにも読まれない)
@@ -1275,6 +1497,7 @@ OceanEnvironmentTab::OceanEnvironmentTab(Project *project, QWidget *parent)
     sp->vbox()->addWidget(m_sspView);
     m_sspNote = new QLabel(sp);
     m_sspNote->setWordWrap(true);
+    m_sspNote->setObjectName("oe_ssp_note");
     sp->vbox()->addWidget(m_sspNote);
     v->addWidget(sp);
 
@@ -1453,6 +1676,63 @@ void OceanEnvironmentTab::computeSsp()
         if (m_ssp[i].c < m_ssp[m_cMinIdx].c) m_cMinIdx = i;
 }
 
+void OceanEnvironmentTab::applyMeasured(double lat, double lon)
+{
+    constexpr double kNear_km = 250.0;
+    m_measured = {};
+    m_measuredNote.clear();
+    QStringList files;
+    QString key;
+    QDirIterator it(oeDataDir(), { QStringLiteral("*.csv") }, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        if (!argocsv::looksLikeArgo(path)) continue;
+        files << path;
+        key += path + QLatin1Char('|') + QString::number(it.fileInfo().size()) + QLatin1Char('|')
+               + QString::number(it.fileInfo().lastModified().toMSecsSinceEpoch()) + QLatin1Char('\n');
+    }
+    if (key != m_argoKey) {
+        m_argoKey = key;
+        m_argo.clear();
+        QSet<QString> seen;                                // 範囲の重なるファイルの同じ断面は 1 回だけ
+        for (const QString &path : files)
+            for (const argocsv::Cast &c : argocsv::load(path)) {
+                if (seen.contains(c.id)) continue;
+                seen.insert(c.id);
+                m_argo.push_back(c);
+            }
+    }
+    const int month = m_month->currentIndex() + 1;
+    int near = 0;
+    QVector<argocsv::Cast> use;
+    for (const argocsv::Cast &c : m_argo) {
+        if (geoDistanceKm({ lat, lon }, { c.lat_deg, c.lon_deg }) > kNear_km) continue;
+        ++near;
+        if (c.month == month) use.push_back(c);
+    }
+    m_month->setEnabled(near > 0);
+    if (near == 0) return;
+    QVector<double> depths;
+    for (const OeSspPoint &p : m_ssp) depths.push_back(p.z);
+    m_measured = argocsv::average(use, depths);
+    if (m_measured.casts == 0) {
+        m_measuredNote = I18n::tr("oe_argo_nomonth").arg(near).arg(month);
+        return;
+    }
+    for (int i = 0; i < m_ssp.size(); ++i) {
+        OeSspPoint &p = m_ssp[i];
+        p.T = oeRound(m_measured.samples[i].temp_C, 2);
+        p.S = oeRound(m_measured.samples[i].sal_psu, 2);
+        p.c = oeRound(oeSoundSpeed(p.T, p.S, p.z), 1);
+    }
+    m_cMinIdx = 0;
+    for (int i = 1; i < m_ssp.size(); ++i)
+        if (m_ssp[i].c < m_ssp[m_cMinIdx].c) m_cMinIdx = i;
+    m_measuredNote = I18n::tr("oe_argo_use").arg(month).arg(m_measured.casts).arg(m_measured.yearFrom).arg(m_measured.yearTo);
+    if (!depths.isEmpty() && depths.last() > m_measured.deepest_m + 1.0)
+        m_measuredNote += I18n::tr("oe_argo_deep").arg(m_measured.deepest_m, 0, 'f', 0);
+}
+
 bool OceanEnvironmentTab::exportEnv(const QString &path)
 {
     const QFileInfo fi(path);
@@ -1476,6 +1756,8 @@ void OceanEnvironmentTab::requery()
     const double lon = m_lon->text().toDouble();
     m_region = &findRegion(lat, lon);
     computeSsp();
+    applyMeasured(lat, lon);
+    const bool measured = m_measured.casts > 0;
 
     const OeRegion &r = *m_region;
     const QString name = QString::fromUtf8(r.name);
@@ -1487,9 +1769,9 @@ void OceanEnvironmentTab::requery()
 
     m_bDepth->setText(I18n::tr("oe_b_depth")
         .arg(QLocale(QLocale::English).toString(qlonglong(r.depth))));
-    m_bSst->setText(I18n::tr("oe_b_sst")
-        .arg(QString::number(r.sst, 'g', 4)));
-    m_bSss->setText(I18n::tr("oe_b_sss").arg(QString::number(r.sss, 'g', 4)));
+    m_bSst->setText(I18n::tr(measured ? "oe_b_sst_m" : "oe_b_sst")
+        .arg(QString::number(measured ? m_ssp.first().T : r.sst, 'g', 4)));
+    m_bSss->setText(I18n::tr("oe_b_sss").arg(QString::number(measured ? m_ssp.first().S : r.sss, 'g', 4)));
     m_bBottom->setText(I18n::tr("oe_b_bottom")
         .arg(I18n::tr(shelf ? "oe_bottom_shelf" : "oe_bottom_deep")));
 
@@ -1525,12 +1807,16 @@ void OceanEnvironmentTab::requery()
     computeSection();
 
     const QString type = QString::fromUtf8(r.type);
-    if (type == QLatin1String("okhotsk"))
+    if (measured)
+        m_sspNote->setText(shelf ? QString() : I18n::tr("oe_ssp_sofar").arg(cMinZ));
+    else if (type == QLatin1String("okhotsk"))
         m_sspNote->setText(I18n::tr("oe_ssp_okhotsk"));
     else if (shelf)
         m_sspNote->setText(I18n::tr("oe_ssp_shelf"));
     else
         m_sspNote->setText(I18n::tr("oe_ssp_sofar").arg(cMinZ));
+    if (!m_measuredNote.isEmpty())
+        m_sspNote->setText(m_measuredNote + (m_sspNote->text().isEmpty() ? QString() : QStringLiteral("\n") + m_sspNote->text()));
 }
 
 // SSP / 底質 / 伝搬距離を UnderwaterOpts に転送 (地形は .bty 書出し側の担当)
@@ -1685,7 +1971,9 @@ void OceanEnvironmentTab::applyPlan()
 void OceanEnvironmentTab::openDownloadManager()
 {
     OeDownloadManager dlg(this);
+    dlg.setSite(m_lat->text().toDouble(), m_lon->text().toDouble(), m_dist->text().toDouble());
     dlg.exec();
+    requery();               // 取得した水深と実測を、すぐ断面とプロファイルに使う
     rebuildDatasetTable();   // 取込があれば配置状態に即反映
 }
 

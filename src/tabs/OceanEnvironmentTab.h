@@ -3,18 +3,21 @@
 // 海底地形 (ETOPO/J-EGG500)・水温/塩分プロファイル (JODC/WOA23) を照会し、
 // Mackenzie (1981) 式で音速プロファイル (SSP) を自動生成して
 // Bellhop/PE/FDTD (水中音響タブ) の入力に接続する。
-// 付属: OeDownloadManager — オフラインファースト設計のデータセット取得ダイアログ
-// (既定はオフライン媒体取込、直接DLは明示許可時のみ)。水中ドメイン専用。
+// 付属: OeDownloadManager — データセット取得ダイアログ (通信はボタンを押したときだけ)。水中ドメイン専用。
 #pragma once
 #include <QDialog>
 #include <QScrollArea>
 #include <QVector>
 
+#include "../io/ArgoCsv.h"
+#include "../io/OceanFetch.h"
 #include "../core/Project.h"   // BathyPoint
 
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QSpinBox;
+class QDoubleSpinBox;
 class QLineEdit;
 class QProgressBar;
 class QPushButton;
@@ -69,15 +72,16 @@ private:
     QString m_source;      // 空 = 合成
 };
 
-// データセット取得マネージャ (モーダル) — オフラインファースト設計。
-// ① 取得済みファイルのフォルダ取込 (実コピー) / ② 公式配布ページを
-// ブラウザで開く。アプリ内直接ダウンロードは未実装 (進捗を装う表示は
-// 置かない — 実際に起きたことだけを表示する)。
+// データセット取得マネージャ (モーダル)。通信するのはボタンを押したときだけ。
+// ① 地点・範囲・年を指定して取得 / ② 取得済みファイルの取込 (実コピー) /
+// ③ URL から直接ダウンロード / ④ 公式配布ページをブラウザで開く
 class OeDownloadManager : public QDialog {
     Q_OBJECT
 public:
     explicit OeDownloadManager(QWidget *parent = nullptr);
     ~OeDownloadManager() override;
+    // 既定の条件を、タブの測点と伝搬距離から決める
+    void setSite(double lat_deg, double lon_deg, double range_km);
 private:
     void importFiles();      // ファイル選択 → データセットフォルダへコピー
     void startDownload();    // URL → データセットフォルダへ直接ダウンロード
@@ -90,9 +94,21 @@ private:
 
     QLabel *m_importResult = nullptr;
 
+    // ① 地点を指定して取得
+    void updatePlan();                     // 条件 → URL 欄と説明
+    void defaultHalf();                    // 種類に合った範囲の既定値
+    QComboBox      *m_fKind = nullptr, *m_fRes = nullptr;
+    QDoubleSpinBox *m_fLat = nullptr, *m_fLon = nullptr, *m_fHalf = nullptr;
+    QSpinBox       *m_fFrom = nullptr, *m_fTo = nullptr, *m_fPres = nullptr;
+    QLabel         *m_fNote = nullptr;
+    QPushButton    *m_fGo = nullptr;
+    double          m_range_km = 50.0;
+    oceanfetch::Plan m_plan;
+
     // ③ 直接ダウンロード (Qt6::Network がある構成のみ)。
     // 進捗は実際の受信バイト数だけを出す (擬似進捗は出さない)。
     QLineEdit    *m_url = nullptr;
+    QComboBox    *m_pick = nullptr;        // 先頭 = ① の条件の直リンク、ほかは配布ページ
     QPushButton  *m_dlBtn = nullptr, *m_abortBtn = nullptr;
     QProgressBar *m_dlProgress = nullptr;
     QLabel       *m_dlResult = nullptr;
@@ -121,6 +137,8 @@ private slots:
 private:
     static const OeRegion &findRegion(double lat, double lon);
     void computeSsp();       // oeTempProfile + Mackenzie 式 (mock の数式を移植)
+    // フォルダの Argo 実測のうち測点の近くのものを平均し、computeSsp() の値と入れ替える
+    void applyMeasured(double lat, double lon);
     // 測点・方位・距離から地形断面を作る。ローカルデータセットに水深
     // グリッドがあればそれを大圏サンプリングし、無ければ合成断面にする。
     void computeSection();
@@ -130,6 +148,10 @@ private:
     const OeRegion      *m_region = nullptr;
     QVector<OeSspPoint>  m_ssp;
     int                  m_cMinIdx = 0;
+    argocsv::Mean        m_measured;       // casts = 0 なら代表プロファイルのまま
+    QString              m_measuredNote;
+    QString              m_argoKey;        // 読み込み済みのファイルの一覧 (変わったら読み直す)
+    QVector<argocsv::Cast> m_argo;
 
     // location query
     QLineEdit *m_lat, *m_lon;

@@ -942,7 +942,8 @@ QPalette Theme::palette(UiStyle style, UiTheme theme, Domain domain)
     q.setColor(QPalette::HighlightedText, accentFg);
     q.setColor(QPalette::Link,            accent);
     q.setColor(QPalette::LinkVisited,     QColor(p.accentPressed));
-    q.setColor(QPalette::Mid,             QColor(p.border));
+    // 注記の文字色 (QSS の palette(mid)) に使っている。枠線の色だと暗色で読めない
+    q.setColor(QPalette::Mid,             fgMuted);
     q.setColor(QPalette::Dark,            QColor(p.borderStrong));
     q.setColor(QPalette::Light,           QColor(p.borderSoft));
     q.setColor(QPalette::Shadow,          QColor(p.borderStrong));

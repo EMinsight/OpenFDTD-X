@@ -70,6 +70,11 @@ public:
                          double lonMin, double lonMax, BathyGrid &out,
                          QString *err = nullptr);
 
+    // 拡張子に関わらず ESRI ASCII Grid として読む (保存前の受信ファイル用)
+    static bool readEsriGrid(const QString &path, double latMin, double latMax,
+                             double lonMin, double lonMax, BathyGrid &out,
+                             QString *err = nullptr);
+
     // BELLHOP .bty をそのまま断面として読む (緯度経度なし)
     static bool readBty(const QString &path, QVector<BathyPoint> &out,
                         QString *err = nullptr);
