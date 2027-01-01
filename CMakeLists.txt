@@ -372,6 +372,10 @@ set(CORE_SOURCES
     src/io/SpiceNetlist.cpp
     src/io/SpiceNetlist.h
     src/io/BathymetryIO.cpp
+    src/io/ArgoCsv.cpp
+    src/io/ArgoCsv.h
+    src/io/OceanFetch.cpp
+    src/io/OceanFetch.h
     src/io/RayFileIO.cpp
     src/io/RayFileIO.h
     src/io/BsdfCsv.cpp
@@ -1504,6 +1508,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 海洋データの取得画面の、地点と年を指定した取得 (通信は手元の代用サーバーと)
+    qt_add_executable(ofdx_test_ocean_fetch tests/test_ocean_fetch.cpp)
+    target_include_directories(ofdx_test_ocean_fetch PRIVATE src)
+    target_link_libraries(ofdx_test_ocean_fetch PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_ocean_fetch PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.ocean_fetch COMMAND ofdx_test_ocean_fetch)
+    if(UNIX)
+        set_tests_properties(underwater.ocean_fetch PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # H5アニメタブの 3 次元の時系列 (タブを実際に動かす)
     qt_add_executable(ofdx_test_h5_series tests/test_h5_series.cpp)
     target_include_directories(ofdx_test_h5_series PRIVATE src)
@@ -1986,6 +2004,21 @@ if(BUILD_TESTS)
     set_tests_properties(acoustics.speech_privacy PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.speech_privacy PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 間仕切壁の扉と隙間 (tabs/SoundproofTab)
+    qt_add_executable(ofdx_test_wall_gaps tests/test_wall_gaps.cpp)
+    target_include_directories(ofdx_test_wall_gaps PRIVATE src)
+    target_link_libraries(ofdx_test_wall_gaps PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_wall_gaps PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.wall_gaps COMMAND ofdx_test_wall_gaps)
+    set_tests_properties(acoustics.wall_gaps PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.wall_gaps PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

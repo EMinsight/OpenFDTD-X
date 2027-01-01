@@ -202,20 +202,34 @@ const bool s_i18n = [] {
               "Resilient channel mounting");
     I18n::reg("sp_det_seal", "気密処理 (シーリング・隙間ゼロ)",
               "Airtight sealing (zero gaps)");
-    I18n::reg("sp_det_seal_note", "隙間 1% で R が 10 dB 悪化",
-              "a 1% gap degrades R by 10 dB");
+    I18n::reg("sp_det_seal_note", "隙間が壁の面積の 1 % あると、R は 20 dB で頭打ち",
+              "a gap of 1% of the wall area limits R to 20 dB");
+    I18n::reg("sp_det_gap", "隙間の面積 (気密処理なしのとき)", "Area of the gaps (without sealing)");
+    I18n::reg("sp_det_door", "扉の面積 (0 = 扉なし)", "Door area (0 = no door)");
+    I18n::reg("sp_det_door_mass", "扉の面密度", "Surface mass of the door");
+    I18n::reg("sp_weak_need_gap", "R(f) 未計算 — 隙間の面積を 0 以上の数で入れてください。",
+              "R(f) not computed — enter the gap area as a number of 0 or more.");
+    I18n::reg("sp_weak_need_door", "R(f) 未計算 — 扉の面積 (0 以上) と、扉があるときは面密度を入れてください。",
+              "R(f) not computed — enter the door area (0 or more) and, with a door, its surface mass.");
+    I18n::reg("sp_weak_need_area", "R(f) 未計算 — 扉と隙間があるときは、それより大きい壁の面積が要ります。",
+              "R(f) not computed — with a door or gaps, the wall area must be given and be larger than both together.");
+    I18n::reg("sp_weak_fmt", "扉 %1 m² と隙間 %2 cm² を含めた値です。壁だけなら Rw = %3 dB (図の破線)。",
+              "Includes a door of %1 m² and gaps of %2 cm². The wall alone gives Rw = %3 dB (dashed line).");
     I18n::reg("sp_det_outlet", "コンセント・開口部の遮音処理",
               "Treat outlets and openings");
     I18n::reg("sp_det_frame", "柱・梁(剛接合)", "Columns/beams (rigid joint)");
     I18n::reg("sp_det_yes", "あり", "Present");
     I18n::reg("sp_det_frame_note", "側路伝搬の主因", "main cause of flanking");
     I18n::reg("sp_det_wired_note",
-              "R(f) の計算に反映されるのは「二重壁構造」のみです "
-              "(OFF = 空隙をまたぐ構造的結合ありとみなし、全層を合計面密度の"
-              "単一壁として扱う)。他の項目は計算に反映されません。",
-              "Only \"Double-leaf\" feeds the R(f) calculation (OFF = rigid "
+              "R(f) の計算に反映されるのは「二重壁構造」(OFF = 空隙をまたぐ構造的結合ありとみなし、全層を合計面密度の"
+              "単一壁として扱う)、「気密処理」と隙間、扉です。扉と隙間は壁の面積の一部とし、面積で重み付けして"
+              "合成します。隙間は音がそのまま通る (τ = 1) とし、扉は面密度だけで決まる質量則です (扉の周りのすき間は"
+              "隙間の面積に入れてください)。他の項目は計算に反映されません。",
+              "The R(f) calculation uses \"Double-leaf\" (OFF = rigid "
               "ties across the cavity, so the whole stack is treated as one "
-              "leaf of the combined surface mass). The other items are not "
+              "leaf of the combined surface mass), the sealing with its gaps, and the door. Door and gaps are part of the "
+              "wall area and are combined with it by area. Gaps let all sound through (τ = 1); the door follows the mass law "
+              "for its surface mass (put the clearance around it into the gap area). The other items are not "
               "used in the calculation.");
     I18n::reg("sp_tl_section", "音響透過損失 R(f)",
               "Sound transmission loss R(f)");
@@ -690,9 +704,9 @@ const bool s_i18n = [] {
               "Mean level in the talker's room %1 dB(A) (%2 at 1 m). S/N behind the wall (background %3 dB(A), "
               "listening room RT60 = %4 s): %5");
     I18n::reg("sp_speech_wall_note",
-              "壁だけを通る音の計算です。扉の隙間・天井裏・側路から漏れると、実際の STI はこれより高くなります。暗騒音は、"
+              "「間仕切壁」に入れた壁・扉・隙間を通る音の計算です。天井裏や側路から漏れると、実際の STI はこれより高くなります。暗騒音は、"
               "話し声と同じ帯域分布と仮定しています。8 kHz の壁の値は 5 kHz のものを使います。",
-              "Only the sound through the wall is counted: leakage around doors, above the ceiling or by flanking makes the real STI "
+              "Only the sound through the wall, door and gaps of the Partition page is counted: leakage above the ceiling or by flanking makes the real STI "
               "higher. The background noise is assumed to have the same band distribution as speech. At 8 kHz the 5 kHz value of the "
               "wall is used.");
     I18n::reg("sp_speech_level", "話者の音圧レベル @1m",
@@ -1538,6 +1552,16 @@ QWidget *SoundproofTab::buildPartitionPage()
     hSeal->addWidget(new QLabel(I18n::tr("sp_det_seal_note"), sd));
     hSeal->addStretch(1);
     sd->vbox()->addLayout(hSeal);
+    auto *gapEdit = numEdit("0", sd);
+    gapEdit->setObjectName("wallGap");
+    sealChk->setObjectName("wallSeal");
+    sd->form()->addRow(I18n::tr("sp_det_gap"), unitRow(gapEdit, "cm²", sd));
+    auto *doorEdit = numEdit("0", sd);
+    doorEdit->setObjectName("wallDoor");
+    sd->form()->addRow(I18n::tr("sp_det_door"), unitRow(doorEdit, "m²", sd));
+    auto *doorMassEdit = numEdit("", sd);
+    doorMassEdit->setObjectName("wallDoorMass");
+    sd->form()->addRow(I18n::tr("sp_det_door_mass"), unitRow(doorMassEdit, "kg/m²", sd));
     auto *outletChk = makeCheck(I18n::tr("sp_det_outlet"), false, sd);
     sd->vbox()->addWidget(outletChk);
     auto *hFrame = new QHBoxLayout();
@@ -1546,7 +1570,7 @@ QWidget *SoundproofTab::buildPartitionPage()
     hFrame->addWidget(new QLabel(I18n::tr("sp_det_frame_note"), sd));
     hFrame->addStretch(1);
     sd->form()->addRow(I18n::tr("sp_det_frame"), hFrame);
-    // 計算に効くのは「二重壁構造」だけ — その旨を明示する (絶対規則 5)
+    // 計算に効く項目と効かない項目を明示する (絶対規則 5)
     sd->vbox()->addWidget(makeHint(I18n::tr("sp_det_wired_note"), sd));
     v->addWidget(sd);
 
@@ -1559,6 +1583,7 @@ QWidget *SoundproofTab::buildPartitionPage()
     plot->setMinimumHeight(120);
     st->vbox()->addWidget(plot);
     auto *modelLbl = makeHint(QString(), st);
+    modelLbl->setObjectName("wallModel");
     st->vbox()->addWidget(modelLbl);
     auto *warnLbl = makeHint(QString(), st);
     warnLbl->setStyleSheet(QString("color:%1;").arg(kWarn));
@@ -1571,6 +1596,7 @@ QWidget *SoundproofTab::buildPartitionPage()
     auto *hBadge = new QHBoxLayout();
     auto *rwBadge = makeBadge(QString(), kAcc, sg, true);
     auto *stcBadge = makeBadge(QString(), kAcc, sg, true);
+    rwBadge->setObjectName("wallRw");
     hBadge->addWidget(rwBadge);
     hBadge->addWidget(stcBadge);
     hBadge->addStretch(1);
@@ -1606,7 +1632,8 @@ QWidget *SoundproofTab::buildPartitionPage()
 
     // ── 再計算 (層構成 → R(f) → Rw/STC/C/Ctr/DnT,w) ──────────────────────
     auto rate = [this, t, doubleChk, plot, modelLbl, warnLbl, rwBadge, stcBadge,
-                      rt, srcEdit, srcVol, rcvEdit, rcvVol, areaEdit]() {
+                      rt, srcEdit, srcVol, rcvEdit, rcvVol, areaEdit, sealChk, gapEdit, doorEdit, doorMassEdit]() {
+        gapEdit->setEnabled(!sealChk->isChecked());
         // 室容積 (寸法テキストの先頭 3 数値を L×W×H [m] とみなす)
         const double vSrc = parseVolume(srcEdit->text());
         const double vRcv = parseVolume(rcvEdit->text());
@@ -1619,14 +1646,14 @@ QWidget *SoundproofTab::buildPartitionPage()
                                  : QString("—"));
 
         const std::vector<ins::Layer> layers = layersFromTable(t);
-        const ins::TlResult tl =
+        ins::TlResult tl =
             ins::transmissionLoss(layers, doubleChk->isChecked());
 
-        auto clearAll = [&]() {
+        auto clearAll = [&](const char *why = "sp_tl_none") {
             plot->setSeries({});
             m_spectra[0] = io::BandSpectrum();
             m_drops[0] = SoundDrop();
-            modelLbl->setText(I18n::tr("sp_tl_none"));
+            modelLbl->setText(I18n::tr(why));
             warnLbl->clear();
             rwBadge->setText("Rw = —");
             stcBadge->setText("STC —");
@@ -1634,6 +1661,31 @@ QWidget *SoundproofTab::buildPartitionPage()
                 if (auto *it = rt->item(i, 1)) it->setText("—");
         };
         if (!tl.valid) { clearAll(); return; }
+
+        // 扉と隙間 (壁の面積の一部)。足りない入力は、無いことにせず未計算にする
+        bool okGap = true, okDoor = false, okMass = false, okWall = false;
+        const double gap = sealChk->isChecked() ? 0.0 : gapEdit->text().toDouble(&okGap) * 1e-4;
+        const double door = doorEdit->text().toDouble(&okDoor);
+        const double doorMass = doorMassEdit->text().toDouble(&okMass);
+        const double wallArea = areaEdit->text().toDouble(&okWall);
+        if (!okGap || !(gap >= 0.0)) { clearAll("sp_weak_need_gap"); return; }
+        if (!okDoor || !(door >= 0.0) || (door > 0.0 && !(okMass && doorMass > 0.0))) { clearAll("sp_weak_need_door"); return; }
+        const bool weak = gap > 0.0 || door > 0.0;
+        if (weak && !(okWall && wallArea > gap + door)) { clearAll("sp_weak_need_area"); return; }
+        MiniSeries bare;                                   // 壁だけの曲線
+        QString weakText;
+        if (weak) {
+            bare.color = QColor("#888888");
+            bare.dashed = true;
+            weakText = QLatin1Char('\n') + I18n::tr("sp_weak_fmt").arg(door).arg(gap * 1e4)
+                                               .arg(ins::weightedReduction(tl.R).value);
+            for (int i = 0; i < ins::kNumBands; ++i) {
+                bare.pts.push_back({ std::log10(ins::kThirdOctaveHz[i]), tl.R[i] });
+                const double areas[3] = { wallArea - gap - door, door, gap };
+                const double R[3] = { tl.R[i], ins::fieldIncidenceMassLaw(ins::kThirdOctaveHz[i], doorMass), 0.0 };
+                tl.R[i] = ins::compositeReduction(areas, R, 3);
+            }
+        }
 
         MiniSeries s;
         s.color = QColor(kAccAcoustic);
@@ -1646,7 +1698,8 @@ QWidget *SoundproofTab::buildPartitionPage()
             spec.freqHz.push_back(ins::kThirdOctaveHz[i]);
             spec.value.push_back(tl.R[i]);
         }
-        plot->setSeries({ s });
+        if (weak) plot->setSeries({ bare, s });
+        else plot->setSeries({ s });
         m_spectra[0] = spec;
 
         if (tl.model == ins::ModelDoubleLeaf) {
@@ -1666,6 +1719,7 @@ QWidget *SoundproofTab::buildPartitionPage()
                                QString::number(tl.lossFactor500, 'f', 3))
                     : I18n::tr("sp_tl_fc_none"));
         }
+        if (weak) modelLbl->setText(modelLbl->text() + weakText);
         QStringList warn;
         if (tl.model == ins::ModelDoubleLeaf) {
             warn << I18n::tr("sp_tl_scope_double");
@@ -1749,9 +1803,9 @@ QWidget *SoundproofTab::buildPartitionPage()
                 rwRefLabel->setText(I18n::tr("sp_rw_ref_none"));
                 recompute();
             });
-    connect(doubleChk, &QCheckBox::toggled, this,
-            [recompute](bool) { recompute(); });
-    for (QLineEdit *e : { srcEdit, rcvEdit, areaEdit })
+    for (QCheckBox *c : { doubleChk, sealChk })
+        connect(c, &QCheckBox::toggled, this, [recompute](bool) { recompute(); });
+    for (QLineEdit *e : { srcEdit, rcvEdit, areaEdit, gapEdit, doorEdit, doorMassEdit })
         connect(e, &QLineEdit::textChanged, this,
                 [recompute](const QString &) { recompute(); });
     recompute();
@@ -1817,6 +1871,9 @@ QWidget *SoundproofTab::buildPartitionPage()
     m_saved->add("partition.damping_layer", dampChk);
     m_saved->add("partition.resilient_channel", resilChk);
     m_saved->add("partition.perimeter_seal", sealChk);
+    m_saved->add("partition.gap_area_cm2", gapEdit);
+    m_saved->add("partition.door_area_m2", doorEdit);
+    m_saved->add("partition.door_mass_kg_m2", doorMassEdit);
     m_saved->add("partition.outlets", outletChk);
     m_saved->add("partition.frame", frameChk);
 
