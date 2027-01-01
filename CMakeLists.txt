@@ -1000,6 +1000,7 @@ add_library(ofdx_acoustic_core STATIC
     # 建築遮音 (質量則/コインシデンス, ISO 717, ASTM E413, ASHRAE, STI) —
     # SoundproofTab の計算実体。selftest から規格の不変量と直接突き合わせる
     src/acoustics/core/SoundInsulation.cpp
+    src/acoustics/core/FacadeNoise.cpp
     # 直方体室の音響固有モード (Rayleigh の閉形式) — CabinAcousticsTab の実体
     src/acoustics/core/RoomModes.cpp
     # 屋外騒音伝搬 (ISO 9613-2 幾何拡散 / 前川チャート / 環境基準) —
@@ -2004,6 +2005,21 @@ if(BUILD_TESTS)
     set_tests_properties(acoustics.speech_privacy PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.speech_privacy PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 外壁・窓の周波数ごとの計算 (acoustics/core/FacadeNoise, tabs/SoundproofTab)
+    qt_add_executable(ofdx_test_facade_noise tests/test_facade_noise.cpp)
+    target_include_directories(ofdx_test_facade_noise PRIVATE src)
+    target_link_libraries(ofdx_test_facade_noise PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_facade_noise PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.facade_noise COMMAND ofdx_test_facade_noise)
+    set_tests_properties(acoustics.facade_noise PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.facade_noise PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

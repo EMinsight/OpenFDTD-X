@@ -332,6 +332,16 @@ RatingResult weightedImpact(const double *Ln21)
                          32.0, 0.0, false);
 }
 
+double airborneReference(int i)
+{
+    return (i >= 0 && i < kIsoCount) ? kIsoRefR[i] : 0.0;
+}
+
+const double *adaptationSpectrum(int spectrumKind)
+{
+    return spectrumKind == SpectrumTraffic ? kSpectrum2 : kSpectrum1;
+}
+
 double impactReference(int i)
 {
     return (i >= 0 && i < kIsoCount) ? kIsoRefLn[i] : 0.0;
@@ -366,8 +376,7 @@ int spectrumAdaptation(const double *R21, int spectrumKind, int rwValue,
 {
     if (ok) *ok = false;
     if (!R21) return 0;
-    const double *L = (spectrumKind == SpectrumTraffic) ? kSpectrum2
-                                                        : kSpectrum1;
+    const double *L = adaptationSpectrum(spectrumKind);
     double sum = 0;
     for (int i = 0; i < kIsoCount; ++i) {
         const double R = R21[kIsoFirst + i];
