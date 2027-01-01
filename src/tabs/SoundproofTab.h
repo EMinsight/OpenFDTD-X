@@ -9,7 +9,7 @@
 //   ダクト・配管音       — ASHRAE の減衰式 → 帯域別 Lp → dB(A) / NC
 //   設備機器囲い         — 挿入損失 IL = R_eff − 10log10(S/A_in) (ISO 11546)
 //   室内残響対策         — Sabine RT60 (core/RoomAcoustics)
-//   会話プライバシー     — STI (IEC 60268-16 の MTF 法)
+//   会話プライバシー     — STI (IEC 60268-16 の MTF 法)。個室間・会議室は間仕切壁を通した音
 // 物理計算はすべて Qt 非依存の src/acoustics/core/SoundInsulation にあり、
 // selftest から規格の不変量と直接突き合わせている。このタブは入力の収集と
 // 表示だけを行う。入力は AcousticOpts::soundproof (.ofdx "acoustic.soundproof") に
@@ -18,6 +18,7 @@
 #pragma once
 #include <QScrollArea>
 #include <QVector>
+#include <functional>
 #include <memory>
 
 #include "../io/BandSpectrumCsv.h"
@@ -69,6 +70,8 @@ private:
     // 曲線を描くたびに更新し、書出はここから読む。曲線が引けない入力では
     // isValid() が false になり、書出は「まだ計算されていない」と言う
     QVector<io::BandSpectrum> m_spectra;
+    double m_talkerVolume = 0.0;         // 間仕切壁の送信室の容積 [m³] (会話の漏れで使う)
+    std::function<void()> m_wallChanged; // 間仕切壁を計算し直したとき (会話の漏れを計算し直す)
     QVector<SoundDrop> m_drops;       // 同じ並び。受音側の音を作るための、帯域ごとの下がり方
 };
 

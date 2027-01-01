@@ -1010,6 +1010,8 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/AbxTest.cpp
     # 帯域ごとの増減を音にかける (遮音の可聴化)
     src/acoustics/core/BandGain.cpp
+    src/acoustics/core/SpeechPrivacy.cpp
+    src/acoustics/core/RoomTail.cpp
     # 集束超音波の軸上音場 (O'Neil 1949 の閉形式) と MI / Gol'dberg 数 —
     # UltrasoundTab の焦点音圧計算の実体
     src/acoustics/core/FocusedField.cpp
@@ -1969,6 +1971,21 @@ if(BUILD_TESTS)
     set_tests_properties(acoustics.received_sound PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.received_sound PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 壁を通った会話の STI (acoustics/core/SpeechPrivacy・tabs/SoundproofTab)
+    qt_add_executable(ofdx_test_speech_privacy tests/test_speech_privacy.cpp)
+    target_include_directories(ofdx_test_speech_privacy PRIVATE src)
+    target_link_libraries(ofdx_test_speech_privacy PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_speech_privacy PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.speech_privacy COMMAND ofdx_test_speech_privacy)
+    set_tests_properties(acoustics.speech_privacy PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.speech_privacy PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

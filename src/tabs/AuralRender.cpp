@@ -57,29 +57,37 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
         const double rest = start - double(shift);
         if (rest > 1e-6) s.sources[0].delaySeconds += rest / job.rate;
         const auto part = [&](double q) { if (progress) progress((double(i) + q) / double(n)); };
-        // 音源を動かすのは最初の 1 つだけ。頭が動けば、止まった音源の聞こえ方も変わる。
-        // どちらも 1 つの RIR では表せないので、直接鳴らす
-        const bool moves = job.spatial.path && (i == 0 || job.spatial.turn);
         if (i == 0) first = shift;
-        if (moves && i > 0) {
-            const std::array<double, 3> at = { { s.sources[0].pos[0], s.sources[0].pos[1], s.sources[0].pos[2] } };
-            s.path = [at](double, double *p) { std::copy(at.begin(), at.end(), p); };
-            s.facesListener = false;
+        // 音源か頭が動けば 1 つの RIR で表せないので、直接鳴らす
+        if (!s.moves.empty() || i > 0) {
+            s.path = i < s.moves.size() ? s.moves[i].path : Trajectory();
+            s.facesListener = i < s.moves.size() && s.moves[i].facesListener;
+        }
+        const bool alone = !s.path;                     // 音源は止まっていて、頭だけが動く
+        if (s.turn) {
+            const std::function<HeadPose(double)> turn = s.turn;
             // 頭は 1 つなので、時刻を最初の音源に合わせる (動きは、それが鳴り始めてから)
             const double ahead = (double(shift) - double(first)) / job.rate;
-            const std::function<HeadPose(double)> turn = job.spatial.turn;
-            s.turn = [turn, ahead](double t) { return turn(std::max(t + ahead, 0.0)); };
+            if (i > 0) s.turn = [turn, ahead](double t) { return turn(std::max(t + ahead, 0.0)); };
+            if (alone) {
+                const std::array<double, 3> at = { s.sources[0].pos[0], s.sources[0].pos[1], s.sources[0].pos[2] };
+                s.path = [at](double, double *p) { std::copy(at.begin(), at.end(), p); };
+            }
         }
+        const bool moves = bool(s.path);
         SpatialRirResult r;
         AudioBuffer w;
         if (moves) {
             if (dry[i].sampleCount() > kMovingMaxSamples) return Result::error(AcousticErrorCode::InvalidArgument, named(i, "too long for a moving source"));
             MovingRender m = runMovingSource(s, dry[i].channels[0], cancel, part);
             out->moving = true;
-            if (i == 0) {
-                out->motion = m.moving.motion;
-                out->tailPoints = m.moving.points;
+            const MotionCheck &c = m.moving.motion;
+            if (c.problem != MotionProblem::None) { out->motion = c; out->movingVoice = int(i); }
+            else if (!alone) {
+                out->motion.nearest = std::min(out->motion.nearest, c.nearest);
+                out->motion.fastest = std::max(out->motion.fastest, c.fastest);
             }
+            out->tailPoints += m.moving.points;
             r = std::move(m.rir);
             w = std::move(m.moving.audio);
             if (cancel && *cancel) r.status = SpatialRirStatus::Cancelled;

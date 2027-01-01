@@ -663,8 +663,8 @@ const bool s_i18n = [] {
               "%1 source(s) have a directivity this calculation cannot represent; they are treated as omnidirectional.");
     I18n::reg("asrc_mix_point", "位置ごとに RIR が要るので、受音点には「鏡像法で計算」と書いた観測点を選んでください。",
               "Each position needs its own RIR: choose an observation point marked as computed by the image-source method.");
-    I18n::reg("asrc_mix_moves", "「音源の動き」で動くのは %1 だけです。ほかの音源は止まったまま鳴らします。",
-              "Only %1 follows the source motion; the other sources stay still.");
+    I18n::reg("asrc_mix_moves", "動かす音源: %1。それ以外は止まったまま鳴らします。",
+              "Moving: %1. The others stay still.");
     I18n::reg("asrc_mix_turns", "頭の動きは全部の音源に効きます。%1 が鳴り始めたときに動き始めます。",
               "The head movement applies to every source. It starts when %1 starts.");
     I18n::reg("asrc_mix_aim", "音源リスト #%1 の向きを読めません。「+X」や「-Z 30°」の形で入れてください。",
@@ -2148,11 +2148,19 @@ void AcousticSourceTab::refreshConvBindings()
             if (!skipped.isEmpty()) text += QLatin1Char('\n') + I18n::tr("asrc_mix_skip").arg(skipped.join(QStringLiteral(" / ")));
             if (rep.unrepresentable > 0) text += QLatin1Char('\n') + I18n::tr("asrc_mix_omni").arg(rep.unrepresentable);
             if (!computed) text += QLatin1Char('\n') + I18n::tr("asrc_mix_point");
-            if (computed && !job.voices.empty() && s.motion.kind != AcousticOpts::ImageSource::Motion::Still)
-                text += QLatin1Char('\n') + I18n::tr("asrc_mix_moves").arg(job.voices[0].name);
-            if (computed && !job.voices.empty() && s.motion.headTurns)
-                text += QLatin1Char('\n') + I18n::tr("asrc_mix_turns").arg(job.voices[0].name);
+            QStringList moving;
+            for (int i = 0; i < used.size(); ++i) {
+                const AcousticSourceRow &r = m_p->acoustic().sources[used[i]];
+                names[i] = job.voices[std::size_t(i)].name;
+                if ((r.hasMotion ? r.motion.kind : i == 0 ? s.motion.kind : int(SourceMotion::Still)) != SourceMotion::Still) moving << names[i];
+            }
+            if (computed && !moving.isEmpty()) text += QLatin1Char('\n') + I18n::tr("asrc_mix_moves").arg(moving.join(QStringLiteral(" / ")));
+            if (computed && !names.isEmpty() && s.motion.headTurns)
+                text += QLatin1Char('\n') + I18n::tr("asrc_mix_turns").arg(names[0]);
             m_mixNote->setText(text);
+            m_motion->setSources(used, names);
+        } else {
+            m_motion->setSources({}, {});
         }
         m_motion->setEnabled(computed);
         m_updating = was;
@@ -3083,6 +3091,8 @@ std::vector<SpatialVoice> AcousticSourceTab::collectVoices(AuralRenderJob *job, 
         a.name = name;
         a.level_dB = r.level_dB;
         a.start_s = r.start_s;
+        out.back().hasMotion = r.hasMotion;
+        out.back().motion = r.motion;
         job->voices.push_back(a);
         used->push_back(i);
     }
@@ -3184,7 +3194,8 @@ void AcousticSourceTab::renderAuralWav()
         m_renderBtn->setText(I18n::tr("asrc_btn_render"));
         const AuralRenderResult &r = *out;
         if (r.moving && r.motion.problem != acoustics::MotionProblem::None) {
-            m_renderStatus->setText(SourceMotionBox::problemText(r.motion));
+            const QString why = SourceMotionBox::problemText(r.motion);
+            m_renderStatus->setText(job.voices.empty() ? why : I18n::tr("smot_for").arg(job.voices[std::size_t(r.movingVoice)].name, why));
             return;
         }
         if (!r.ok) {

@@ -34,8 +34,15 @@ void registerTexts()
     I18n::reg("smot_around", "受音点のまわりを回る", "Circle around the receiver");
     I18n::reg("smot_swing", "正面を通って左右を往復", "Swing from side to side through the front");
     I18n::reg("smot_points", "点を順に通る", "Pass through points");
-    I18n::reg("smot_tip", "1 番目の音源を動かしながら鳴らします。書き出しだけに効き、RIR の計算は変わりません。",
-              "Plays the first source while it moves. This affects the rendering only, not the computed RIR.");
+    I18n::reg("smot_tip", "音源を動かしながら鳴らします。混ぜて鳴らすとき以外は、1 番目の音源だけが動きます。書き出しだけに効き、RIR の計算は変わりません。",
+              "Plays a source while it moves (only the first one unless sources are mixed). This affects the rendering only, not the computed RIR.");
+    I18n::reg("smot_which", "決める音源", "Source");
+    I18n::reg("smot_which_tip", "混ぜて鳴らす音源を選んで、1 つずつ動きを決めます。時刻は、その音源が鳴り始めてから数えます。",
+              "Choose one of the mixed sources and set its motion. Times count from the moment that source starts.");
+    I18n::reg("smot_start", "始まりの向き", "Start");
+    I18n::reg("smot_start_tip", "受音点の正面からの角度。左が正。左右の往復では、往復の真ん中の向き",
+              "Angle from the front of the receiver, left positive. For the swing, the middle of the swing");
+    I18n::reg("smot_for", "%1: %2", "%1: %2");
     I18n::reg("smot_radius", "距離", "Distance");
     I18n::reg("smot_period", "1 周・1 往復", "Period");
     I18n::reg("smot_height", "高さの差", "Height offset");
@@ -43,9 +50,9 @@ void registerTexts()
     I18n::reg("smot_cw", "時計回り", "Clockwise");
     I18n::reg("smot_cw_tip", "上から見て", "Seen from above");
     I18n::reg("smot_note_front",
-              "正面から動き始めます。「1 番目の音源を向く」のときの正面は、音源を置いた位置の方向です。",
-              "Starts at the front. With \"towards the first source\", the front is the direction of the "
-              "source's own position.");
+              "始まりの向きが 0° なら、正面から動き始めます。「1 番目の音源を向く」のときの正面は、1 番目の音源を置いた位置の方向です。",
+              "With a start of 0°, the motion begins at the front. With \"towards the first source\", the front is the direction "
+              "of the first source's own position.");
     I18n::reg("smot_faces", "音源をいつも受音点に向ける", "Keep the source facing the receiver");
     I18n::reg("smot_faces_tip", "指向性のある音源だけに効きます。外すと、音源の向きは動いても変わりません。",
               "Matters only for a directional source. When off, the source keeps its own direction while it moves.");
@@ -163,6 +170,13 @@ SourceMotionBox::SourceMotionBox(Project *project, QWidget *parent) : QWidget(pa
     registerTexts();
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
+    m_which = new QComboBox(this);
+    m_which->setObjectName(QStringLiteral("motionSource"));
+    m_which->setAccessibleName(I18n::tr("smot_which"));
+    m_which->setToolTip(I18n::tr("smot_which_tip"));
+    m_which->hide();
+    connect(m_which, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+    v->addWidget(m_which);
     m_kind = new QComboBox(this);
     m_kind->setObjectName(QStringLiteral("motionKind"));
     m_kind->addItems({ I18n::tr("smot_still"), I18n::tr("smot_around"), I18n::tr("smot_swing"), I18n::tr("smot_points") });
@@ -189,6 +203,9 @@ SourceMotionBox::SourceMotionBox(Project *project, QWidget *parent) : QWidget(pa
     m_period = spinIn(m_circle, h, "motionPeriod", "smot_period", 0.1, 3600.0, 1.0, " s");
     m_height = spinIn(m_circle, h, "motionHeight", "smot_height", -100.0, 100.0, 0.05, " m");
     m_height->setToolTip(I18n::tr("smot_height_tip"));
+    m_start = spinIn(m_circle, h, "motionStart", "smot_start", -180.0, 180.0, 15.0, "");
+    m_start->setSuffix(QStringLiteral("°"));
+    m_start->setToolTip(I18n::tr("smot_start_tip"));
     m_clockwise = new QCheckBox(I18n::tr("smot_cw"), m_circle);
     m_clockwise->setObjectName(QStringLiteral("motionClockwise"));
     m_clockwise->setToolTip(I18n::tr("smot_cw_tip"));
@@ -310,28 +327,63 @@ QString SourceMotionBox::readHead(const QString &path)
     return QString();
 }
 
+void SourceMotionBox::setSources(const QVector<int> &rows, const QStringList &names)
+{
+    QStringList now;
+    for (int i = 0; i < m_which->count(); ++i) now << m_which->itemText(i);
+    if (rows == m_rows && now == names) return;
+    const int was = m_which->currentIndex() < 0 ? -1 : m_rows.value(m_which->currentIndex(), -1);
+    const bool busy = m_updating;
+    m_updating = true;
+    m_rows = rows;
+    m_which->clear();
+    m_which->addItems(names);
+    if (!rows.isEmpty()) m_which->setCurrentIndex(std::max(0, int(rows.indexOf(was))));
+    m_which->setVisible(!rows.isEmpty());
+    m_updating = busy;
+    refresh();
+}
+
+int SourceMotionBox::row() const
+{
+    const int i = m_which->currentIndex();
+    const int r = i < 0 ? -1 : m_rows.value(i, -1);
+    if (r < 0 || r >= m_p->acoustic().sources.size()) return -1;
+    // 最初に鳴らす音源は、自分の動きを決めていなければ image_source.motion で動く
+    return i == 0 && !m_p->acoustic().sources[r].hasMotion ? -1 : r;
+}
+
+Motion &SourceMotionBox::target() const
+{
+    const int r = row();
+    return r < 0 ? m_p->acoustic().imageSource.motion : m_p->acoustic().sources[r].motion;
+}
+
 void SourceMotionBox::refresh()
 {
     if (m_updating) return;
     m_updating = true;
-    const Motion &m = m_p->acoustic().imageSource.motion;
+    const Motion &m = target(), &head = m_p->acoustic().imageSource.motion;
+    const bool other = m_shown != row();              // 別の音源に替えたら、打ちかけの点も書き直す
+    m_shown = row();
     m_kind->setCurrentIndex(m.kind);
     m_radius->setValue(m.radius_m);
     m_period->setValue(m.period_s);
     m_height->setValue(m.height_m);
     m_clockwise->setChecked(m.clockwise);
     m_faces->setChecked(m.facesListener);
-    m_turn->setChecked(m.headTurns);
-    m_turnAngle->setValue(m.turn_deg);
-    m_turnPeriod->setValue(m.turnPeriod_s);
-    m_turnKind->setCurrentIndex(m.headListed ? 1 : 0);
-    if (m_badHead == 0 && !(m_headRead == m.headPoints)) {
-        m_headPoints->setPlainText(textOf(m.headPoints));
-        m_headRead = m.headPoints;
+    m_start->setValue(m.start_deg);
+    m_turn->setChecked(head.headTurns);
+    m_turnAngle->setValue(head.turn_deg);
+    m_turnPeriod->setValue(head.turnPeriod_s);
+    m_turnKind->setCurrentIndex(head.headListed ? 1 : 0);
+    if (m_badHead == 0 && !(m_headRead == head.headPoints)) {
+        m_headPoints->setPlainText(textOf(head.headPoints));
+        m_headRead = head.headPoints;
     }
     // 打ちかけの行を消さないよう、点が変わったときだけ書き直す
     QVector<Motion::Point> now;
-    if (parse(m_points->toPlainText(), &now) == 0 ? !(now == m.points) : m_badLine == 0) {
+    if (other || (parse(m_points->toPlainText(), &now) == 0 ? !(now == m.points) : m_badLine == 0)) {
         QStringList s;
         for (const Motion::Point &q : m.points) s << line(q);
         m_points->setPlainText(s.join(QLatin1Char('\n')));
@@ -344,7 +396,7 @@ void SourceMotionBox::refresh()
 void SourceMotionBox::apply()
 {
     if (m_updating) return;
-    Motion &m = m_p->acoustic().imageSource.motion;
+    Motion &m = target(), &head = m_p->acoustic().imageSource.motion;
     Motion to = m;
     to.kind = m_kind->currentIndex();
     // 表示の桁より細かい値がファイルにあるときは、触っていない限り書き換えない
@@ -354,30 +406,56 @@ void SourceMotionBox::apply()
     take(m_height, &to.height_m);
     to.clockwise = m_clockwise->isChecked();
     to.facesListener = m_faces->isChecked();
-    to.headTurns = m_turn->isChecked();
-    take(m_turnAngle, &to.turn_deg);
-    take(m_turnPeriod, &to.turnPeriod_s);
-    to.headListed = m_turnKind->currentIndex() == 1;
-    if (m_badHead == 0) to.headPoints = m_headRead;
+    take(m_start, &to.start_deg);
+    Motion turn = head;
+    turn.headTurns = m_turn->isChecked();
+    take(m_turnAngle, &turn.turn_deg);
+    take(m_turnPeriod, &turn.turnPeriod_s);
+    turn.headListed = m_turnKind->currentIndex() == 1;
+    if (m_badHead == 0) turn.headPoints = m_headRead;
     QVector<Motion::Point> read;
     m_badLine = parse(m_points->toPlainText(), &read);
     if (m_badLine == 0) to.points = read;
     show(to.kind);
-    if (to == m) return;
-    m = to;
-    m_p->touch();
+    const bool own = row() >= 0, moved = !(to == m), turned = !(turn == head);
+    if (moved && own) {
+        m = to;
+        m_p->acoustic().sources[row()].hasMotion = true;
+    }
+    if (turned || (moved && !own)) {
+        // 同じ構造体に、頭の動きと 1 番目の音源の動きが入っている
+        if (!own) {
+            to.headTurns = turn.headTurns;
+            to.turn_deg = turn.turn_deg;
+            to.turnPeriod_s = turn.turnPeriod_s;
+            to.headListed = turn.headListed;
+            to.headPoints = turn.headPoints;
+            head = to;
+        } else {
+            head = turn;
+        }
+    }
+    if (moved || turned) m_p->touch();
 }
 
 QString SourceMotionBox::problem() const
 {
-    const Motion &m = m_p->acoustic().imageSource.motion;
-    if (m.headTurns && m.headListed) {
+    const Motion &head = m_p->acoustic().imageSource.motion, &m = target();
+    if (head.headTurns && head.headListed) {
         if (m_badHead > 0) return I18n::tr("smot_head_line").arg(m_badHead);
-        if (m.headPoints.isEmpty()) return I18n::tr("smot_head_none");
+        if (head.headPoints.isEmpty()) return I18n::tr("smot_head_none");
     }
-    if (m.kind != Motion::Points) return QString();
-    if (m_badLine > 0) return I18n::tr("smot_line").arg(m_badLine);
-    return m.points.isEmpty() ? I18n::tr("smot_none") : QString();
+    if (m.kind == Motion::Points && m_badLine > 0) return I18n::tr("smot_line").arg(m_badLine);
+    if (m_rows.isEmpty()) return m.kind == Motion::Points && m.points.isEmpty() ? I18n::tr("smot_none") : QString();
+    // 欄に出していない音源も見る
+    const QVector<AcousticSourceRow> &all = m_p->acoustic().sources;
+    for (int i = 0; i < m_rows.size(); ++i) {
+        if (m_rows[i] < 0 || m_rows[i] >= all.size()) continue;
+        const AcousticSourceRow &r = all[m_rows[i]];
+        const Motion q = r.hasMotion ? r.motion : i == 0 ? head : Motion();
+        if (q.kind == Motion::Points && q.points.isEmpty()) return I18n::tr("smot_for").arg(m_which->itemText(i), I18n::tr("smot_none"));
+    }
+    return QString();
 }
 
 QString SourceMotionBox::problemText(const acoustics::MotionCheck &m)

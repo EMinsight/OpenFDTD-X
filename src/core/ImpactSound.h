@@ -10,10 +10,13 @@
 // m' は床の面密度。適用範囲は 100 ≤ m' ≤ 600 kg/m² (EN 12354-2:2000 Annex B /
 // ISO 12354-2:2017 Annex C)。軽量床 (木造など) と範囲外の面密度は対象外。
 //
-// ── ここで扱わないもの ────────────────────────────────────────────────────
+// ── 現場の値 ──────────────────────────────────────────────────────────────
 //
-// 現場の L'n,w = Ln,eq,0,w − ΔLw + K の側路補正 K (床と側壁の面密度から表で
-// 決まる) は含まない。結果は「床そのもの」の値で、側路を通る分は入らない。
+// L'n,w = Ln,w + K。側路補正 K は床と側壁の面密度から規格の表で決まるが、その表は
+// ここに無いので、値を受け取るだけにする。
+//
+// L'nT,w = L'n,w − 10·log10(0.032·V)。V は受音室の容積 [m³]。基準の吸音面積 A0 = 10 m² と
+// 基準の残響時間 T0 = 0.5 s を、Sabine の A = 0.16·V/T でつないだもの: 0.16·V / (A0·T0)。
 #ifndef OFD_CORE_IMPACTSOUND_H
 #define OFD_CORE_IMPACTSOUND_H
 
@@ -31,6 +34,9 @@ BareFloor bareFloorLnw(double mass_kgm2);
 
 // 厚さ [mm] と密度 [kg/m³] から面密度 [kg/m²]。
 double surfaceMass(double thickness_mm, double density_kgm3);
+
+// L'n,w [dB] と受音室の容積 V [m³] (> 0) から L'nT,w。
+double standardizedLevel(double lnw_dB, double volume_m3);
 
 } // namespace impact
 } // namespace ofd
