@@ -51,6 +51,7 @@ powershell -ExecutionPolicy Bypass -File tools\update-and-build.ps1
 ```
 
 Windows では、直下の `update-and-build.cmd` をダブルクリックしてもよい (無いリポジトリの取得とテストまで行う)。
+画面から操作する場合は [独立した Qt 6 一括ビルドアプリ](tools/build-gui/README.md) を `update-and-build-gui.cmd` で起動する。
 OpenFDTD / OpenRCWA / OpenBPM のビルドには HDF5 (後の 2 つは Eigen3 も) が要る。無いと configure で失敗するので、
 初めての PC では `update-and-build.cmd -SetupVcpkg` を一度実行する。
 

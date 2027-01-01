@@ -1,6 +1,7 @@
 # CMake build trees
 build/
 build-*/
+!tools/build-gui/
 cmake-build-*/
 
 # Compiler artifacts (12MB のプリコンパイル済みヘッダ混入事故の前例あり)
