@@ -76,6 +76,12 @@ const QSet<QString> &names()
 // 日本語を含まず、訳すべき英単語が残っていれば、その単語を返す
 QString englishWord(QString t)
 {
+    // 外部ツールの起動ボタンには、空白を含む実行ファイルの絶対パスもそのまま表示する。
+    // パスの前後に説明文があるときは、通常の英単語検査を続ける。
+    static const QRegularExpression windowsExePath(
+        R"(\A[A-Za-z]:[/\\][^<>:"|?*\r\n]+\.exe\z)", QRegularExpression::CaseInsensitiveOption);
+    if (windowsExePath.match(t).hasMatch()) return QString();
+
     static const QRegularExpression tag("<[^>]*>");
     static const QRegularExpression japanese(QString::fromUtf8("[\u3040-\u30ff\u4e00-\u9fff]"));
     // ファイル名・URL・識別子の一部 (_ . / = が続くもの) は単語と見なさない
@@ -166,6 +172,13 @@ int main(int argc, char **argv)
               && englishWord("solver.log").isEmpty() && englishWord("W/m² @ 2.4 GHz").isEmpty()
               && englishWord("PML").isEmpty(),
           "names, units and files are not");
+    check(englishWord("C:/Program Files/MATLAB/R2025b/bin/matlab.exe").isEmpty()
+              && englishWord(R"(D:\Program Files (x86)\Tools\solver.EXE)").isEmpty(),
+          "Windows executable paths with spaces are not descriptions");
+    check(englishWord("Files missing") == "Files"
+              && englishWord("Launch C:/Program Files/MATLAB/bin/matlab.exe") == "Launch"
+              && englishWord("C:/Tools/solver.exe failed") == "failed",
+          "English labels and descriptions around paths are still found");
 
     I18n::instance().setLanguage("ja");
     I18n::instance().installQtTranslation();   // main.cpp と同じ
