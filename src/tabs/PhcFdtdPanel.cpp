@@ -5,15 +5,19 @@
 #include "../I18n.h"
 #include "../io/Touchstone.h"
 #include "../kernel/Runner.h"
+#include "../kernel/SweepRunner.h"
 #include "../optics/PhotonicBands.h"
 #include "../widgets/MiniPlot.h"
 
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
+#include <QDoubleSpinBox>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
@@ -58,8 +62,8 @@ static const bool s_keys = [] {
     I18n::reg("phx_f_old", "入力ファイルのほうが計算結果より新しいので、計算の後に入力を変えていないか確かめてください。", "The input file is newer than the result; check that the input was not changed after the run.");
     I18n::reg("phx_straight", "まっすぐ", "Straight");
     I18n::reg("phx_bend", "途中で曲げる", "With a bend");
-    I18n::reg("phx_note_bend", "導波路は途中で、四角格子なら 90°、三角格子なら 60° 曲がります。角は円を 1 つ変えただけで、反射を減らす調整はしていません。「長さ」は曲がりの前と後のそれぞれの長さです。",
-              "The waveguide turns by 90° in a square lattice and by 60° in a triangular one. The corner is a single changed circle with no tuning to reduce reflection. The length applies to each side of the bend.");
+    I18n::reg("phx_note_bend", "導波路は途中で、四角格子なら 90°、三角格子なら 60° 曲がります。角の円の半径とずらす量を変えると、反射を減らせることがあります。良い値は波長と結晶によって違います。「長さ」は曲がりの前と後のそれぞれの長さです。",
+              "The waveguide turns by 90° in a square lattice and by 60° in a triangular one. Changing the radius and shift of the corner circle can reduce reflection. Good values depend on the wavelength and crystal. The length applies to each side of the bend.");
     I18n::reg("phx_bend_read", "曲がりの反射と透過を読む", "Read bend reflection and transmission");
     I18n::reg("phx_bend_next", "計算を実行した後、「曲がりの反射と透過を読む」を押すと、曲がりで跳ね返る割合と通り抜ける割合をグラフにします。両端で跳ね返る光は差し引きます。",
               "After the run, press \"Read bend reflection and transmission\" to plot how much light the bend reflects and passes. Light reflected at the two ends is removed.");
@@ -73,6 +77,26 @@ static const bool s_keys = [] {
     I18n::reg("phx_bend_r", "反射", "Reflection");
     I18n::reg("phx_bend_x", "波長 [nm]", "Wavelength [nm]");
     I18n::reg("phx_bend_y", "割合", "Fraction");
+    I18n::reg("phx_corner_r", "角の円の半径 r/a (0 = 変えた列と同じ)", "Corner circle radius r/a (0 = same as the changed row)");
+    I18n::reg("phx_corner_shift", "外側へずらす量 [a]", "Shift to the outer side [a]");
+    I18n::reg("phx_s_go", "角の円を探す", "Search the corner circle");
+    I18n::reg("phx_s_stop", "探すのを中止", "Stop the search");
+    I18n::reg("phx_s_use", "一番よい値を使う", "Use the best values");
+    I18n::reg("phx_s_from", "狙う波長 [nm] (空 = 全体)", "Target wavelength [nm] (empty = all)");
+    I18n::reg("phx_s_range", "狙う波長は、短いほうと長いほうを両方入れてください。", "Enter both the shorter and the longer target wavelength.");
+    I18n::reg("phx_s_outside", "狙う波長が、計算する範囲 (%1 〜 %2 nm) の外です。", "The target wavelengths are outside the calculated range (%1 to %2 nm).");
+    I18n::reg("phx_s_kernel", "FDTD のカーネル (ofd) が見つかりません。カーネルのパスを設定してください。", "The FDTD kernel (ofd) was not found. Set its path in the kernel settings.");
+    I18n::reg("phx_s_nostart", "計算を始められませんでした。", "The calculation could not be started.");
+    I18n::reg("phx_s_progress", "%1 / %2 個の候補を計算しました (経過 %3)。", "%1 of %2 candidates calculated (%3 elapsed).");
+    I18n::reg("phx_s_stopped", "中止しました。計算できた分だけを比べています。", "Stopped. Only the finished candidates are compared.");
+    I18n::reg("phx_s_failed", "%1 個の候補は計算に失敗しました。", "%1 candidates failed.");
+    I18n::reg("phx_s_head", "狙う波長 %1 〜 %2 nm での平均 (よく通る順):", "Average over %1 to %2 nm, best first:");
+    I18n::reg("phx_s_row", "%1. 半径 %2、ずらす量 %3: 透過 %4 %、反射 %5 % (%6 個の周波数)", "%1. radius %2, shift %3: %4 % transmitted, %5 % reflected (%6 frequencies)");
+    I18n::reg("phx_s_plain", "調整なし: 透過 %1 %、反射 %2 % (%3 個の周波数)", "No adjustment: %1 % transmitted, %2 % reflected (%3 frequencies)");
+    I18n::reg("phx_s_none", "狙う波長で反射と透過を読めた候補がありません。波長の範囲を変えるか、長さを増やしてください。", "No candidate could be read at the target wavelengths. Change the range or increase the length.");
+    I18n::reg("phx_s_tip", "半径 3 通りとずらす量 4 通りの組み合わせを FDTD で計算します。元の形状は変えません。値を使った後は、形状を作り直して計算し、確かめてください。",
+              "Runs FDTD for three radii combined with four shifts. The current objects are left alone. After taking the values, build the model again and run it to confirm.");
+    I18n::reg("phx_e_corner", "曲がりの角の円が、まわりの円と重なります。半径かずらす量を小さくしてください。", "The corner circle overlaps a neighbouring one. Reduce its radius or shift.");
     I18n::reg("phx_e_bend_slab", "曲がりは「高さ方向に一様」のときだけ作れます。", "A bend can only be built for the model that is uniform in height.");
     I18n::reg("phx_e_bend_width", "曲がりは、両側の列の間隔が 1 のときだけ作れます。", "A bend can only be built when the row spacing is 1.");
     I18n::reg("phx_e_bend_short", "曲がりを付けるときは、長さを 10 周期以上にしてください。", "With a bend, the length must be at least 10 periods.");
@@ -93,6 +117,12 @@ QString ofd::readPhcResult(const Project &p, TouchstoneData *d, QDateTime *when)
         return I18n::tr("phx_f_other").arg(file.fileName());
     *when = file.lastModified();
     return QString();
+}
+
+// 1 点で 100 MB を超えることがある。反射と透過には使わない
+static void dropFields(const QString &dir)
+{
+    for (const char *n : { "ofd.out", "time_series_data.h5" }) QFile::remove(QDir(dir).filePath(QLatin1String(n)));
 }
 
 PhcFdtdPanel::PhcFdtdPanel(Project *project, QWidget *parent) : QWidget(parent), m_p(project)
@@ -139,6 +169,71 @@ PhcFdtdPanel::PhcFdtdPanel(Project *project, QWidget *parent) : QWidget(parent),
     m_cells = spin("phxCells", "phx_cells", 8, 80, 1, &OpticalOpts::phcFdtdCells);
     row->addStretch(1);
     v->addLayout(row);
+    m_corner = new QWidget(this);
+    auto *both = new QVBoxLayout(m_corner);
+    both->setContentsMargins(0, 0, 0, 0);
+    row = new QHBoxLayout;
+    both->addLayout(row);
+    const auto real = [&](const char *name, const char *label, double lo, double hi, double OpticalOpts::*field) {
+        auto *s = new QDoubleSpinBox(m_corner);
+        s->setObjectName(QLatin1String(name));
+        s->setDecimals(3);
+        s->setRange(lo, hi);
+        s->setSingleStep(0.05);
+        s->setKeyboardTracking(false);
+        row->addWidget(new QLabel(I18n::tr(label), m_corner));
+        row->addWidget(s);
+        connect(s, &QDoubleSpinBox::valueChanged, this, [this, field](double x) { m_p->optical().*field = x; m_p->touch(); });
+        return s;
+    };
+    m_cornerR = real("phxCornerR", "phx_corner_r", 0.0, 0.99, &OpticalOpts::phcFdtdCornerR);
+    m_cornerShift = real("phxCornerShift", "phx_corner_shift", -1.0, 1.0, &OpticalOpts::phcFdtdCornerShift);
+    row->addStretch(1);
+    row = new QHBoxLayout;
+    both->addLayout(row);
+    row->addWidget(new QLabel(I18n::tr("phx_s_from"), m_corner));
+    const auto wave = [&](const char *name) {
+        auto *e = new QLineEdit(m_corner);
+        e->setObjectName(QLatin1String(name));
+        e->setMaximumWidth(80);
+        connect(e, &QLineEdit::editingFinished, this, [this] { if (m_cornerCount) showSearch(); });
+        row->addWidget(e);
+        return e;
+    };
+    m_from = wave("phxFrom");
+    row->addWidget(new QLabel(QStringLiteral("〜"), m_corner));
+    m_to = wave("phxTo");
+    const auto button = [&](const char *name, const char *text) {
+        auto *b = new QPushButton(I18n::tr(text), m_corner);
+        b->setObjectName(QLatin1String(name));
+        row->addWidget(b);
+        return b;
+    };
+    m_search = button("phxSearch", "phx_s_go");
+    m_search->setToolTip(I18n::tr("phx_s_tip"));
+    connect(m_search, &QPushButton::clicked, this, &PhcFdtdPanel::searchCorner);
+    m_use = button("phxUse", "phx_s_use");
+    m_use->setEnabled(false);
+    connect(m_use, &QPushButton::clicked, this, [this] {
+        m_p->optical().phcFdtdCornerR = m_best.r;
+        m_p->optical().phcFdtdCornerShift = m_best.shift;
+        m_p->touch();
+    });
+    row->addStretch(1);
+    m_searchNote = new QLabel(m_corner);
+    m_searchNote->setObjectName("phxSearchNote");
+    m_searchNote->setWordWrap(true);
+    m_searchNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_searchNote->hide();
+    both->addWidget(m_searchNote);
+    m_sweep = new SweepRunner(this);
+    connect(m_sweep, &SweepRunner::pointFinished, this, &PhcFdtdPanel::cornerDone);
+    connect(m_sweep, &SweepRunner::finished, this, [this](bool) {
+        if (m_cornerCount < m_corners.size())            // 中止した計算の途中の分
+            for (int i = 0; i < m_corners.size(); ++i) dropFields(QDir(m_searchDir).filePath(SweepRunner::pointDirName(i)));
+        showSearch();
+    });
+    v->addWidget(m_corner);
     row = new QHBoxLayout;
     m_build = new QPushButton(I18n::tr("phx_build"), this);
     m_build->setObjectName("phxBuild");
@@ -165,22 +260,44 @@ PhcFdtdPanel::PhcFdtdPanel(Project *project, QWidget *parent) : QWidget(parent),
     m_plot->hide();
     v->addWidget(m_plot);
     connect(m_p, &Project::changed, this, &PhcFdtdPanel::refresh);
-    connect(m_p, &Project::loaded, this, [this] { m_status->hide(); m_shape.clear(); refresh(); });
+    connect(m_p, &Project::loaded, this, [this] { m_status->hide(); m_shape.clear(); m_searchShape.clear(); refresh(); });
     refresh();
+}
+
+// 文は導波路の分散の欄と同じ
+static QString errorText(PhcScene::Error error, const OpticalOpts &o)
+{
+    using Error = PhcScene::Error;
+    const optics::PhotonicCrystal c{ o.phcLattice, o.phcRoverA, 1.0, 2.0 };
+    switch (error) {                               // 文は導波路の分散の欄と同じ
+    case Error::Honeycomb:  return I18n::tr("phg_e_honey");
+    case Error::Overlap:    return I18n::tr("phg_e_overlap").arg(optics::phcTouchingRadius(o.phcLattice));
+    case Error::SameIndex:  return I18n::tr("phg_e_index");
+    case Error::Width:
+        return I18n::tr("phg_e_width").arg(std::ceil(std::min(1.0, optics::phcMinWidth(c, o.phcLineR)) * 1e3) / 1e3, 0, 'f', 3);
+    case Error::Same:       return I18n::tr("phg_e_same");
+    case Error::NoSlabMode: return I18n::tr("phx_e_mode");
+    case Error::BendSlab:   return I18n::tr("phx_e_bend_slab");
+    case Error::BendWidth:  return I18n::tr("phx_e_bend_width");
+    case Error::Corner:     return I18n::tr("phx_e_corner");
+    case Error::BendShort:  return I18n::tr("phx_e_bend_short");
+    case Error::NoGap:      return I18n::tr("phx_e_gap");
+    default:                return I18n::tr("phg_e_input");
+    }
 }
 
 static QString shapeOf(const OpticalOpts &o)
 {
     QStringList v;
     for (double x : { double(o.phcLattice), o.phcA_nm, o.phcRoverA, o.phcNCircle, o.phcNBack, o.phcLineR, o.phcLineW, double(o.phcSlabPol), double(o.phcFdtdSlab),
-                      double(o.phcFdtdBend), double(o.phcFdtdLength), double(o.phcFdtdRows), double(o.phcFdtdCells) }) v << QString::number(x, 'g', 12);
+                      double(o.phcFdtdBend), o.phcFdtdCornerR, o.phcFdtdCornerShift, double(o.phcFdtdLength), double(o.phcFdtdRows), double(o.phcFdtdCells) }) v << QString::number(x, 'g', 12);
     return v.join(' ');
 }
 
 void PhcFdtdPanel::refresh()
 {
     const OpticalOpts &o = m_p->optical();
-    const QSignalBlocker b1(m_kind), b2(m_pol), b3(m_length), b4(m_rows), b5(m_cells), b6(m_bend);
+    const QSignalBlocker b1(m_kind), b2(m_pol), b3(m_length), b4(m_rows), b5(m_cells), b6(m_bend), b7(m_cornerR), b8(m_cornerShift);
     m_kind->setCurrentIndex(o.phcFdtdSlab ? 1 : 0);
     m_pol->setCurrentIndex(o.phcSlabPol);
     m_length->setValue(o.phcFdtdLength);
@@ -188,14 +305,146 @@ void PhcFdtdPanel::refresh()
     m_cells->setValue(o.phcFdtdCells);
     m_bend->setCurrentIndex(o.phcFdtdBend ? 1 : 0);
     m_read->setVisible(o.phcFdtdBend);
+    m_corner->setVisible(o.phcFdtdBend);
+    m_cornerR->setValue(o.phcFdtdCornerR);
+    m_cornerShift->setValue(o.phcFdtdCornerShift);
     QStringList lines{ I18n::tr("phx_note_flat") };
     if (o.phcFdtdSlab) lines << I18n::tr("phx_note_slab");
     if (o.phcFdtdBend) lines << I18n::tr("phx_note_bend");
     m_note->setText(lines.join('\n'));
+    OpticalOpts plain = o;
+    plain.phcFdtdCornerR = plain.phcFdtdCornerShift = 0.0;
+    if (m_searchShape != shapeOf(plain)) {               // 探している途中でも、もう今の設定の答えではない
+        if (m_sweep->isRunning()) m_sweep->stop();
+        m_searchShape.clear();
+        m_cornerCount = 0;
+        m_searchNote->hide();
+        m_use->setEnabled(false);
+    }
     if (m_shape != shapeOf(o)) {                         // 別の設定の結果を出したままにしない
         m_bendNote->hide();
         m_plot->hide();
     }
+}
+
+bool PhcFdtdPanel::searching() const { return m_sweep->isRunning(); }
+
+void PhcFdtdPanel::searchCorner()
+{
+    if (m_sweep->isRunning()) {
+        m_cornerStopped = true;
+        m_sweep->stop();                                 // finished が来て、済んだ分を出す
+        return;
+    }
+    if (m_commit) m_commit();
+    OpticalOpts o = m_p->optical();
+    o.phcFdtdCornerR = o.phcFdtdCornerShift = 0.0;
+    m_searchShape = shapeOf(o);
+    m_cornerCount = 0;
+    m_cornerStopped = false;
+    m_use->setEnabled(false);
+    const auto say = [this](const QString &text) {
+        m_searchNote->setText(text);
+        m_searchNote->show();
+    };
+    const PhcScene s = phcScene(o);
+    if (s.error != PhcScene::Error::None) {              // 理由は「形状を作る」と同じ文
+        say(errorText(s.error, o));
+        return;
+    }
+    SweepConfig cfg;
+    cfg.run = m_run;
+    cfg.run.mode = RunMode::Solver;
+    cfg.run.kernel = Kernel::FDTD;
+    if (Runner::resolvedSolverPath(cfg.run).isEmpty()) return say(I18n::tr("phx_s_kernel"));
+    m_corners = phcCorners(o);
+    m_cornerBends = QVector<PhcBend>(m_corners.size());
+    m_cornerProbes = s.probes;
+    SweepColumn column;
+    column.param = SweepParam::PhcCornerR;
+    cfg.columns.push_back(column);
+    column.param = SweepParam::PhcCornerShift;
+    cfg.columns.push_back(column);
+    for (const PhcCorner &c : m_corners) cfg.samples.push_back({ c.r, c.shift });
+    // 格子が小さく 1 回の並列化は効きにくいので、候補のほうを同時に解く
+    if (cfg.run.engine == Engine::CPU && cfg.run.threads > 1) {
+        cfg.parallel = std::min(cfg.run.threads, 8);
+        cfg.run.threads = 1;
+    }
+    cfg.baseDir = QDir(Runner::resolveWorkingDir(m_p, cfg.run)).filePath(QStringLiteral("bend_corner"));
+    m_searchDir = cfg.baseDir;
+    for (int i = 0; i < m_corners.size(); ++i)           // 前回の結果を今回のものとして読まない
+        QFile::remove(QDir(cfg.baseDir).filePath(SweepRunner::pointDirName(i) + QStringLiteral("/test.snp")));
+    m_clock.start();
+    if (!m_sweep->start(*m_p, cfg)) {
+        say(m_sweep->busyDir().isEmpty() ? I18n::tr("phx_s_nostart") : I18n::tr("run_dir_busy").arg(QDir::toNativeSeparators(m_sweep->busyDir())));
+        return;
+    }
+    showSearch();
+}
+
+void PhcFdtdPanel::cornerDone(int index, const SweepResult &r)
+{
+    ++m_cornerCount;
+    const QDir dir(r.dir);
+    TouchstoneData d;
+    if (r.ok && index < m_corners.size() && Touchstone::read(dir.filePath(QStringLiteral("test.snp")), &d, nullptr, int(m_cornerProbes.size())))
+        m_cornerBends[index] = phcBend(d, m_cornerProbes, m_p->optical().phcA_nm * 1e-9);
+    dropFields(r.dir);
+    showSearch();
+}
+
+void PhcFdtdPanel::showSearch()
+{
+    const bool running = m_sweep->isRunning();
+    m_search->setText(I18n::tr(running ? "phx_s_stop" : "phx_s_go"));
+    m_use->setEnabled(false);
+    m_searchNote->show();
+    const int all = int(m_corners.size());
+    const int seconds = int(m_clock.elapsed() / 1000);
+    if (running) {
+        m_searchNote->setText(I18n::tr("phx_s_progress").arg(m_cornerCount).arg(all).arg(QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'))));
+        return;
+    }
+    const double a = m_p->optical().phcA_nm;
+    const PhcScene s = phcScene(m_p->optical());
+    double lo = 2.99792458e17 / s.fHi, hi = 2.99792458e17 / s.fLo;     // 計算した波長 [nm]
+    const QString from = m_from->text().trimmed(), to = m_to->text().trimmed();
+    if (!from.isEmpty() || !to.isEmpty()) {
+        bool ok1 = false, ok2 = false;
+        double x = from.toDouble(&ok1), y = to.toDouble(&ok2);
+        if (!ok1 || !ok2 || !(x > 0.0) || !(y > 0.0)) return m_searchNote->setText(I18n::tr("phx_s_range"));
+        if (x > y) std::swap(x, y);
+        if (y < lo || x > hi) return m_searchNote->setText(I18n::tr("phx_s_outside").arg(lo, 0, 'f', 0).arg(hi, 0, 'f', 0));
+        lo = std::max(lo, x);
+        hi = std::min(hi, y);
+    }
+    QVector<PhcBendMean> mean;
+    int failed = 0;
+    for (const PhcBend &b : m_cornerBends) {
+        mean.push_back(phcBendMean(b, a / hi * (1.0 - 1e-9), a / lo * (1.0 + 1e-9)));
+        if (b.points.isEmpty() && b.dropped == 0) ++failed;
+    }
+    failed -= all - m_cornerCount;                       // 中止で始めなかった分は失敗ではない
+    const QVector<int> order = phcRank(mean);
+    const auto percent = [](double x) { return QString::number(std::min(100.0, 100.0 * x), 'f', 0); };
+    QStringList lines;
+    if (m_cornerStopped) lines << I18n::tr("phx_s_stopped");
+    if (failed > 0) lines << I18n::tr("phx_s_failed").arg(failed);
+    if (order.isEmpty()) {
+        lines << I18n::tr("phx_s_none");
+    } else {
+        lines << I18n::tr("phx_s_head").arg(lo, 0, 'f', 0).arg(hi, 0, 'f', 0);
+        for (int i = 0; i < std::min(5, int(order.size())); ++i) {
+            const PhcCorner &c = m_corners[order[i]];
+            const PhcBendMean &m = mean[order[i]];
+            lines << I18n::tr("phx_s_row").arg(i + 1).arg(c.r).arg(c.shift).arg(percent(m.transmission), percent(m.reflection)).arg(m.count);
+        }
+        if (mean[0].count) lines << I18n::tr("phx_s_plain").arg(percent(mean[0].transmission), percent(mean[0].reflection)).arg(mean[0].count);
+        m_best = m_corners[order.first()];
+        m_use->setEnabled(true);
+    }
+    m_searchNote->setText(lines.join('\n'));
 }
 
 void PhcFdtdPanel::readBend()
@@ -251,25 +500,7 @@ void PhcFdtdPanel::build(bool ask)
         m_status->setText(text);
         m_status->show();
     };
-    if (s.error != Error::None) {
-        const optics::PhotonicCrystal c{ o.phcLattice, o.phcRoverA, 1.0, 2.0 };
-        switch (s.error) {                               // 文は導波路の分散の欄と同じ
-        case Error::Honeycomb:  say(I18n::tr("phg_e_honey")); break;
-        case Error::Overlap:    say(I18n::tr("phg_e_overlap").arg(optics::phcTouchingRadius(o.phcLattice))); break;
-        case Error::SameIndex:  say(I18n::tr("phg_e_index")); break;
-        case Error::Width:
-            say(I18n::tr("phg_e_width").arg(std::ceil(std::min(1.0, optics::phcMinWidth(c, o.phcLineR)) * 1e3) / 1e3, 0, 'f', 3));
-            break;
-        case Error::Same:       say(I18n::tr("phg_e_same")); break;
-        case Error::NoSlabMode: say(I18n::tr("phx_e_mode")); break;
-        case Error::BendSlab:   say(I18n::tr("phx_e_bend_slab")); break;
-        case Error::BendWidth:  say(I18n::tr("phx_e_bend_width")); break;
-        case Error::BendShort:  say(I18n::tr("phx_e_bend_short")); break;
-        case Error::NoGap:      say(I18n::tr("phx_e_gap")); break;
-        default:                say(I18n::tr("phg_e_input")); break;
-        }
-        return;
-    }
+    if (s.error != Error::None) return say(errorText(s.error, o));
     if (ask && (!m_p->geometries().isEmpty() || !m_p->feeds().isEmpty() || !m_p->probes().isEmpty())
         && QMessageBox::question(this, I18n::tr("phx_title"),
                                  I18n::tr("phx_ask").arg(m_p->geometries().size()).arg(m_p->feeds().size()).arg(m_p->probes().size()),

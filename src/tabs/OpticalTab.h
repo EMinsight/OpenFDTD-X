@@ -27,6 +27,7 @@ namespace ofd {
 
 class Project;
 class MetaDesignPanel;
+class PhcFdtdPanel;
 class MetaPhasePanel;
 class MiniPlot;
 class SectionBox;
@@ -162,6 +163,7 @@ private:
     QPushButton *m_metaToRcwa    = nullptr;
     QLabel      *m_metaRcwaStatus = nullptr;
     MetaDesignPanel *m_metaDesignPanel = nullptr; // 位相設計 (寸法の割り当て)
+    PhcFdtdPanel *m_phcFdtdPanel = nullptr;
     MetaPhasePanel *m_metaPhasePanel = nullptr; // 寸法 → 透過位相の掃引
     void updateMetaWidgetState();               // 選んだ形で使う寸法だけ有効にする
     // フォトニック結晶

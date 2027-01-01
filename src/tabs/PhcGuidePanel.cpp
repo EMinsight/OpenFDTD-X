@@ -5,6 +5,7 @@
 #include "../io/Touchstone.h"
 #include "../I18n.h"
 #include "../optics/PhotonicBands.h"
+#include "../optics/SlabMode.h"
 #include "../widgets/FieldHeatmap.h"
 #include "../widgets/MiniPlot.h"
 #include "PhcFdtdPanel.h"
@@ -88,6 +89,8 @@ static const bool s_keys = [] {
               "No frequency of the result gives a clear wavenumber. Make the waveguide longer or add rows on each side.");
     I18n::reg("phg_f_done", "FDTD (%1 の計算): %2 個の周波数で波数を読みました。モードが無いか 2 つ以上重なる %3 個は除いています。",
               "FDTD (run at %1): the wavenumber was read at %2 frequencies. %3 were left out because no mode, or more than one, is present.");
+    I18n::reg("phg_f_index", "この差の大部分は、屈折率の食い違いによるものです。グラフの分散は屈折率 %1 で計算していますが、板の実効屈折率は %2 です。「薄い板の実効屈折率」の欄の「%3」を押し、分散を計算し直してから重ねてください。",
+              "Most of this difference comes from the index: the dispersion here uses %1, but the effective index of the slab is %2. Press \"%3\" in the effective-index section, calculate the dispersion again, then overlay.");
     I18n::reg("phg_f_diff", "バンド計算との周波数の差は中央値 %1 %、最大 %2 % です (%3 個で比較)。", "The frequency differs from the band calculation by %1 % (median) and at most %2 % (%3 points compared).");
     I18n::reg("phg_write", "書き込めません: %1", "Cannot write: %1");
     return true;
@@ -457,7 +460,14 @@ void PhcGuidePanel::overlayFdtd()
     std::sort(diff.begin(), diff.end());
     QStringList lines{ I18n::tr("phg_f_done").arg(QLocale().toString(when, QLocale::ShortFormat)).arg(m.points.size()).arg(m.dropped) };
     if (!diff.empty()) lines << I18n::tr("phg_f_diff").arg(num(100.0 * diff[diff.size() / 2], 2), num(100.0 * diff.back(), 2)).arg(diff.size());
-    if (o.phcFdtdSlab) lines << I18n::tr("phx_approx");
+    if (o.phcFdtdSlab) {
+        const double used = std::max(o.phcNCircle, o.phcNBack);
+        const double eff = opt::slabIndex({ o.phcSlabCore, o.phcSlabTop, o.phcSlabBottom, o.phcSlabThick_nm }, o.phcSlabLambda_nm, o.phcSlabPol == 0);
+        if (std::fabs(used - eff) > 0.01 * eff)
+            lines << I18n::tr("phg_f_index").arg(num(used, 3), num(eff, 3), I18n::tr(o.phcNCircle > o.phcNBack ? "phs_apply_in" : "phs_apply_out"));
+        else
+            lines << I18n::tr("phx_approx");
+    }
     if (QFileInfo(m_p->filePath()).lastModified() > when) lines << I18n::tr("phx_f_old");
     {   // 重ねた偏光のグラフを出す
         const int row = m_pol->findData(m_fdtdPol);

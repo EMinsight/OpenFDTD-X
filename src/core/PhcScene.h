@@ -5,7 +5,8 @@
 //   高さ方向に一様 : z は 1 セルの周期境界。端は Mur (周期境界と PML は一緒に使えない)
 //   板           : 厚みのある板。端は PML
 // 曲がり (phcFdtdBend) は、−x から原点へ来た導波路が次の格子の向き (四角格子 +y、三角格子 60°) へ
-// 折れる形。角は円を 1 つ変えただけの、丸めも調整もしない曲がり。高さ方向に一様なときだけ作れる。
+// 折れる形。角の円だけは半径を変え、曲がりの二等分線に
+// 沿ってずらせる (鏡映対称を保つので phcBend で読める)。高さ方向に一様なときだけ作れる。
 // 結晶のまわりには格子定数 1 個ぶんの一様な余白を置く。結晶や板が計算領域の端で切れていると、
 // 端の吸収条件が発散する (OpenRCWA で確認した) ため、板も端の a/2 手前で終わらせる。
 #pragma once
@@ -24,7 +25,7 @@ struct TouchstoneData;
 class Project;
 
 struct PhcScene {
-    enum class Error { None, Input, Honeycomb, Overlap, SameIndex, Width, Same, NoSlabMode, NoGap, BendSlab, BendWidth, BendShort };
+    enum class Error { None, Input, Honeycomb, Overlap, SameIndex, Width, Same, NoSlabMode, NoGap, BendSlab, BendWidth, BendShort, Corner };
     Error  error = Error::Input;
     MeshAxis mesh[3];
     QVector<Material> materials;       // 使う材料。Geometry::materialId はこの並びで 2 から (0 = 空気)
@@ -67,5 +68,17 @@ struct PhcBend {
     int dropped = 0;
 };
 PhcBend phcBend(const TouchstoneData &d, const QVector<Probe> &probes, double a);
+
+// 曲がりの角の円の候補。先頭は調整なし (0, 0)。まわりの円と重なるものは含めない
+struct PhcCorner { double r = 0.0, shift = 0.0; };     // 半径 r/a、外側へずらす量 [a]
+QVector<PhcCorner> phcCorners(const OpticalOpts &o);
+
+// 周波数 lo 〜 hi (a/λ) で読めた点の平均。count = 平均した点の数
+struct PhcBendMean { double reflection = 0.0, transmission = 0.0; int count = 0; };
+PhcBendMean phcBendMean(const PhcBend &b, double lo, double hi);
+
+// 透過の平均の高い順に並べた番号。読めた点が最も多い候補の 7 割に満たないものは、
+// 読めた波長だけが良く見えることがあるので外す
+QVector<int> phcRank(const QVector<PhcBendMean> &m);
 
 } // namespace ofd

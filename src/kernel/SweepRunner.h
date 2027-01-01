@@ -45,6 +45,8 @@ enum class SweepParam {
     PlaneWavePol,        // 偏波 (1 = V, 2 = H)
     MeshRefine,          // メッシュ分割数の倍率
     MaterialEpsrDelta,   // 材料 index の比誘電率へ加算する差分
+    PhcCornerR,          // フォトニック結晶の導波路の曲がりの角の円: 半径 r/a (0 = 変えた列と同じ)
+    PhcCornerShift,      // 同、外側へずらす量 [a]。どちらも形状を作り直す (core/PhcScene)
     UnitSize,            // ユニット index (0 始まり) の axis 方向の寸法 [m] (絶対値)
 };
 

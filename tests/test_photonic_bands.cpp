@@ -4,6 +4,7 @@
 #include "core/Project.h"
 #include "io/OfdIO.h"
 #include "io/Touchstone.h"
+#include "kernel/SweepRunner.h"
 #include "optics/PhotonicBands.h"
 #include "tabs/OpticalTab.h"
 #include "tabs/PhcBandPanel.h"
@@ -17,6 +18,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
@@ -546,6 +548,21 @@ int main(int argc, char **argv)
         check(note->isHidden(), "overlay: a new lattice constant drops the overlay");
         w.overlayFdtd();
         check(note->text() == I18n::tr("phx_f_shape"), "overlay: objects built for another lattice constant are noticed");
+
+        // 厚みのある板: 分散を材料そのものの屈折率で計算していたら、差の理由を出す
+        p.optical().phcA_nm = 430.0;
+        p.optical().phcFdtdSlab = true;
+        applyPhcScene(p, phcScene(p.optical()));
+        write(1.0);
+        run(w, "phgStatus");
+        w.overlayFdtd();
+        const QString hint = I18n::tr("phg_f_index").section("%1", 0, 0);
+        check(note->text().contains(hint) && note->text().contains("2.813") && note->text().contains(I18n::tr("phs_apply_out")), "overlay: a dispersion calculated without the effective index is pointed out");
+        p.optical().phcNBack = 2.813;
+        p.touch();
+        run(w, "phgStatus");
+        w.overlayFdtd();
+        check(!note->text().contains(hint) && note->text().contains(I18n::tr("phx_approx")), "overlay: the effective index is accepted");
     }
 
     {   // 曲がり: 形状と、反射・透過の読み取り
@@ -578,6 +595,20 @@ int main(int argc, char **argv)
                 for (size_t i = 0; i + 1 < y.size(); ++i) off = std::min(off, std::fabs(pol ? y[i] : 0.5 * (y[i] + y[i + 1])));
                 check(line && off < 1e-13, "bend: the points lie on the centre line");
 
+                // 角の円は、二つの腕の両方から等しく離れたまま外側へずれる
+                o.phcFdtdCornerR = 0.1;
+                o.phcFdtdCornerShift = 0.3;
+                const PhcScene moved = phcScene(o);
+                int extra = 0;
+                bool balanced = true;
+                for (const Geometry &g : moved.units) {
+                    if (g.shape != 13 || g.g[1] - g.g[0] > 0.21 * a) continue;
+                    const double x = 0.5 * (g.g[0] + g.g[1]), y = 0.5 * (g.g[2] + g.g[3]);
+                    ++extra;
+                    balanced = near(std::hypot(x, y), 0.3 * a, 1e-12) && near(-x, x * ux + y * uy, 1e-12) && x > 0.0 && y < 0.0;
+                }
+                check(extra == 1 && balanced && moved.circles == s.circles + 1, "bend: the corner circle moves along the bisector");
+
                 // 反射 r、透過 t の曲がりを、腕の端の反射 (0.3 と 0.5) ごと作って読み戻す
                 const std::complex<double> i(0.0, 1.0), r = 0.6 * std::exp(0.4 * i), t = 0.8 * i * std::exp(0.4 * i);
                 TouchstoneData d;
@@ -609,7 +640,8 @@ int main(int argc, char **argv)
         const auto error = [](auto change) { OpticalOpts q; q.phcFdtdBend = true; change(q); return phcScene(q).error; };
         using E = PhcScene::Error;
         check(error([](OpticalOpts &q) { q.phcFdtdSlab = true; }) == E::BendSlab && error([](OpticalOpts &q) { q.phcLineW = 1.1; }) == E::BendWidth
-              && error([](OpticalOpts &q) { q.phcFdtdLength = 8; }) == E::BendShort && error([](OpticalOpts &q) { q.phcFdtdLength = 10; }) == E::None, "bend: refused where it cannot be built");
+              && error([](OpticalOpts &q) { q.phcFdtdLength = 8; }) == E::BendShort && error([](OpticalOpts &q) { q.phcFdtdLength = 10; }) == E::None
+              && error([](OpticalOpts &q) { q.phcFdtdCornerR = 0.3; q.phcFdtdCornerShift = 0.5; }) == E::Corner && error([](OpticalOpts &q) { q.phcFdtdCornerR = 0.2; q.phcFdtdCornerShift = 0.4; }) == E::None, "bend: refused where it cannot be built");
 
         QTemporaryDir dir;
         Project p;
@@ -624,6 +656,12 @@ int main(int argc, char **argv)
         check(p.optical().phcFdtdBend && !read->isHidden() && p.save(dir.filePath("m.ofd")), "bend panel: the model is built");
         Project again;
         check(again.load(dir.filePath("m.ofd")) && matchesPhcScene(again, phcScene(p.optical())), "bend panel: the model survives save and load");
+        auto *shift = panel.findChild<QDoubleSpinBox *>("phxCornerShift");
+        panel.findChild<QDoubleSpinBox *>("phxCornerR")->setValue(0.2);
+        shift->setValue(0.4);
+        check(p.optical().phcFdtdCornerR == 0.2 && p.optical().phcFdtdCornerShift == 0.4 && !matchesPhcScene(p, phcScene(p.optical())), "bend panel: a new corner needs a new model");
+        panel.build(false);
+        check(matchesPhcScene(p, phcScene(p.optical())) && p.save(dir.filePath("m.ofd")), "bend panel: the model is built with the corner circle");
         read->click();
         check(note->text() == I18n::tr("phx_f_none") && !note->isHidden(), "bend panel: no result yet");
         QFile f(dir.filePath("test.snp"));
@@ -650,6 +688,53 @@ int main(int argc, char **argv)
         check(note->isHidden(), "bend panel: a new index drops the result");
         read->click();
         check(note->text() == I18n::tr("phx_f_shape"), "bend panel: objects built from other settings are noticed");
+    }
+
+    {   // 曲がりの角の円を探す
+        OpticalOpts o;
+        o.phcFdtdBend = true;
+        o.phcFdtdLength = 10;
+        const QVector<PhcCorner> c = phcCorners(o);
+        bool ok = c.size() == 13 && c[0].r == 0.0 && c[0].shift == 0.0;
+        for (const PhcCorner &q : c) {
+            OpticalOpts x = o;
+            x.phcFdtdCornerR = q.r;
+            x.phcFdtdCornerShift = q.shift;
+            ok = ok && phcScene(x).error == PhcScene::Error::None;
+        }
+        check(ok, "corner search: every candidate can be built, the plain bend first");
+        o.phcRoverA = 0.42;
+        check(phcCorners(o).size() < 13, "corner search: overlapping candidates are left out");
+
+        PhcBend b;
+        b.points = { { 0.20, 0.9, 0.1 }, { 0.22, 0.4, 0.6 }, { 0.24, 0.2, 0.8 }, { 0.26, 1.0, 0.0 } };
+        const PhcBendMean m = phcBendMean(b, 0.21, 0.25);
+        check(m.count == 2 && near(m.transmission, 0.7, 1e-12) && near(m.reflection, 0.3, 1e-12) && phcBendMean(b, 0.3, 0.4).count == 0, "corner search: only the target wavelengths are averaged");
+        // 0: 普通  1: よく通る  2: 読めた点が少ない  3: 読めない  4: 0 と同点
+        const QVector<PhcBendMean> all{ { 0.5, 0.5, 20 }, { 0.1, 0.9, 14 }, { 0.0, 1.0, 13 }, {}, { 0.4, 0.5, 20 } };
+        check(phcRank(all) == QVector<int>({ 1, 0, 4 }), "corner search: candidates read at few wavelengths are not ranked");
+
+        Project p;
+        p.optical().phcFdtdBend = true;
+        p.optical().phcFdtdLength = 10;
+        SweepColumn r, shift;
+        r.param = SweepParam::PhcCornerR;
+        shift.param = SweepParam::PhcCornerShift;
+        check(SweepRunner::applySample(p, { r, shift }, { 0.2, 0.4 }) && p.optical().phcFdtdCornerR == 0.2 && matchesPhcScene(p, phcScene(p.optical())), "corner search: a sample builds its model");
+        const int before = int(p.geometries().size());
+        check(!SweepRunner::applySample(p, { r, shift }, { 0.3, 0.8 }) && p.geometries().size() == before, "corner search: an impossible sample is refused");
+
+        Project q;
+        PhcFdtdPanel panel(&q);
+        q.optical().phcFdtdBend = true;
+        q.optical().phcFdtdLength = 8;
+        q.touch();
+        panel.searchCorner();
+        auto *note = panel.findChild<QLabel *>("phxSearchNote");
+        check(!panel.searching() && note->text() == I18n::tr("phx_e_bend_short") && !panel.findChild<QPushButton *>("phxUse")->isEnabled(), "corner search: the reason is shown when no bend can be built");
+        q.optical().phcFdtdLength = 10;
+        q.touch();
+        check(note->isHidden(), "corner search: new settings drop the result");
     }
 
     {   // 欠陥モードの画面
@@ -734,10 +819,12 @@ int main(int argc, char **argv)
         p.optical().phcFdtdLength = 24;
         p.optical().phcFdtdRows = 4;
         p.optical().phcFdtdBend = true;
+        p.optical().phcFdtdCornerR = 0.2;
+        p.optical().phcFdtdCornerShift = -0.15;
         p.optical().phcFdtdCells = 16;
         saved(p, dir.path());
         Project r;
-        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476 && r.optical().phcFdtdSlab && r.optical().phcFdtdBend && r.optical().phcFdtdLength == 24 && r.optical().phcFdtdRows == 4 && r.optical().phcFdtdCells == 16, "indices survive save and load");
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476 && r.optical().phcFdtdSlab && r.optical().phcFdtdBend && r.optical().phcFdtdCornerR == 0.2 && r.optical().phcFdtdCornerShift == -0.15 && r.optical().phcFdtdLength == 24 && r.optical().phcFdtdRows == 4 && r.optical().phcFdtdCells == 16, "indices survive save and load");
         OpticalTab tab(&p);
         check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>() && tab.findChild<PhcSlabPanel *>() && tab.findChild<PhcFdtdPanel *>(), "the panels are on the optical tab");
     }

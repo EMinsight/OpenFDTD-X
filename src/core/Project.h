@@ -260,6 +260,8 @@ struct OpticalOpts {
     // 導波路を FDTD の形状にするとき (core/PhcScene)
     bool    phcFdtdSlab = false;     // true = 厚みのある板、false = 高さ方向に一様
     bool    phcFdtdBend = false;     // true = 途中で曲げる (四角格子 90°、三角格子 60°)
+    double  phcFdtdCornerR = 0.0;    // 曲がりの角の円の半径 r/a (0 = 変えた列と同じ)
+    double  phcFdtdCornerShift = 0.0;   // 角の円を曲がりの外側へずらす量 [a]
     int     phcFdtdLength = 16;      // 導波路の長さ [周期] (偶数)
     int     phcFdtdRows = 5;         // 導波路の片側の列の数
     int     phcFdtdCells = 20;       // a あたりのセル数
