@@ -1989,6 +1989,21 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 間仕切壁の扉と隙間 (tabs/SoundproofTab)
+    qt_add_executable(ofdx_test_wall_gaps tests/test_wall_gaps.cpp)
+    target_include_directories(ofdx_test_wall_gaps PRIVATE src)
+    target_link_libraries(ofdx_test_wall_gaps PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_wall_gaps PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.wall_gaps COMMAND ofdx_test_wall_gaps)
+    set_tests_properties(acoustics.wall_gaps PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.wall_gaps PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     qt_add_executable(ofdx_test_photonic_samples tests/test_photonic_samples.cpp)
     target_include_directories(ofdx_test_photonic_samples PRIVATE src)
     target_link_libraries(ofdx_test_photonic_samples PRIVATE ofdx_gui)
