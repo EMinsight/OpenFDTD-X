@@ -16,6 +16,7 @@
 //   - 3MF  : io/Mesh3mf (ZIP の展開は io/ZipReader)。長さの単位をファイルが持つ
 //            ので、m へ換算して返す (inMetres)
 //   - glTF : io/MeshGltf (.glb / .gltf)。長さは規格で m。y 上向きを z 上向きに直す
+//   - COLLADA : io/MeshDae (.dae)。単位と上向きの軸をファイルが持つので、m と z 上向きに直す
 //
 // STEP / IGES / BREP は CAD カーネルが
 // 要るので、外部ツールで OBJ に変換してからここで読む (io/CadConverter)。
@@ -50,7 +51,7 @@ struct ImportedMesh {
     // 埋まっていれば groupNames と同じ長さ
     QVector<QRgb>    groupColors;
 
-    // 頂点が m に換算済み (単位を持つ形式 = 3MF / glTF)。false なら単位は利用者が決める
+    // 頂点が m に換算済み (単位を持つ形式 = 3MF / glTF / COLLADA)。false なら単位は利用者が決める
     bool             inMetres = false;
     // 読み飛ばしたものなど、取り込めたが知らせるべきこと
     QStringList      notes;
@@ -67,6 +68,9 @@ ImportedMesh subMeshOfGroup(const ImportedMesh &mesh, int group);
 
 // 三角形を 1 枚足す (頂点・bbox・面積・枚数を同時に更新する)
 void appendTriangle(ImportedMesh &mesh, const float v[9]);
+
+// 多角形 (xyz の idx 番目の頂点を順につないだもの) を三角形に分ける。返すのは「idx の何番目か」の 3 つ組
+QVector<int> splitPolygon(const QVector<float> &xyz, const QVector<int> &idx);
 
 // 部品ごとの大きさ = 外接直方体の対角線 [mesh と同じ単位]。向きに依らず、
 // 部品の中のどの 2 点の距離よりも小さくならない (「小さい部品」の判定用)。

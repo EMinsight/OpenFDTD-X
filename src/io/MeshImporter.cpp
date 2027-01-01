@@ -1,8 +1,9 @@
-// MeshImporter.cpp — STL / OBJ / PLY / 3MF / glTF の取込 (仕様は MeshImporter.h)
+// MeshImporter.cpp — STL / OBJ / PLY / 3MF / glTF / COLLADA の取込 (仕様は MeshImporter.h)
 #include "MeshImporter.h"
 #include "../I18n.h"
 #include "Mesh3mf.h"
 #include "MeshGltf.h"
+#include "MeshDae.h"
 
 #include <QHash>
 
@@ -20,7 +21,8 @@ QStringList MeshImporter::supportedExtensions()
 {
     return { QStringLiteral("stl"), QStringLiteral("obj"),
              QStringLiteral("ply"), QStringLiteral("3mf"),
-             QStringLiteral("glb"), QStringLiteral("gltf") };
+             QStringLiteral("glb"), QStringLiteral("gltf"),
+             QStringLiteral("dae") };
 }
 
 QString MeshImporter::fileDialogFilter()
@@ -59,12 +61,10 @@ void ofd::appendTriangle(ImportedMesh &mesh, const float v[9])
     ++mesh.numTriangles;
 }
 
-namespace {
-
 // 多角形を三角形に分ける (idx の何番目か、の 3 つ組)。凸な多角形は扇状に、
 // 凹んだ多角形 (L 字の床など) は耳を 1 つずつ切り取る。扇状のままだと多角形の
 // 外へはみ出す三角形ができ、面積が大きく出る。どちらも n − 2 枚で、辺は変えない
-QVector<int> splitPolygon(const QVector<float> &xyz, const QVector<int> &idx)
+QVector<int> ofd::splitPolygon(const QVector<float> &xyz, const QVector<int> &idx)
 {
     const int n = idx.size();
     QVector<int> fan;
@@ -128,6 +128,8 @@ QVector<int> splitPolygon(const QVector<float> &xyz, const QVector<int> &idx)
     return out << ring[0] << ring[1] << ring[2];
 }
 
+namespace {
+
 // 頂点配列 + 多角形の添字列 → 三角形に分けて積む。
 // 添字が範囲外の面は **黙って捨てず** 1 枚も積まないで false を返す。
 bool addPolygon(ImportedMesh &mesh, const QVector<float> &xyz,
@@ -175,11 +177,13 @@ bool MeshImporter::load(const QString &path, ImportedMesh &mesh, QString *err)
     if (ext == QLatin1String("3mf")) return load3mf(data, mesh, err);
     if (ext == QLatin1String("glb") || ext == QLatin1String("gltf"))
         return loadGltf(data, path, mesh, err);
+    if (ext == QLatin1String("dae")) return loadDae(data, mesh, err);
     if (ext == QLatin1String("stl")) return loadStl(data, mesh, err);
 
     // 拡張子が無い / 未知: 中身で判定する (PLY はマジック、OBJ は "v " 行)
     if (data.startsWith("glTF")) return loadGltf(data, path, mesh, err);
     if (data.startsWith("ply")) return loadPly(data, mesh, err);
+    if (data.left(1024).contains("<COLLADA")) return loadDae(data, mesh, err);
     return loadStl(data, mesh, err);
 }
 
