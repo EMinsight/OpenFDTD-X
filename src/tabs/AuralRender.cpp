@@ -1,6 +1,7 @@
 // AuralRender.cpp — 可聴化の書き出し
 #include "AuralRender.h"
 
+#include "../acoustics/core/HeadMicrophone.h"
 #include "../acoustics/core/Resampler.h"
 
 #include <algorithm>
@@ -10,6 +11,46 @@
 namespace ofd {
 
 namespace {
+
+double rmsOf(const std::vector<double> &x)
+{
+    double sum = 0.0;
+    for (double v : x) sum += v * v;
+    return x.empty() ? 0.0 : std::sqrt(sum / double(x.size()));
+}
+
+// 両耳の音 x を、ダミーヘッドのマイクで録った音にする。平均の強さ rms の音が、1 m で level [dB] にあたる。失敗したら理由
+std::string record(const AuralRenderJob &job, double rms, double level, acoustics::AudioBuffer *x, AuralRenderResult *out)
+{
+    using namespace acoustics;
+    const SpatialRirConfig &c = out->rir.job.config;          // 測定した頭は、計算したときに読んである
+    if (!job.mic.on || c.format != SpatialFormat::Binaural) return std::string();
+    if (!(rms > 0.0)) return "silent";
+    if (job.mic.flat) {
+        SphericalHead head = c.head;
+        head.soundSpeed = job.spatial.room.soundSpeed;
+        const AcousticResult<std::vector<double>> fir = diffuseFieldEqualizer(head, c.measured, job.rate);
+        if (!fir.success()) return fir.message();
+        AudioBuffer h;
+        h.sampleRateHz = job.rate;
+        h.channels.assign(1, fir.value());
+        for (std::vector<double> &ear : x->channels) {
+            AudioBuffer one;
+            one.sampleRateHz = job.rate;
+            one.channels.assign(1, std::move(ear));
+            AcousticResult<ConvolvedAudio> y = ConvolutionEngine().convolve(one, h);
+            if (!y.success()) return y.message();
+            ear = std::move(y.value().audio.channels[0]);
+        }
+    }
+    double peak = 0.0;
+    for (const std::vector<double> &ear : x->channels) for (double v : ear) peak = std::max(peak, std::fabs(v));
+    out->microphone = true;
+    out->sourceLevel_dB = level;
+    out->earPeak_dB = level + 20.0 * std::log10(std::max(peak / std::sqrt(2.0) / rms, 1e-30));
+    if (job.mic.noise_dBA > 0.0) addWhiteNoise(x, rms * std::pow(10.0, (job.mic.noise_dBA - level) / 20.0));
+    return std::string();
+}
 
 // 音源ごとに RIR を計算して畳み込み、足す。頼まれた RIR の長さは音源ごとに違ってよい
 acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob &job, AuralRenderResult *out,
@@ -44,6 +85,7 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
         if (job.voices[i].level_dB > job.voices[loud].level_dB) loud = i;
     }
     out->reference = int(loud);
+    out->referenceRms = rms[loud];
     AudioBuffer sum;
     sum.sampleRateHz = job.rate;
     std::size_t first = 0;                 // 最初の音源が鳴り始める位置
@@ -131,6 +173,8 @@ AuralRenderResult renderAural(const AuralRenderJob &job, const std::atomic<bool>
         AcousticResult<AudioBuffer> sum = mixVoices(job, &out, cancel, [&](double q) { if (progress) progress(0.9 * q); });
         if (out.status != SpatialRirStatus::Ok) return out;
         if (!sum.success()) return fail("mix", sum.message());
+        const std::string why = record(job, out.referenceRms, job.voices[std::size_t(out.reference)].level_dB, &sum.value(), &out);
+        if (!why.empty()) return fail("microphone", why);
         // 高さ 1 の 1 サンプルと畳み込んでも変わらない。ゲインと書き出しは 1 音源のときと同じ処理を通す
         rir = std::move(sum.value());
         in.sampleRateHz = job.rate;
@@ -157,6 +201,8 @@ AuralRenderResult renderAural(const AuralRenderJob &job, const std::atomic<bool>
         out.status = out.rir.status;
         if (cancel && *cancel) out.status = SpatialRirStatus::Cancelled;
         if (out.status != SpatialRirStatus::Ok) return out;
+        const std::string why = record(job, rmsOf(x), job.mic.source_dB, &m.moving.audio, &out);
+        if (!why.empty()) return fail("microphone", why);
         ConvolvedAudio y;
         y.audio = std::move(m.moving.audio);
         ConvolutionInfo &i = y.info;
@@ -185,6 +231,17 @@ AuralRenderResult renderAural(const AuralRenderJob &job, const std::atomic<bool>
         out.status = out.rir.status;
         if (out.status != SpatialRirStatus::Ok) return out;
         rir = out.rir.rir.rir;
+        if (job.mic.on && out.rir.job.config.format == SpatialFormat::Binaural) {
+            // 雑音は畳み込んだ後に足す。その先は、混ぜて鳴らすときと同じ
+            AcousticResult<ConvolvedAudio> wet = ConvolutionEngine().convolve(in, rir);
+            if (!wet.success()) return fail("WAV", wet.message());
+            std::vector<double> mono(in.sampleCount(), 0.0);
+            for (const std::vector<double> &c : in.channels) for (std::size_t i = 0; i < mono.size(); ++i) mono[i] += c[i] / double(in.channelCount());
+            rir = std::move(wet.value().audio);
+            const std::string why = record(job, rmsOf(mono), job.mic.source_dB, &rir, &out);
+            if (!why.empty()) return fail("microphone", why);
+            in.channels.assign(1, std::vector<double>(1, 1.0));
+        }
     } else if (job.voices.empty()) {
         AcousticResult<AudioBuffer> r = QtAcousticAdapter::readWav(job.rirPath);
         if (!r.success()) return fail("RIR", r.message());

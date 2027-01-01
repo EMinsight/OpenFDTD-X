@@ -33,6 +33,8 @@ struct AuralRenderJob {
     audioedit::SourcePrep prep;           // 音源の前処理 (トリム・HPF・ゲイン)
     double rate = 48000.0;                // 書き出すサンプリング周波数 [Hz]
     acoustics::WavSampleFormat format = acoustics::WavSampleFormat::Pcm24;
+    // 両耳の音を計算するときだけ使う。source_dB は voices が空のとき (あれば、最も大きい音源の level_dB)
+    AcousticOpts::ImageSource::Microphone mic;
     int gainMode = 0;                     // 0 = そのまま、1 = 頭打ちしない大きさにそろえる
 };
 
@@ -47,6 +49,10 @@ struct AuralRenderResult {
     int  movingVoice = 0;
     int  tailPoints = 0;                  // MovingAudio::points (音源どうしの和)
     acoustics::ConvolutionInfo info;
+    bool microphone = false;              // ダミーヘッドのマイクの特性を付けたか
+    double sourceLevel_dB = 0.0;          // そのとき使った、音源の 1 m での音圧レベル
+    double earPeak_dB = 0.0;              // 耳での最大。同じ高さの正弦波の音圧レベル
+    double referenceRms = 0.0;            // 音源 (voices なら reference) の平均の強さ
     int reference = 0;                    // voices のうち、大きさを変えなかったもの
     int channels = 0;
     double seconds = 0.0;

@@ -23,7 +23,7 @@
   0.8 dB ほど (10 kHz まで) の誤差が出る。音源に 1 ms ほどの遅延を付けると消える。
 - 動く音源は `2026-12-31-moving-source.md`。
 - 近距離で測った SOFA の利用は `2026-12-31-near-field-sofa.md`。
-- 未実装: KU100 のマイクの雑音・特性。
+- マイクの雑音・特性は `2027-01-01-head-microphone.md`。
 
 ## 検証 (ctest `acoustics.spatial`・`acoustics.measured_head`・`acoustics.spatial_rir_panel`)
 
