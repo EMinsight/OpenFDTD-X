@@ -26,6 +26,12 @@ NVIDIA ドライバーは別途必要です。既存の MPI・CUDA は指定が�
 並列 HDF5 も準備します。3行目は取得も登録もせず、ライブラリと登録状態を確認します。
 必須ファイルが不足している場合は終了コード 1 です。
 
+vcpkg の `x64-windows-static-md` では、zlib 1.4 の `libzs.lib` と 1.3.2 の `zs.lib` の両方に対応しています。
+旧版で導入後に「zlib 対応の HDF5 が必要です。」と表示された場合は、更新後に
+`setup-dependencies.cmd -CheckOnly` を実行してください。`[OK] HDF5 + zlib + Eigen3` が表示されれば、
+zlib のライブラリと HDF5 の DEFLATE 対応を確認できています。未登録の項目があれば
+`setup-dependencies.cmd` を再実行してください。
+
 新規の配置先は `%USERPROFILE%\Qt` と `%USERPROFILE%\tools` です。登録対象はユーザー環境変数
 `QT_ROOT`、`VCPKG_ROOT`、`NGSPICE_HOME`、利用時は `MSMPI_BIN`、`MSMPI_INC`、
 `MSMPI_LIB64`、`OFDX_HDF5_PARALLEL_DIR`、`CUDA_PATH` です。PATH は書き換えません。

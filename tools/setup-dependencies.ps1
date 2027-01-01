@@ -70,7 +70,8 @@ function Set-UpVcpkg {
     Require-Files $root 'scripts\buildsystems\vcpkg.cmake'
     Require-Files $prefix @('include\hdf5.h','include\zlib.h','lib\libhdf5.lib','include\eigen3\Eigen\Core',
         'share\hdf5\hdf5-config.cmake','share\eigen3\Eigen3Config.cmake')
-    if (!(Get-ChildItem -LiteralPath "$prefix\lib" -Filter 'z*.lib' | Where-Object { $_.Name -in 'zs.lib','zlib.lib','zlibstatic.lib','z.lib' }) -or
+    # vcpkg の zlib 1.4 は libzs.lib、1.3.2 は zs.lib を配置する。
+    if (!(Get-ChildItem -LiteralPath "$prefix\lib" -Filter '*.lib' | Where-Object { $_.Name -in 'libzs.lib','zs.lib','zlib.lib','zlibstatic.lib','z.lib' }) -or
         !(Select-String -LiteralPath "$prefix\include\H5pubconf.h" -Pattern '^#define H5_HAVE_FILTER_DEFLATE 1' -Quiet)) {
         throw 'zlib 対応の HDF5 が必要です。'
     }
