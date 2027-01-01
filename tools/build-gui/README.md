@@ -7,8 +7,31 @@ OpenFDTD-X 本体を閉じ、リポジトリ直下の **update-and-build-gui.cmd
 Windows 10 以降、Visual Studio 2022 の C++ ビルドツール、CMake 3.21 以上、Ninja、
 Qt 6 (MSVC x64、6.8 推奨) を使います。Qt は `C:\Qt` とユーザーフォルダーの
 `Qt` から探します。別の場所なら環境変数 `QT_ROOT` に `msvc2022_64` のパスを設定してください。
-本体と各カーネルの依存ライブラリは従来と同じです。初回の vcpkg 準備は
-`update-and-build.cmd -SetupVcpkg`、ngspice の設定は [統合試験の手順](../integration/README.md) を参照してください。
+
+## 依存ライブラリの準備
+
+Git for Windows、Visual Studio 2022 の C++ ビルドツール（Windows SDK、CMake、Ninja を含む）を
+準備し、リポジトリ直下で実行します。セットアップには Qt 6.8 以上を使用します。
+Qt の初回取得には `python.exe`（Python 3、venv、pip）が必要です。
+
+```bat
+setup-dependencies.cmd
+setup-dependencies.cmd -WithMpi -WithCuda
+setup-dependencies.cmd -CheckOnly
+```
+
+1行目は Qt 6.8.3、vcpkg の HDF5・zlib・Eigen3、ngspice 47 の不足分を取得します。
+2行目は MS-MPI と並列 HDF5、CUDA 13.1 も用意します。各オプションは単独でも指定できます。
+NVIDIA ドライバーは別途必要です。既存の MPI・CUDA は指定がなくても検出し、MPI 検出時には
+並列 HDF5 も準備します。3行目は取得も登録もせず、ライブラリと登録状態を確認します。
+必須ファイルが不足している場合は終了コード 1 です。
+
+新規の配置先は `%USERPROFILE%\Qt` と `%USERPROFILE%\tools` です。登録対象はユーザー環境変数
+`QT_ROOT`、`VCPKG_ROOT`、`NGSPICE_HOME`、利用時は `MSMPI_BIN`、`MSMPI_INC`、
+`MSMPI_LIB64`、`OFDX_HDF5_PARALLEL_DIR`、`CUDA_PATH` です。PATH は書き換えません。
+登録後は端末を開き直してください。既存設定が無効ならその場所を確認してから再実行してください。
+
+## 一括ビルドの操作
 
 1. 対象の OpenFDTD-X フォルダーを確認します。「変更…」で別の clone を選ぶ場合は、
    その中の PowerShell スクリプトを実行するため、信頼できるフォルダーを指定してください。
