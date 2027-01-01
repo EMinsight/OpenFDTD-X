@@ -75,8 +75,10 @@ const bool s_i18n = [] {
     I18n::reg("acw_s4_none", "有効な行なし (全 %1 行)",
               "No enabled row (%1 rows)");
     I18n::reg("acw_s4_ok", "有効 %1 / 全 %2 行", "%1 of %2 rows enabled");
-    I18n::reg("acw_s5_unresolved", "ソルバー未解決 (実行ファイル未設定)",
-              "Solver not resolved (no executable)");
+    I18n::reg("acw_s5_unresolved", "ソルバーが見つかりません。クリックして開くタブの「自動で探す」で設定するか、"
+              "このタブの鏡像法 (直方体の室) を使ってください",
+              "Solver not found. Click to open the tab and use Find automatically, "
+              "or use the image-source method on this tab (box rooms)");
     I18n::reg("acw_s5_ready", "実行可能 (RIR は未生成)",
               "Ready to run (no RIR yet)");
     I18n::reg("acw_s5_notused", "外部ソルバー不使用 (実測/統計)",
@@ -905,6 +907,12 @@ void AcousticTab::resizeEvent(QResizeEvent *e)
 {
     QScrollArea::resizeEvent(e);
     fitStepTable();
+}
+
+void AcousticTab::showEvent(QShowEvent *e)
+{
+    QScrollArea::showEvent(e);
+    refreshWorkflow();
 }
 
 void AcousticTab::updateSolverView()

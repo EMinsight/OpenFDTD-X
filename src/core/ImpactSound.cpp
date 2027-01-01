@@ -21,5 +21,10 @@ double surfaceMass(double thickness_mm, double density_kgm3)
     return thickness_mm * 1.0e-3 * density_kgm3;
 }
 
+double standardizedLevel(double lnw_dB, double volume_m3)
+{
+    return lnw_dB - 10.0 * std::log10(0.16 * volume_m3 / (10.0 * 0.5));
+}
+
 } // namespace impact
 } // namespace ofd

@@ -14,9 +14,12 @@
 # OFF のジョブでは io/H5Reader・io/H5Writer のテストが丸ごと skip されるため)。
 name: CI
 
+# 作業ブランチは PR で 1 回だけ実行する。push でも動かすと、同じコミットを 2 回ずつ
+# 試すことになり、台数の少ない macOS の順番待ちが倍になる。PR の方は main と
+# 合わせた結果を試すので、残すならこちら。PR を出すまでは動かない。
 on:
   push:
-    branches: [ main, "claude/**" ]
+    branches: [ main ]
   pull_request:
     branches: [ main ]
 
@@ -217,6 +220,14 @@ jobs:
         run: >
           cmake --build build --config Release --parallel $env:NUMBER_OF_PROCESSORS
           -- /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true
+
+      # 一括ビルドのスクリプト (利用者の環境と同じ Windows PowerShell 5.1 で)。
+      # 後半は、vcpkg で構成した実際の build を「作り直しが要る」と誤らないこと
+      - name: Check the update-and-build scripts
+        shell: cmd
+        run: >
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-kernel-deps.ps1
+          -BuildDir build -VcpkgRoot "%VCPKG_INSTALLATION_ROOT%"
 
       # ── MPI 経路の統合テスト (Windows) ─────────────────────────────────────
       # ctest の kernel.runner_mpi (GUI の Runner が mpiexec を起動して完走し、

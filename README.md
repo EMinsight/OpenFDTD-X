@@ -47,7 +47,12 @@ tools/update-and-build.sh --setup-mpi        # MPI が無ければ導入する
 powershell -ExecutionPolicy Bypass -File tools\update-and-build.ps1
 ... -Configs cpu ; ... -Clone -Tests          # 同上
 ... -SetupMpi                                 # MS-MPI を管理者権限なしで用意する
+... -SetupVcpkg                               # HDF5 と Eigen3 を vcpkg で用意する
 ```
+
+Windows では、直下の `update-and-build.cmd` をダブルクリックしてもよい (無いリポジトリの取得とテストまで行う)。
+OpenFDTD / OpenRCWA / OpenBPM のビルドには HDF5 (後の 2 つは Eigen3 も) が要る。無いと configure で失敗するので、
+初めての PC では `update-and-build.cmd -SetupVcpkg` を一度実行する。
 
 `--setup-mpi` / `-SetupMpi` は MPI が無いときだけ動く。**Windows は管理者権限が
 要らない** — 公式インストーラの代わりに conda-forge の同じバイナリを
@@ -172,9 +177,12 @@ macOS で Homebrew の HDF5 が見つからない場合は
 ODB++ と OASIS は読めない。ODB++ は Gerber、OASIS は KLayout などで GDSII に
 書き出してから読み込む。
 
+GDS の取り込み手順、使えるソルバー、制限は
+[docs/gds-layout.md](docs/gds-layout.md) を参照。
+
 #### CAD (STEP / IGES) を取り込む場合 (BUILD_STEP2MESH)
 
-STL / OBJ / PLY / 3MF はそのまま取り込める。STEP / IGES / BREP には変換ツールが要る:
+STL / OBJ / PLY / 3MF / glTF はそのまま取り込める。STEP / IGES / BREP には変換ツールが要る:
 
 ```bash
 # Linux: apt-get install libocct-data-exchange-dev libocct-ocaf-dev libtbb-dev
@@ -186,7 +194,7 @@ cmake --build build -j
 `openfdtd_x` と同じ場所にできた `ofdx_step2mesh` は自動で見つかる。別の場所に
 置くときは環境変数 `OFDX_STEP2MESH` に実行ファイルのパスを設定する。長さは
 ファイルの単位 (mm / inch / m) から m へ換算され、部品名とアセンブリの階層が残る
-(部品ごとに材料番号を割り当ててボクセル化できる)。Parasolid / SAT / 3MF は未対応。
+(部品ごとに材料番号を割り当ててボクセル化できる)。Parasolid / SAT は未対応。
 **Windows でのビルドは未検証。** OpenCASCADE は LGPL-2.1 (例外条項つき) なので、
 ツールを配布するときは動的リンクのまま同梱すること。設計は
 [`docs/adr/0016-step-import.md`](docs/adr/0016-step-import.md)。
@@ -219,8 +227,10 @@ cmake --build OpenFDTD/build -j
    設定は再起動後も保持され、**Finder / Dock からの起動でも有効**。
    ダイアログは電磁波 / 光 / 室内音響 / 水中音響のドメイン別に並び
    (現在のドメインには印が付く)、各カーネルの検出結果 (実際に見つかった
-   パス) をその場で確認できる。室内音響の外部ソルバーだけはディレクトリ
-   ではなく**実行ファイル**を指定する (探索名がバックエンドで変わるため)。
+   パス) をその場で確認できる。室内音響の外部ソルバーは、2 本
+   (`ofdx_acoustic_fdtd`・`ofdx_acoustic_ga`) が入ったフォルダーか、実行ファイル
+   を指定する。`tools/update-and-build` で作った場合は、音響ソルバ連携タブの
+   「自動で探す」で設定できる。
    プロジェクト個別の指定 (音響ソルバ連携タブ) があればそちらが優先される。
 2. **環境変数**: `export OPENFDTD_HOME=/path/to/OpenFDTD` (bin/ も探索される)。
    環境変数は **export したシェルから GUI を起動したときだけ**届く

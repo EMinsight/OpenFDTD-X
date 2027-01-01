@@ -4,6 +4,7 @@
 #include "../acoustics/core/Resampler.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace ofd {
@@ -45,6 +46,7 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
     out->reference = int(loud);
     AudioBuffer sum;
     sum.sampleRateHz = job.rate;
+    std::size_t first = 0;                 // 最初の音源が鳴り始める位置
     for (std::size_t i = 0; i < n; ++i) {
         SpatialRirJob s = job.spatial;
         s.config.sampleRateHz = job.rate;
@@ -54,13 +56,52 @@ acoustics::AcousticResult<acoustics::AudioBuffer> mixVoices(const AuralRenderJob
         const std::size_t shift = std::size_t(start + 1e-6);
         const double rest = start - double(shift);
         if (rest > 1e-6) s.sources[0].delaySeconds += rest / job.rate;
-        SpatialRirResult r = runSpatialRir(s, false, cancel, [&](double q) { if (progress) progress((double(i) + q) / double(n)); });
+        const auto part = [&](double q) { if (progress) progress((double(i) + q) / double(n)); };
+        if (i == 0) first = shift;
+        // 音源か頭が動けば 1 つの RIR で表せないので、直接鳴らす
+        if (!s.moves.empty() || i > 0) {
+            s.path = i < s.moves.size() ? s.moves[i].path : Trajectory();
+            s.facesListener = i < s.moves.size() && s.moves[i].facesListener;
+        }
+        const bool alone = !s.path;                     // 音源は止まっていて、頭だけが動く
+        if (s.turn) {
+            const std::function<HeadPose(double)> turn = s.turn;
+            // 頭は 1 つなので、時刻を最初の音源に合わせる (動きは、それが鳴り始めてから)
+            const double ahead = (double(shift) - double(first)) / job.rate;
+            if (i > 0) s.turn = [turn, ahead](double t) { return turn(std::max(t + ahead, 0.0)); };
+            if (alone) {
+                const std::array<double, 3> at = { s.sources[0].pos[0], s.sources[0].pos[1], s.sources[0].pos[2] };
+                s.path = [at](double, double *p) { std::copy(at.begin(), at.end(), p); };
+            }
+        }
+        const bool moves = bool(s.path);
+        SpatialRirResult r;
+        AudioBuffer w;
+        if (moves) {
+            if (dry[i].sampleCount() > kMovingMaxSamples) return Result::error(AcousticErrorCode::InvalidArgument, named(i, "too long for a moving source"));
+            MovingRender m = runMovingSource(s, dry[i].channels[0], cancel, part);
+            out->moving = true;
+            const MotionCheck &c = m.moving.motion;
+            if (c.problem != MotionProblem::None) { out->motion = c; out->movingVoice = int(i); }
+            else if (!alone) {
+                out->motion.nearest = std::min(out->motion.nearest, c.nearest);
+                out->motion.fastest = std::max(out->motion.fastest, c.fastest);
+            }
+            out->tailPoints += m.moving.points;
+            r = std::move(m.rir);
+            w = std::move(m.moving.audio);
+            if (cancel && *cancel) r.status = SpatialRirStatus::Cancelled;
+        } else {
+            r = runSpatialRir(s, false, cancel, part);
+        }
         out->status = r.status;
         if (r.status != SpatialRirStatus::Ok) { out->rir = std::move(r); return Result::error(AcousticErrorCode::InvalidArgument, "rir"); }
         const double gain = std::pow(10.0, (job.voices[i].level_dB - job.voices[loud].level_dB) / 20.0) * rms[loud] / rms[i];
-        const AcousticResult<ConvolvedAudio> wet = ConvolutionEngine().convolve(dry[i], r.rir.rir);
-        if (!wet.success()) return Result::error(wet.errorCode(), named(i, wet.message()));
-        const AudioBuffer &w = wet.value().audio;
+        if (!moves) {
+            AcousticResult<ConvolvedAudio> wet = ConvolutionEngine().convolve(dry[i], r.rir.rir);
+            if (!wet.success()) return Result::error(wet.errorCode(), named(i, wet.message()));
+            w = std::move(wet.value().audio);
+        }
         sum.channels.resize(w.channelCount());
         for (std::size_t c = 0; c < w.channelCount(); ++c) {
             sum.channels[c].resize(std::max(sum.channels[c].size(), shift + w.sampleCount()), 0.0);

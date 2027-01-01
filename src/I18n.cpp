@@ -241,10 +241,10 @@ void I18n::loadTables() {
     add("ge_shape_51", "円錐台 (X軸)", "Cone (X)");
     add("ge_shape_52", "円錐台 (Y軸)", "Cone (Y)");
     add("ge_shape_53", "円錐台 (Z軸)", "Cone (Z)");
-    add("ge_import", "3Dモデル取込 (STL/OBJ/PLY/3MF)",
-        "3D model import (STL/OBJ/PLY/3MF)");
-    add("ge_import_btn", "モデルを取り込む… (STEP/IGES/STL/OBJ/PLY/3MF)",
-        "Import a model… (STEP/IGES/STL/OBJ/PLY/3MF)");
+    add("ge_import", "3Dモデル取込 (STL/OBJ/PLY/3MF/glTF)",
+        "3D model import (STL/OBJ/PLY/3MF/glTF)");
+    add("ge_import_btn", "モデルを取り込む… (STEP/IGES/STL/OBJ/PLY/3MF/glTF)",
+        "Import a model… (STEP/IGES/STL/OBJ/PLY/3MF/glTF)");
     add("ge_import_hint",
         "モデルを取り込み後「ボクセル化」で現在のメッシュへ階段近似変換します。",
         "After import, press Voxelize to staircase-map the mesh onto the grid.");
@@ -952,8 +952,8 @@ void I18n::loadTables() {
         "平行壁面に拡散体(QRD)または吸音材を配置 → フラッター解消",
         "Add diffusers (QRD) or absorption on parallel walls → removes flutter");
     add("ra_rec_echo",
-        "後壁を吸音化または傾斜 → ロングディレイエコー除去",
-        "Absorb or tilt the rear wall → removes long-delay echo");
+        "%1 を吸音化または傾斜 → ロングディレイエコー除去",
+        "Absorb or tilt: %1 → removes long-delay echo");
     add("ra_rec_none", "検出された障害はありません。", "No defects detected.");
     add("ra_defect_note",
         "音の焦点 (凹面) やバルコニー下の死角は曲面・遮蔽形状の解析が必要なため、"

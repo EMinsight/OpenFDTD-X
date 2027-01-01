@@ -1,7 +1,8 @@
-// MeshImporter.cpp — STL / OBJ / PLY / 3MF の取込 (仕様は MeshImporter.h)
+// MeshImporter.cpp — STL / OBJ / PLY / 3MF / glTF の取込 (仕様は MeshImporter.h)
 #include "MeshImporter.h"
 #include "../I18n.h"
 #include "Mesh3mf.h"
+#include "MeshGltf.h"
 
 #include <QHash>
 
@@ -18,7 +19,8 @@ using namespace ofd;
 QStringList MeshImporter::supportedExtensions()
 {
     return { QStringLiteral("stl"), QStringLiteral("obj"),
-             QStringLiteral("ply"), QStringLiteral("3mf") };
+             QStringLiteral("ply"), QStringLiteral("3mf"),
+             QStringLiteral("glb"), QStringLiteral("gltf") };
 }
 
 QString MeshImporter::fileDialogFilter()
@@ -171,9 +173,12 @@ bool MeshImporter::load(const QString &path, ImportedMesh &mesh, QString *err)
     if (ext == QLatin1String("obj")) return loadObj(data, mesh, err);
     if (ext == QLatin1String("ply")) return loadPly(data, mesh, err);
     if (ext == QLatin1String("3mf")) return load3mf(data, mesh, err);
+    if (ext == QLatin1String("glb") || ext == QLatin1String("gltf"))
+        return loadGltf(data, path, mesh, err);
     if (ext == QLatin1String("stl")) return loadStl(data, mesh, err);
 
     // 拡張子が無い / 未知: 中身で判定する (PLY はマジック、OBJ は "v " 行)
+    if (data.startsWith("glTF")) return loadGltf(data, path, mesh, err);
     if (data.startsWith("ply")) return loadPly(data, mesh, err);
     return loadStl(data, mesh, err);
 }

@@ -170,6 +170,31 @@ static void testGds()
           QStringLiteral("gds: MZI top %1, %2 polygons").arg(top).arg(mzi.size()));
     near(realArea, 148.148712, 1e-6, "gds: MZI area vs KLayout");
 
+    // 途中で切れたファイルは、どのレコードの境目で切れていても断る
+    // (読めた分だけを取り込むと、欠けた形のまま計算が進む)
+    QFile whole(data("photonic/mzi.gds"));
+    check(whole.open(QIODevice::ReadOnly), "gds: opens the MZI");
+    const QByteArray bytes = whole.readAll();
+    int cuts = 0, accepted = 0;
+    for (int off = 0; off + 4 <= bytes.size();) {
+        const int len = (quint8(bytes[off]) << 8) | quint8(bytes[off + 1]);
+        if (len < 4 || quint8(bytes[off + 2]) == 0x04) break;      // ENDLIB
+        off += len;
+        ++cuts;
+        GdsLibrary part;
+        err.clear();
+        if (GdsIO::parse(bytes.left(off), part, &err) || err.isEmpty()
+            || !part.structures.isEmpty())
+            ++accepted;
+    }
+    check(cuts > 50 && accepted == 0,
+          QStringLiteral("gds: %1 of %2 truncated files accepted").arg(accepted).arg(cuts));
+    // ENDLIB の後ろの詰め物 (テープのブロック長に合わせた 0) は許す
+    GdsLibrary padded;
+    check(GdsIO::parse(bytes + QByteArray(2048, '\0'), padded, &err)
+              && padded.polygonCount() == real.polygonCount(),
+          "gds: padding after ENDLIB is fine");
+
     // 階段の刻み: 45° の帯は細かくすると元の面積・形に近づく
     GdsPolygon d;
     d.x_m = { 0, 1, 11, 10 };
@@ -231,7 +256,47 @@ static void testGds()
         }
         near(a, 143.995776, 1e-3, "gds tab: 1/0 only, not 1/10, becomes boxes");
     }
+    // 斜辺のある図形では、元の図形との面積の差を画面に出す。
+    // 元の面積 148.148712 は KLayout の測定値
+    check(tab.loadLayout(data("photonic/mzi.gds")), "gds tab: loads the MZI for the area");
+    QLineEdit *step = nullptr;
+    for (QLineEdit *e : tab.findChildren<QLineEdit *>())
+        if (e->toolTip() == I18n::tr("gds_slant_tip")) step = e;
+    check(step != nullptr, "gds tab: finds the step field");
+    for (const char *um : { "0.1", "0.05", "0" }) {
+        const int first = p.geometries().size();
+        if (step) step->setText(um);
+        for (QPushButton *b : tab.findChildren<QPushButton *>())
+            if (b->text() == I18n::tr("gds_convert")) b->click();
+        double sum = 0;
+        for (int i = first; i < p.geometries().size(); ++i) {
+            const Geometry &g = p.geometries()[i];
+            sum += (g.g[1] - g.g[0]) * (g.g[3] - g.g[2]) * 1e12;
+        }
+        const double pct = (sum / 148.148712 - 1) * 100;
+        const QString want = std::fabs(pct) < 0.001 ? I18n::tr("gds_area_tiny")
+            : QString::asprintf("%+.3f %%", pct);
+        bool shown = false;
+        for (QLabel *l : tab.findChildren<QLabel *>())
+            shown = shown || (l->text().contains(QStringLiteral("µm²")) && l->text().contains(want));
+        check(shown, QStringLiteral("gds tab: step %1 shows the area difference %2").arg(um, want));
+    }
     check(!tab.loadLayout(data("pcb/board.kicad_pcb")), "gds tab: refuses another format");
+    // 切れたファイルは断り、前に読んだ内容での変換もさせない
+    check(tab.loadLayout(data("photonic/mzi.gds")), "gds tab: loads the MZI");
+    QTemporaryDir dir;
+    const QString cut = dir.filePath("cut.gds");
+    QFile f(cut);
+    check(f.open(QIODevice::WriteOnly) && f.write(bytes.left(bytes.size() - 4)) > 0,
+          "gds tab: writes a file without ENDLIB");
+    f.close();
+    check(!tab.loadLayout(cut), "gds tab: refuses a truncated file");
+    bool shown = false, off = false;
+    for (QLabel *l : tab.findChildren<QLabel *>())
+        shown = shown || l->text().contains("ENDLIB");
+    for (QPushButton *b : tab.findChildren<QPushButton *>())
+        if (b->text() == I18n::tr("gds_convert")) off = !b->isEnabled();
+    check(shown && off, "gds tab: shows why and disables the conversion");
 }
 
 struct NetArea { const char *net; double a[4]; };

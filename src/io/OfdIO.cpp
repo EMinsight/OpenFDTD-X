@@ -35,6 +35,35 @@ static bool isBpmMethodLine(const QString &line) {
     return re.match(line).hasMatch();
 }
 
+// 音源の動き (頭の動きは含まない)
+static const char *const kMotionKind[4] = { "still", "around", "swing", "points" };
+static QJsonObject motionToJson(const SourceMotion &t) {
+    QJsonObject m{ { "kind", kMotionKind[qBound(0, t.kind, 3)] }, { "radius_m", t.radius_m },
+                   { "period_s", t.period_s }, { "height_m", t.height_m }, { "clockwise", t.clockwise } };
+    QJsonArray list;
+    for (const SourceMotion::Point &q : t.points) list.append(QJsonArray{ q.t_s, q.pos[0], q.pos[1], q.pos[2] });
+    if (!list.isEmpty()) m["points"] = list;
+    if (t.facesListener) m["faces_listener"] = true;
+    if (t.start_deg != 0.0) m["start_deg"] = t.start_deg;
+    return m;
+}
+
+static SourceMotion motionFromJson(const QJsonObject &m) {
+    SourceMotion t;
+    for (int k = 0; k < 4; ++k) if (m.value("kind").toString() == QLatin1String(kMotionKind[k])) t.kind = k;
+    t.radius_m = qBound(0.01, m.value("radius_m").toDouble(t.radius_m), 100.0);
+    t.period_s = qBound(0.1, m.value("period_s").toDouble(t.period_s), 3600.0);
+    t.height_m = qBound(-100.0, m.value("height_m").toDouble(t.height_m), 100.0);
+    t.clockwise = m.value("clockwise").toBool(t.clockwise);
+    t.facesListener = m.value("faces_listener").toBool(t.facesListener);
+    t.start_deg = qBound(-180.0, m.value("start_deg").toDouble(t.start_deg), 180.0);
+    for (const QJsonValue &v : m.value("points").toArray()) {
+        const QJsonArray q = v.toArray();
+        if (q.size() == 4) t.points.append(SourceMotion::Point{ q[0].toDouble(), { q[1].toDouble(), q[2].toDouble(), q[3].toDouble() } });
+    }
+    return t;
+}
+
 // 音源リスト 1 行の .ofdx 表現 (室内音響 / 水中音響で共用)。
 // 追加キーのみ — 既存キーの改名・削除・型変更は禁止。
 static QJsonObject sourceRowToJson(const AcousticSourceRow &r) {
@@ -43,6 +72,7 @@ static QJsonObject sourceRowToJson(const AcousticSourceRow &r) {
         {"pos_m", QJsonArray{ r.x_m, r.y_m, r.z_m }},
         {"aim", r.aim}, {"signal", r.signal}, {"level_db", r.level_dB} };
     if (r.start_s != 0.0) o["start_s"] = r.start_s;
+    if (r.hasMotion) o["motion"] = motionToJson(r.motion);
     return o;
 }
 
@@ -64,6 +94,8 @@ static AcousticSourceRow sourceRowFromJson(const QJsonObject &o) {
     r.signal   = o.value("signal").toString(r.signal);
     r.level_dB = o.value("level_db").toDouble(r.level_dB);
     r.start_s  = qBound(0.0, o.value("start_s").toDouble(r.start_s), AcousticSourceRow::kMaxStart_s);
+    r.hasMotion = o.value("motion").isObject();
+    if (r.hasMotion) r.motion = motionFromJson(o["motion"].toObject());
     return r;
 }
 
@@ -1205,6 +1237,20 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
         // 2 本が .ofd の全 feed を強度 1・t = 0 で同時発火した重ね合わせを
         // rir.wav に出す (両ソルバーが同じキーを読む — 対称が契約の一部)。
         if (a.multiSource) ac["multi_source"] = true;
+        // 取り込んだ材質 — 無ければキー自体を書かない (旧ファイルとバイト一致)
+        if (!a.materials.isEmpty()) {
+            QJsonArray list;
+            for (const RoomMaterial &m : a.materials) {
+                QJsonArray alpha;
+                for (double v : m.alpha) alpha.append(v);
+                QJsonObject o = m.extra;
+                o["name"] = m.name;
+                o["alpha"] = alpha;
+                list.append(o);
+            }
+            ac["materials"] = list;
+        }
+        if (!a.soundproof.isEmpty()) ac["soundproof"] = a.soundproof;
         // 角度依存吸音 (ADR-0011) — 既定 (false) ならキー自体を書かない
         // (旧ファイルとバイト一致。絶対規則 2)。acoustic 直下に置くのは
         // FDTD / 幾何音響の両ソルバーが読むため (片方だけ切り替わると
@@ -1253,13 +1299,7 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             if (s.mixSources) o["mix_sources"] = true;
             typedef AcousticOpts::ImageSource::Motion Motion;
             if (!(s.motion == Motion())) {
-                static const char *const kKind[4] = { "still", "around", "swing", "points" };
-                QJsonObject m{ { "kind", kKind[qBound(0, s.motion.kind, 3)] }, { "radius_m", s.motion.radius_m },
-                               { "period_s", s.motion.period_s }, { "height_m", s.motion.height_m }, { "clockwise", s.motion.clockwise } };
-                QJsonArray list;
-                for (const Motion::Point &q : s.motion.points) list.append(QJsonArray{ q.t_s, q.pos[0], q.pos[1], q.pos[2] });
-                if (!list.isEmpty()) m["points"] = list;
-                if (s.motion.facesListener) m["faces_listener"] = true;
+                QJsonObject m = motionToJson(s.motion);
                 QJsonObject head{ { "enabled", s.motion.headTurns }, { "angle_deg", s.motion.turn_deg }, { "period_s", s.motion.turnPeriod_s } };
                 if (s.motion.headListed) head["by_points"] = true;
                 QJsonArray poses;                                   // [時刻 s, 左右, 上下, 傾き °]
@@ -2503,15 +2543,9 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             s.mixSources = o.value("mix_sources").toBool(false);
             if (o.value("motion").isObject()) {
                 typedef AcousticOpts::ImageSource::Motion Motion;
-                static const char *const kKind[4] = { "still", "around", "swing", "points" };
                 const QJsonObject m = o["motion"].toObject();
                 Motion &t = s.motion;
-                for (int k = 0; k < 4; ++k) if (m.value("kind").toString() == QLatin1String(kKind[k])) t.kind = k;
-                t.radius_m = qBound(0.01, m.value("radius_m").toDouble(t.radius_m), 100.0);
-                t.period_s = qBound(0.1, m.value("period_s").toDouble(t.period_s), 3600.0);
-                t.height_m = qBound(-100.0, m.value("height_m").toDouble(t.height_m), 100.0);
-                t.clockwise = m.value("clockwise").toBool(t.clockwise);
-                t.facesListener = m.value("faces_listener").toBool(t.facesListener);
+                t = motionFromJson(m);
                 const QJsonObject head = m.value("head_turn").toObject();
                 t.headTurns = head.value("enabled").toBool(t.headTurns);
                 t.turn_deg = qBound(0.0, head.value("angle_deg").toDouble(t.turn_deg), 180.0);
@@ -2520,10 +2554,6 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 for (const QJsonValue &v : head.value("points").toArray()) {
                     const QJsonArray q = v.toArray();
                     if (q.size() == 4) t.headPoints.append(Motion::Pose{ q[0].toDouble(), q[1].toDouble(), q[2].toDouble(), q[3].toDouble() });
-                }
-                for (const QJsonValue &v : m.value("points").toArray()) {
-                    const QJsonArray q = v.toArray();
-                    if (q.size() == 4) t.points.append(Motion::Point{ q[0].toDouble(), { q[1].toDouble(), q[2].toDouble(), q[3].toDouble() } });
                 }
             }
         }
@@ -2809,6 +2839,25 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
                 a.absorption.push_back(r);
             }
         }
+        // 取り込んだ材質。名前か 6 帯域の値が欠けた行、負の値の行は使えないので読まない (CSV と同じ)
+        a.materials.clear();
+        for (const QJsonValue &v : ac.value("materials").toArray()) {
+            const QJsonObject o = v.toObject();
+            const QJsonArray alpha = o.value("alpha").toArray();
+            RoomMaterial m;
+            m.name = o.value("name").toString();
+            bool ok = !m.name.isEmpty() && alpha.size() == 6;
+            for (int i = 0; ok && i < 6; ++i) {
+                m.alpha[i] = alpha[i].toDouble(-1.0);
+                ok = m.alpha[i] >= 0.0;
+            }
+            if (!ok) continue;
+            m.extra = o;
+            m.extra.remove(QStringLiteral("name"));
+            m.extra.remove(QStringLiteral("alpha"));
+            a.materials.push_back(m);
+        }
+        a.soundproof = ac.value("soundproof").toObject();
         if (ac.contains("noise_levels")) {
             const QJsonArray noise = ac["noise_levels"].toArray();
             for (int i = 0; i < 7 && i < noise.size(); ++i)

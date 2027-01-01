@@ -38,6 +38,9 @@ struct SpatialRirJob {
     acoustics::Trajectory path;    // 1 番目の音源の動き。空なら、音源も頭も止まっている
     std::function<acoustics::HeadPose(double)> turn;    // 時刻 [s] → 頭の向き (室の座標)。空なら止まっている
     bool   facesListener = false;  // 動く 1 番目の音源の指向性の軸を、いつも受音点へ
+    // 音源ごとの動き (sources と同じ並び)。voices を渡して moving = true のときだけ入る。空の道筋は止まった音源
+    struct Move { acoustics::Trajectory path; bool facesListener = false; };
+    std::vector<Move> moves;
     double predictedRt[6] = { 0, 0, 0, 0, 0, 0 };   // 面の吸音率から Eyring の式 [s]
 };
 
@@ -50,6 +53,8 @@ enum class SpatialRirStatus {
 struct SpatialVoice {
     double pos[3] = { 0, 0, 0 };
     AcousticOpts::FeedDrive drive;
+    bool hasMotion = false;        // 真なら motion で動く。偽なら、1 番目だけが image_source.motion で動く
+    SourceMotion motion;
 };
 // moving = true なら、動きの設定 (image_source.motion) を path に入れる。
 // voices が空なら feeds() を使う。job->number は voices の並びの番号 (1 起点)

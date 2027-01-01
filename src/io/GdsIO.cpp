@@ -218,6 +218,7 @@ bool parse(const QByteArray &bytes, GdsLibrary &lib, QString *err)
         if (len < 4 || off + len > bytes.size()) {
             if (err) *err = QStringLiteral("truncated record at byte %1")
                                 .arg(off);
+            lib = GdsLibrary();
             return false;
         }
         const quint8 rec = quint8(bytes[off + 2]);
@@ -351,6 +352,13 @@ bool parse(const QByteArray &bytes, GdsLibrary &lib, QString *err)
 
     if (!sawHeader) {
         if (err) *err = QStringLiteral("not a GDSII stream (no HEADER record)");
+        lib = GdsLibrary();
+        return false;
+    }
+    // ENDLIB は必須。レコードの境目で切れたファイルはここでしか分からず、
+    // 通すと形が欠けたまま取り込まれる
+    if (!sawEndlib) {
+        if (err) *err = QStringLiteral("truncated file (no ENDLIB record at the end)");
         lib = GdsLibrary();
         return false;
     }

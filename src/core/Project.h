@@ -505,6 +505,14 @@ struct AbsorptionRow {
     QJsonObject extra;
 };
 
+// 利用者が吸音率の表 (CSV) から取り込んだ材質。面へ割り当てる候補で、計算には
+// 割り当てた面の alpha だけが使われる。
+struct RoomMaterial {
+    QString name;
+    double  alpha[6] = { 0, 0, 0, 0, 0, 0 };     // 125..4k Hz
+    QJsonObject extra;                           // 知らないキーは保持して書き戻す
+};
+
 // 騒音源内訳の1行 (room-acoustics.jsx の騒音源テーブル)。
 // 寄与レベルは A 特性 [dB(A)]、対策は自由記述 ("—" = 対策なし)。
 struct NoiseSourceRow {
@@ -516,6 +524,35 @@ struct NoiseSourceRow {
 
 // 新規プロジェクト / .ofdx 欠落時の既定 4 行 (mock room-acoustics.jsx:697-709)。
 QVector<NoiseSourceRow> defaultNoiseSources();
+
+// 可聴化の書き出しでの音源の動き。頭の動き (headTurns など) は image_source.motion のものだけを使う
+struct SourceMotion {
+    enum Kind { Still, Around, Swing, Points };
+    struct Point {                  // 音の始まりからの時刻と、プロジェクトの座標
+        double t_s = 0.0, pos[3] = { 0.0, 0.0, 0.0 };
+        bool operator==(const Point &o) const { return t_s == o.t_s && pos[0] == o.pos[0] && pos[1] == o.pos[1] && pos[2] == o.pos[2]; }
+    };
+    int    kind = Still;
+    double radius_m = 0.3, period_s = 8.0, height_m = 0.0;     // Around・Swing。height は受音点からの高さ
+    bool   clockwise = false;       // Around: 上から見て
+    double start_deg = 0.0;         // 動き始める向き (Swing は往復の真ん中)。受音点の正面から左が正。0 でないときだけ書く
+    QVector<Point> points;          // Points: 時刻の順。間は直線
+    bool   facesListener = false;   // 音源の指向性の軸を、いつも受音点へ
+    bool   headTurns = false;       // 受音点の正面を左右に振る (音源が止まっていても)
+    double turn_deg = 45.0, turnPeriod_s = 4.0;                // 片側の角度、1 往復
+    bool   headListed = false;      // 振る代わりに、headPoints の向きを順にたどる
+    struct Pose {                   // 時刻と頭の向き [°]。左 (受音点の正面から)・上・右への傾きが正
+        double t_s = 0.0, yaw = 0.0, pitch = 0.0, roll = 0.0;
+        bool operator==(const Pose &o) const { return t_s == o.t_s && yaw == o.yaw && pitch == o.pitch && roll == o.roll; }
+    };
+    QVector<Pose> headPoints;       // 時刻の順。間は近い方へまっすぐ
+    bool operator==(const SourceMotion &o) const {
+        return kind == o.kind && radius_m == o.radius_m && period_s == o.period_s && height_m == o.height_m
+            && clockwise == o.clockwise && start_deg == o.start_deg && points == o.points && facesListener == o.facesListener
+            && headTurns == o.headTurns && turn_deg == o.turn_deg && turnPeriod_s == o.turnPeriod_s
+            && headListed == o.headListed && headPoints == o.headPoints;
+    }
+};
 
 // 音源リストの1行 (AcousticSourceTab「音源一覧」)。室内音響ではスピーカー、
 // 水中音響ではソナー送信源を表す (ドメインごとに別リストを持つ)。
@@ -532,6 +569,10 @@ struct AcousticSourceRow {
     double  level_dB = 94.0;
     static constexpr double kMaxStart_s = 600.0;
     double  start_s = 0.0;       // 音源を混ぜる可聴化で、鳴り始める時刻 (0..kMaxStart_s)。0 でないときだけ書く
+    // 音源を混ぜる可聴化での、この音源の動き。hasMotion が真のときだけ書く。偽なら、最初に鳴らす音源は
+    // image_source.motion で動き、ほかは止まっている
+    bool    hasMotion = false;
+    SourceMotion motion;
 };
 
 // 新規プロジェクト / .ofdx 欠落時の既定音源。値は「初期値」であり測定結果では
@@ -654,6 +695,8 @@ struct AcousticOpts {
     int     occupancy = 2;          // 0=空席, 1=半分, 2=満席 (客席行のα係数)
     int     rtFormula = 1;          // 0=Sabine, 1=Eyring, 2=Fitzroy (非均一)
     QVector<AbsorptionRow> absorption;   // 吸音バジェット
+    QVector<RoomMaterial> materials;     // 取り込んだ材質 (.ofdx "acoustic.materials"。空ならキーを書かない)
+    QJsonObject soundproof;              // 遮音タブの、既定と違う入力 (.ofdx "acoustic.soundproof"。空ならキーを書かない)
     double  noiseLevels[7] = { 42, 38, 33, 28, 24, 21, 18 };  // 63..4kHz [dB]
     // 騒音源内訳 (.ofdx "acoustic.noise_sources" — 追加キー。欠落時は既定4行)
     QVector<NoiseSourceRow> noiseSources = defaultNoiseSources();
@@ -835,32 +878,7 @@ struct AcousticOpts {
         bool   mixSources = false;  // 可聴化で、音源リストの信号をそれぞれの位置から同時に鳴らす。真のときだけ書く
         QString hrtf;               // 測定した頭 (SOFA ファイル)。空なら剛な球。空でないときだけ書く
         // 可聴化の書き出しで、1 番目の音源を動かす ("motion" — 既定のままなら書かない)。角度は受音点の正面から
-        struct Motion {
-            enum Kind { Still, Around, Swing, Points };
-            struct Point {                  // 音の始まりからの時刻と、プロジェクトの座標
-                double t_s = 0.0, pos[3] = { 0.0, 0.0, 0.0 };
-                bool operator==(const Point &o) const { return t_s == o.t_s && pos[0] == o.pos[0] && pos[1] == o.pos[1] && pos[2] == o.pos[2]; }
-            };
-            int    kind = Still;
-            double radius_m = 0.3, period_s = 8.0, height_m = 0.0;     // Around・Swing。height は受音点からの高さ
-            bool   clockwise = false;       // Around: 上から見て
-            QVector<Point> points;          // Points: 時刻の順。間は直線
-            bool   facesListener = false;   // 音源の指向性の軸を、いつも受音点へ
-            bool   headTurns = false;       // 受音点の正面を左右に振る (音源が止まっていても)
-            double turn_deg = 45.0, turnPeriod_s = 4.0;                // 片側の角度、1 往復
-            bool   headListed = false;      // 振る代わりに、headPoints の向きを順にたどる
-            struct Pose {                   // 時刻と頭の向き [°]。左 (受音点の正面から)・上・右への傾きが正
-                double t_s = 0.0, yaw = 0.0, pitch = 0.0, roll = 0.0;
-                bool operator==(const Pose &o) const { return t_s == o.t_s && yaw == o.yaw && pitch == o.pitch && roll == o.roll; }
-            };
-            QVector<Pose> headPoints;       // 時刻の順。間は近い方へまっすぐ
-            bool operator==(const Motion &o) const {
-                return kind == o.kind && radius_m == o.radius_m && period_s == o.period_s && height_m == o.height_m
-                    && clockwise == o.clockwise && points == o.points && facesListener == o.facesListener
-                    && headTurns == o.headTurns && turn_deg == o.turn_deg && turnPeriod_s == o.turnPeriod_s
-                    && headListed == o.headListed && headPoints == o.headPoints;
-            }
-        };
+        typedef SourceMotion Motion;
         Motion motion;
         bool operator==(const ImageSource &o) const {
             return mixSources == o.mixSources && hrtf == o.hrtf && motion == o.motion && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s

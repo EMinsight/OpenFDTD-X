@@ -1,5 +1,7 @@
 // SoundproofTab.cpp
 #include "SoundproofTab.h"
+#include "ImpactRatingPanel.h"
+#include "SavedInputs.h"
 #include "../core/FlankingTransmission.h"
 #include "../core/ImpactSound.h"
 #include "../core/Project.h"
@@ -11,6 +13,7 @@
 
 #include "../core/RoomAcoustics.h"
 #include "../acoustics/core/SoundInsulation.h"
+#include "../acoustics/core/SpeechPrivacy.h"
 #include "../io/DxfOutline.h"
 #include "../MainWindow.h"   // automation() — 自動実行でモーダルを出さない
 
@@ -24,6 +27,8 @@
 #include <QLineEdit>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QMenu>
 #include <QFileInfo>
 #include <QMessageBox>
@@ -34,7 +39,9 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace ofd;
@@ -116,7 +123,14 @@ const bool s_i18n = [] {
     I18n::reg("sp_glasswool", "グラスウール 32K", "Glass wool 32K");
     I18n::reg("sp_airgap", "空気層", "Air gap");
     I18n::reg("sp_total", "合計", "Total");
-    I18n::reg("sp_add_layer", "＋ 層を追加…", "+ Add layer…");
+    I18n::reg("sp_add_layer", "＋ 層を追加", "+ Add layer");
+    I18n::reg("sp_add_layer_tip", "選んでいる層の下に入れます (選んでいなければ一番下)。"
+              "入る値は代表値なので、使う材料に合わせて直してください。",
+              "Inserted below the selected layer (at the bottom if none is selected). "
+              "The values are typical ones; change them to match your material.");
+    I18n::reg("sp_del_layer", "層を削除", "Delete layer");
+    I18n::reg("sp_layer_up", "↑ 上へ", "↑ Up");
+    I18n::reg("sp_layer_down", "↓ 下へ", "↓ Down");
     I18n::reg("sp_preset_btn", "📚 標準工法プリセット", "📚 Standard build presets");
     I18n::reg("sp_dxf_btn", "📁 .dxf 取込", "📁 Import .dxf");
     // .dxf 取込 — 閉じた LWPOLYLINE の囲む面積を仕切壁面積 S に入れる
@@ -389,11 +403,21 @@ const bool s_i18n = [] {
     I18n::reg("sp_floor_bare_u", "dB — 実測値 / 公表値 (空欄可)",
               "dB — measured or published value (may be left empty)");
     I18n::reg("sp_floor_unwired",
-              "天井・衝撃源の選択は計算に反映されません。床下地は、素床の Ln,w を"
-              "空欄にしたとき RC スラブの予測 (EN 12354-2 附属書 B) に使います。",
-              "The ceiling and impact-source selections are not used. The "
-              "structural floor is used to predict an RC slab's value "
+              "床下地は、素床の Ln,w を空欄にしたとき RC スラブの予測 "
+              "(EN 12354-2 附属書 B) に使います。",
+              "The structural floor is used to predict an RC slab's value "
               "(EN 12354-2 Annex B) when the bare-floor Ln,w is left empty.");
+    I18n::reg("sp_floor_no_ceil",
+              "天井の効果は入っていません。天井の低減量は種類だけでは決まらないので、"
+              "下の「測定値から求める」の表に、製品の帯域ごとの ΔLd を入れてください。",
+              "The effect of the ceiling is not included. It cannot be derived from "
+              "the type alone: enter the product's ΔLd per band in the table under "
+              "\"From measured levels\" below.");
+    I18n::reg("sp_floor_other_src",
+              "Ln,w はタッピングマシンで測る量なので、「%1」では求められません。"
+              "計算するにはタッピングマシンを選んでください。",
+              "Ln,w is defined for the tapping machine and cannot be given for "
+              "\"%1\". Select the tapping machine to compute it.");
     I18n::reg("sp_impact_section", "衝撃音発生源", "Impact source");
     I18n::reg("sp_impact_std", "標準源", "Standard source");
     I18n::reg("sp_imp_tap", "タッピングマシン", "Tapping machine");
@@ -420,20 +444,38 @@ const bool s_i18n = [] {
     I18n::reg("sp_floor_pred_fmt",
               "Ln,w = 素床の予測 %1 dB − ΔLw %2 dB。素床は EN 12354-2 附属書 B の "
               "Ln,eq,0,w = 164 − 35 log10 m' (m' = %3 kg/m²、コンクリート密度 "
-              "2300 kg/m³ と仮定)。側路の補正 K は含みません (現場の L'n,w は"
-              "側壁の面密度に応じて数 dB 大きくなり得ます)。",
+              "2300 kg/m³ と仮定)。側路の分は含みません (現場の L'n,w は"
+              "側壁の面密度に応じて数 dB 大きくなり得ます。下の欄に補正 K を入れると求めます)。",
               "Ln,w = predicted bare floor %1 dB − ΔLw %2 dB. The bare floor "
               "uses EN 12354-2 Annex B, Ln,eq,0,w = 164 − 35 log10 m' "
               "(m' = %3 kg/m², assuming concrete at 2300 kg/m³). The flanking "
               "correction K is not included (the field L'n,w can be a few dB "
-              "higher depending on the flanking walls' mass).");
+              "higher depending on the flanking walls' mass; enter K below to get it).");
+    I18n::reg("sp_floor_k", "側路の補正 K", "Flanking correction K");
+    I18n::reg("sp_floor_k_u", "dB — EN 12354-2 の表の値 (空欄可)", "dB — from the table of EN 12354-2 (may be left empty)");
+    I18n::reg("sp_floor_vol", "受音室の容積", "Receiving room volume");
+    I18n::reg("sp_floor_vol_u", "m³ (空欄可)", "m³ (may be left empty)");
+    I18n::reg("sp_floor_site_hint",
+              "壁を伝わる分を足した、現場の値を求めます。K は床と側壁の面密度で決まる 0 以上の値で、"
+              "規格の表から読んで入れてください (このソフトは表を持っていません)。",
+              "Gives the level on site, including the sound that travels through the walls. K is 0 or more and depends on "
+              "the mass per area of the floor and the walls: read it from the table of the standard (not included here).");
+    I18n::reg("sp_floor_site", "現場: L'n,w = %1 dB", "On site: L'n,w = %1 dB");
+    I18n::reg("sp_floor_site_t", "　L'nT,w = %1 dB (残響時間 0.5 秒に基準化、%2 m³)",
+              "   L'nT,w = %1 dB (standardised to a reverberation time of 0.5 s, %2 m³)");
+    I18n::reg("sp_floor_site_need_k", "現場の値は未計算 — 側路の補正 K を入れてください。",
+              "Level on site not computed — enter the flanking correction K.");
+    I18n::reg("sp_floor_site_bad_k", "側路の補正 K には、0 以上の数を入れてください。", "Enter 0 or more for the flanking correction K.");
+    I18n::reg("sp_floor_site_bad_v", "受音室の容積には、0 より大きい数を入れてください。", "Enter a receiving room volume greater than 0.");
     I18n::reg("sp_floor_iic_none",
-              "IIC (ASTM E989) / JIS A 1419-2 の等級は未計算 — いずれも 1/3 "
-              "オクターブの衝撃音レベルスペクトルが必要で、単一数値からは"
-              "決められません。",
-              "IIC (ASTM E989) and the JIS A 1419-2 grade are not computed — "
-              "both need the one-third-octave impact level spectrum and cannot "
-              "be derived from a single number.");
+              "仕上げを替えたあとの IIC と JIS A 1419-2 の等級は、単一数値からは"
+              "決められません。帯域ごとの測定値と低減量があれば、下の欄で施工した後の "
+              "Ln,w・CI・IIC を求められます (JIS の等級は未計算)。",
+              "The IIC and the JIS A 1419-2 grade with another covering cannot be "
+              "derived from a single number. With the measured levels and the "
+              "reductions per band, the section below gives Ln,w, CI and IIC after "
+              "fitting (the JIS grade is not computed).");
+    I18n::reg("sp_impact_measured", "測定値から求める", "From measured levels");
     I18n::reg("sp_jis_grade", "JIS 等級:", "JIS grade:");
     // 側路伝搬
     I18n::reg("sp_flank_section", "伝達経路", "Transmission paths");
@@ -636,12 +678,23 @@ const bool s_i18n = [] {
     I18n::reg("sp_spc_closed", "個室間", "Between private rooms");
     I18n::reg("sp_spc_meeting", "会議室漏れ", "Meeting-room leakage");
     I18n::reg("sp_speech_scen_note",
-              "シナリオの選択は計算に反映されません — 現在の計算は"
-              "「同一室内の直接音 + 暗騒音」のみで、隔壁の遮音 (個室間・"
-              "会議室漏れ) は含みません。",
-              "The scenario selection is not used — the present calculation "
-              "covers only the direct sound plus background noise within one "
-              "room, and does not include a separating partition.");
+              "オープンオフィスは、同じ部屋で距離だけ離れた直接音です。個室間と会議室漏れは、「間仕切壁」の画面の壁・"
+              "部屋の寸法・壁の面積を使い、壁を通った音で計算します (この 2 つの計算は同じです)。",
+              "Open office: the direct sound at a distance in the same room. Between private rooms and meeting-room leakage: "
+              "the sound through the wall of the Partition page, with its rooms and wall area (these two use the same calculation).");
+    I18n::reg("sp_speech_src_rt", "話者の部屋の残響時間", "Reverberation time of the talker's room");
+    I18n::reg("sp_speech_no_wall", "STI = — (「間仕切壁」の画面で、壁の層・2 部屋の寸法・壁の面積を入れてください)",
+              "STI = — (enter the wall layers, both room sizes and the wall area on the Partition page)");
+    I18n::reg("sp_speech_wall_fmt",
+              "話者の部屋の平均 %1 dB(A) (1 m では %2)。壁を通った後の S/N (暗騒音 %3 dB(A)、受聴室 RT60 = %4 s): %5",
+              "Mean level in the talker's room %1 dB(A) (%2 at 1 m). S/N behind the wall (background %3 dB(A), "
+              "listening room RT60 = %4 s): %5");
+    I18n::reg("sp_speech_wall_note",
+              "壁だけを通る音の計算です。扉の隙間・天井裏・側路から漏れると、実際の STI はこれより高くなります。暗騒音は、"
+              "話し声と同じ帯域分布と仮定しています。8 kHz の壁の値は 5 kHz のものを使います。",
+              "Only the sound through the wall is counted: leakage around doors, above the ceiling or by flanking makes the real STI "
+              "higher. The background noise is assumed to have the same band distribution as speech. At 8 kHz the 5 kHz value of the "
+              "wall is used.");
     I18n::reg("sp_speech_level", "話者の音圧レベル @1m",
               "Talker level @1 m");
     I18n::reg("sp_speech_level_u", "dB(A) (通常発声 ≈ 60)",
@@ -665,13 +718,13 @@ const bool s_i18n = [] {
               "over %3 m in a free field, background %4 dB(A)), RT60 = %5 s");
     I18n::reg("sp_sti_note",
               "IEC 60268-16 の MTF 法 (男声の α/β 重み、変調周波数 0.63〜12.5 Hz "
-              "の 14 点)。全帯域で同一の RT60・S/N を仮定した簡易版で、"
+              "の 14 点)。全帯域で同一の RT60 と、(壁を通る前は) 同一の S/N を仮定した簡易版で、"
               "帯域別の暗騒音スペクトルとマスキング効果は含みません。"
-              "直接音は自由音場 (−20log10 r) として扱っています。",
+              "オープンオフィスの直接音は自由音場 (−20log10 r) として扱っています。",
               "The MTF method of IEC 60268-16 (male α/β weights, 14 modulation "
               "frequencies from 0.63 to 12.5 Hz). A simplified form assuming "
-              "the same RT60 and S/N in every band; band-wise background "
-              "spectra and auditory masking are not included. The direct sound "
+              "the same RT60 in every band and the same S/N before the wall; band-wise background "
+              "spectra and auditory masking are not included. The direct sound of the open office "
               "is treated as free-field (−20log10 r).");
     I18n::reg("sp_speech_ok", "プライバシー良好", "Good privacy");
     I18n::reg("sp_speech_ng", "プライバシー不十分", "Insufficient privacy");
@@ -723,6 +776,12 @@ const bool s_i18n = [] {
               "Partition: level difference DnT between the rooms (0.5 s reverberation in the receiving room)");
     I18n::reg("sp_drop_il", "設備機器囲い: 囲いの挿入損失 IL (囲いが無いときとの差)",
               "Machine enclosure: insertion loss IL (against no enclosure)");
+    I18n::reg("sp_drop_duct", "ダクト: ファンから吹出口までの減衰 (音響パワーの差。部屋の影響は入りません)",
+              "Duct: attenuation from the fan to the outlet (sound power; the room is not included)");
+    I18n::reg("sp_drop_open", "オープンオフィス: 話者から 1 m の音と、受聴点の直接音との差",
+              "Open office: direct sound at the listener against the sound 1 m from the talker");
+    I18n::reg("sp_drop_speech", "会話の漏れ: 話者から 1 m の音と、壁を通った受聴室の音との差 (受聴室の残響時間 %1 秒)",
+              "Speech leakage: sound behind the wall against the sound 1 m from the talker (%1 s reverberation in the listening room)");
     I18n::reg("sp_exp_aural", "🎧 可聴化 (受音側で試聴)",
               "🎧 Auralization (listen at receiver)");
     I18n::reg("sp_exp_std", "📑 規格対応書式 (ISO/ASTM)",
@@ -942,13 +1001,13 @@ const PresetLayer kDefaultLayers[5] = {
 enum LayerCol { LcCheck = 0, LcIndex, LcMat, LcThick, LcRho, LcSurf,
                 LcYoung, LcEta, LcCount };
 
-// 層テーブルの合計行 (下から 2 行目) を算術更新する。面密度列は
+// 層テーブルの合計行 (一番下) を算術更新する。面密度列は
 // 厚さ × 密度から再計算する (密度が数値でない層 = 空気層は質量 0)。
 // 合計はチェック ON の層のみ。
 void recomputeLayerTotals(QTableWidget *t)
 {
     QSignalBlocker block(t);   // 計算セルの書込で itemChanged を再発火させない
-    const int nLayers = t->rowCount() - 2;   // 末尾 2 行 = 合計・「＋層を追加…」
+    const int nLayers = t->rowCount() - 1;   // 末尾は合計
     double sumTh = 0, sumSd = 0;
     for (int r = 0; r < nLayers; ++r) {
         bool okTh = false, okRho = false;
@@ -974,7 +1033,7 @@ void recomputeLayerTotals(QTableWidget *t)
 std::vector<ins::Layer> layersFromTable(const QTableWidget *t)
 {
     std::vector<ins::Layer> out;
-    const int nLayers = t->rowCount() - 2;
+    const int nLayers = t->rowCount() - 1;
     for (int r = 0; r < nLayers; ++r) {
         const QTableWidgetItem *chk = t->item(r, LcCheck);
         if (!chk || chk->checkState() != Qt::Checked) continue;
@@ -996,30 +1055,43 @@ std::vector<ins::Layer> layersFromTable(const QTableWidget *t)
     return out;
 }
 
-// 層テーブルを層構成で埋め直し、末尾に合計行と「＋層を追加…」行を再構築する
-void populateLayerTable(QTableWidget *t, const PresetLayer *layers, int n)
+// 層テーブルの 1 行 (欄の文字のまま)
+struct LayerRow {
+    bool on = true;
+    QString mat, th, rho, young, eta;
+};
+
+QVector<LayerRow> presetRows(const PresetLayer *layers, int n)
 {
+    auto num = [](bool has, double v) {
+        return has ? QString::number(v, 'g', 6) : QStringLiteral("—");
+    };
+    QVector<LayerRow> rows;
+    for (int i = 0; i < n; ++i) {
+        const PresetLayer &p = layers[i];
+        rows.push_back({ true, I18n::tr(p.mat), num(true, p.th), num(p.rho > 0, p.rho),
+                         num(p.eGPa > 0, p.eGPa), num(p.eGPa > 0, p.eta) });
+    }
+    return rows;
+}
+
+// 層テーブルを層構成で埋め直し、末尾に合計行を付ける
+void populateLayerTable(QTableWidget *t, const QVector<LayerRow> &rows)
+{
+    const int n = int(rows.size());
     QSignalBlocker block(t);
     t->clearSpans();
     t->clearContents();
-    t->setRowCount(n + 2);
+    t->setRowCount(n + 1);
     for (int i = 0; i < n; ++i) {
-        t->setItem(i, LcCheck, checkItem(true));
+        t->setItem(i, LcCheck, checkItem(rows[i].on));
         t->setItem(i, LcIndex, lockItem(numItem(QString::number(i + 1))));
-        t->setItem(i, LcMat, textItem(I18n::tr(layers[i].mat)));
-        t->setItem(i, LcThick, numItem(QString::number(layers[i].th, 'g', 6)));
-        t->setItem(i, LcRho, layers[i].rho > 0
-                                 ? numItem(QString::number(layers[i].rho, 'g', 6))
-                                 : numItem("—"));
+        t->setItem(i, LcMat, textItem(rows[i].mat));
+        t->setItem(i, LcThick, numItem(rows[i].th));
+        t->setItem(i, LcRho, numItem(rows[i].rho));
         t->setItem(i, LcSurf, lockItem(numItem("")));  // 面密度 = 厚さ×密度
-        t->setItem(i, LcYoung,
-                   layers[i].eGPa > 0
-                       ? numItem(QString::number(layers[i].eGPa, 'g', 6))
-                       : numItem("—"));
-        t->setItem(i, LcEta,
-                   layers[i].eGPa > 0
-                       ? numItem(QString::number(layers[i].eta, 'g', 6))
-                       : numItem("—"));
+        t->setItem(i, LcYoung, numItem(rows[i].young));
+        t->setItem(i, LcEta, numItem(rows[i].eta));
     }
     // 合計行 (太字, recomputeLayerTotals が算術更新)
     t->setSpan(n, 0, 1, 3);
@@ -1035,15 +1107,72 @@ void populateLayerTable(QTableWidget *t, const PresetLayer *layers, int n)
     t->setItem(n, LcSurf, tsd);
     t->setItem(n, LcYoung, lockItem(textItem("—")));
     t->setItem(n, LcEta, lockItem(textItem("—")));
-    // ＋ 層を追加… (行追加は未実装のまま — 層構成の変更はプリセット/編集で)
-    t->setItem(n + 1, LcCheck, checkItem(false));
-    t->setSpan(n + 1, 1, 1, LcCount - 1);
-    auto *add = lockItem(textItem(I18n::tr("sp_add_layer")));
-    QFont itf = add->font();
-    itf.setItalic(true);
-    add->setFont(itf);
-    t->setItem(n + 1, LcIndex, add);
     recomputeLayerTotals(t);
+}
+
+// 表のいまの層
+QVector<LayerRow> layerRows(const QTableWidget *t)
+{
+    QVector<LayerRow> rows;
+    for (int r = 0; r < t->rowCount() - 1; ++r)
+        rows.push_back({ t->item(r, LcCheck)->checkState() == Qt::Checked,
+                         t->item(r, LcMat)->text(), t->item(r, LcThick)->text(),
+                         t->item(r, LcRho)->text(), t->item(r, LcYoung)->text(),
+                         t->item(r, LcEta)->text() });
+    return rows;
+}
+
+// 「層を追加」で入れる層 (標準工法プリセットと同じ値)
+const PresetLayer kNewLayers[] = {
+    { "sp_gypsum", 12.5, 720, 2.5, 0.015 },
+    { "sp_glasswool", 50, 32, 0, 0 },
+    { "sp_airgap", 25, 0, 0, 0 },
+    { "sp_rc", 150, 2400, 30, 0.006 },
+    { "sp_alc", 100, 600, 1.7, 0.01 },
+};
+
+// 材質名は画面の言語で変わるので、用意してある材質は符号で書く
+const char *const kLayerMaterials[] = { "gypsum", "glasswool", "airgap", "rc", "alc" };
+
+QJsonArray layersToJson(const QVector<LayerRow> &rows)
+{
+    QJsonArray a;
+    for (const LayerRow &row : rows) {
+        QJsonObject o{ { "on", row.on }, { "thickness_mm", row.th }, { "density", row.rho },
+                       { "young_GPa", row.young }, { "eta", row.eta } };
+        for (const char *m : kLayerMaterials)
+            if (row.mat == I18n::tr(QByteArray("sp_") + m)) o["material"] = QLatin1String(m);
+        if (!o.contains("material")) o["name"] = row.mat;
+        a.append(o);
+    }
+    return a;
+}
+
+// 読めなければ空
+QVector<LayerRow> layersFromJson(const QJsonValue &v)
+{
+    QVector<LayerRow> rows;
+    const QJsonArray a = v.toArray();
+    if (a.size() > 100) return {};
+    for (const QJsonValue &x : a) {
+        const QJsonObject o = x.toObject();
+        LayerRow row;
+        row.on = o.value("on").toBool(true);
+        row.mat = o.value("name").toString();
+        const QString code = o.value("material").toString();
+        for (const char *m : kLayerMaterials)
+            if (code == QLatin1String(m)) row.mat = I18n::tr(QByteArray("sp_") + m);
+        if (row.mat.isEmpty()) row.mat = code;      // 新しい版の材質
+        const struct { const char *key; QString *to; } cells[] = {
+            { "thickness_mm", &row.th }, { "density", &row.rho },
+            { "young_GPa", &row.young }, { "eta", &row.eta } };
+        for (const auto &c : cells) {
+            if (!o.value(QLatin1String(c.key)).isString()) return {};
+            *c.to = o.value(QLatin1String(c.key)).toString();
+        }
+        rows.push_back(row);
+    }
+    return rows;
 }
 
 // ── ダクト用 ────────────────────────────────────────────────────────────────
@@ -1097,6 +1226,16 @@ SoundproofTab::SoundproofTab(Project *project, QWidget *parent)
     ss->vbox()->addLayout(grid);
     v->addWidget(ss);
 
+    // 入力の控え。ページを作りながら登録し、そのときの値を既定とする。
+    // ほかの画面はこの入力を使わないので、1 文字ごとに touch() で全部の画面を
+    // 描き直さず、未保存の印だけを付ける
+    m_saved.reset(new SavedInputs([this] {
+        QJsonObject &saved = m_p->acoustic().soundproof;
+        const QJsonObject now = m_saved->collect(saved);
+        if (now == saved) return;
+        saved = now;
+        m_p->setModified(true);
+    }));
     // シナリオ別ページ
     m_stack = new QStackedWidget(body);
     // シナリオ毎の控え (ページ数と同じ長さ。ページを足したらここも足す)
@@ -1148,22 +1287,37 @@ SoundproofTab::SoundproofTab(Project *project, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
 
     connect(m_scenarioGroup, &QButtonGroup::idClicked, this, [this](int id) {
-        // ローカル state のみ (Project に対応フィールド無し → 永続化しない)
-        m_scenario = id;
-        m_stack->setCurrentIndex(id);
+        showScenario(id);
+        m_saved->edited(QStringLiteral("scenario"));
+    });
+    static const QStringList kPages = { "partition", "facade", "floor", "flanking",
+                                        "duct", "machine", "reverb", "speech" };
+    m_saved->add("scenario", [this] { return QJsonValue(kPages.value(m_scenario)); },
+                 [this](const QJsonValue &j) {
+        const int id = int(kPages.indexOf(j.toString()));
+        if (id < 0) return false;
+        showScenario(id);
+        return true;
     });
 
     connect(project, &Project::loaded, this, &SoundproofTab::refresh);
     refresh();
 }
 
+SoundproofTab::~SoundproofTab() = default;
+
 void SoundproofTab::refresh()
 {
-    m_updating = true;
-    if (auto *b = m_scenarioGroup->button(m_scenario))
+    m_saved->restore(m_p->acoustic().soundproof);
+    showScenario(m_scenario);
+}
+
+void SoundproofTab::showScenario(int id)
+{
+    m_scenario = id;
+    if (auto *b = m_scenarioGroup->button(id))
         b->setChecked(true);
-    m_stack->setCurrentIndex(m_scenario);
-    m_updating = false;
+    m_stack->setCurrentIndex(id);
 }
 
 // ── 間仕切壁 (Airborne) ─────────────────────────────────────────────────────
@@ -1332,10 +1486,24 @@ QWidget *SoundproofTab::buildPartitionPage()
     auto *t = makeTable({ "", "#", I18n::tr("sp_h_material"),
                           I18n::tr("sp_h_thick"), I18n::tr("sp_h_density"),
                           I18n::tr("sp_h_surfdens"), I18n::tr("sp_h_young"),
-                          I18n::tr("sp_h_eta") }, 7, sb, 230);
+                          I18n::tr("sp_h_eta") }, 0, sb, 230);
+    t->setObjectName(QStringLiteral("spLayers"));
     enableTableEdit(t);   // 材質/厚さ/密度/E/η は編集可 (面密度・合計は計算列)
-    populateLayerTable(t, kDefaultLayers, 5);
+    populateLayerTable(t, presetRows(kDefaultLayers, 5));
     sb->vbox()->addWidget(t);
+    auto *hl = new QHBoxLayout();
+    auto *addBtn = new QPushButton(I18n::tr("sp_add_layer"), sb);
+    addBtn->setToolTip(I18n::tr("sp_add_layer_tip"));
+    auto *delBtn = new QPushButton(I18n::tr("sp_del_layer"), sb);
+    auto *upBtn = new QPushButton(I18n::tr("sp_layer_up"), sb);
+    auto *downBtn = new QPushButton(I18n::tr("sp_layer_down"), sb);
+    addBtn->setObjectName(QStringLiteral("spLayerAdd"));
+    delBtn->setObjectName(QStringLiteral("spLayerDel"));
+    upBtn->setObjectName(QStringLiteral("spLayerUp"));
+    downBtn->setObjectName(QStringLiteral("spLayerDown"));
+    for (QPushButton *b : { addBtn, delBtn, upBtn, downBtn }) hl->addWidget(b);
+    hl->addStretch(1);
+    sb->vbox()->addLayout(hl);
     auto *hb = new QHBoxLayout();
     auto *presetBtn = new QPushButton(I18n::tr("sp_preset_btn"), sb);
     hb->addWidget(presetBtn);
@@ -1360,16 +1528,21 @@ QWidget *SoundproofTab::buildPartitionPage()
     auto *sd = new SectionBox(I18n::tr("sp_detail_section"), page);
     auto *doubleChk = makeCheck(I18n::tr("sp_det_double"), true, sd);
     sd->vbox()->addWidget(doubleChk);
-    sd->vbox()->addWidget(makeCheck(I18n::tr("sp_det_damp"), false, sd));
-    sd->vbox()->addWidget(makeCheck(I18n::tr("sp_det_resil"), false, sd));
+    auto *dampChk = makeCheck(I18n::tr("sp_det_damp"), false, sd);
+    sd->vbox()->addWidget(dampChk);
+    auto *resilChk = makeCheck(I18n::tr("sp_det_resil"), false, sd);
+    sd->vbox()->addWidget(resilChk);
     auto *hSeal = new QHBoxLayout();
-    hSeal->addWidget(makeCheck(I18n::tr("sp_det_seal"), true, sd));
+    auto *sealChk = makeCheck(I18n::tr("sp_det_seal"), true, sd);
+    hSeal->addWidget(sealChk);
     hSeal->addWidget(new QLabel(I18n::tr("sp_det_seal_note"), sd));
     hSeal->addStretch(1);
     sd->vbox()->addLayout(hSeal);
-    sd->vbox()->addWidget(makeCheck(I18n::tr("sp_det_outlet"), false, sd));
+    auto *outletChk = makeCheck(I18n::tr("sp_det_outlet"), false, sd);
+    sd->vbox()->addWidget(outletChk);
     auto *hFrame = new QHBoxLayout();
-    hFrame->addWidget(makeCheck(I18n::tr("sp_det_yes"), false, sd));
+    auto *frameChk = makeCheck(I18n::tr("sp_det_yes"), false, sd);
+    hFrame->addWidget(frameChk);
     hFrame->addWidget(new QLabel(I18n::tr("sp_det_frame_note"), sd));
     hFrame->addStretch(1);
     sd->form()->addRow(I18n::tr("sp_det_frame"), hFrame);
@@ -1432,11 +1605,12 @@ QWidget *SoundproofTab::buildPartitionPage()
     v->addWidget(sg);
 
     // ── 再計算 (層構成 → R(f) → Rw/STC/C/Ctr/DnT,w) ──────────────────────
-    auto recompute = [this, t, doubleChk, plot, modelLbl, warnLbl, rwBadge, stcBadge,
+    auto rate = [this, t, doubleChk, plot, modelLbl, warnLbl, rwBadge, stcBadge,
                       rt, srcEdit, srcVol, rcvEdit, rcvVol, areaEdit]() {
         // 室容積 (寸法テキストの先頭 3 数値を L×W×H [m] とみなす)
         const double vSrc = parseVolume(srcEdit->text());
         const double vRcv = parseVolume(rcvEdit->text());
+        m_talkerVolume = vSrc;
         srcVol->setText(vSrc > 0 ? I18n::tr("sp_vol_fmt")
                                        .arg(QString::number(vSrc, 'f', 1))
                                  : QString("—"));
@@ -1521,6 +1695,7 @@ QWidget *SoundproofTab::buildPartitionPage()
         m_drops[0] = SoundDrop();
         if (okArea && S > 0 && vRcv > 0) {
             m_drops[0].what = I18n::tr("sp_drop_dnt");
+            m_drops[0].reverb_s = 0.5;
             for (int i = 0; i < ins::kNumBands; ++i) {
                 m_drops[0].bandHz.push_back(ins::kThirdOctaveHz[i]);
                 m_drops[0].drop_dB.push_back(ins::standardizedLevelDifference(tl.R[i], vRcv, S));
@@ -1540,17 +1715,30 @@ QWidget *SoundproofTab::buildPartitionPage()
         for (int i = 0; i < 6; ++i)
             if (auto *it = rt->item(i, 1)) it->setText(vals[i]);
     };
+    auto recompute = [this, rate] {
+        rate();
+        if (m_wallChanged) m_wallChanged();
+    };
 
-    // 標準工法プリセット: 層構成を書込み、二重壁チェックと参考値も切替える
+    // 層構成を入れ替える。標準工法のままなら、その公表値も出す
+    auto setRows = [t, rwRefLabel, recompute](const QVector<LayerRow> &rows) {
+        populateLayerTable(t, rows);
+        rwRefLabel->setText(I18n::tr("sp_rw_ref_none"));
+        const QJsonArray now = layersToJson(rows);
+        for (const WallPreset &p : kWallPresets)
+            if (layersToJson(presetRows(p.layers, p.n)) == now)
+                rwRefLabel->setText(I18n::tr("sp_rw_ref_fmt").arg(p.rw));
+        recompute();
+    };
+
+    // 標準工法プリセット: 層構成を書込み、二重壁チェックも切替える
     auto *presetMenu = new QMenu(presetBtn);
     for (const WallPreset &preset : kWallPresets) {
         const WallPreset *p = &preset;   // 静的配列要素 → ポインタで値キャプチャ
-        presetMenu->addAction(I18n::tr(p->name), this,
-                              [t, rwRefLabel, doubleChk, recompute, p]() {
-            populateLayerTable(t, p->layers, p->n);
+        presetMenu->addAction(I18n::tr(p->name), this, [this, doubleChk, setRows, p]() {
+            setRows(presetRows(p->layers, p->n));
             doubleChk->setChecked(p->decoupled);
-            rwRefLabel->setText(I18n::tr("sp_rw_ref_fmt").arg(p->rw));
-            recompute();
+            m_saved->edited(QStringLiteral("partition.layers"));
         });
     }
     presetBtn->setMenu(presetMenu);
@@ -1567,6 +1755,70 @@ QWidget *SoundproofTab::buildPartitionPage()
         connect(e, &QLineEdit::textChanged, this,
                 [recompute](const QString &) { recompute(); });
     recompute();
+
+    // 層の追加・削除・並べ替え
+    auto updateButtons = [t, delBtn, upBtn, downBtn] {
+        const int n = t->rowCount() - 1, r = t->currentRow();
+        const bool layer = r >= 0 && r < n;
+        delBtn->setEnabled(layer && n > 1);      // 層の無い壁は計算できない
+        upBtn->setEnabled(layer && r > 0);
+        downBtn->setEnabled(layer && r < n - 1);
+    };
+    auto change = [this, t, setRows, updateButtons](const QVector<LayerRow> &rows, int select) {
+        setRows(rows);
+        t->setCurrentCell(select, LcMat);
+        updateButtons();
+        m_saved->edited(QStringLiteral("partition.layers"));
+    };
+    auto *addMenu = new QMenu(addBtn);
+    for (const PresetLayer &layer : kNewLayers) {
+        const PresetLayer *p = &layer;
+        addMenu->addAction(I18n::tr(p->mat), this, [t, change, p] {
+            QVector<LayerRow> rows = layerRows(t);
+            const int r = t->currentRow();
+            const int at = r >= 0 && r < rows.size() ? r + 1 : int(rows.size());
+            rows.insert(at, presetRows(p, 1).first());
+            change(rows, at);
+        });
+    }
+    addBtn->setMenu(addMenu);
+    connect(delBtn, &QPushButton::clicked, this, [t, change] {
+        QVector<LayerRow> rows = layerRows(t);
+        const int r = t->currentRow();
+        rows.removeAt(r);
+        change(rows, std::min(r, int(rows.size()) - 1));
+    });
+    for (QPushButton *b : { upBtn, downBtn }) {
+        const int step = b == upBtn ? -1 : 1;
+        connect(b, &QPushButton::clicked, this, [t, change, step] {
+            QVector<LayerRow> rows = layerRows(t);
+            const int r = t->currentRow();
+            rows.swapItemsAt(r, r + step);
+            change(rows, r + step);
+        });
+    }
+    connect(t, &QTableWidget::currentCellChanged, this, updateButtons);
+    updateButtons();
+
+    m_saved->add("partition.source_room", srcEdit);
+    m_saved->add("partition.receiving_room", rcvEdit);
+    m_saved->add("partition.area_m2", areaEdit);
+    m_saved->add("partition.layers", [t] { return QJsonValue(layersToJson(layerRows(t))); },
+                 [setRows, updateButtons](const QJsonValue &j) {
+        const QVector<LayerRow> rows = layersFromJson(j);
+        if (rows.isEmpty()) return false;
+        setRows(rows);
+        updateButtons();
+        return true;
+    });
+    connect(t, &QTableWidget::itemChanged, this,
+            [this](QTableWidgetItem *) { m_saved->edited(QStringLiteral("partition.layers")); });
+    m_saved->add("partition.double_leaf", doubleChk);
+    m_saved->add("partition.damping_layer", dampChk);
+    m_saved->add("partition.resilient_channel", resilChk);
+    m_saved->add("partition.perimeter_seal", sealChk);
+    m_saved->add("partition.outlets", outletChk);
+    m_saved->add("partition.frame", frameChk);
 
     v->addStretch(1);
     return page;
@@ -1594,9 +1846,11 @@ QWidget *SoundproofTab::buildFacadePage()
                        unitRow(adaptEdit, I18n::tr("sp_ext_adapt_u"), se));
     auto *adaptHint = makeHint(QString(), se);
     se->vbox()->addWidget(adaptHint);
+    auto *angleEdit = numEdit("45", se);
     se->form()->addRow(I18n::tr("sp_ext_angle"),
-                       unitRow(numEdit("45", se), I18n::tr("sp_ext_angle_u"), se));
-    se->vbox()->addWidget(makeCheck(I18n::tr("sp_ext_diffuse"), true, se));
+                       unitRow(angleEdit, I18n::tr("sp_ext_angle_u"), se));
+    auto *diffuseChk = makeCheck(I18n::tr("sp_ext_diffuse"), true, se);
+    se->vbox()->addWidget(diffuseChk);
     se->vbox()->addWidget(makeHint(I18n::tr("sp_ext_unused"), se));
     v->addWidget(se);
 
@@ -1614,7 +1868,8 @@ QWidget *SoundproofTab::buildFacadePage()
     // 窓の Rw はコンボの表示値そのもの (製品の公表代表値)
     static const double kWinRw[4] = { 25, 30, 35, 40 };
     auto *hSash = new QHBoxLayout();
-    hSash->addWidget(makeCheck(I18n::tr("sp_fac_sash_a4"), true, sf));
+    auto *sashChk = makeCheck(I18n::tr("sp_fac_sash_a4"), true, sf);
+    hSash->addWidget(sashChk);
     hSash->addWidget(new QLabel(I18n::tr("sp_fac_sash_note"), sf));
     hSash->addStretch(1);
     sf->form()->addRow(I18n::tr("sp_fac_sash"), hSash);
@@ -1713,6 +1968,22 @@ QWidget *SoundproofTab::buildFacadePage()
             [recompute](bool) { recompute(); });
     recompute();
 
+    m_saved->add("facade.noise", type, { "road", "rail", "aircraft", "construction", "custom" });
+    m_saved->add("facade.level_dB", lpEdit);
+    m_saved->add("facade.adaptation_dB", adaptEdit);
+    m_saved->add("facade.angle_deg", angleEdit);
+    m_saved->add("facade.diffuse", diffuseChk);
+    m_saved->add("facade.wall_area_m2", wallArea);
+    m_saved->add("facade.window_area_m2", winArea);
+    m_saved->add("facade.wall_rw_dB", wallRw);
+    m_saved->add("facade.window", win, { "rw25", "rw30", "rw35", "rw40" });
+    m_saved->add("facade.sash_a4", sashChk);
+    m_saved->add("facade.vent", ventChk);
+    m_saved->add("facade.vent_area_m2", ventArea);
+    m_saved->add("facade.room_volume_m3", rcvV);
+    m_saved->add("facade.room_rt_s", rcvT);
+    m_saved->add("facade.use", use, { "dwelling", "hospital", "office" });
+
     v->addStretch(1);
     return page;
 }
@@ -1759,11 +2030,22 @@ QWidget *SoundproofTab::buildFloorPage()
     auto *hb = new QHBoxLayout();
     auto *lnwBadge = makeBadge(QString(), kAcc, sr, true);
     hb->addWidget(lnwBadge);
-    hb->addWidget(makeBadge("IIC —", kWarn, sr, true));
     hb->addStretch(1);
     sr->vbox()->addLayout(hb);
     auto *calcLbl = makeHint(QString(), sr);
     sr->vbox()->addWidget(calcLbl);
+    // 現場の値 (側路の補正と、残響時間での基準化)
+    auto *siteK = numEdit("", sr, 100), *siteV = numEdit("", sr, 100);
+    siteK->setObjectName(QStringLiteral("floorK"));
+    siteV->setObjectName(QStringLiteral("floorVolume"));
+    sr->form()->addRow(I18n::tr("sp_floor_k"), unitRow(siteK, I18n::tr("sp_floor_k_u"), sr));
+    sr->form()->addRow(I18n::tr("sp_floor_vol"), unitRow(siteV, I18n::tr("sp_floor_vol_u"), sr));
+    sr->vbox()->addWidget(makeHint(I18n::tr("sp_floor_site_hint"), sr));
+    auto *siteLbl = new QLabel(sr);
+    siteLbl->setObjectName(QStringLiteral("floorSite"));
+    siteLbl->setWordWrap(true);
+    siteLbl->setStyleSheet(QStringLiteral("font-weight:600;"));
+    sr->vbox()->addWidget(siteLbl);
     auto *hj = new QHBoxLayout();
     hj->addWidget(new QLabel(I18n::tr("sp_jis_grade"), sr));
     hj->addWidget(makeBadge("—", kWarn, sr));
@@ -1775,7 +2057,16 @@ QWidget *SoundproofTab::buildFloorPage()
 
     // 床下地の RC スラブの厚さ [mm] (コンボの順)。木造は式の対象外なので 0
     static const double kSlab_mm[3] = { 150.0, 200.0, 0.0 };
-    auto recompute = [fin, base, bareEdit, lnwBadge, calcLbl]() {
+    // 戻り値は Ln,w。求められなければ NaN
+    auto laboratory = [fin, base, ceil, src, bareEdit, lnwBadge, calcLbl]() {
+        const double none = std::numeric_limits<double>::quiet_NaN();
+        if (src->currentIndex() > 0) {
+            lnwBadge->setText(I18n::tr("sp_floor_lnw_none"));
+            calcLbl->setText(I18n::tr("sp_floor_other_src").arg(src->currentText()));
+            return none;
+        }
+        const QString noCeil = ceil->currentIndex() > 0
+            ? QLatin1Char('\n') + I18n::tr("sp_floor_no_ceil") : QString();
         bool okBare = false;
         const double bare = bareEdit->text().toDouble(&okBare);
         const double dLw = kDeltaLw[fin->currentIndex()];
@@ -1791,27 +2082,83 @@ QWidget *SoundproofTab::buildFloorPage()
                 calcLbl->setText(I18n::tr("sp_floor_pred_fmt")
                                      .arg(QString::number(bf.lnEqW_dB, 'f', 1),
                                           QString::number(dLw, 'f', 0),
-                                          QString::number(m, 'f', 0)));
-                return;
+                                          QString::number(m, 'f', 0)) + noCeil);
+                return bf.lnEqW_dB - dLw;
             }
             lnwBadge->setText(I18n::tr("sp_floor_lnw_none"));
             calcLbl->setText(I18n::tr("sp_floor_need"));
-            return;
+            return none;
         }
         const double lnw = bare - dLw;
         lnwBadge->setText(I18n::tr("sp_floor_lnw_fmt")
                               .arg(QString::number(lnw, 'f', 1)));
         calcLbl->setText(I18n::tr("sp_floor_calc_fmt")
                              .arg(QString::number(bare, 'f', 1),
-                                  QString::number(dLw, 'f', 0)));
+                                  QString::number(dLw, 'f', 0)) + noCeil);
+        return lnw;
     };
-    connect(bareEdit, &QLineEdit::textChanged, this,
-            [recompute](const QString &) { recompute(); });
+    auto recompute = [laboratory, siteK, siteV, siteLbl]() {
+        const double lnw = laboratory();
+        const QString k = siteK->text().trimmed(), vol = siteV->text().trimmed();
+        bool okK = false, okV = false;
+        const double kv = k.toDouble(&okK), v3 = vol.toDouble(&okV);
+        QString text;
+        if (!std::isfinite(lnw) || (k.isEmpty() && vol.isEmpty())) {
+            // 元の Ln,w が無いときの理由は、上の行に出ている
+        } else if (k.isEmpty()) {
+            text = I18n::tr("sp_floor_site_need_k");
+        } else if (!okK || !std::isfinite(kv) || kv < 0.0) {
+            text = I18n::tr("sp_floor_site_bad_k");
+        } else {
+            text = I18n::tr("sp_floor_site").arg(QString::number(lnw + kv, 'f', 1));
+            if (okV && std::isfinite(v3) && v3 > 0.0)
+                text += I18n::tr("sp_floor_site_t").arg(QString::number(ofd::impact::standardizedLevel(lnw + kv, v3), 'f', 1), vol);
+            else if (!vol.isEmpty())
+                text += QLatin1Char('\n') + I18n::tr("sp_floor_site_bad_v");
+        }
+        siteLbl->setText(text);
+        siteLbl->setVisible(!text.isEmpty());
+    };
+    for (QLineEdit *e : { bareEdit, siteK, siteV })
+        connect(e, &QLineEdit::textChanged, this, [recompute](const QString &) { recompute(); });
     connect(base, &QComboBox::currentIndexChanged, this,
             [recompute](int) { recompute(); });
-    connect(fin, &QComboBox::currentIndexChanged, this,
-            [recompute](int) { recompute(); });
+    for (QComboBox *c : { fin, ceil, src })
+        connect(c, &QComboBox::currentIndexChanged, this,
+                [recompute](int) { recompute(); });
     recompute();
+
+    auto *sm = new SectionBox(I18n::tr("sp_impact_measured"), page);
+    auto *rating = new ImpactRatingPanel(sm);
+    connect(rating, &ImpactRatingPanel::useAsBare, bareEdit,
+            [bareEdit](double lnw) { bareEdit->setText(QString::number(lnw, 'f', 0)); });
+    sm->vbox()->addWidget(rating);
+    v->addWidget(sm);
+
+    m_saved->add("floor.finish", fin, { "carpet", "cushion", "isolated", "standard", "tile" });
+    m_saved->add("floor.base", base, { "rc150", "rc200", "wood" });
+    m_saved->add("floor.ceiling", ceil, { "direct", "suspended", "damped" });
+    m_saved->add("floor.bare_lnw_dB", bareEdit);
+    m_saved->add("floor.flanking_K_dB", siteK);
+    m_saved->add("floor.receiving_volume_m3", siteV);
+    m_saved->add("floor.source", src, { "tapping", "ball", "tire", "footsteps", "drop" });
+    static const struct { const char *key; ImpactRatingPanel::Row row; } kRows[] = {
+        { "floor.measured_dB", ImpactRatingPanel::Measured },
+        { "floor.covering_dB", ImpactRatingPanel::Covering },
+        { "floor.ceiling_dB", ImpactRatingPanel::Ceiling } };
+    for (const auto &k : kRows) {
+        m_saved->add(k.key, [rating, row = k.row] { return QJsonValue(QJsonArray::fromStringList(rating->levels(row))); },
+                     [rating, row = k.row](const QJsonValue &j) {
+            QStringList cells;
+            for (const QJsonValue &x : j.toArray()) {
+                if (!x.isString()) return false;
+                cells << x.toString();
+            }
+            return rating->setLevels(cells, row);
+        });
+        connect(rating, &ImpactRatingPanel::edited, this,
+                [this, key = QString::fromLatin1(k.key), row = k.row](int changed) { if (changed == row) m_saved->edited(key); });
+    }
 
     v->addStretch(1);
     return page;
@@ -1962,6 +2309,12 @@ QWidget *SoundproofTab::buildFlankingPage()
     v->addWidget(si);
     recompute();
 
+    m_saved->addChecks("flanking.on", t, 0);
+    m_saved->addColumn("flanking.R_dB", t, 3);
+    static const char *const kImprKeys[4] = { "flanking.floating_floor", "flanking.ceiling_hanger",
+                                              "flanking.column_damping", "flanking.beam_isolation" };
+    for (int i = 0; i < 4; ++i) m_saved->add(QLatin1String(kImprKeys[i]), imprBoxes[i]);
+
     v->addStretch(1);
     return page;
 }
@@ -1992,7 +2345,8 @@ QWidget *SoundproofTab::buildDuctPage()
     sd->form()->addRow(I18n::tr("sp_duct_branch"),
                        unitRow(branchEdit, I18n::tr("sp_duct_branch_u"), sd));
     auto *hd = new QHBoxLayout();
-    hd->addWidget(numEdit("2", sd));
+    auto *damperEdit = numEdit("2", sd);
+    hd->addWidget(damperEdit);
     hd->addWidget(new QLabel(I18n::tr("sp_duct_damper_note"), sd));
     hd->addStretch(1);
     sd->form()->addRow(I18n::tr("sp_duct_damper"), hd);
@@ -2011,7 +2365,8 @@ QWidget *SoundproofTab::buildDuctPage()
     sa->vbox()->addWidget(linChk);
     sa->vbox()->addWidget(makeHint(I18n::tr("sp_att_alpha_note"), sa));
     auto *h3 = new QHBoxLayout();
-    h3->addWidget(makeCheck(I18n::tr("sp_att_isolator"), true, sa));
+    auto *isoChk = makeCheck(I18n::tr("sp_att_isolator"), true, sa);
+    h3->addWidget(isoChk);
     h3->addWidget(new QLabel(I18n::tr("sp_att_isolator_note"), sa));
     h3->addStretch(1);
     sa->vbox()->addLayout(h3);
@@ -2047,7 +2402,7 @@ QWidget *SoundproofTab::buildDuctPage()
     si->vbox()->addWidget(makeHint(I18n::tr("sp_duct_note"), si));
     v->addWidget(si);
 
-    auto recompute = [shape, sect, lenEdit, elbowEdit, branchEdit, silChk,
+    auto recompute = [this, shape, sect, lenEdit, elbowEdit, branchEdit, silChk,
                       silEdit, linChk, roomV, roomT, bt, splBadge,
                       ncBadge, statusLbl]() {
         QSignalBlocker blk(bt);   // 計算列の書込で itemChanged を再発火させない
@@ -2101,6 +2456,12 @@ QWidget *SoundproofTab::buildDuctPage()
                 a += silIl;
             att[i] = a;
         }
+        m_drops[4] = SoundDrop();
+        if (geomOk) {
+            m_drops[4].what = I18n::tr("sp_drop_duct");
+            m_drops[4].bandHz.assign(kOctHz, kOctHz + 7);
+            m_drops[4].drop_dB.assign(att, att + 7);
+        }
 
         // PWL 入力 → 帯域 Lp → dB(A) と NC
         double lp[7];
@@ -2150,6 +2511,21 @@ QWidget *SoundproofTab::buildDuctPage()
     for (QCheckBox *c : { silChk, linChk })
         connect(c, &QCheckBox::toggled, this, [recompute](bool) { recompute(); });
     recompute();
+
+    m_saved->add("duct.shape", shape, { "round", "rect", "flexible" });
+    m_saved->add("duct.section", sect);
+    m_saved->add("duct.length_m", lenEdit);
+    m_saved->add("duct.elbows", elbowEdit);
+    m_saved->add("duct.branch_ratio", branchEdit);
+    m_saved->add("duct.dampers", damperEdit);
+    m_saved->add("duct.silencer", silChk);
+    m_saved->add("duct.silencer_dB", silEdit);
+    m_saved->add("duct.lining", linChk);
+    m_saved->add("duct.isolator", isoChk);
+    m_saved->add("duct.room_volume_m3", roomV);
+    m_saved->add("duct.room_rt_s", roomT);
+    m_saved->addColumn("duct.power_dB", bt, 1);
+    m_saved->addColumn("duct.lining_alpha", bt, 2);
 
     v->addStretch(1);
     return page;
@@ -2290,6 +2666,14 @@ QWidget *SoundproofTab::buildMachinePage()
             [recompute](int) { recompute(); });
     recompute();
 
+    m_saved->add("machine.device", dev, { "outdoor_unit", "generator", "compressor", "heat_pump", "custom" });
+    m_saved->add("machine.level_dBA", srcEdit);
+    m_saved->add("machine.size", sizeEdit);
+    m_saved->add("machine.wall", wall, { "steel1.6", "steel2.3" });
+    m_saved->add("machine.alpha", alphaEdit);
+    m_saved->add("machine.openings", nOpen);
+    m_saved->add("machine.opening_area_m2", aOpen);
+
     v->addStretch(1);
     return page;
 }
@@ -2419,6 +2803,13 @@ QWidget *SoundproofTab::buildReverbPage()
             [recompute](const QString &) { recompute(); });
     recompute();
 
+    m_saved->add("reverb.room", room, { "office", "gym", "cafe", "classroom", "restaurant" });
+    m_saved->add("reverb.size", sizeEdit);
+    m_saved->add("reverb.target_s", targetEdit);
+    m_saved->addChecks("reverb.on", t, 0);
+    m_saved->addColumn("reverb.area_m2", t, 2);
+    m_saved->addColumn("reverb.alpha_1k", t, 4);
+
     v->addStretch(1);
     return page;
 }
@@ -2446,6 +2837,9 @@ QWidget *SoundproofTab::buildSpeechPage()
     ss->form()->addRow(I18n::tr("sp_speech_dist"), unitRow(distEdit, "m", ss));
     auto *rtEdit = numEdit("0.6", ss);
     ss->form()->addRow(I18n::tr("sp_speech_rt"), unitRow(rtEdit, "s", ss));
+    auto *srcRtEdit = numEdit("0.5", ss);
+    srcRtEdit->setObjectName("speechSourceRt");
+    ss->form()->addRow(I18n::tr("sp_speech_src_rt"), unitRow(srcRtEdit, "s", ss));
     auto *bgEdit = numEdit("42", ss);
     ss->form()->addRow(I18n::tr("sp_speech_bg"),
                        unitRow(bgEdit, I18n::tr("sp_speech_bg_u"), ss));
@@ -2493,8 +2887,16 @@ QWidget *SoundproofTab::buildSpeechPage()
     sm->vbox()->addWidget(makeHint(I18n::tr("sp_sti_note"), sm));
     v->addWidget(sm);
 
-    auto recompute = [talkEdit, distEdit, rtEdit, bgEdit, maskChk, maskEdit,
+    scen->setObjectName("speechScenario");
+    stiBadge->setObjectName("speechSti");
+    snrLbl->setObjectName("speechDetail");
+    snrLbl->setWordWrap(true);
+    auto recompute = [this, scen, talkEdit, distEdit, rtEdit, srcRtEdit, bgEdit, maskChk, maskEdit,
                       stiBadge, privBadge, snrLbl, t]() {
+        const bool wall = scen->currentIndex() != 0;       // 個室間・会議室漏れ
+        distEdit->setEnabled(!wall);
+        srcRtEdit->setEnabled(wall);
+        m_drops[7] = SoundDrop();
         maskEdit->setEnabled(maskChk->isChecked());
         bool okL = false, okR = false, okT = false, okB = false, okM = false;
         const double talk = talkEdit->text().toDouble(&okL);
@@ -2506,8 +2908,13 @@ QWidget *SoundproofTab::buildSpeechPage()
         for (int i = 0; i < t->rowCount(); ++i)
             for (int c = 0; c < t->columnCount(); ++c)
                 if (auto *it = t->item(i, c)) it->setBackground(QBrush());
-        if (!okL || !okR || r <= 0 || !okT || rt < 0 || !okB) {
-            stiBadge->setText(I18n::tr("sp_sti_none"));
+        bool okS = false;
+        const double srcRt = srcRtEdit->text().toDouble(&okS);
+        const SoundDrop &dnt = m_drops[0];                 // 間仕切壁のレベル差 (受音室の残響 0.5 秒)
+        const bool noWall = wall && (dnt.drop_dB.size() != std::size_t(ins::kNumBands) || !(m_talkerVolume > 0.0));
+        const bool bad = wall ? !(okS && srcRt > 0.0 && okT && rt > 0.0) : !(okR && r > 0.0 && okT && rt >= 0.0);
+        if (!okL || !okB || bad || noWall) {
+            stiBadge->setText(I18n::tr(noWall ? "sp_speech_no_wall" : "sp_sti_none"));
             privBadge->setVisible(false);
             snrLbl->clear();
             return;
@@ -2517,18 +2924,50 @@ QWidget *SoundproofTab::buildSpeechPage()
         if (maskChk->isChecked() && okM)
             noise = 10.0 * std::log10(std::pow(10.0, bg / 10.0)
                                       + std::pow(10.0, mask / 10.0));
-        // 直接音は自由音場 (−20log10 r)
-        const double signal = talk - 20.0 * std::log10(r);
-        const double snr = signal - noise;
-        const double stiVal = ins::sti(rt, snr);
+        double stiVal = 0.0;
+        QString detail;
+        SoundDrop &heard = m_drops[7];
+        if (wall) {
+            // 1 m → 話者の部屋の平均 → 壁 → 受聴室 (残響時間 rt に直す)
+            const double room = acoustics::talkerRoomDrop(m_talkerVolume, srcRt);
+            const double louder = 10.0 * std::log10(rt / dnt.reverb_s);
+            heard.what = I18n::tr("sp_drop_speech").arg(rt);
+            heard.reverb_s = rt;
+            heard.bandHz = dnt.bandHz;
+            std::array<double, ins::kNumBands> drop;
+            for (std::size_t i = 0; i < drop.size(); ++i) drop[i] = room + dnt.drop_dB[i] - louder;
+            heard.drop_dB.assign(drop.begin(), drop.end());
+            const std::array<double, 7> oct = acoustics::octaveDifference(drop);
+            double rts[7], snrs[7];
+            QStringList list;
+            for (std::size_t k = 0; k < 7; ++k) {
+                rts[k] = rt;
+                snrs[k] = talk - oct[k] - noise;
+                list << QStringLiteral("%1 Hz %2 dB").arg(125 << k).arg(QString::number(snrs[k], 'f', 0));
+            }
+            stiVal = ins::stiBands(rts, snrs);
+            detail = I18n::tr("sp_speech_wall_fmt")
+                         .arg(QString::number(talk - room, 'f', 1), QString::number(talk, 'f', 1), QString::number(noise, 'f', 1),
+                              QString::number(rt, 'f', 2), list.join(QStringLiteral(", ")))
+                     + QLatin1Char('\n') + I18n::tr("sp_speech_wall_note");
+        } else {
+            // 直接音は自由音場 (−20log10 r)
+            const double signal = talk - 20.0 * std::log10(r);
+            const double snr = signal - noise;
+            stiVal = ins::sti(rt, snr);
+            detail = I18n::tr("sp_sti_snr_fmt")
+                         .arg(QString::number(snr, 'f', 1),
+                              QString::number(talk, 'f', 1),
+                              QString::number(r, 'f', 1),
+                              QString::number(noise, 'f', 1),
+                              QString::number(rt, 'f', 2));
+            heard.what = I18n::tr("sp_drop_open");
+            heard.bandHz = { 1000.0 };
+            heard.drop_dB = { talk - signal };
+        }
         stiBadge->setText(I18n::tr("sp_sti_fmt")
                               .arg(QString::number(stiVal, 'f', 2)));
-        snrLbl->setText(I18n::tr("sp_sti_snr_fmt")
-                            .arg(QString::number(snr, 'f', 1),
-                                 QString::number(talk, 'f', 1),
-                                 QString::number(r, 'f', 1),
-                                 QString::number(noise, 'f', 1),
-                                 QString::number(rt, 'f', 2)));
+        snrLbl->setText(detail);
         // 会話プライバシーは STI が低いほど良い (0.20 未満で機密保持相当)
         const bool good = stiVal < 0.45;
         privBadge->setVisible(true);
@@ -2541,12 +2980,24 @@ QWidget *SoundproofTab::buildSpeechPage()
                     it->setBackground(QColor(0, 120, 212, 40));
         }
     };
-    for (QLineEdit *e : { talkEdit, distEdit, rtEdit, bgEdit, maskEdit })
+    for (QLineEdit *e : { talkEdit, distEdit, rtEdit, srcRtEdit, bgEdit, maskEdit })
         connect(e, &QLineEdit::textChanged, this,
                 [recompute](const QString &) { recompute(); });
     connect(maskChk, &QCheckBox::toggled, this,
             [recompute](bool) { recompute(); });
     recompute();
+
+    connect(scen, &QComboBox::currentIndexChanged, this, [recompute](int) { recompute(); });
+    m_wallChanged = recompute;
+
+    m_saved->add("speech.space", scen, { "open", "closed", "meeting" });
+    m_saved->add("speech.level_dBA", talkEdit);
+    m_saved->add("speech.distance_m", distEdit);
+    m_saved->add("speech.rt_s", rtEdit);
+    m_saved->add("speech.source_rt_s", srcRtEdit);
+    m_saved->add("speech.background_dBA", bgEdit);
+    m_saved->add("speech.masking", maskChk);
+    m_saved->add("speech.masking_dBA", maskEdit);
 
     v->addStretch(1);
     return page;

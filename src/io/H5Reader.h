@@ -30,6 +30,7 @@ struct H5OfdSeriesInfo {
     int  nx1 = 0, ny1 = 0, nz1 = 0;   // 各軸のノード数 (断面位置の範囲)
     bool instantaneous = false;   // true = /timeseries (瞬時値スナップショット)
                                   // false = /data%06d (DFT 蓄積の経過)
+    int  freqs = 0;               // 旧レイアウトの周波数の数 (新は 0)
 };
 
 class H5Reader {
@@ -138,7 +139,25 @@ public:
                                    QVector<double> &cells,
                                    int &rows, int &cols,
                                    QString *label = nullptr,
+                                   QString *err = nullptr,
+                                   int part = -1, int freq = 0);
+    // part: -1 = 3 成分の RSS (大きさ) / 0,1,2 = x,y,z 成分。新レイアウトは
+    //       符号つきの瞬時値、旧レイアウトは複素振幅の大きさを返す。
+    // freq: 旧レイアウトの周波数の番号 (新では使わない)
+
+    // 1 コマの全体を 1 回だけ読み、**断面ごと**の最小・最大を求める。
+    // lo[axis][index] / hi[axis][index] = その断面の範囲。コマどうしで共通の
+    // 目盛を作るのに使う (コマの読み込みは圧縮の展開が大半なので、断面 1 枚
+    // でも全断面でも手間はほぼ同じ)。値の意味は readOfdSeriesFrame と同じ
+    static bool ofdFramePlaneRange(const QString &path, const QString &comp,
+                                   int frame, int part, int freq,
+                                   QVector<double> lo[3], QVector<double> hi[3],
                                    QString *err = nullptr);
+
+    // 1 節点の全コマの 3 成分 (瞬時値)。/timeseries を持つファイルだけ
+    static bool readOfdNodeSeries(const QString &path, const QString &comp,
+                                  const int node[3], QVector<double> out[3],
+                                  QString *err = nullptr);
 
     // ofd 系 HDF5 の節点座標 [m]。新 (/geometry/Xn,Yn,Zn) と
     // 旧 (/metadata/Xn,Yn,Zn) の両方に対応する (軸ごとに新 → 旧の順で探す)。

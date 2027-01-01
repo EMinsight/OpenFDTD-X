@@ -203,6 +203,8 @@ set(CORE_SOURCES
     src/core/FlankingTransmission.h
     src/core/ImpactSound.cpp
     src/core/ImpactSound.h
+    src/core/SoundChannel.cpp
+    src/core/SoundChannel.h
 
     # 伝送線路の準 TEM 解析 (閉形式の Z0 / eps_eff / γ / S パラメータ) —
     # Qt 非依存。TransmissionLineTab の計算実体で、selftest から厳密解
@@ -328,6 +330,7 @@ set(CORE_SOURCES
     # 形状・観測点を断面へ投影する (H5アニメの重ね描きの計算側)。
     # 断面と交わらないものは描かない判断もここに持つ
     src/io/SliceOverlay.cpp
+    src/io/NodeImage.cpp
     src/io/SliceOverlay.h
     # 取込メッシュの 3D プレビューの投影 (どこに写るかを決める側)
     src/io/MeshProjection.cpp
@@ -415,6 +418,8 @@ set(CORE_SOURCES
     src/io/ZipReader.h
     src/io/Mesh3mf.cpp
     src/io/Mesh3mf.h
+    src/io/MeshGltf.cpp
+    src/io/MeshGltf.h
     src/io/MeshImporter.cpp
     src/io/MeshImporter.h
     # STEP / IGES の変換ツール (外部プロセス) の引数・報告・探索
@@ -443,6 +448,9 @@ set(CORE_SOURCES
     # LayoutGDSTab の「FDTD へ渡す」の実体で、selftest から面積保存を検証する
     src/io/GdsGeometry.cpp
     src/io/GdsGeometry.h
+    # レイアウトの最小線幅・最小間隔 (階段にした直方体を図形にまとめて測る)
+    src/io/LayoutDrc.cpp
+    src/io/LayoutDrc.h
 
     src/kernel/Runner.cpp
     src/kernel/Runner.h
@@ -465,6 +473,8 @@ set(CORE_SOURCES
     src/kernel/FieldHeating.h
     src/io/SofaIO.cpp
     src/io/SofaIO.h
+    src/io/AcousticExport.cpp
+    src/io/AcousticExport.h
     src/kernel/SpatialRirJob.cpp
     src/kernel/SpatialRirJob.h
     src/kernel/ShieldingRun.cpp
@@ -724,6 +734,8 @@ set(GUI_SOURCES
     src/tabs/OceanEnvironmentTab.h
     src/tabs/SoundproofTab.cpp
     src/tabs/SoundproofTab.h
+    src/tabs/SavedInputs.cpp
+    src/tabs/SavedInputs.h
     src/tabs/OutdoorNoiseTab.cpp
     src/tabs/OutdoorNoiseTab.h
     src/tabs/CabinAcousticsTab.cpp
@@ -756,9 +768,12 @@ set(GUI_SOURCES
     src/tabs/DatasetsTab.cpp
     src/tabs/DatasetsTab.h
     src/tabs/H5ViewerTab.cpp
+    src/tabs/H5ViewerSeries.cpp
     src/tabs/H5ViewerTab.h
     src/tabs/InteropTab.cpp
     src/tabs/InteropTab.h
+    src/kernel/ExternalTool.cpp
+    src/kernel/ExternalTool.h
     src/tabs/AntennaCharTab.cpp
     src/tabs/AntennaCharTab.h
     src/tabs/TransmissionLineTab.cpp
@@ -802,11 +817,13 @@ set(GUI_SOURCES
     src/tabs/AbxPanel.cpp
     src/tabs/ReceivedSoundPanel.cpp
     src/tabs/MaterialAssign.cpp
+    src/tabs/ImpactRatingPanel.cpp
     src/tabs/AuralRender.h
     src/tabs/RirPhase.h
     src/tabs/AbxPanel.h
     src/tabs/ReceivedSoundPanel.h
     src/tabs/MaterialAssign.h
+    src/tabs/ImpactRatingPanel.h
     src/tabs/ThinFilmTab.cpp
     src/tabs/ThinFilmTab.h
     src/tabs/IlluminationTab.cpp
@@ -995,6 +1012,8 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/AbxTest.cpp
     # 帯域ごとの増減を音にかける (遮音の可聴化)
     src/acoustics/core/BandGain.cpp
+    src/acoustics/core/SpeechPrivacy.cpp
+    src/acoustics/core/RoomTail.cpp
     # 集束超音波の軸上音場 (O'Neil 1949 の閉形式) と MI / Gol'dberg 数 —
     # UltrasoundTab の焦点音圧計算の実体
     src/acoustics/core/FocusedField.cpp
@@ -1355,6 +1374,38 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 外部ツール連携 (室内音響の書き出し・ツールの検出・ソルバーの場所)
+    qt_add_executable(ofdx_test_acoustic_tools tests/test_acoustic_tools.cpp)
+    target_include_directories(ofdx_test_acoustic_tools PRIVATE src)
+    target_link_libraries(ofdx_test_acoustic_tools PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_acoustic_tools PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    target_compile_definitions(ofdx_test_acoustic_tools PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    add_test(NAME acoustics.tools COMMAND ofdx_test_acoustic_tools)
+    if(UNIX)
+        set_tests_properties(acoustics.tools PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # glTF (.glb / .gltf) の取込
+    qt_add_executable(ofdx_test_gltf_import tests/test_gltf_import.cpp)
+    target_include_directories(ofdx_test_gltf_import PRIVATE src)
+    target_link_libraries(ofdx_test_gltf_import PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_gltf_import PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    target_compile_definitions(ofdx_test_gltf_import PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    add_test(NAME io.gltf_import COMMAND ofdx_test_gltf_import)
+    if(UNIX)
+        set_tests_properties(io.gltf_import PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 音源リストの音源を同時に鳴らす可聴化
     qt_add_executable(ofdx_test_aural_mix tests/test_aural_mix.cpp)
     target_include_directories(ofdx_test_aural_mix PRIVATE src)
@@ -1438,6 +1489,34 @@ if(BUILD_TESTS)
     add_test(NAME underwater.ocean_export COMMAND ofdx_test_ocean_export)
     if(UNIX)
         set_tests_properties(underwater.ocean_export PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 海洋データの取得画面の URL の既定値
+    qt_add_executable(ofdx_test_ocean_urls tests/test_ocean_urls.cpp)
+    target_include_directories(ofdx_test_ocean_urls PRIVATE src)
+    target_link_libraries(ofdx_test_ocean_urls PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_ocean_urls PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.ocean_urls COMMAND ofdx_test_ocean_urls)
+    if(UNIX)
+        set_tests_properties(underwater.ocean_urls PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # H5アニメタブの 3 次元の時系列 (タブを実際に動かす)
+    qt_add_executable(ofdx_test_h5_series tests/test_h5_series.cpp)
+    target_include_directories(ofdx_test_h5_series PRIVATE src)
+    target_link_libraries(ofdx_test_h5_series PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_h5_series PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME gui.h5_series COMMAND ofdx_test_h5_series)
+    if(UNIX)
+        set_tests_properties(gui.h5_series PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
@@ -1682,6 +1761,22 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # レイアウトの最小線幅・最小間隔 (io/LayoutDrc)
+    qt_add_executable(ofdx_test_layout_drc tests/test_layout_drc.cpp)
+    target_include_directories(ofdx_test_layout_drc PRIVATE src)
+    target_link_libraries(ofdx_test_layout_drc PRIVATE ofdx_gui)
+    target_compile_definitions(ofdx_test_layout_drc PRIVATE
+        OFDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    set_target_properties(ofdx_test_layout_drc PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME layout.drc COMMAND ofdx_test_layout_drc)
+    if(UNIX)
+        set_tests_properties(layout.drc PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 遮音タブ「床衝撃音」の素床 Ln,w の予測 (core/ImpactSound — EN 12354-2 附属書 B)
     qt_add_executable(ofdx_test_impact_sound tests/test_impact_sound.cpp)
     target_include_directories(ofdx_test_impact_sound PRIVATE src)
@@ -1693,6 +1788,20 @@ if(BUILD_TESTS)
     add_test(NAME acoustics.impact_sound COMMAND ofdx_test_impact_sound)
     if(UNIX)
         set_tests_properties(acoustics.impact_sound PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # SOFAR チャネル (core/SoundChannel) — 折り返しの角度・深さ、臨界深度
+    qt_add_executable(ofdx_test_sound_channel tests/test_sound_channel.cpp)
+    target_include_directories(ofdx_test_sound_channel PRIVATE src)
+    target_link_libraries(ofdx_test_sound_channel PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_sound_channel PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.sound_channel COMMAND ofdx_test_sound_channel)
+    if(UNIX)
+        set_tests_properties(underwater.sound_channel PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
@@ -1867,6 +1976,21 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 壁を通った会話の STI (acoustics/core/SpeechPrivacy・tabs/SoundproofTab)
+    qt_add_executable(ofdx_test_speech_privacy tests/test_speech_privacy.cpp)
+    target_include_directories(ofdx_test_speech_privacy PRIVATE src)
+    target_link_libraries(ofdx_test_speech_privacy PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_speech_privacy PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.speech_privacy COMMAND ofdx_test_speech_privacy)
+    set_tests_properties(acoustics.speech_privacy PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.speech_privacy PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     qt_add_executable(ofdx_test_photonic_samples tests/test_photonic_samples.cpp)
     target_include_directories(ofdx_test_photonic_samples PRIVATE src)
     target_link_libraries(ofdx_test_photonic_samples PRIVATE ofdx_gui)
@@ -1897,6 +2021,21 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # 音響障害診断 (室内音響タブ)
+    qt_add_executable(ofdx_test_room_defects tests/test_room_defects.cpp)
+    target_include_directories(ofdx_test_room_defects PRIVATE src)
+    target_link_libraries(ofdx_test_room_defects PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_room_defects PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.room_defects COMMAND ofdx_test_room_defects)
+    set_tests_properties(acoustics.room_defects PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.room_defects PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 吸音バジェットの編集と材質の割当 (室内音響タブ)
     qt_add_executable(ofdx_test_room_materials tests/test_room_materials.cpp)
     target_include_directories(ofdx_test_room_materials PRIVATE src)
@@ -1910,6 +2049,21 @@ if(BUILD_TESTS)
     set_tests_properties(acoustics.room_materials PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.room_materials PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 遮音タブの入力の保存 (タブを実際に動かす)
+    qt_add_executable(ofdx_test_soundproof_saved tests/test_soundproof_saved.cpp)
+    target_include_directories(ofdx_test_soundproof_saved PRIVATE src)
+    target_link_libraries(ofdx_test_soundproof_saved PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_soundproof_saved PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.soundproof_saved COMMAND ofdx_test_soundproof_saved)
+    set_tests_properties(acoustics.soundproof_saved PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.soundproof_saved PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

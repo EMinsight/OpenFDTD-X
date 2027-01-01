@@ -149,6 +149,8 @@ private slots:
 protected:
     // 折り返し後の行高で手順パネルを実寸に合わせ直す (列幅は表示後に決まる)
     void resizeEvent(QResizeEvent *e) override;
+    // ソルバーの場所はプロジェクトの外の設定なので、開くたびに見直す
+    void showEvent(QShowEvent *e) override;
 
 private:
     void apply();

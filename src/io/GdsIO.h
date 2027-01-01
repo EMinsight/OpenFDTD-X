@@ -75,7 +75,8 @@ struct GdsLibrary {
 
 namespace GdsIO {
 
-// 読み書き。失敗理由は err へ。
+// 読み書き。失敗理由は err へ (lib は空になる)。ENDLIB の無いファイルは、
+// 途中で切れているとみなして失敗にする。
 bool load(const QString &path, GdsLibrary &lib, QString *err = nullptr);
 bool save(const QString &path, const GdsLibrary &lib, QString *err = nullptr);
 

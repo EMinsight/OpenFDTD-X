@@ -19,12 +19,14 @@ class Project;
 struct SoundDrop {
     QString what;                       // 画面に出す説明
     std::vector<double> bandHz, drop_dB;
+    double reverb_s = 0.0;              // drop_dB が前提とする受音室の残響時間。0 なら残響時間に依らない
 };
 
 class ReceivedSoundPanel : public QWidget {
     Q_OBJECT
 public:
     ReceivedSoundPanel(Project *project, std::function<SoundDrop()> drop, QWidget *parent = nullptr);
+    ~ReceivedSoundPanel() override;
     bool running() const { return m_busy; }
     void allowOverwrite(const QString &path) { m_mine = path; }
 
@@ -35,7 +37,7 @@ private:
     Project *m_p;
     std::function<SoundDrop()> m_drop;
     QLineEdit *m_in, *m_out;
-    QDoubleSpinBox *m_gain;
+    QDoubleSpinBox *m_room, *m_noise, *m_gain;
     QPushButton *m_run, *m_playIn, *m_playOut, *m_stop;
     QLabel *m_status;
     QProcess *m_player = nullptr;
