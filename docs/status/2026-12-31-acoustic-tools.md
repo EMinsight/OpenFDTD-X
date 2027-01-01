@@ -33,7 +33,7 @@
   `2026-12-31-pyroom-obstacles.md` で入れた)。
 - 円・楕円は 48 角形で書く。
 - pyroomacoustics の残響は乱数を使うので、計算するたびに少し変わる。
-- テキスト形式の RIR は書き出せない (SOFA は `2027-01-01-sofa-export.md` で入れた)。EASE・Odeon・CATT・IFC・SketchUp の独自形式は読めない。
+- SOFA は `2027-01-01-sofa-export.md`、テキスト形式の RIR は `2027-01-01-text-impulse-response.md` で入れた。EASERA の `.etx`・EASE・Odeon・CATT・IFC・SketchUp の独自形式は読めない。
 - REW・FreeCAD・SPARTA は、実物での受け渡しと、標準の置き場所の検出を確かめていない。Blender と
   pyroomacoustics は Linux でだけ確かめた。
 
