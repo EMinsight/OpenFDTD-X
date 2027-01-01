@@ -120,9 +120,11 @@ const bool s_i18n = [] {
         "読み手がありません。元のツールで STL か OBJ に書き出せば、形状タブで読めます",
         "there is no reader. Export STL or OBJ from that tool and load it on the "
         "geometry tab");
-    ofd::I18n::reg("iop_why_sofa",
-        "SOFA の書き出しはありません。Ambisonics の WAV (上の行) なら渡せます",
-        "there is no SOFA writer. The Ambisonics WAV (row above) can be used instead");
+    ofd::I18n::reg("iop_go_sofa",
+        "音響タブを開きます。鏡像法の欄で出力を Ambisonics か両耳にして「SOFA に保存」を押すと、"
+        "音源と受音点の全部の組を 1 つのファイルに書きます。",
+        "Opens the acoustics tab. In the image-source section, set the output to Ambisonics or binaural and press "
+        "Save SOFA: every pair of source and receiver goes into one file.");
     ofd::I18n::reg("iop_why_irtext",
         "テキスト形式の書き出しはありません。どちらも .wav のインパルス応答を読めます",
         "there is no text writer. Both tools read the impulse response as .wav");
@@ -343,7 +345,7 @@ QLabel *hintLabel(const QString &text, QWidget *parent)
 // Go… は、実装のあるタブを開く
 enum class BridgeAction { None = 0, TouchstoneImport,
                           RirImport, HeadImport, RirExport, RoomExport, PyroomExport,
-                          GoGeometry, GoAcoustic };
+                          GoGeometry, GoAcoustic, GoSofa };
 // why: この行だけの「できない理由」(I18n キー)。nullptr なら汎用の理由。
 // **行ごとに事情が違う**ので、全部まとめて「パーサが無い」にしない
 // (実際にはパーサを持っている書式が混ざっていた)
@@ -463,7 +465,8 @@ const BridgeRow kAcOut[] = {
       nullptr, BridgeAction::PyroomExport },
     { ".wav (AmbiX)",     "SPARTA / Reaper",      "Ambisonics 1〜3 次の空間 IR (音響タブの鏡像法)",
       nullptr, BridgeAction::GoAcoustic },
-    { ".sofa",            "SPARTA / Reaper",      "空間IR", "iop_why_sofa" },
+    { ".sofa",            "SPARTA / SOFA Toolbox", "室の空間 IR (全部の音源 × 受音点、音響タブの鏡像法)",
+      nullptr, BridgeAction::GoSofa },
     { ".etx / .txt",      "EASERA / ARTA",        "実測解析ツールとの比較", "iop_why_irtext" },
     { ".xhn",             "AFMG EASE",            "モデル逆輸出", "iop_why_nospec" },
     { "ISO 3382 report",  "報告書 (CSV/JSON)",    "全指標の表", "iop_why_elsewhere_3382" },
@@ -1199,7 +1202,7 @@ void InteropTab::rebuildBridges()
         m_bridges->setItem(r, 1, new QTableWidgetItem(QString::fromUtf8(rows[r].tool)));
         m_bridges->setItem(r, 2, new QTableWidgetItem(QString::fromUtf8(rows[r].what)));
         const BridgeAction act = rows[r].action;
-        const bool go = act == BridgeAction::GoGeometry || act == BridgeAction::GoAcoustic;
+        const bool go = act == BridgeAction::GoGeometry || act == BridgeAction::GoAcoustic || act == BridgeAction::GoSofa;
         const bool other = go || (rows[r].why && qstrncmp(rows[r].why, "iop_why_elsewhere", 17) == 0);
         m_bridges->setItem(r, 3, other ? badgeItem(I18n::tr("iop_sup_other"), "acc")
                                : act != BridgeAction::None ? badgeItem(I18n::tr("iop_sup_ok"), "ok")
@@ -1224,6 +1227,7 @@ void InteropTab::rebuildBridges()
         case BridgeAction::PyroomExport: wire("iop_py_out_tip", &InteropTab::exportPyroom); break;
         case BridgeAction::GoGeometry:   open("iop_go_geometry", "geometry"); break;
         case BridgeAction::GoAcoustic:   open("iop_go_acoustic", "acoustic"); break;
+        case BridgeAction::GoSofa:       open("iop_go_sofa", "acoustic"); break;
         case BridgeAction::None:
             // 実処理は未実装 — 無効化して明示する (絶対規則 5)。
             // 理由は行ごとに違うので、指定があればそれを使う

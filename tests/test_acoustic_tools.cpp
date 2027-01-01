@@ -332,7 +332,12 @@ void testTab()
     for (int i = 0; i < 5; ++i) QCoreApplication::processEvents();
     live = 0;
     scan();
-    check(live == 4, "tab: four exports are live");
+    check(live == 5, "tab: five exports are live");
+    QString to;
+    const auto hear = QObject::connect(&tab, &InteropTab::navigateRequested, [&to](const QString &key) { to = key; });
+    for (QPushButton *b : tab.findChildren<QPushButton *>()) if (b->toolTip() == I18n::tr("iop_go_sofa")) b->click();
+    QObject::disconnect(hear);
+    check(to == QLatin1String("acoustic"), "tab: the SOFA row leads to the acoustics tab");
     check(tall == 0 && cut == 0, "tab: rows are not stretched and buttons are not cut");
     check(dumb == 0, "tab: every button says what it does or why it cannot");
 
