@@ -22,6 +22,7 @@ const bool kReg = [] {
     I18n::reg("phx_u_bottom", "板の下", "Below the slab");
     I18n::reg("phx_u_back", "円の外", "Outside the circles");
     I18n::reg("phx_u_circle", "円", "Circle");
+    I18n::reg("phx_u_defect", "円 (欠陥)", "Circle (defect)");
     I18n::reg("phx_u_corner", "円 (曲がりの角)", "Circle (corner of the bend)");
     I18n::reg("phx_u_line", "円 (変えた列)", "Circle (changed row)");
     return true;
@@ -37,6 +38,7 @@ PhcScene phcScene(const OpticalOpts &o)
     const double a = o.phcA_nm * 1e-9, w = o.phcLineW, line = o.phcLineR;
     const int n = o.phcFdtdCells, length = o.phcFdtdLength, rows = o.phcFdtdRows;
     const bool tri = o.phcLattice == 0, h = o.phcSlabPol == 0, slab = o.phcFdtdSlab;
+    const bool cavity = o.phcFdtdCavity;
     if (!(a > 0.0) || !(o.phcRoverA > 0.0) || !(o.phcNCircle > 0.0) || !(o.phcNBack > 0.0) || !(line >= 0.0)
         || n < 4 || length < 8 || length % 2 || rows < 1) return s;
     const auto fail = [&s](Error e) { s.error = e; return s; };
@@ -44,10 +46,15 @@ PhcScene phcScene(const OpticalOpts &o)
     double inside = o.phcNCircle, outside = o.phcNBack;
     opt::PhotonicCrystal c{ o.phcLattice, o.phcRoverA, inside * inside, outside * outside };
     if (inside == outside) return fail(Error::SameIndex);
-    if (!opt::isValidCrystal(c) || line > opt::phcTouchingRadius(c.lattice) * (1.0 + 1e-9)) return fail(Error::Overlap);
-    if (w < std::min(1.0, opt::phcMinWidth(c, line)) || !(w <= 3.0)) return fail(Error::Width);
-    if (line == o.phcRoverA && w == 1.0) return fail(Error::Same);
-    if (o.phcFdtdBend) {
+    if (!opt::isValidCrystal(c) || (cavity ? o.phcDefectR : line) > opt::phcTouchingRadius(c.lattice) * (1.0 + 1e-9)) return fail(Error::Overlap);
+    if (cavity) {
+        if (slab) return fail(Error::CavitySlab);
+        if (!(o.phcDefectR >= 0.0)) return s;
+        if (o.phcDefectR == o.phcRoverA) return fail(Error::Same);
+    } else if (w < std::min(1.0, opt::phcMinWidth(c, line)) || !(w <= 3.0)) return fail(Error::Width);
+    if (!cavity && line == o.phcRoverA && w == 1.0) return fail(Error::Same);
+    const bool bend = o.phcFdtdBend && !cavity;
+    if (bend) {
         if (slab) return fail(Error::BendSlab);
         if (w != 1.0) return fail(Error::BendWidth);
         if (length < 10) return fail(Error::BendShort);
@@ -86,12 +93,19 @@ PhcScene phcScene(const OpticalOpts &o)
     // 曲がり: 原点から +x 側と +y 側へも結晶を広げる
     const double turnX = tri ? 0.5 : 0.0;                          // 曲がった先の向き (turnX, pitch)
     const double left = -length * a, right = (length * turnX + rows) * a, bottom = -rows * pitch * a, top = length * pitch * a;
-    if (o.phcFdtdBend) {
+    if (bend) {
         s.mesh[0].nodes = { left - a, right + a };
         s.mesh[0].divs = { int(std::lround((right - left) / a * n)) + 2 * n };
         const double half = h ? 0.5 * pitch * a / row : 0.0, edge = (1.0 + 0.5 * pitch) * a;   // Ey は中心線をセルの中央に
         s.mesh[1].nodes = { bottom - half - edge, bottom - half, top + half, top + half + edge };
         s.mesh[1].divs = { margin, (rows + length) * row + (h ? 1 : 0), margin };
+    }
+    if (cavity) {
+        const int nx = int(std::lround((rows + 1.5) * n)), ny = int(std::lround((rows * pitch + 1.5) / pitch * row));
+        s.mesh[0].nodes = { -nx * a / n, nx * a / n };
+        s.mesh[0].divs = { 2 * nx };
+        s.mesh[1].nodes = { -ny * pitch * a / row, ny * pitch * a / row };
+        s.mesh[1].divs = { 2 * ny };
     }
     double z0 = -0.5 * a, z1 = 0.5 * a;                            // 円と板の範囲
     double zTop = z1;
@@ -140,7 +154,7 @@ PhcScene phcScene(const OpticalOpts &o)
     const double corner = o.phcFdtdCornerR > 0.0 ? o.phcFdtdCornerR : line;
     const double outX = tri ? 0.5 : std::sqrt(0.5), outY = tri ? -pitch : -std::sqrt(0.5);
     const double cornerX = o.phcFdtdCornerShift * outX, cornerY = o.phcFdtdCornerShift * outY;
-    for (int q = -rows; o.phcFdtdBend && q <= length; ++q) {
+    for (int q = -rows; bend && q <= length; ++q) {
         const bool shifted = tri && q % 2;
         for (int m = -length; m <= 2 * length + rows; ++m) {
             const double x = (m + (shifted ? 0.5 : 0.0)) * a, y = pitch * q * a;
@@ -160,7 +174,18 @@ PhcScene phcScene(const OpticalOpts &o)
             ++s.circles;
         }
     }
-    for (int q = -rows; !o.phcFdtdBend && q <= rows; ++q) {
+    for (int q = -rows; cavity && q <= rows; ++q)
+        for (int m = -2 * rows; m <= 2 * rows; ++m) {
+            const double x = m + (tri && q % 2 ? 0.5 : 0.0);
+            // 中央から rows 周目まで (三角格子は六角形、四角格子は正方形)
+            if (std::fabs(x) + (tri ? 0.5 * std::abs(q) : 0.0) > rows + 1e-6) continue;
+            const bool center = q == 0 && m == 0;
+            const double r = (center ? o.phcDefectR : o.phcRoverA) * a, y = q * pitch * a;
+            if (!(r > 0.0)) continue;
+            add(13, circle, center ? "phx_u_defect" : "phx_u_circle", x * a - r, x * a + r, y - r, y + r, z0, z1);
+            ++s.circles;
+        }
+    for (int q = -rows; !bend && !cavity && q <= rows; ++q) {
         const double r = (q ? o.phcRoverA : line) * a;
         if (!(r > 0.0)) continue;
         const double y = q == 0 ? 0.0 : pitch * a * (q + (q > 0 ? w - 1.0 : 1.0 - w));
@@ -176,7 +201,18 @@ PhcScene phcScene(const OpticalOpts &o)
     const QChar dir = h ? 'Y' : 'Z';
     s.feed.dir = dir;
     s.feed.x = (2 - length / 2) * a;
-    if (o.phcFdtdBend) {
+    if (cavity) {
+        s.feed.x = 0.2 * a;
+        s.feed.y = 0.15 * a;
+        for (int i = 0; i < 2; ++i) {
+            Probe p;
+            p.dir = dir;
+            p.x = (i ? -0.15 : 0.2) * a;
+            p.y = (i ? 0.25 : 0.15) * a;
+            if (i == 0) p.propagation = QStringLiteral("+X");
+            s.probes.push_back(p);
+        }
+    } else if (bend) {
         s.feed.x = (2 - length) * a;
         const int far = std::min(length - 4, 10);
         const auto probe = [&](double x, double y) {
@@ -202,7 +238,8 @@ PhcScene phcScene(const OpticalOpts &o)
     // 光が a/c の 300 倍の時間進むまで (曲がりは経路の長さに比例して延ばす)。刻みはカーネルと同じ式
     double inv = 0.0;
     for (const MeshAxis &m : s.mesh) inv += 1.0 / (m.minSpacing() * m.minSpacing());
-    s.steps = int(std::ceil((o.phcFdtdBend ? std::max(300.0, 25.0 * length) : 300.0) * a * std::sqrt(inv) / 1000.0)) * 1000;
+    s.steps = int(std::ceil((cavity ? 400.0 : bend ? std::max(300.0, 25.0 * length) : 300.0) * a * std::sqrt(inv) / 1000.0)) * 1000;
+    s.ringing = cavity;
     s.error = Error::None;
     return s;
 }
@@ -252,7 +289,7 @@ void applyPhcScene(Project &p, const PhcScene &s)
     g.hasF1 = g.hasF2 = true;
     g.maxiter = s.steps;
     g.nout = s.steps / 20;
-    g.converg = 1e-4;
+    g.converg = s.ringing ? 1e-12 : 1e-4;                // 共振は減衰の途中で止めない
     p.post().spara.enabled = true;
     Near2d n;
     n.cmp = "E";
@@ -376,6 +413,7 @@ QVector<PhcCorner> phcCorners(const OpticalOpts &o)
 {
     OpticalOpts q = o;
     q.phcFdtdBend = true;
+    q.phcFdtdCavity = false;
     QVector<PhcCorner> out;
     const auto tryOne = [&](double r, double shift) {
         q.phcFdtdCornerR = r;

@@ -513,7 +513,9 @@ set(CORE_SOURCES
     src/optics/PhotonicBands.cpp
     src/optics/PhotonicBands.h
     src/optics/SlabMode.cpp
+    src/optics/Ringdown.cpp
     src/optics/SlabMode.h
+    src/optics/Ringdown.h
     src/optics/WaveguideDevice.cpp
     src/optics/WaveguideDevice.h
     src/optics/PhotonicNetwork.cpp

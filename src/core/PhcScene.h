@@ -9,6 +9,9 @@
 // 沿ってずらせる (鏡映対称を保つので phcBend で読める)。高さ方向に一様なときだけ作れる。
 // 結晶のまわりには格子定数 1 個ぶんの一様な余白を置く。結晶や板が計算領域の端で切れていると、
 // 端の吸収条件が発散する (OpenRCWA で確認した) ため、板も端の a/2 手前で終わらせる。
+//
+// 共振器 (phcFdtdCavity) は、中央の円だけ半径を変え、まわりを phcFdtdRows 周の円で囲んだもの。
+// 波源と 2 つの観測点は対称でない所に置き、どの対称性のモードも励振して観測する。
 #pragma once
 #include <QPointF>
 #include <QVector>
@@ -25,7 +28,7 @@ struct TouchstoneData;
 class Project;
 
 struct PhcScene {
-    enum class Error { None, Input, Honeycomb, Overlap, SameIndex, Width, Same, NoSlabMode, NoGap, BendSlab, BendWidth, BendShort, Corner };
+    enum class Error { None, Input, Honeycomb, Overlap, SameIndex, Width, Same, NoSlabMode, NoGap, BendSlab, BendWidth, BendShort, Corner, CavitySlab };
     Error  error = Error::Input;
     MeshAxis mesh[3];
     QVector<Material> materials;       // 使う材料。Geometry::materialId はこの並びで 2 から (0 = 空気)
@@ -35,6 +38,7 @@ struct PhcScene {
                                        // 曲がりでは 1 = 入口側、続いて曲がりの前 (近づく順)、曲がりの後 (離れる順)
     double fLo = 0.0, fHi = 0.0;       // 最も低いギャップ [Hz]
     int    circles = 0, steps = 0;
+    bool   ringing = false;            // 共振器: 波形が減衰しきる前に止めない
     qint64 cells() const { return qint64(mesh[0].totalCells()) * mesh[1].totalCells() * mesh[2].totalCells(); }
 };
 
