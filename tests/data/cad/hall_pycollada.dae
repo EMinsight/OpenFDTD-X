@@ -1,0 +1,235 @@
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset>
+    <created>2027-01-01T11:44:38.786061</created>
+    <modified>2027-01-01T11:44:38.786065</modified>
+    <unit name="inch" meter="0.0254" />
+    <up_axis>Z_UP</up_axis>
+  </asset>
+  <library_effects>
+    <effect id="Carpet-fx" name="Carpet-fx">
+      <profile_COMMON>
+        <technique sid="common">
+          <phong>
+            <emission>
+              <color>0.0 0.0 0.0 1.0</color>
+            </emission>
+            <ambient>
+              <color>0.0 0.0 0.0 1.0</color>
+            </ambient>
+            <diffuse>
+              <color>1 0 0 1.0</color>
+            </diffuse>
+            <specular>
+              <color>0.0 0.0 0.0 1.0</color>
+            </specular>
+            <shininess>
+              <float>0.0</float>
+            </shininess>
+            <reflective>
+              <color>0.0 0.0 0.0 1.0</color>
+            </reflective>
+            <reflectivity>
+              <float>0.0</float>
+            </reflectivity>
+            <transparent>
+              <color>0.0 0.0 0.0 1.0</color>
+            </transparent>
+            <transparency>
+              <float>1.0</float>
+            </transparency>
+          </phong>
+        </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>0</double_sided>
+          </technique>
+        </extra>
+      </profile_COMMON>
+    </effect>
+    <effect id="Wall-fx" name="Wall-fx">
+      <profile_COMMON>
+        <technique sid="common">
+          <phong>
+            <emission>
+              <color>0.0 0.0 0.0 1.0</color>
+            </emission>
+            <ambient>
+              <color>0.0 0.0 0.0 1.0</color>
+            </ambient>
+            <diffuse>
+              <color>0.8 0.8 0.6 1.0</color>
+            </diffuse>
+            <specular>
+              <color>0.0 0.0 0.0 1.0</color>
+            </specular>
+            <shininess>
+              <float>0.0</float>
+            </shininess>
+            <reflective>
+              <color>0.0 0.0 0.0 1.0</color>
+            </reflective>
+            <reflectivity>
+              <float>0.0</float>
+            </reflectivity>
+            <transparent>
+              <color>0.0 0.0 0.0 1.0</color>
+            </transparent>
+            <transparency>
+              <float>1.0</float>
+            </transparency>
+          </phong>
+        </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>0</double_sided>
+          </technique>
+        </extra>
+      </profile_COMMON>
+    </effect>
+    <effect id="Wood-fx" name="Wood-fx">
+      <profile_COMMON>
+        <technique sid="common">
+          <phong>
+            <emission>
+              <color>0.0 0.0 0.0 1.0</color>
+            </emission>
+            <ambient>
+              <color>0.0 0.0 0.0 1.0</color>
+            </ambient>
+            <diffuse>
+              <color>0.4 0.2 0 1.0</color>
+            </diffuse>
+            <specular>
+              <color>0.0 0.0 0.0 1.0</color>
+            </specular>
+            <shininess>
+              <float>0.0</float>
+            </shininess>
+            <reflective>
+              <color>0.0 0.0 0.0 1.0</color>
+            </reflective>
+            <reflectivity>
+              <float>0.0</float>
+            </reflectivity>
+            <transparent>
+              <color>0.0 0.0 0.0 1.0</color>
+            </transparent>
+            <transparency>
+              <float>1.0</float>
+            </transparency>
+          </phong>
+        </technique>
+        <extra>
+          <technique profile="GOOGLEEARTH">
+            <double_sided>0</double_sided>
+          </technique>
+        </extra>
+      </profile_COMMON>
+    </effect>
+  </library_effects>
+  <library_geometries>
+    <geometry id="Hall-geo" name="Hall">
+      <mesh>
+        <source id="Hall-pos">
+          <float_array count="36" id="Hall-pos-array">0 0 0 200 0 0 200 100 0 100 100 0 100 300 0 0 300 0 0 0 120 200 0 120 200 100 120 100 100 120 100 300 120 0 300 120</float_array>
+          <technique_common>
+            <accessor count="12" source="#Hall-pos-array" stride="3">
+              <param type="float" name="X" />
+              <param type="float" name="Y" />
+              <param type="float" name="Z" />
+            </accessor>
+          </technique_common>
+        </source>
+        <vertices id="Hall-pos-vertices">
+          <input semantic="POSITION" source="#Hall-pos" />
+        </vertices>
+        <polylist count="1" material="Carpet">
+          <input offset="0" semantic="VERTEX" source="#Hall-pos-vertices" />
+          <vcount>6</vcount>
+          <p>5 4 3 2 1 0</p>
+        </polylist>
+        <polylist count="7" material="Wall">
+          <input offset="0" semantic="VERTEX" source="#Hall-pos-vertices" />
+          <vcount>6 4 4 4 4 4 4</vcount>
+          <p>6 7 8 9 10 11 0 1 7 6 1 2 8 7 2 3 9 8 3 4 10 9 4 5 11 10 5 0 6 11</p>
+        </polylist>
+      </mesh>
+    </geometry>
+    <geometry id="Chair-geo" name="Chair">
+      <mesh>
+        <source id="Chair-pos">
+          <float_array count="24" id="Chair-pos-array">0 0 0 20 0 0 20 20 0 0 20 0 0 0 40 20 0 40 20 20 40 0 20 40</float_array>
+          <technique_common>
+            <accessor count="8" source="#Chair-pos-array" stride="3">
+              <param type="float" name="X" />
+              <param type="float" name="Y" />
+              <param type="float" name="Z" />
+            </accessor>
+          </technique_common>
+        </source>
+        <vertices id="Chair-pos-vertices">
+          <input semantic="POSITION" source="#Chair-pos" />
+        </vertices>
+        <polylist count="1" material="Wood">
+          <input offset="0" semantic="VERTEX" source="#Chair-pos-vertices" />
+          <vcount>4</vcount>
+          <p>3 2 1 0</p>
+        </polylist>
+        <polylist count="5" material="Wood">
+          <input offset="0" semantic="VERTEX" source="#Chair-pos-vertices" />
+          <vcount>4 4 4 4 4</vcount>
+          <p>4 5 6 7 0 1 5 4 1 2 6 5 2 3 7 6 3 0 4 7</p>
+        </polylist>
+      </mesh>
+    </geometry>
+  </library_geometries>
+  <library_materials>
+    <material id="Carpet-id" name="Carpet">
+      <instance_effect url="#Carpet-fx" />
+    </material>
+    <material id="Wall-id" name="Wall">
+      <instance_effect url="#Wall-fx" />
+    </material>
+    <material id="Wood-id" name="Wood">
+      <instance_effect url="#Wood-fx" />
+    </material>
+  </library_materials>
+  <library_visual_scenes>
+    <visual_scene id="scene">
+      <node id="Hall" name="Hall">
+        <instance_geometry url="#Hall-geo">
+          <bind_material>
+            <technique_common>
+              <instance_material symbol="Carpet" target="#Carpet-id" />
+              <instance_material symbol="Wall" target="#Wall-id" />
+            </technique_common>
+          </bind_material>
+        </instance_geometry>
+      </node>
+      <node id="Chair" name="Chair">
+        <translate>20 20 0</translate>
+        <instance_geometry url="#Chair-geo">
+          <bind_material>
+            <technique_common>
+              <instance_material symbol="Wood" target="#Wood-id" />
+            </technique_common>
+          </bind_material>
+        </instance_geometry>
+      </node>
+      <node id="Chair2" name="Chair2">
+        <translate>160 40 0</translate>
+        <rotate>0 0 1 90</rotate>
+        <instance_geometry url="#Chair-geo">
+          <bind_material>
+            <technique_common>
+              <instance_material symbol="Wood" target="#Wood-id" />
+            </technique_common>
+          </bind_material>
+        </instance_geometry>
+      </node>
+    </visual_scene>
+  </library_visual_scenes>
+  <scene>
+    <instance_visual_scene url="#scene" />
+  </scene>
+</COLLADA>
