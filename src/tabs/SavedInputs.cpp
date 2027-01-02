@@ -3,6 +3,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QJsonArray>
 #include <QLineEdit>
 #include <QTableWidget>
@@ -62,6 +63,17 @@ void SavedInputs::add(const QString &key, QCheckBox *c)
             return true;
         });
     QObject::connect(c, &QCheckBox::toggled, c, [this, key] { edited(key); });
+}
+
+void SavedInputs::add(const QString &key, QDoubleSpinBox *s)
+{
+    add(key, [s] { return QJsonValue(s->value()); },
+        [s](const QJsonValue &v) {
+            if (!v.isDouble() || v.toDouble() < s->minimum() || v.toDouble() > s->maximum()) return false;
+            s->setValue(v.toDouble());
+            return true;
+        });
+    QObject::connect(s, &QDoubleSpinBox::valueChanged, s, [this, key] { edited(key); });
 }
 
 void SavedInputs::add(const QString &key, QComboBox *c, const QStringList &codes)

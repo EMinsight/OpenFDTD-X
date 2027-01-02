@@ -8,14 +8,14 @@
 //   周波数応答 — 音源から耳まで、吸音内装あり / なし (tabs/CabinResponsePanel)
 //   評価       — 耳位置 SPL / AI / Loudness / Sharpness (いずれも未計算)
 //   対策検討   — 効果 [dB] / 重量 / コスト (利用者入力。重量のみ合計)
-// モックは静的プロトタイプのため、設定はローカル state (メンバ既定値) のみで
-// Project へは永続化しない。
+// 設定は既定と違うものだけを AcousticOpts::cabin (.ofdx) に残す。
 //
 // 音響モードの計算実体は Qt 非依存の src/acoustics/core/RoomModes に置き、
 // selftest から解析解と直接突き合わせる (GUI に式を書かない)。
 #pragma once
 #include <QScrollArea>
 #include <QVector>
+#include <memory>
 
 class QCheckBox;
 class QComboBox;
@@ -29,11 +29,13 @@ namespace ofd {
 class Project;
 
 class CabinResponsePanel;
+class SavedInputs;
 
 class CabinAcousticsTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit CabinAcousticsTab(Project *project, QWidget *parent = nullptr);
+    ~CabinAcousticsTab() override;
 
 private slots:
     void refresh();
@@ -66,7 +68,11 @@ private:
     // 校正された測定値ではない
     QTableWidget *m_noiseTable = nullptr;
     QLabel       *m_noiseSummary = nullptr;
-    QVector<QCheckBox *> m_noiseChecks;   // 表の行に対応するチェック
+    struct NoiseSource { int vehicle; QCheckBox *check; const char *key; const char *code; QString level; };
+    QVector<NoiseSource> m_noise;         // 全部の対象の騒音源。level は表に入れた文字
+    QVector<int> m_noiseRows;             // 表の行 → m_noise
+    void registerInputs();
+    std::unique_ptr<SavedInputs> m_saved; // AcousticOpts::cabin
 
     // 車室モデル / cabin model
     QLineEdit *m_cadFile;

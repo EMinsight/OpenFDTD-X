@@ -2136,6 +2136,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    qt_add_executable(ofdx_test_tab_inputs_saved tests/test_tab_inputs_saved.cpp)
+    target_include_directories(ofdx_test_tab_inputs_saved PRIVATE src)
+    target_link_libraries(ofdx_test_tab_inputs_saved PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_tab_inputs_saved PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.tab_inputs_saved COMMAND ofdx_test_tab_inputs_saved)
+    set_tests_properties(acoustics.tab_inputs_saved PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.tab_inputs_saved PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # 形状タブの部品ごとの材料割当と小部品の除外 (タブを実際に動かす)
     qt_add_executable(ofdx_test_part_assignment tests/test_part_assignment.cpp)
     target_include_directories(ofdx_test_part_assignment PRIVATE src)

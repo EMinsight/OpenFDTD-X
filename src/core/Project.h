@@ -696,6 +696,8 @@ struct AcousticOpts {
     int     rtFormula = 1;          // 0=Sabine, 1=Eyring, 2=Fitzroy (非均一)
     QVector<AbsorptionRow> absorption;   // 吸音バジェット
     QVector<RoomMaterial> materials;     // 取り込んだ材質 (.ofdx "acoustic.materials"。空ならキーを書かない)
+    QJsonObject outdoorNoise;            // 屋外騒音タブの受音点・伝搬・防音壁・判定の、既定と違う入力 (.ofdx "acoustic.outdoor_noise"。空ならキーを書かない)
+    QJsonObject ultrasound, cabin;       // 超音波・車室の各タブの、既定と違う入力 (.ofdx "acoustic.ultrasound" / "acoustic.cabin"。同上)
     QJsonObject soundproof;              // 遮音タブの、既定と違う入力 (.ofdx "acoustic.soundproof"。空ならキーを書かない)
     double  noiseLevels[7] = { 42, 38, 33, 28, 24, 21, 18 };  // 63..4kHz [dB]
     // 騒音源内訳 (.ofdx "acoustic.noise_sources" — 追加キー。欠落時は既定4行)

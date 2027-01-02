@@ -18,6 +18,7 @@ class QTableWidget;
 namespace ofd {
 
 class MiniPlot;
+class SavedInputs;
 
 struct CabinRoom {
     double size_m[3] = { 0.0, 0.0, 0.0 };           // 前後・左右・上下
@@ -51,6 +52,8 @@ public:
 
     using Room = CabinRoom;
     void setRoom(const Room &room);
+    void addInputs(SavedInputs &s);
+    void hold(bool on) { m_hold = on; }             // まとめて入れる間は計算しない (終わったら setRoom を呼ぶ)
     // 音源の WAV を耳の位置での音にして書き出す (裏で走る。結果は欄に出す)
     void render(const QString &in, const QString &out);
 
@@ -69,7 +72,7 @@ private:
     MiniPlot *m_plot;
     QLabel *m_summary, *m_audioStatus;
     QPushButton *m_audioBtn;
-    bool m_audioBusy = false;
+    bool m_audioBusy = false, m_hold = false;
 };
 
 } // namespace ofd

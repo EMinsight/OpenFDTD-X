@@ -1251,6 +1251,9 @@ QByteArray OfdxIO::serialize(const Project &p, const QString &baseDir)
             ac["materials"] = list;
         }
         if (!a.soundproof.isEmpty()) ac["soundproof"] = a.soundproof;
+        if (!a.outdoorNoise.isEmpty()) ac["outdoor_noise"] = a.outdoorNoise;
+        if (!a.ultrasound.isEmpty()) ac["ultrasound"] = a.ultrasound;
+        if (!a.cabin.isEmpty()) ac["cabin"] = a.cabin;
         // 角度依存吸音 (ADR-0011) — 既定 (false) ならキー自体を書かない
         // (旧ファイルとバイト一致。絶対規則 2)。acoustic 直下に置くのは
         // FDTD / 幾何音響の両ソルバーが読むため (片方だけ切り替わると
@@ -2871,6 +2874,9 @@ bool OfdxIO::load(const QString &path, Project &p, QString *err)
             a.materials.push_back(m);
         }
         a.soundproof = ac.value("soundproof").toObject();
+        a.outdoorNoise = ac.value("outdoor_noise").toObject();
+        a.ultrasound = ac.value("ultrasound").toObject();
+        a.cabin = ac.value("cabin").toObject();
         if (ac.contains("noise_levels")) {
             const QJsonArray noise = ac["noise_levels"].toArray();
             for (int i = 0; i < 7 && i < noise.size(); ++i)

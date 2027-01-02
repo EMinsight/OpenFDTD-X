@@ -10,6 +10,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLineEdit;
 class QTableWidget;
 
@@ -25,6 +26,7 @@ public:
     // key は "組.名前" (組なしも可)。ファイルに残る名前なので、後から変えない
     void add(const QString &key, QLineEdit *e);                            // 文字のまま
     void add(const QString &key, QCheckBox *c);
+    void add(const QString &key, QDoubleSpinBox *s);                       // 数値
     void add(const QString &key, QComboBox *c, const QStringList &codes);  // 並びでなく codes を書く
     void addColumn(const QString &key, QTableWidget *t, int col);          // 列の文字
     void addChecks(const QString &key, QTableWidget *t, int col);          // 列のチェック

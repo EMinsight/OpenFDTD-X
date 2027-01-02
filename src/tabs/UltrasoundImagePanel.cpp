@@ -1,5 +1,6 @@
 // UltrasoundImagePanel.cpp
 #include "UltrasoundImagePanel.h"
+#include "SavedInputs.h"
 #include "Worker.h"
 
 #include "../I18n.h"
@@ -325,6 +326,32 @@ UltrasoundImagePanel::UltrasoundImagePanel(ArraySource source, QWidget *parent)
 UltrasoundImagePanel::~UltrasoundImagePanel()
 {
     if (m_control) m_control->cancel = true;
+}
+
+void UltrasoundImagePanel::addInputs(SavedInputs &s)
+{
+    s.add("image.mode", m_mode, { "lines", "plane_waves", "saft", "tfm" });
+    // 散乱体の並びは、医療と探傷で入れ替わる
+    const auto codes = [this] { return m_testing ? QStringList{ "holes", "crack" } : QStringList{ "points", "cyst" }; };
+    s.add("image.phantom", [this, codes] { return QJsonValue(codes().value(m_phantom->currentIndex())); },
+          [this, codes](const QJsonValue &v) {
+              const int i = int(codes().indexOf(v.toString()));
+              if (i < 0) return false;
+              m_phantom->setCurrentIndex(i);
+              return true;
+          });
+    connect(m_phantom, &QComboBox::currentIndexChanged, this, [&s] { s.edited("image.phantom"); });
+    s.add("image.from_mm", m_from);
+    s.add("image.to_mm", m_to);
+    s.add("image.half_width_mm", m_half);
+    s.add("image.sector_deg", m_angle);
+    s.add("image.lines", m_lines);
+    s.add("image.cyst_mm", m_cyst);
+    s.add("image.wall_mm", m_wall);
+    s.add("image.crack_mm", m_crack);
+    s.add("image.crack_tilt_deg", m_tilt);
+    s.add("image.range_dB", m_range);
+    s.add("image.tgc", m_tgc);
 }
 
 void UltrasoundImagePanel::setUse(bool testing, bool sector)

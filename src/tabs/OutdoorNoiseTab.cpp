@@ -1,5 +1,6 @@
 // OutdoorNoiseTab.cpp
 #include "OutdoorNoiseTab.h"
+#include "SavedInputs.h"
 #include "TabHelpers.h"
 #include "../core/Project.h"
 #include "../widgets/SectionBox.h"
@@ -951,6 +952,7 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     for (QComboBox *c : { m_areaType, m_period, m_grMethod })
         connect(c, &QComboBox::currentIndexChanged, this,
                 &OutdoorNoiseTab::recompute);
+    registerInputs();
 
     connect(project, &Project::loaded, this, [this] {
         m_rtInputOk = true;
@@ -971,10 +973,64 @@ OutdoorNoiseTab::OutdoorNoiseTab(Project *project, QWidget *parent)
     refresh();
 }
 
+OutdoorNoiseTab::~OutdoorNoiseTab() = default;
+
+// 音源のページ以外の入力。いまの値 (モックの初期値) を既定とし、違う欄だけを控える
+void OutdoorNoiseTab::registerInputs()
+{
+    m_saved.reset(new SavedInputs([this] {
+        QJsonObject &saved = m_p->acoustic().outdoorNoise;
+        const QJsonObject now = m_saved->collect(saved);
+        if (now == saved) return;
+        saved = now;
+        m_p->setModified(true);          // ほかの画面は使わないので touch() はしない
+    }));
+    SavedInputs &s = *m_saved;
+    s.add("propagation.divergence", m_aDiv);
+    s.add("propagation.air", m_aAtm);
+    s.add("propagation.ground", m_aGr);
+    s.add("propagation.barrier", m_aBar);
+    s.add("propagation.foliage_housing", m_aMisc);
+    s.add("propagation.meteorology", m_cMet);
+    s.add("propagation.temperature_C", m_airTemp);
+    s.add("propagation.humidity_pct", m_airRh);
+    s.add("propagation.ground_method", m_grMethod, { "simple", "general" });
+    s.add("propagation.ground_factor", m_groundG);
+    s.add("propagation.c0_dB", m_c0);
+    s.add("propagation.foliage_m", m_folLen);
+    s.add("propagation.housing_pct", m_housB);
+    s.add("propagation.housing_m", m_housLen);
+    s.add("receiver.height_m", m_recvHeight);
+    s.add("receiver.distance_m", m_recvDist);
+    s.add("barrier.source_height_m", m_srcHeight);
+    s.add("barrier.height_m", m_barHeight);
+    s.add("barrier.distance_m", m_barPos);
+    s.add("barrier.frequency_Hz", m_barFreq);
+    s.add("barrier.top", m_barTop, { "straight", "y", "branch", "absorbing" });
+    // 計算で決めている間の欄は計算値なので、覚えてある利用者の値のほうを読み書きする
+    const auto reference = [this, &s](const QString &key, QLineEdit *e, QString OutdoorNoiseTab::*kept) {
+        s.add(key, [this, e, kept] { return QJsonValue(m_refDerived ? this->*kept : e->text()); },
+              [this, e, kept](const QJsonValue &v) {
+                  if (!v.isString()) return false;
+                  if (m_refDerived) this->*kept = v.toString();
+                  else e->setText(v.toString());
+                  return true;
+              });
+        connect(e, &QLineEdit::textChanged, this, [this, key] { m_saved->edited(key); });
+    };
+    reference("reference.level_dBA", m_refLevel, &OutdoorNoiseTab::m_userRefLevel);
+    reference("reference.distance_m", m_refDist, &OutdoorNoiseTab::m_userRefDist);
+    s.add("reference.octave_bands", m_spectrum);
+    s.add("reference.bands_dB", m_bandLevels);
+    s.add("judge.area", m_areaType, { "AA", "A", "B", "C", "road_A", "road_BC", "road_trunk" });
+    s.add("judge.period", m_period, { "day", "night" });
+}
+
 void OutdoorNoiseTab::refresh()
 {
     refreshSources();
     refreshRoad();
+    m_saved->restore(m_p->acoustic().outdoorNoise);
     recompute();
 }
 

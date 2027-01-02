@@ -6,7 +6,7 @@
 //   パラメトリックアレイ — 1次周波数と差音 (指向性スピーカー)
 // 媒質表は用途で切替 (NDT: 鋼/CFRP/水、医療: 水/軟組織/脂肪/肝臓/骨)。
 // 非線形 (B/A) の既定 ON は HIFU のときだけ (モックの checked={app==="hifu"})。
-// モックは静的プロトタイプのため、設定はローカル state のみで永続化しない。
+// 設定は既定と違うものだけを AcousticOpts::ultrasound (.ofdx) に残す。
 // 媒質表は文献値データベース (src/acoustics/core/FocusedField) の表示で、
 // 選択した行は HIFU の焦点音場計算に使われ、ボタンで Project の材料 (ρ, c)
 // へも反映できる。焦点音圧・MI・Gol'dberg 数は O'Neil (1949) の閉形式による
@@ -16,6 +16,7 @@
 // 「画像の合成」(UltrasoundImagePanel) は、点散乱体の受信波形から B モード・SAFT・TFM を作る。
 #pragma once
 #include <QScrollArea>
+#include <memory>
 
 #include "../acoustics/core/ArrayBeam.h"
 
@@ -33,11 +34,13 @@ class FieldHeatmap;
 class UltrasoundImagePanel;
 class MiniPlot;
 class Project;
+class SavedInputs;
 
 class UltrasoundTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit UltrasoundTab(Project *project, QWidget *parent = nullptr);
+    ~UltrasoundTab() override;
 
 private slots:
     void refresh();
@@ -50,6 +53,8 @@ private slots:
     void applyMediumToMaterial();  // 選択媒質の ρ, c を材料へ書き込む
 
 private:
+    void registerInputs();
+    std::unique_ptr<SavedInputs> m_saved;
     ofd::acoustics::ultrasound::Medium currentMedium() const;
     QWidget *buildMedicalTrans();
     QWidget *buildArrayBox();

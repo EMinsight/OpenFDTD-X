@@ -1,5 +1,6 @@
 // CabinAcousticsTab.cpp
 #include "CabinAcousticsTab.h"
+#include "SavedInputs.h"
 #include "CabinResponsePanel.h"
 #include "TransferPathPanel.h"
 #include "../core/Project.h"
@@ -24,6 +25,7 @@
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QTableWidget>
+#include <QJsonArray>
 #include <QVBoxLayout>
 #include <QVector>
 #include <algorithm>
@@ -640,7 +642,6 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
                                         num(L), num(W), num(H)));
     });
     connect(m_vehicle, &QComboBox::currentIndexChanged, this, [this](int i) {
-        // ローカル state のみ (Project に対応フィールド無し → 永続化しない)
         if (m_updating) return;
         m_vehicleIdx = i;
         m_srcStack->setCurrentIndex(i);
@@ -659,8 +660,24 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     connect(m_noiseTable, &QTableWidget::itemChanged, this,
             [this](QTableWidgetItem *it) {
                 if (m_updating || !it || it->column() != 1) return;
+                m_noise[m_noiseRows[it->row()]].level = it->text();
+                m_saved->edited(QString("noise.%1_dB").arg(m_noise[m_noiseRows[it->row()]].code));
                 updateNoiseSum();
             });
+    m_noise = { { 0, m_carEngine,  "cab_car_engine",  "car_engine",  "62.0" },
+                { 0, m_carRoad,    "cab_car_road",    "car_road",    "66.0" },
+                { 0, m_carWind,    "cab_car_wind",    "car_wind",    "58.0" },
+                { 0, m_carBoom,    "cab_car_boom",    "car_boom",    "60.0" },
+                { 1, m_evMotor,    "cab_ev_motor",    "ev_motor",    "55.0" },
+                { 1, m_evInverter, "cab_ev_inverter", "ev_inverter", "50.0" },
+                { 1, m_evRoad,     "cab_ev_road",     "ev_road",     "64.0" },
+                { 1, m_evGear,     "cab_ev_gear",     "ev_gear",     "52.0" },
+                { 2, m_trRolling,  "cab_tr_rolling",  "train_rolling", "68.0" },
+                { 2, m_trTunnel,   "cab_tr_tunnel",   "train_tunnel",  "62.0" },
+                { 2, m_trHvac,     "cab_tr_hvac",     "train_hvac",    "55.0" },
+                { 3, m_acTbl,      "cab_ac_tbl",      "aircraft_boundary_layer", "78.0" },
+                { 3, m_acEngine,   "cab_ac_engine",   "aircraft_engine",   "74.0" },
+                { 3, m_acPressure, "cab_ac_press",    "aircraft_pressure", "60.0" } };
     rebuildNoiseTable();
 
     // 音響モード: 寸法・室温・上限周波数のいずれかが変わるたびに再計算する
@@ -680,16 +697,82 @@ CabinAcousticsTab::CabinAcousticsTab(Project *project, QWidget *parent)
     connect(m_measureTable, &QTableWidget::itemChanged, this,
             [this](QTableWidgetItem *) { updateMeasures(); });
 
+    registerInputs();
     connect(project, &Project::loaded, this, &CabinAcousticsTab::refresh);
     refresh();
 }
 
+CabinAcousticsTab::~CabinAcousticsTab() = default;
+
+// 読み込んだ 3D モデルは寸法だけを使うので、残すのは寸法のほう (ファイル名は残さない)
+void CabinAcousticsTab::registerInputs()
+{
+    m_saved.reset(new SavedInputs([this] {
+        QJsonObject &saved = m_p->acoustic().cabin;
+        const QJsonObject now = m_saved->collect(saved);
+        if (now == saved) return;
+        saved = now;
+        m_p->setModified(true);          // ほかの画面は使わないので touch() はしない
+    }));
+    SavedInputs &s = *m_saved;
+    s.add("vehicle", m_vehicle, { "car", "ev", "train", "aircraft" });
+    for (int i = 0; i < m_noise.size(); ++i) {
+        s.add(QString("noise.%1").arg(m_noise[i].code), m_noise[i].check);
+        s.add(QString("noise.%1_dB").arg(m_noise[i].code), [this, i] { return QJsonValue(m_noise[i].level); },
+              [this, i](const QJsonValue &v) {
+                  if (!v.isString()) return false;
+                  m_noise[i].level = v.toString();
+                  if (m_noise[i].vehicle == m_vehicleIdx) rebuildNoiseTable();
+                  return true;
+              });
+    }
+    s.add("trim.roof", m_absRoof);
+    s.add("trim.carpet", m_absCarpet);
+    s.add("trim.door", m_absDoor);
+    s.add("trim.seat", m_absSeat);
+    s.add("modes.show", m_modal);
+    s.add("modes.length_m", m_dimL);
+    s.add("modes.width_m", m_dimW);
+    s.add("modes.height_m", m_dimH);
+    s.add("modes.temperature_C", m_temp);
+    s.add("modes.max_Hz", m_fmax);
+    m_response->addInputs(s);
+    s.add("metrics.level", m_mSpl);
+    s.add("metrics.articulation", m_mAi);
+    s.add("metrics.loudness", m_mLoudness);
+    s.add("metrics.sharpness", m_mSharpness);
+    s.addChecks("measures.use", m_measureTable, 0);
+    // 対策の名前は表示の言語で変わるので、書き換えた行だけを残す (ほかは空)
+    QStringList names;
+    for (int r = 0; r < m_measureTable->rowCount(); ++r) names << m_measureTable->item(r, 1)->text();
+    s.add("measures.name", [this, names] {
+              QJsonArray a;
+              for (int r = 0; r < names.size(); ++r) {
+                  const QString t = m_measureTable->item(r, 1)->text();
+                  a.append(t == names[r] ? QString() : t);
+              }
+              return QJsonValue(a);
+          },
+          [this, names](const QJsonValue &v) {
+              const QJsonArray a = v.toArray();
+              if (a.size() != names.size()) return false;
+              for (int r = 0; r < names.size(); ++r)
+                  m_measureTable->item(r, 1)->setText(a[r].toString().isEmpty() ? names[r] : a[r].toString());
+              return true;
+          });
+    connect(m_measureTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *it) {
+        if (it->column() == 1) m_saved->edited("measures.name");
+    });
+    s.addColumn("measures.effect", m_measureTable, 2);
+    s.addColumn("measures.weight_kg", m_measureTable, 3);
+    s.addColumn("measures.cost", m_measureTable, 4);
+}
+
 void CabinAcousticsTab::refresh()
 {
-    m_updating = true;
-    m_vehicle->setCurrentIndex(m_vehicleIdx);
-    m_srcStack->setCurrentIndex(m_vehicleIdx);
-    m_updating = false;
+    m_response->hold(true);
+    m_saved->restore(m_p->acoustic().cabin);
+    m_response->hold(false);
     updateModes();
     updateMetrics();
     updateMeasures();
@@ -824,44 +907,19 @@ void CabinAcousticsTab::updateMeasures()
 void CabinAcousticsTab::rebuildNoiseTable()
 {
     if (!m_noiseTable) return;
-    struct Row { QCheckBox *chk; const char *key; double level; };
-    QVector<Row> rows;
-    switch (m_vehicleIdx) {
-    case 1:   // EV
-        rows = { { m_evMotor,    "cab_ev_motor",    55.0 },
-                 { m_evInverter, "cab_ev_inverter", 50.0 },
-                 { m_evRoad,     "cab_ev_road",     64.0 },
-                 { m_evGear,     "cab_ev_gear",     52.0 } };
-        break;
-    case 2:   // 鉄道
-        rows = { { m_trRolling, "cab_tr_rolling", 68.0 },
-                 { m_trTunnel,  "cab_tr_tunnel",  62.0 },
-                 { m_trHvac,    "cab_tr_hvac",    55.0 } };
-        break;
-    case 3:   // 航空機
-        rows = { { m_acTbl,      "cab_ac_tbl",    78.0 },
-                 { m_acEngine,   "cab_ac_engine", 74.0 },
-                 { m_acPressure, "cab_ac_press",  60.0 } };
-        break;
-    default:  // 乗用車
-        rows = { { m_carEngine, "cab_car_engine", 62.0 },
-                 { m_carRoad,   "cab_car_road",   66.0 },
-                 { m_carWind,   "cab_car_wind",   58.0 },
-                 { m_carBoom,   "cab_car_boom",   60.0 } };
-        break;
-    }
-
     const bool was = m_updating;
     m_updating = true;
-    m_noiseChecks.clear();
+    m_noiseRows.clear();
+    for (int i = 0; i < m_noise.size(); ++i)
+        if (m_noise[i].vehicle == m_vehicleIdx) m_noiseRows << i;
     m_noiseTable->clearContents();
-    m_noiseTable->setRowCount(rows.size());
-    for (int i = 0; i < rows.size(); ++i) {
-        m_noiseChecks.push_back(rows[i].chk);
-        auto *name = new QTableWidgetItem(I18n::tr(rows[i].key));
+    m_noiseTable->setRowCount(m_noiseRows.size());
+    for (int i = 0; i < m_noiseRows.size(); ++i) {
+        const NoiseSource &n = m_noise[m_noiseRows[i]];
+        auto *name = new QTableWidgetItem(I18n::tr(n.key));
         name->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         m_noiseTable->setItem(i, 0, name);
-        auto *lv = new QTableWidgetItem(QString::number(rows[i].level, 'f', 1));
+        auto *lv = new QTableWidgetItem(n.level);
         lv->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         m_noiseTable->setItem(i, 1, lv);
         for (int c = 2; c < 4; ++c) {
@@ -884,8 +942,7 @@ void CabinAcousticsTab::updateNoiseSum()
     bool bad = false;
     for (int r = 0; r < m_noiseTable->rowCount(); ++r) {
         // 対応するチェックが外れている源は合成に入れない
-        if (r < m_noiseChecks.size() && m_noiseChecks[r]
-            && !m_noiseChecks[r]->isChecked()) {
+        if (!m_noise[m_noiseRows[r]].check->isChecked()) {
             if (auto *it = m_noiseTable->item(r, 2))
                 it->setText(QStringLiteral("—"));
             if (auto *it = m_noiseTable->item(r, 3))

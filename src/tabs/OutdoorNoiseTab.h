@@ -17,6 +17,7 @@
 #include "OutdoorLevel.h"
 #include "../core/Project.h"
 
+#include <memory>
 #include <QColor>
 #include <QScrollArea>
 #include <QString>
@@ -58,6 +59,8 @@ struct NoiseProfileData {
     QVector<NoiseContourMark> contours;
 };
 
+class SavedInputs;
+
 // 音源 — 防音壁 — 受音点の鉛直断面図 (地面・回折経路・等レベル線)。
 class NoiseProfileView : public QWidget {
     Q_OBJECT
@@ -76,6 +79,7 @@ class OutdoorNoiseTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit OutdoorNoiseTab(Project *project, QWidget *parent = nullptr);
+    ~OutdoorNoiseTab() override;
     const OutdoorLevel &received() const { return m_received; }   // 受音点の騒音 (計算できていなければ valid でない)
 
 private slots:
@@ -89,6 +93,7 @@ private slots:
     void showSourcePage(int kind);
 
 private:
+    void registerInputs();
     QWidget *buildRoadPage();
     QWidget *buildRailPage();
     QWidget *buildIndustryPage();
@@ -153,6 +158,7 @@ private:
     QLabel           *m_stdSource;    // 基準値の出所
     NoiseProfileView *m_profile;
     OutdoorLevel      m_received;
+    std::unique_ptr<SavedInputs> m_saved;   // 音源以外の入力 (AcousticOpts::outdoorNoise)
 };
 
 } // namespace ofd
