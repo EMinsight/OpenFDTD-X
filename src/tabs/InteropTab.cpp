@@ -4,6 +4,7 @@
 #include "../core/Project.h"
 #include "SpatialRirPanel.h"
 #include "../io/AcousticExport.h"
+#include "../io/ImpulseText.h"
 #include "../io/Touchstone.h"
 #include "../kernel/ExternalTool.h"
 #include "../widgets/SectionBox.h"
@@ -14,10 +15,12 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
 #include <QFrame>
+#include <QInputDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -120,19 +123,38 @@ const bool s_i18n = [] {
         "読み手がありません。元のツールで STL か OBJ に書き出せば、形状タブで読めます",
         "there is no reader. Export STL or OBJ from that tool and load it on the "
         "geometry tab");
-    ofd::I18n::reg("iop_why_sofa",
-        "SOFA の書き出しはありません。Ambisonics の WAV (上の行) なら渡せます",
-        "there is no SOFA writer. The Ambisonics WAV (row above) can be used instead");
-    ofd::I18n::reg("iop_why_irtext",
-        "テキスト形式の書き出しはありません。どちらも .wav のインパルス応答を読めます",
-        "there is no text writer. Both tools read the impulse response as .wav");
+    ofd::I18n::reg("iop_go_sofa",
+        "音響タブを開きます。鏡像法の欄で出力を Ambisonics か両耳にして「SOFA に保存」を押すと、"
+        "音源と受音点の全部の組を 1 つのファイルに書きます。",
+        "Opens the acoustics tab. In the image-source section, set the output to Ambisonics or binaural and press "
+        "Save SOFA: every pair of source and receiver goes into one file.");
+    ofd::I18n::reg("iop_why_etx",
+        "書式の決まりを確かめられていません。.wav で渡してください",
+        "the layout of the format could not be confirmed. Use .wav instead");
     ofd::I18n::reg("iop_why_elsewhere_3382",
         "この画面からは実行できません (実測RIR分析タブで CSV / JSON を書き出せます)",
         "it cannot be run from this screen (the RIR analysis tab writes CSV / JSON)");
     ofd::I18n::reg("iop_rir_in", "RIR の取込", "Import RIR");
     ofd::I18n::reg("iop_rir_in_tip",
-        "REW や ARTA で書き出した .wav のインパルス応答を、実測 RIR に設定します。",
-        "Uses a .wav impulse response exported from REW or ARTA as the measured RIR.");
+        "REW や ARTA で書き出したインパルス応答を、実測 RIR に設定します。.wav のほか、テキスト (時刻と振幅の列、振幅だけの 1 列、"
+        "REW の Impulse Response as text) も読み、.wav に直して使います。",
+        "Uses an impulse response exported from REW or ARTA as the measured RIR. Besides .wav it reads text (columns of time and "
+        "amplitude, a single column of amplitude, or Impulse Response as text from REW), which is converted to .wav.");
+    ofd::I18n::reg("iop_rir_filter", "インパルス応答 (*.wav *.txt *.csv *.dat)", "Impulse responses (*.wav *.txt *.csv *.dat)");
+    ofd::I18n::reg("iop_txt_save", "直した .wav の保存先", "Save the converted .wav");
+    ofd::I18n::reg("iop_txt_rate", "サンプリング周波数がファイルに書いてありません。[Hz]",
+                   "The file does not state its sampling rate. [Hz]");
+    ofd::I18n::reg("iop_txt_ms", "時刻の列は ms とみなしました。", "The time column was taken as ms.");
+    ofd::I18n::reg("iop_txt_s", "時刻の列は s とみなしました。", "The time column was taken as s.");
+    ofd::I18n::reg("iop_txt_level", "REW の書き出しのように、最大が 1 にそろえてあるファイルでは、元の大きさは分かりません。",
+                   "If the file was normalised to a peak of 1, as REW can do, the original level is unknown.");
+    ofd::I18n::reg("iop_txt_e_open", "ファイルを開けません。", "The file cannot be opened.");
+    ofd::I18n::reg("iop_txt_e_big", "ファイルが大きすぎます (400 MB まで)。", "The file is too large (up to 400 MB).");
+    ofd::I18n::reg("iop_txt_e_empty", "数の行が 2 行以上ありません。", "There are fewer than two lines of numbers.");
+    ofd::I18n::reg("iop_txt_e_columns", "%1 行目の列の数が、前の行と違います。", "Line %1 has a different number of columns.");
+    ofd::I18n::reg("iop_txt_e_number", "%1 行目を数として読めません。", "Line %1 cannot be read as numbers.");
+    ofd::I18n::reg("iop_txt_e_time", "1 列目が等間隔の時刻になっていません (%1 行目)。", "The first column is not evenly spaced time (line %1).");
+    ofd::I18n::reg("iop_txt_e_rate", "サンプリング周波数が 4 kHz〜1 MHz に入りません。", "The sampling rate is outside 4 kHz to 1 MHz.");
     ofd::I18n::reg("iop_rir_in_ok",
         "実測 RIR に設定しました: %1\n%2 チャネル / %3 Hz / %4 秒。\n"
         "実測RIR分析タブと可聴化タブで使えます。",
@@ -144,6 +166,11 @@ const bool s_i18n = [] {
         "DAW では畳み込みリバーブで読みます。大きさは変えません。",
         "Writes the current RIR as a 32-bit float .wav. Load it with Import Impulse "
         "Response in REW or a convolution reverb in a DAW. The level is unchanged.");
+    ofd::I18n::reg("iop_txt_out_tip",
+        "今の RIR をテキストに書きます (先頭に % の注釈 1 行、続けて時刻 [ms] と振幅)。REW の Import Impulse Response で読む形です。"
+        "チャネルが 2 つ以上なら列が増え、REW では読めないことがあります。",
+        "Writes the current RIR as text: one % comment line, then time [ms] and amplitude, the layout that Import Impulse Response in "
+        "REW reads. More than one channel adds columns, which REW may not read.");
     ofd::I18n::reg("iop_rir_out_none",
         "書き出す RIR がまだありません。計算するか、実測の .wav を取り込んでください。",
         "There is no RIR to export yet. Compute one or import a measured .wav.");
@@ -342,8 +369,8 @@ QLabel *hintLabel(const QString &text, QWidget *parent)
 // 取込/書出の実処理。既定は無し (無効化 + 理由)
 // Go… は、実装のあるタブを開く
 enum class BridgeAction { None = 0, TouchstoneImport,
-                          RirImport, HeadImport, RirExport, RoomExport, PyroomExport,
-                          GoGeometry, GoAcoustic };
+                          RirImport, HeadImport, RirExport, RirText, RoomExport, PyroomExport,
+                          GoGeometry, GoAcoustic, GoSofa };
 // why: この行だけの「できない理由」(I18n キー)。nullptr なら汎用の理由。
 // **行ごとに事情が違う**ので、全部まとめて「パーサが無い」にしない
 // (実際にはパーサを持っている書式が混ざっていた)
@@ -441,7 +468,7 @@ const OssRow kOptOss[] = {
 
 // Acoustic
 const BridgeRow kAcIn[] = {
-    { ".wav (IR)",   "REW / ARTA / 測定器",     "測ったインパルス応答 → 実測RIR分析",
+    { ".wav / .txt (IR)", "REW / ARTA / 測定器",     "測ったインパルス応答 → 実測RIR分析",
       nullptr, BridgeAction::RirImport },
     { ".glb / .obj / .stl …", "Blender / FreeCAD", "室・障害物の形 (形状タブ)",
       nullptr, BridgeAction::GoGeometry },
@@ -463,8 +490,11 @@ const BridgeRow kAcOut[] = {
       nullptr, BridgeAction::PyroomExport },
     { ".wav (AmbiX)",     "SPARTA / Reaper",      "Ambisonics 1〜3 次の空間 IR (音響タブの鏡像法)",
       nullptr, BridgeAction::GoAcoustic },
-    { ".sofa",            "SPARTA / Reaper",      "空間IR", "iop_why_sofa" },
-    { ".etx / .txt",      "EASERA / ARTA",        "実測解析ツールとの比較", "iop_why_irtext" },
+    { ".sofa",            "SPARTA / SOFA Toolbox", "室の空間 IR (全部の音源 × 受音点、音響タブの鏡像法)",
+      nullptr, BridgeAction::GoSofa },
+    { ".txt (IR)",        "REW / Python / 表計算", "インパルス応答 (時刻 ms と振幅)",
+      nullptr, BridgeAction::RirText },
+    { ".etx",             "EASERA",               "実測解析ツールとの比較", "iop_why_etx" },
     { ".xhn",             "AFMG EASE",            "モデル逆輸出", "iop_why_nospec" },
     { "ISO 3382 report",  "報告書 (CSV/JSON)",    "全指標の表", "iop_why_elsewhere_3382" },
 };
@@ -1068,11 +1098,77 @@ void InteropTab::importRir()
 {
     const QString title = I18n::tr("iop_rir_in");
     const QString path = QFileDialog::getOpenFileName(this, title, startDir(*m_p),
-        QStringLiteral("WAV (*.wav);;") + I18n::tr("flt_all"));
+        I18n::tr("iop_rir_filter") + QStringLiteral(";;") + I18n::tr("flt_all"));
     if (path.isEmpty()) return;
     QString info;
+    QFile f(path);
+    if (f.open(QIODevice::ReadOnly) && !f.peek(4).startsWith("RIFF") && !path.endsWith(QLatin1String(".wav"), Qt::CaseInsensitive)) {
+        f.close();
+        const QString wav = QFileDialog::getSaveFileName(this, I18n::tr("iop_txt_save"),
+            QFileInfo(path).absolutePath() + QLatin1Char('/') + QFileInfo(path).completeBaseName() + QStringLiteral(".wav"), QStringLiteral("WAV (*.wav)"));
+        if (wav.isEmpty()) return;
+        bool needs = false, done = setRirText(path, wav, 0.0, &info, &needs);
+        if (needs) {
+            bool ok = false;
+            const int rate = QInputDialog::getInt(this, title, I18n::tr("iop_txt_rate"), 48000, 4000, 1000000, 1, &ok);
+            if (!ok) return;
+            done = setRirText(path, wav, rate, &info);
+        }
+        if (done) QMessageBox::information(this, title, info);
+        else QMessageBox::warning(this, title, I18n::tr("iop_ng").arg(info));
+        return;
+    }
     if (setRir(path, &info)) QMessageBox::information(this, title, info);
     else QMessageBox::warning(this, title, I18n::tr("iop_ng").arg(info));
+}
+
+bool InteropTab::setRirText(const QString &text, const QString &wav, double rateHz, QString *info, bool *needsRate)
+{
+    if (needsRate) *needsRate = false;
+    const irtext::Result r = irtext::load(text, rateHz);
+    switch (r.error) {
+    case irtext::Error::None:     break;
+    case irtext::Error::Open:     *info = I18n::tr("iop_txt_e_open"); return false;
+    case irtext::Error::TooLarge: *info = I18n::tr("iop_txt_e_big"); return false;
+    case irtext::Error::Empty:    *info = I18n::tr("iop_txt_e_empty"); return false;
+    case irtext::Error::Columns:  *info = I18n::tr("iop_txt_e_columns").arg(r.line); return false;
+    case irtext::Error::Number:   *info = I18n::tr("iop_txt_e_number").arg(r.line); return false;
+    case irtext::Error::Time:     *info = I18n::tr("iop_txt_e_time").arg(r.line); return false;
+    case irtext::Error::Rate:     *info = I18n::tr("iop_txt_e_rate"); return false;
+    case irtext::Error::NeedRate:
+        if (needsRate) *needsRate = true;
+        *info = I18n::tr("iop_txt_rate");
+        return false;
+    }
+    const auto done = QtAcousticAdapter::writeWav(wav, r.ir, acoustics::WavSampleFormat::Float32);
+    if (!done.success()) { *info = QString::fromStdString(done.message()); return false; }
+    if (!setRir(wav, info)) return false;
+    *info += QLatin1Char('\n');
+    if (r.timed) *info += I18n::tr(r.seconds ? "iop_txt_s" : "iop_txt_ms");
+    *info += I18n::tr("iop_txt_level");
+    return true;
+}
+
+bool InteropTab::saveRirText(const QString &path, QString *why)
+{
+    const auto wav = QtAcousticAdapter::readWav(m_p->operaAcoustic().rirPath);
+    if (!wav.success()) { *why = QString::fromStdString(wav.message()); return false; }
+    QFile f(path);
+    const QByteArray text = irtext::write(wav.value());
+    if (f.open(QIODevice::WriteOnly) && f.write(text) == text.size() && f.flush()) return true;
+    *why = f.errorString();
+    return false;
+}
+
+void InteropTab::exportRirText()
+{
+    const QString title = I18n::tr("iop_rir_out"), rir = m_p->operaAcoustic().rirPath;
+    if (rir.isEmpty()) { QMessageBox::information(this, title, I18n::tr("iop_rir_out_none")); return; }
+    const QString path = QFileDialog::getSaveFileName(this, title,
+        startDir(*m_p) + QFileInfo(rir).completeBaseName() + QStringLiteral("_ir.txt"), QStringLiteral("Text (*.txt)"));
+    if (path.isEmpty()) return;
+    QString why;
+    if (!saveRirText(path, &why)) QMessageBox::warning(this, title, I18n::tr("iop_ng").arg(why));
 }
 
 void InteropTab::importHead()
@@ -1199,7 +1295,7 @@ void InteropTab::rebuildBridges()
         m_bridges->setItem(r, 1, new QTableWidgetItem(QString::fromUtf8(rows[r].tool)));
         m_bridges->setItem(r, 2, new QTableWidgetItem(QString::fromUtf8(rows[r].what)));
         const BridgeAction act = rows[r].action;
-        const bool go = act == BridgeAction::GoGeometry || act == BridgeAction::GoAcoustic;
+        const bool go = act == BridgeAction::GoGeometry || act == BridgeAction::GoAcoustic || act == BridgeAction::GoSofa;
         const bool other = go || (rows[r].why && qstrncmp(rows[r].why, "iop_why_elsewhere", 17) == 0);
         m_bridges->setItem(r, 3, other ? badgeItem(I18n::tr("iop_sup_other"), "acc")
                                : act != BridgeAction::None ? badgeItem(I18n::tr("iop_sup_ok"), "ok")
@@ -1220,10 +1316,12 @@ void InteropTab::rebuildBridges()
         case BridgeAction::RirImport:    wire("iop_rir_in_tip", &InteropTab::importRir); break;
         case BridgeAction::HeadImport:   wire("srir_h_tip", &InteropTab::importHead); break;
         case BridgeAction::RirExport:    wire("iop_rir_out_tip", &InteropTab::exportRir); break;
+        case BridgeAction::RirText:      wire("iop_txt_out_tip", &InteropTab::exportRirText); break;
         case BridgeAction::RoomExport:   wire("iop_room_out_tip", &InteropTab::exportRoom); break;
         case BridgeAction::PyroomExport: wire("iop_py_out_tip", &InteropTab::exportPyroom); break;
         case BridgeAction::GoGeometry:   open("iop_go_geometry", "geometry"); break;
         case BridgeAction::GoAcoustic:   open("iop_go_acoustic", "acoustic"); break;
+        case BridgeAction::GoSofa:       open("iop_go_sofa", "acoustic"); break;
         case BridgeAction::None:
             // 実処理は未実装 — 無効化して明示する (絶対規則 5)。
             // 理由は行ごとに違うので、指定があればそれを使う

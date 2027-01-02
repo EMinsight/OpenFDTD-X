@@ -30,6 +30,10 @@ public:
     bool setRir(const QString &path, QString *info = nullptr);
     // 今の RIR を 32 bit 浮動小数点の .wav に書く
     bool saveRir(const QString &path, QString *why);
+    // テキストのインパルス応答を .wav に直して、実測 RIR に設定する。rateHz は、標本化周波数が書いていないときに使う。
+    // needsRate = それが要る (何も変えていない)
+    bool setRirText(const QString &text, const QString &wav, double rateHz, QString *info, bool *needsRate = nullptr);
+    bool saveRirText(const QString &path, QString *why);
 
 signals:
     void navigateRequested(const QString &key);   // 左ナビの切り替え
@@ -49,6 +53,7 @@ private slots:
     void importRir();
     void importHead();
     void exportRir();
+    void exportRirText();
     void exportRoom();
     void exportPyroom();
 

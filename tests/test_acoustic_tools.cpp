@@ -8,6 +8,7 @@
 #include "core/RoomMesh.h"
 #include "core/RoomTemplate.h"
 #include "io/AcousticExport.h"
+#include "io/ImpulseText.h"
 #include "io/MeshDiagnostics.h"
 #include "io/MeshImporter.h"
 #include "kernel/AcousticRunner.h"
@@ -332,7 +333,12 @@ void testTab()
     for (int i = 0; i < 5; ++i) QCoreApplication::processEvents();
     live = 0;
     scan();
-    check(live == 4, "tab: four exports are live");
+    check(live == 6, "tab: six exports are live");
+    QString to;
+    const auto hear = QObject::connect(&tab, &InteropTab::navigateRequested, [&to](const QString &key) { to = key; });
+    for (QPushButton *b : tab.findChildren<QPushButton *>()) if (b->toolTip() == I18n::tr("iop_go_sofa")) b->click();
+    QObject::disconnect(hear);
+    check(to == QLatin1String("acoustic"), "tab: the SOFA row leads to the acoustics tab");
     check(tall == 0 && cut == 0, "tab: rows are not stretched and buttons are not cut");
     check(dumb == 0, "tab: every button says what it does or why it cannot");
 
@@ -350,6 +356,62 @@ void testTab()
           "tab: the exported RIR keeps its level, even above 1");
     check(!tab.setRir(d.filePath(QStringLiteral("none.wav")), &info) && p.operaAcoustic().rirPath == in,
           "tab: a bad file changes nothing");
+
+    // テキストへ書いて、読み直す
+    const QString text = d.filePath(QStringLiteral("ir.txt")), wav = d.filePath(QStringLiteral("ir.wav"));
+    check(tab.saveRirText(text, &info) && tab.setRirText(text, wav, 0, &info) && p.operaAcoustic().rirPath == wav, "tab: text export and import");
+    const auto again = QtAcousticAdapter::readWav(wav);
+    check(again.success() && again.value().channels == a.channels && again.value().sampleRateHz == 48000 && info.contains(I18n::tr("iop_txt_ms")),
+          "tab: the text keeps every sample");
+    bool needs = false;
+    touchFile(text, "0\n1\n0.5\n");
+    const QString other = d.filePath(QStringLiteral("one.wav"));
+    check(!tab.setRirText(text, other, 0, &info, &needs) && needs && !QFileInfo::exists(other) && p.operaAcoustic().rirPath == wav,
+          "tab: one column needs a sampling rate, and nothing is written before that");
+    check(tab.setRirText(text, other, 44100, &info) && QtAcousticAdapter::readWav(other).value().sampleRateHz == 44100, "tab: then it is read");
+}
+
+void testImpulseText()
+{
+    using irtext::Error;
+    acoustics::AudioBuffer a;
+    a.sampleRateHz = 44100;                           // 時刻が割り切れない
+    a.channels.assign(2, std::vector<double>(100000));
+    unsigned s = 1;
+    for (auto &c : a.channels) for (double &v : c) { s = s * 1664525u + 1013904223u; v = double(float((s / 2147483648.0 - 1.0) * 1e-3)); }
+    const QByteArray out = irtext::write(a);
+    check(out.startsWith("% ") && out.count('\n') == 100001 && out.split('\n')[1].startsWith("0 "), "text: one comment line, then time in ms");
+    irtext::Result r = irtext::parse(out);
+    for (auto &c : r.ir.channels) for (double &v : c) v = double(float(v));      // WAV と同じ 32 bit で比べる
+    check(r.error == Error::None && r.timed && !r.seconds && r.ir.sampleRateHz == 44100 && r.ir.channels == a.channels, "text: back bit for bit in 32-bit float");
+
+    // REW の「Impulse Response as text」の並び。見出しの値は「数 // 名前」
+    const QByteArray rew = "* Impulse Response data saved by REW V5.20\n* IR is normalised\n\n0.0231 // Peak value before normalisation\n"
+                           "2 // Peak index\n4 // Response length\n2.0833333333333333E-5 // Sample interval (seconds)\n-0.25 // Start time (seconds)\n"
+                           "0 0 4\n* Data start\n";
+    r = irtext::parse(rew + "0.0\n-0.125\n1.0\n5.0E-1\n");
+    check(r.error == Error::None && r.ir.sampleRateHz == 48000 && !r.timed && r.ir.channels == std::vector<std::vector<double>>{ { 0, -0.125, 1, 0.5 } },
+          "text: the layout of REW");
+    const auto same = [&](const QByteArray &t, double fs, bool seconds, const char *what) {
+        r = irtext::parse(t);
+        check(r.error == Error::None && r.ir.sampleRateHz == fs && r.seconds == seconds && r.ir.channels == std::vector<std::vector<double>>{ { 0.5, -1, 0.25 } }, what);
+    };
+    same("0 0.5\n2e-5 -1\n4e-5 0.25\n", 50000, true, "text: time in seconds");
+    same("Time;Value\r\n0,00;0,5\r\n0,02;-1\r\n0,04;0,25\r\n", 50000, false, "text: decimal commas between semicolons");
+    same("0.00,0.5\n0.02,-1\n0.04,0.25", 50000, false, "text: comma-separated, no line end");
+    same("0.00, 0.5\n0.02, -1\n0.04, 0.25\n", 50000, false, "text: a comma and a space");
+    same("\xEF\xBB\xBF% t\n-0.02\t0.5\n0\t-1\n0.02\t0.25\n", 50000, false, "text: a time that starts before zero");
+    const auto bad = [&](const QByteArray &t, Error e, int line, const char *what) {
+        r = irtext::parse(t);
+        check(r.error == e && r.line == line && r.ir.channels.empty(), what);
+    };
+    bad("% a\n0 1\n0.02 1\n0.05 1\n0.06 1\n", Error::Time, 4, "text: uneven time is refused, with the line");
+    bad("0 1\n0.02 x\n", Error::Number, 2, "text: not a number");
+    bad("0 1\n0.02 nan\n", Error::Number, 2, "text: not finite");
+    bad("0 1\n0.02 1 2\n", Error::Columns, 2, "text: a missing column");
+    bad("0 1\n1 1\n2 1\n", Error::Rate, 0, "text: 1 kHz or 1 Hz is not an impulse response");
+    bad("% only words\n", Error::Empty, 0, "text: nothing to read");
+    bad("0\n1\n", Error::NeedRate, 0, "text: a rate is needed");
 }
 } // namespace
 
@@ -367,6 +429,7 @@ int main(int argc, char **argv)
     testFinder();
     testSolverPlace();
     testTab();
+    testImpulseText();
     std::printf("%d failure(s)\n", g_failures);
     return g_failures ? 1 : 0;
 }

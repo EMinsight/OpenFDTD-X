@@ -1,5 +1,6 @@
 // BathymetryIO.cpp
 #include "BathymetryIO.h"
+#include "ArgoCsv.h"
 #include "H5Reader.h"
 
 #include <QDirIterator>
@@ -353,6 +354,13 @@ static bool readNetcdf4(const QString &path, double latMin, double latMax,
     return true;
 }
 
+bool BathymetryIO::readEsriGrid(const QString &path, double latMin, double latMax,
+                                double lonMin, double lonMax, BathyGrid &out,
+                                QString *err)
+{
+    return readEsriAscii(path, latMin, latMax, lonMin, lonMax, out, err);
+}
+
 bool BathymetryIO::readBty(const QString &path, QVector<BathyPoint> &out,
                            QString *err)
 {
@@ -407,6 +415,7 @@ QStringList BathymetryIO::findGrids(const QString &dir)
     while (it.hasNext()) {
         it.next();
         if (!isSupported(it.filePath())) continue;
+        if (argocsv::looksLikeArgo(it.filePath())) continue;   // 同じ .csv でも水温・塩分の実測
         if (QFileInfo(it.filePath()).suffix().toLower() == QLatin1String("bty"))
             continue;   // 断面そのもの — グリッドではない
         found.push_back({ it.fileInfo().size(), it.filePath() });

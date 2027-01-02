@@ -1,6 +1,7 @@
 // test_spatial_rir_panel.cpp — 鏡像法の RIR の欄と、音源モデリングタブのレンダリングを動かす。
 #include "I18n.h"
 #include "acoustics/core/AirAbsorption.h"
+#include "acoustics/core/HeadMicrophone.h"
 #include "acoustics/qt/QtAcousticAdapter.h"
 #include "core/Project.h"
 #include "core/RoomAcoustics.h"
@@ -30,6 +31,7 @@
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 
 using namespace ofd;
@@ -323,6 +325,48 @@ int main(int argc, char **argv)
     const QString data = QStringLiteral(OFDX_TEST_DATA "/sofa/");
     if (H5Reader::available()) {
         q = withHead(data + "plain.sofa");
+        {
+            // ダミーヘッドのマイクの平坦化は、球ではなく、選んだファイルの頭から作る
+            QTemporaryDir d;
+            acoustics::AudioBuffer click, got[2];
+            click.sampleRateHz = 48000;
+            click.channels.assign(1, std::vector<double>(2000, 0.0));
+            click.channels[0][0] = 0.5;
+            AuralRenderJob job;
+            job.dryPath = d.filePath("click.wav");
+            check(QtAcousticAdapter::writeWav(job.dryPath, click, acoustics::WavSampleFormat::Float32).success()
+                      && prepareSpatialRir(p, &job.spatial, true) == SpatialRirStatus::Ok, "a click for the chosen head");
+            job.format = acoustics::WavSampleFormat::Float32;
+            job.mic.noise_dBA = 0;
+            bool done = true, used = false;
+            std::shared_ptr<const acoustics::MeasuredHead> chosenHead;
+            for (int i = 0; i < 2; ++i) {
+                job.mic.on = i == 1;
+                job.outPath = d.filePath(QString::number(i) + ".wav");
+                const AuralRenderResult r = renderAural(job);
+                const auto w = QtAcousticAdapter::readWav(job.outPath);
+                done = done && r.ok && w.success();
+                if (w.success()) got[i] = w.value();
+                chosenHead = r.rir.job.config.measured;
+                used = r.microphone;
+            }
+            check(done && used && chosenHead, "the microphones work with a measured head");
+            const auto fir = acoustics::diffuseFieldEqualizer(acoustics::SphericalHead(), chosenHead, 48000), ball = acoustics::diffuseFieldEqualizer(acoustics::SphericalHead(), nullptr, 48000);
+            const auto at = [](const std::vector<double> &x, double f) {
+                std::complex<double> s;
+                for (std::size_t k = 0; k < x.size(); ++k) s += x[k] * std::polar(1.0, -2 * 3.14159265358979323846 * f / 48000 * double(k));
+                return s;
+            };
+            double worst = 0, other = 0;
+            for (double f = 200; done && fir.success() && f < 14000; f *= 1.4)
+                for (int e = 0; e < 2; ++e) {
+                    const std::complex<double> g = at(got[1].channels[std::size_t(e)], f) / at(got[0].channels[std::size_t(e)], f);
+                    worst = std::max(worst, std::abs(g / at(fir.value(), f) - 1.0));
+                    other = std::max(other, std::abs(g / at(ball.value(), f) - 1.0));
+                }
+            std::printf("microphones with the chosen head: %.1e from its filter, %.1e from that of a sphere\n", worst, other);
+            check(done && worst < 1e-3 && other > 0.05, "and are equalised for that head");
+        }
         // 音源は正面から見て左。c = 向きの y 成分で、左右の差は 24c サンプル、比は (1 + c/2) / (1 − c/2)。
         // パルスの幅は 1.5 サンプルなので、頂点が標本の間に来ると最大の標本は 5 % まで低い
         const double dx = p.feeds()[0].x - p.probes()[0].x, dy = p.feeds()[0].y - p.probes()[0].y, dz = p.feeds()[0].z - p.probes()[0].z;
@@ -346,6 +390,146 @@ int main(int argc, char **argv)
     } else {
         problem(data + "plain.sofa", 1, "a build without HDF5 says so on the screen");
     }
+    // ── 室の応答を SOFA に書く ──
+    {
+        const AcousticOpts::ImageSource keep = a.imageSource;
+        const bool many = a.multiSource;
+        const QVector<Feed> feeds = p.feeds();
+        const QVector<Probe> probes = p.probes();
+        const auto drives = a.feedDrives;
+        const AcousticOpts::GaParams ga = a.ga;
+        auto *button = panel->findChild<QPushButton *>("spatialSofa");
+        a.imageSource.hrtf.clear();
+        a.imageSource.faceSource = false;
+        a.imageSource.facing_deg = 30;
+        a.imageSource.duration_s = 0.2;
+        a.multiSource = true;
+        Feed second = feeds[0];
+        second.x = 0.5 * (p.mesh(0).min() + p.mesh(0).max()) + 0.3;
+        p.feeds() = { feeds[0], second };
+        Probe other = probes[0];
+        other.z += 0.2;
+        other.x += 0.1;
+        p.probes() = { probes[0], other };
+        AcousticOpts::FeedDrive plain, aimed;
+        aimed.gain = 0.5;
+        aimed.directivity = 0.5;
+        aimed.hasAim = true;
+        aimed.aim[0] = 0; aimed.aim[1] = 3; aimed.aim[2] = 4;
+        a.feedDrives = { plain, aimed };
+        const auto write = [&](acoustics::SpatialFormat f, const QString &file) {
+            a.imageSource.format = int(f);
+            p.touch();
+            panel->exportSofa(file);
+            QElapsedTimer t;
+            t.start();
+            while (panel->exporting() && t.elapsed() < 60000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        };
+        const QString file = dir.filePath(QString::fromUtf8("out.sofa"));
+        const auto get = [&](const char *name, QVector<qlonglong> want) {
+            QVector<double> v;
+            QVector<qlonglong> dims;
+            check(H5Reader::readAll(file, QLatin1Char('/') + QLatin1String(name), v, dims) && dims == want, name);
+            return v;
+        };
+        if (H5Reader::available()) {
+            const double d30 = qDegreesToRadians(30.0);
+            for (acoustics::SpatialFormat f : { acoustics::SpatialFormat::Ambisonics1, acoustics::SpatialFormat::Binaural, acoustics::SpatialFormat::Mono }) {
+                write(f, file);
+                const int r = f == acoustics::SpatialFormat::Mono ? 1 : f == acoustics::SpatialFormat::Binaural ? 2 : 4;
+                check(status->text().contains(I18n::tr("srir_sofa_done").section("%1", 0, 0)) && QFile::exists(file) && !QFile::exists(file + ".part"), "a SOFA file is written");
+                QVector<qlonglong> dims;
+                QVector<double> ir;
+                check(H5Reader::readAll(file, "/Data.IR", ir, dims) && dims.size() == 3 && dims[0] == 4 && dims[1] == r, "four pairs, and the channels");
+                const int n = dims.size() == 3 ? int(dims[2]) : 0;
+                const QVector<double> at = get("ListenerPosition", { 4, 3 }), from = get("SourcePosition", { 4, 3 }), view = get("ListenerView", { 4, 3 }),
+                                      aim = get("SourceView", { 4, 3 }), up = get("SourceUp", { 4, 3 }), ear = get("ReceiverPosition", { r, 3, 1 }),
+                                      low = get("RoomCornerA", { 1, 3 }), high = get("RoomCornerB", { 1, 3 }), rate = get("Data.SamplingRate", { 1 });
+                QString kind;
+                H5Reader::readStringAttribute(file, "/ReceiverPosition", "Type", &kind);
+                check(kind == (r == 4 ? "spherical harmonics" : "spherical"), "what the channels are");
+                if (r == 2 && ear.size() == 6) check(near(ear[0], 100, 1e-9) && near(ear[3], -100, 1e-9) && near(ear[2], 0.0875, 1e-9), "the left ear comes first");
+                bool places = at.size() == 12 && from.size() == 12 && view.size() == 12 && aim.size() == 12 && up.size() == 12 && low.size() == 3 && high.size() == 3;
+                for (int i = 0; places && i < 4; ++i) {
+                    const Feed &s = p.feeds()[i / 2];
+                    const Probe &q = p.probes()[i % 2];
+                    const double want[5][3] = { { q.x, q.y, q.z }, { s.x, s.y, s.z }, { std::cos(d30), std::sin(d30), 0 },
+                                                { i < 2 ? 1.0 : 0.0, i < 2 ? 0.0 : 0.6, i < 2 ? 0.0 : 0.8 }, { 0, i < 2 ? 0.0 : -0.8, i < 2 ? 1.0 : 0.6 } };
+                    for (int k = 0; k < 3; ++k)
+                        places = places && near(at[3 * i + k], want[0][k], 1e-9) && near(from[3 * i + k], want[1][k], 1e-9) && near(view[3 * i + k], want[2][k], 1e-9)
+                                 && near(aim[3 * i + k], want[3][k], 1e-9) && near(up[3 * i + k], want[4][k], 1e-9)
+                                 && near(low[k], p.mesh(k).min(), 1e-9) && near(high[k], p.mesh(k).max(), 1e-9);
+                }
+                check(places, "positions and directions, in the coordinates of the project");
+                // 音源が 1 つなら、散乱した音も含めて画面の「RIR を計算」と同じ
+                a.multiSource = false;
+                p.touch();
+                calculate();
+                const SpatialRirResult *one = panel->result();
+                double apart = one && !ir.isEmpty() && int(one->rir.rir.channelCount()) == r ? 0.0 : 1.0;
+                for (int c = 0; c < r && apart < 1.0; ++c) for (int k = 0; k < n; ++k)
+                    apart = std::max(apart, std::fabs(ir[c * n + k] - one->rir.rir.channels[std::size_t(c)][std::size_t(k)]));
+                check(apart == 0.0, "one source is the same as on the screen");
+                a.multiSource = true;
+                // 散乱が無ければ、音源を足すと画面の和と同じ (散乱した音は、音源の数で乱数の並びが変わる)
+                a.ga.scattering = 0.0;
+                write(f, file);
+                check(H5Reader::readAll(file, "/Data.IR", ir, dims) && dims.size() == 3 && int(dims[2]) == n, "again without scattering");
+                double worst = ir.isEmpty() ? 1.0 : 0.0, peak = 0.0;
+                for (int i = 0; i < 2 && worst < 1.0; ++i) {
+                    a.imageSource.probe = i;
+                    p.touch();
+                    calculate();
+                    const SpatialRirResult *sum = panel->result();
+                    if (!sum || int(sum->rir.rir.channelCount()) != r) { worst = 1.0; break; }
+                    for (int c = 0; c < r; ++c) for (int k = 0; k < n; ++k) {
+                        const std::vector<double> &x = sum->rir.rir.channels[std::size_t(c)];
+                        const double want = k < int(x.size()) ? x[std::size_t(k)] : 0.0;
+                        worst = std::max(worst, std::fabs(ir[(i * r + c) * n + k] + ir[((2 + i) * r + c) * n + k] - want));
+                        peak = std::max(peak, std::fabs(want));
+                    }
+                }
+                a.imageSource.probe = 0;
+                a.ga = ga;
+                std::printf("SOFA out: %d ch, sum of sources differs by %.1e of %.3f\n", r, worst, peak);
+                check(peak > 0.0 && worst < 1e-6 * peak, "the sources add up to the RIR on the screen");
+                // 目で確かめる・ほかの道具で読むために、残す場所を指定できる
+                const QString to = qEnvironmentVariable("OFDX_KEEP_SOFA");
+                if (!to.isEmpty()) QFile::copy(file, to + QStringLiteral("/out%1.sofa").arg(r));
+            }
+            SofaHead head;
+            check(readSofaHead(file, &head) == SofaProblem::NotHeadResponse, "a room response is not taken for a head");
+            const QByteArray before = [&] { QFile f(file); f.open(QIODevice::ReadOnly); return f.readAll(); }();
+            write(acoustics::SpatialFormat::Mono, dir.filePath("nowhere/x.sofa"));
+            check(status->text() == I18n::tr("srir_e_write").arg(dir.filePath("nowhere/x.sofa")), "a folder that does not exist");
+            p.probes()[1].x = 1e3;
+            write(acoustics::SpatialFormat::Mono, file);
+            check(status->text() == I18n::tr("srir_e_rcvout").arg(2), "a receiver outside the room, by its number");
+            p.probes()[1] = probes[0];
+            p.touch();
+            panel->exportSofa(file);
+            check(panel->exporting() && button->isEnabled() && button->text() == I18n::tr("srir_stop"), "it can be stopped");
+            panel->exportSofa(QString());
+            check(!panel->exporting() && status->text() == I18n::tr("srir_e_cancel"), "and stops");
+            QFile f(file);
+            f.open(QIODevice::ReadOnly);
+            check(f.readAll() == before, "the file from before is left alone");
+        } else {
+            p.touch();
+            check(!button->isEnabled() && button->toolTip() == I18n::tr("srir_sofa_nohdf5"), "a build without HDF5 says so on the button");
+        }
+        a.imageSource.format = int(acoustics::SpatialFormat::Surround51);
+        p.touch();
+        check(!button->isEnabled(), "loudspeaker signals are not written as SOFA");
+        if (H5Reader::available()) check(button->toolTip() == I18n::tr("srir_sofa_speakers"), "and the button says why");
+        p.feeds() = feeds;
+        p.probes() = probes;
+        a.feedDrives = drives;
+        a.multiSource = many;
+        a.imageSource = keep;
+        p.touch();
+    }
+
     const QString chosen = a.imageSource.hrtf;
     panel->findChild<QSpinBox *>("spatialOrder")->setValue(5);
     check(!chosen.isEmpty() && a.imageSource.maxOrder == 5 && a.imageSource.hrtf == chosen, "the other controls keep the chosen head");

@@ -12,6 +12,7 @@
 #include "TabHelpers.h"
 
 #include "../core/RoomAcoustics.h"
+#include "../acoustics/core/FacadeNoise.h"
 #include "../acoustics/core/SoundInsulation.h"
 #include "../acoustics/core/SpeechPrivacy.h"
 #include "../io/DxfOutline.h"
@@ -202,20 +203,34 @@ const bool s_i18n = [] {
               "Resilient channel mounting");
     I18n::reg("sp_det_seal", "気密処理 (シーリング・隙間ゼロ)",
               "Airtight sealing (zero gaps)");
-    I18n::reg("sp_det_seal_note", "隙間 1% で R が 10 dB 悪化",
-              "a 1% gap degrades R by 10 dB");
+    I18n::reg("sp_det_seal_note", "隙間が壁の面積の 1 % あると、R は 20 dB で頭打ち",
+              "a gap of 1% of the wall area limits R to 20 dB");
+    I18n::reg("sp_det_gap", "隙間の面積 (気密処理なしのとき)", "Area of the gaps (without sealing)");
+    I18n::reg("sp_det_door", "扉の面積 (0 = 扉なし)", "Door area (0 = no door)");
+    I18n::reg("sp_det_door_mass", "扉の面密度", "Surface mass of the door");
+    I18n::reg("sp_weak_need_gap", "R(f) 未計算 — 隙間の面積を 0 以上の数で入れてください。",
+              "R(f) not computed — enter the gap area as a number of 0 or more.");
+    I18n::reg("sp_weak_need_door", "R(f) 未計算 — 扉の面積 (0 以上) と、扉があるときは面密度を入れてください。",
+              "R(f) not computed — enter the door area (0 or more) and, with a door, its surface mass.");
+    I18n::reg("sp_weak_need_area", "R(f) 未計算 — 扉と隙間があるときは、それより大きい壁の面積が要ります。",
+              "R(f) not computed — with a door or gaps, the wall area must be given and be larger than both together.");
+    I18n::reg("sp_weak_fmt", "扉 %1 m² と隙間 %2 cm² を含めた値です。壁だけなら Rw = %3 dB (図の破線)。",
+              "Includes a door of %1 m² and gaps of %2 cm². The wall alone gives Rw = %3 dB (dashed line).");
     I18n::reg("sp_det_outlet", "コンセント・開口部の遮音処理",
               "Treat outlets and openings");
     I18n::reg("sp_det_frame", "柱・梁(剛接合)", "Columns/beams (rigid joint)");
     I18n::reg("sp_det_yes", "あり", "Present");
     I18n::reg("sp_det_frame_note", "側路伝搬の主因", "main cause of flanking");
     I18n::reg("sp_det_wired_note",
-              "R(f) の計算に反映されるのは「二重壁構造」のみです "
-              "(OFF = 空隙をまたぐ構造的結合ありとみなし、全層を合計面密度の"
-              "単一壁として扱う)。他の項目は計算に反映されません。",
-              "Only \"Double-leaf\" feeds the R(f) calculation (OFF = rigid "
+              "R(f) の計算に反映されるのは「二重壁構造」(OFF = 空隙をまたぐ構造的結合ありとみなし、全層を合計面密度の"
+              "単一壁として扱う)、「気密処理」と隙間、扉です。扉と隙間は壁の面積の一部とし、面積で重み付けして"
+              "合成します。隙間は音がそのまま通る (τ = 1) とし、扉は面密度だけで決まる質量則です (扉の周りのすき間は"
+              "隙間の面積に入れてください)。他の項目は計算に反映されません。",
+              "The R(f) calculation uses \"Double-leaf\" (OFF = rigid "
               "ties across the cavity, so the whole stack is treated as one "
-              "leaf of the combined surface mass). The other items are not "
+              "leaf of the combined surface mass), the sealing with its gaps, and the door. Door and gaps are part of the "
+              "wall area and are combined with it by area. Gaps let all sound through (τ = 1); the door follows the mass law "
+              "for its surface mass (put the clearance around it into the gap area). The other items are not "
               "used in the calculation.");
     I18n::reg("sp_tl_section", "音響透過損失 R(f)",
               "Sound transmission loss R(f)");
@@ -301,7 +316,22 @@ const bool s_i18n = [] {
     I18n::reg("sp_ext_custom", "カスタム スペクトル", "Custom spectrum");
     I18n::reg("sp_ext_level", "ファサード入射レベル Lp1",
               "Incident level at the facade Lp1");
-    I18n::reg("sp_ext_level_u", "dB(A) (壁面入射)", "dB(A) (at the facade)");
+    I18n::reg("sp_ext_level_u", "dB(A)", "dB(A)");
+    I18n::reg("sp_ext_ref", "レベルの基準", "Level refers to");
+    I18n::reg("sp_ext_ref_wall", "壁の前 (壁の反射を含む)", "In front of the facade (reflection included)");
+    I18n::reg("sp_ext_ref_free", "建物が無いときの値 (+3 dB)", "Without the building (+3 dB)");
+    I18n::reg("sp_ext_ref_hint",
+              "騒音の予測値や騒音地図は、ふつう建物が無いときの値です。壁の前では反射で約 3 dB 大きくなります。",
+              "Predicted levels and noise maps usually leave the building out. In front of the facade the reflection adds about 3 dB.");
+    I18n::reg("sp_ext_take", "屋外騒音タブの受音点の値を入れる", "Take the receiver level of the outdoor noise tab");
+    I18n::reg("sp_ext_take_none", "屋外騒音タブで、受音点の騒音がまだ計算できていません。",
+              "The outdoor noise tab has no receiver level yet.");
+    I18n::reg("sp_ext_took", "受音点 (距離 %1 m、高さ %2 m) の %3 dB(A) を入れました。", "Took %3 dB(A) at the receiver (distance %1 m, height %2 m).");
+    I18n::reg("sp_ext_took_bands", "騒音のスペクトルも入れ、周波数ごとに計算しています (125 Hz〜4 kHz の分)。",
+              "The spectrum was taken as well and the calculation is per band (125 Hz to 4 kHz).");
+    I18n::reg("sp_ext_took_level", "スペクトルは、屋外騒音タブで「オクターブ帯域ごとに計算」していないので入っていません。",
+              "No spectrum was taken because the outdoor noise tab does not calculate per octave band.");
+    I18n::reg("sp_ext_took_once", "あとで屋外騒音タブを変えたら、もう一度押してください。", "Press again after changing the outdoor noise tab.");
     I18n::reg("sp_ext_adapt", "スペクトル適応項", "Spectrum adaptation term");
     I18n::reg("sp_ext_adapt_u", "dB (Rw に加算)", "dB (added to Rw)");
     I18n::reg("sp_ext_adapt_ctr",
@@ -324,6 +354,40 @@ const bool s_i18n = [] {
               "The incidence angle and the \"diffuse incidence\" checkbox are "
               "not used — Rw is defined for diffuse-field incidence, which is "
               "always assumed here.");
+    I18n::reg("sp_fn_section", "周波数ごとの計算", "Per-band calculation");
+    I18n::reg("sp_fn_on", "周波数ごとに計算する (100 Hz〜5 kHz)", "Calculate per frequency band (100 Hz to 5 kHz)");
+    I18n::reg("sp_fn_hint",
+              "騒音のスペクトルと、壁・窓の帯域ごとの R から室内の騒音を求めます。適応項は自動で決まるので入力しません。"
+              "騒音の形は、道路交通が ISO 717-1 の No.2 (市街地の道路)、鉄道・航空機・建設機械が No.1、カスタムは下の欄です。",
+              "The indoor noise follows from the noise spectrum and R of the wall and the glazing in each band; the adaptation term "
+              "comes out of it and is not entered. Road traffic uses spectrum No. 2 of ISO 717-1 (urban road), railway, aircraft and "
+              "construction No. 1, and the custom spectrum the field below.");
+    I18n::reg("sp_fn_noise", "騒音のスペクトル", "Noise spectrum");
+    I18n::reg("sp_fn_noise_u", "dB (A 特性なし。形だけを使います)", "dB (unweighted; only the shape counts)");
+    I18n::reg("sp_fn_win", "窓の R (製品の値)", "Glazing R (product data)");
+    I18n::reg("sp_fn_win_u", "dB (空欄なら窓種別から推定)", "dB (empty: estimated from the glazing type)");
+    I18n::reg("sp_fn_six", "125, 250, 500, 1k, 2k, 4k Hz の 6 つの値をカンマで区切ります。",
+              "Six values for 125, 250, 500, 1k, 2k and 4k Hz, separated by commas.");
+    I18n::reg("sp_fn_need_noise", "騒音のスペクトルに 6 つの値を入れてください。", "Enter six values for the noise spectrum.");
+    I18n::reg("sp_fn_need_win", "窓の R は、6 つの値 (0 以上) を入れるか空欄にしてください。",
+              "Enter six values (0 or more) for the glazing R, or leave it empty.");
+    I18n::reg("sp_fn_ax", "帯域レベル [dB(A)]", "Band level [dB(A)]");
+    I18n::reg("sp_fn_out", "壁面", "Facade");
+    I18n::reg("sp_fn_in", "室内", "Indoor");
+    I18n::reg("sp_fn_result",
+              "この騒音に対する複合 R = %1 dB (壁 %2 m² / 窓 %3 m² / 開口 %4 m²)、A = %5 m²\n"
+              "室内に届く音の内訳: 壁 %6 % / 窓 %7 % / 開口 %8 %。室内でいちばん大きい帯域は %9 Hz です。",
+              "Composite R for this noise = %1 dB (wall %2 m² / glazing %3 m² / opening %4 m²), A = %5 m²\n"
+              "Sound reaching the room: wall %6 % / glazing %7 % / opening %8 %. The loudest band indoors is %9 Hz.");
+    I18n::reg("sp_fn_note",
+              "壁の R は ISO 717-1 の基準曲線の形、窓の R は質量則とコインシデンスの計算の形を、それぞれの Rw に高さをそろえて使います。"
+              "複層ガラスの計算は低い音の遮音を小さめに見るので、製品の帯域別の値があれば入れてください。"
+              "100 Hz より低い音、側路伝搬、音の入射角は含みません。室内の残響時間は全帯域で同じとします。",
+              "The wall takes the shape of the ISO 717-1 reference curve, the glazing that of the mass law with coincidence, each moved to "
+              "its Rw. For insulating glass the calculation underrates the low frequencies, so enter product data per band if you have "
+              "them. Sound below 100 Hz, flanking and the incidence angle are not included. The reverberation time is the same in all bands.");
+    I18n::reg("sp_drop_facade", "外壁・窓: 壁面に当たる音と室内の音との差 (受音室の残響時間 %1 秒)",
+              "Facade: difference between the sound at the facade and in the room (reverberation time %1 s)");
     I18n::reg("sp_facade_section", "ファサード構成", "Facade build-up");
     I18n::reg("sp_fac_wall_area", "壁面積", "Wall area");
     I18n::reg("sp_fac_win_area", "窓面積", "Window area");
@@ -690,9 +754,9 @@ const bool s_i18n = [] {
               "Mean level in the talker's room %1 dB(A) (%2 at 1 m). S/N behind the wall (background %3 dB(A), "
               "listening room RT60 = %4 s): %5");
     I18n::reg("sp_speech_wall_note",
-              "壁だけを通る音の計算です。扉の隙間・天井裏・側路から漏れると、実際の STI はこれより高くなります。暗騒音は、"
+              "「間仕切壁」に入れた壁・扉・隙間を通る音の計算です。天井裏や側路から漏れると、実際の STI はこれより高くなります。暗騒音は、"
               "話し声と同じ帯域分布と仮定しています。8 kHz の壁の値は 5 kHz のものを使います。",
-              "Only the sound through the wall is counted: leakage around doors, above the ceiling or by flanking makes the real STI "
+              "Only the sound through the wall, door and gaps of the Partition page is counted: leakage above the ceiling or by flanking makes the real STI "
               "higher. The background noise is assumed to have the same band distribution as speech. At 8 kHz the 5 kHz value of the "
               "wall is used.");
     I18n::reg("sp_speech_level", "話者の音圧レベル @1m",
@@ -757,9 +821,9 @@ const bool s_i18n = [] {
               "values as the plot) as CSV. Partition gives R(f), machinery "
               "enclosure gives IL(f).");
     I18n::reg("sp_exp_csv_none",
-              "このシナリオには帯域スペクトルがありません。R(f) は「間仕切壁」、"
+              "このシナリオには帯域スペクトルがありません。R(f) は「間仕切壁」と「外壁・窓」(周波数ごとの計算)、"
               "IL(f) は「設備機器囲い」で計算されます。",
-              "This scenario has no band spectrum. R(f) comes from “Partition” "
+              "This scenario has no band spectrum. R(f) comes from “Partition” and “Facade” (per band) "
               "and IL(f) from “Machinery enclosure”.");
     I18n::reg("sp_exp_csv_empty",
               "まだ計算されていません。入力を埋めて曲線が出てから書き出して"
@@ -932,6 +996,18 @@ int parseNumbers(const QString &text, double *out, int n)
     while (mi.hasNext() && found < n)
         out[found++] = mi.next().captured().toDouble();
     return found;
+}
+
+// 区切られた数値の列 (負の数も可)。数値でないものが混ざれば空
+std::vector<double> parseList(const QString &text)
+{
+    std::vector<double> out;
+    for (const QString &s : text.split(QRegularExpression(QStringLiteral("[,;\\s、]+")), Qt::SkipEmptyParts)) {
+        bool ok = false;
+        out.push_back(s.toDouble(&ok));
+        if (!ok || !std::isfinite(out.back())) return {};
+    }
+    return out;
 }
 
 // 「L × W × H」形式から体積を返す (3 数値が揃わなければ 0)
@@ -1333,7 +1409,7 @@ void SoundproofTab::showScenario(int id)
 void SoundproofTab::exportSpectrumCsv()
 {
     const int page = m_stack ? m_stack->currentIndex() : -1;
-    const bool hasSpectrum = (page == 0 || page == 5);   // 間仕切壁 / 機器囲い
+    const bool hasSpectrum = (page == 0 || page == 1 || page == 5);   // 間仕切壁 / 外壁・窓 / 機器囲い
     if (!hasSpectrum) {
         // どのシナリオなら出せるのかまで書く (押せない理由を残さない)
         QMessageBox::information(this, I18n::tr("sp_exp_csv_title"),
@@ -1538,6 +1614,16 @@ QWidget *SoundproofTab::buildPartitionPage()
     hSeal->addWidget(new QLabel(I18n::tr("sp_det_seal_note"), sd));
     hSeal->addStretch(1);
     sd->vbox()->addLayout(hSeal);
+    auto *gapEdit = numEdit("0", sd);
+    gapEdit->setObjectName("wallGap");
+    sealChk->setObjectName("wallSeal");
+    sd->form()->addRow(I18n::tr("sp_det_gap"), unitRow(gapEdit, "cm²", sd));
+    auto *doorEdit = numEdit("0", sd);
+    doorEdit->setObjectName("wallDoor");
+    sd->form()->addRow(I18n::tr("sp_det_door"), unitRow(doorEdit, "m²", sd));
+    auto *doorMassEdit = numEdit("", sd);
+    doorMassEdit->setObjectName("wallDoorMass");
+    sd->form()->addRow(I18n::tr("sp_det_door_mass"), unitRow(doorMassEdit, "kg/m²", sd));
     auto *outletChk = makeCheck(I18n::tr("sp_det_outlet"), false, sd);
     sd->vbox()->addWidget(outletChk);
     auto *hFrame = new QHBoxLayout();
@@ -1546,7 +1632,7 @@ QWidget *SoundproofTab::buildPartitionPage()
     hFrame->addWidget(new QLabel(I18n::tr("sp_det_frame_note"), sd));
     hFrame->addStretch(1);
     sd->form()->addRow(I18n::tr("sp_det_frame"), hFrame);
-    // 計算に効くのは「二重壁構造」だけ — その旨を明示する (絶対規則 5)
+    // 計算に効く項目と効かない項目を明示する (絶対規則 5)
     sd->vbox()->addWidget(makeHint(I18n::tr("sp_det_wired_note"), sd));
     v->addWidget(sd);
 
@@ -1559,6 +1645,7 @@ QWidget *SoundproofTab::buildPartitionPage()
     plot->setMinimumHeight(120);
     st->vbox()->addWidget(plot);
     auto *modelLbl = makeHint(QString(), st);
+    modelLbl->setObjectName("wallModel");
     st->vbox()->addWidget(modelLbl);
     auto *warnLbl = makeHint(QString(), st);
     warnLbl->setStyleSheet(QString("color:%1;").arg(kWarn));
@@ -1571,6 +1658,7 @@ QWidget *SoundproofTab::buildPartitionPage()
     auto *hBadge = new QHBoxLayout();
     auto *rwBadge = makeBadge(QString(), kAcc, sg, true);
     auto *stcBadge = makeBadge(QString(), kAcc, sg, true);
+    rwBadge->setObjectName("wallRw");
     hBadge->addWidget(rwBadge);
     hBadge->addWidget(stcBadge);
     hBadge->addStretch(1);
@@ -1606,7 +1694,8 @@ QWidget *SoundproofTab::buildPartitionPage()
 
     // ── 再計算 (層構成 → R(f) → Rw/STC/C/Ctr/DnT,w) ──────────────────────
     auto rate = [this, t, doubleChk, plot, modelLbl, warnLbl, rwBadge, stcBadge,
-                      rt, srcEdit, srcVol, rcvEdit, rcvVol, areaEdit]() {
+                      rt, srcEdit, srcVol, rcvEdit, rcvVol, areaEdit, sealChk, gapEdit, doorEdit, doorMassEdit]() {
+        gapEdit->setEnabled(!sealChk->isChecked());
         // 室容積 (寸法テキストの先頭 3 数値を L×W×H [m] とみなす)
         const double vSrc = parseVolume(srcEdit->text());
         const double vRcv = parseVolume(rcvEdit->text());
@@ -1619,14 +1708,14 @@ QWidget *SoundproofTab::buildPartitionPage()
                                  : QString("—"));
 
         const std::vector<ins::Layer> layers = layersFromTable(t);
-        const ins::TlResult tl =
+        ins::TlResult tl =
             ins::transmissionLoss(layers, doubleChk->isChecked());
 
-        auto clearAll = [&]() {
+        auto clearAll = [&](const char *why = "sp_tl_none") {
             plot->setSeries({});
             m_spectra[0] = io::BandSpectrum();
             m_drops[0] = SoundDrop();
-            modelLbl->setText(I18n::tr("sp_tl_none"));
+            modelLbl->setText(I18n::tr(why));
             warnLbl->clear();
             rwBadge->setText("Rw = —");
             stcBadge->setText("STC —");
@@ -1634,6 +1723,31 @@ QWidget *SoundproofTab::buildPartitionPage()
                 if (auto *it = rt->item(i, 1)) it->setText("—");
         };
         if (!tl.valid) { clearAll(); return; }
+
+        // 扉と隙間 (壁の面積の一部)。足りない入力は、無いことにせず未計算にする
+        bool okGap = true, okDoor = false, okMass = false, okWall = false;
+        const double gap = sealChk->isChecked() ? 0.0 : gapEdit->text().toDouble(&okGap) * 1e-4;
+        const double door = doorEdit->text().toDouble(&okDoor);
+        const double doorMass = doorMassEdit->text().toDouble(&okMass);
+        const double wallArea = areaEdit->text().toDouble(&okWall);
+        if (!okGap || !(gap >= 0.0)) { clearAll("sp_weak_need_gap"); return; }
+        if (!okDoor || !(door >= 0.0) || (door > 0.0 && !(okMass && doorMass > 0.0))) { clearAll("sp_weak_need_door"); return; }
+        const bool weak = gap > 0.0 || door > 0.0;
+        if (weak && !(okWall && wallArea > gap + door)) { clearAll("sp_weak_need_area"); return; }
+        MiniSeries bare;                                   // 壁だけの曲線
+        QString weakText;
+        if (weak) {
+            bare.color = QColor("#888888");
+            bare.dashed = true;
+            weakText = QLatin1Char('\n') + I18n::tr("sp_weak_fmt").arg(door).arg(gap * 1e4)
+                                               .arg(ins::weightedReduction(tl.R).value);
+            for (int i = 0; i < ins::kNumBands; ++i) {
+                bare.pts.push_back({ std::log10(ins::kThirdOctaveHz[i]), tl.R[i] });
+                const double areas[3] = { wallArea - gap - door, door, gap };
+                const double R[3] = { tl.R[i], ins::fieldIncidenceMassLaw(ins::kThirdOctaveHz[i], doorMass), 0.0 };
+                tl.R[i] = ins::compositeReduction(areas, R, 3);
+            }
+        }
 
         MiniSeries s;
         s.color = QColor(kAccAcoustic);
@@ -1646,7 +1760,8 @@ QWidget *SoundproofTab::buildPartitionPage()
             spec.freqHz.push_back(ins::kThirdOctaveHz[i]);
             spec.value.push_back(tl.R[i]);
         }
-        plot->setSeries({ s });
+        if (weak) plot->setSeries({ bare, s });
+        else plot->setSeries({ s });
         m_spectra[0] = spec;
 
         if (tl.model == ins::ModelDoubleLeaf) {
@@ -1666,6 +1781,7 @@ QWidget *SoundproofTab::buildPartitionPage()
                                QString::number(tl.lossFactor500, 'f', 3))
                     : I18n::tr("sp_tl_fc_none"));
         }
+        if (weak) modelLbl->setText(modelLbl->text() + weakText);
         QStringList warn;
         if (tl.model == ins::ModelDoubleLeaf) {
             warn << I18n::tr("sp_tl_scope_double");
@@ -1749,9 +1865,9 @@ QWidget *SoundproofTab::buildPartitionPage()
                 rwRefLabel->setText(I18n::tr("sp_rw_ref_none"));
                 recompute();
             });
-    connect(doubleChk, &QCheckBox::toggled, this,
-            [recompute](bool) { recompute(); });
-    for (QLineEdit *e : { srcEdit, rcvEdit, areaEdit })
+    for (QCheckBox *c : { doubleChk, sealChk })
+        connect(c, &QCheckBox::toggled, this, [recompute](bool) { recompute(); });
+    for (QLineEdit *e : { srcEdit, rcvEdit, areaEdit, gapEdit, doorEdit, doorMassEdit })
         connect(e, &QLineEdit::textChanged, this,
                 [recompute](const QString &) { recompute(); });
     recompute();
@@ -1817,6 +1933,9 @@ QWidget *SoundproofTab::buildPartitionPage()
     m_saved->add("partition.damping_layer", dampChk);
     m_saved->add("partition.resilient_channel", resilChk);
     m_saved->add("partition.perimeter_seal", sealChk);
+    m_saved->add("partition.gap_area_cm2", gapEdit);
+    m_saved->add("partition.door_area_m2", doorEdit);
+    m_saved->add("partition.door_mass_kg_m2", doorMassEdit);
     m_saved->add("partition.outlets", outletChk);
     m_saved->add("partition.frame", frameChk);
 
@@ -1841,6 +1960,20 @@ QWidget *SoundproofTab::buildFacadePage()
     auto *lpEdit = numEdit("75", se);
     se->form()->addRow(I18n::tr("sp_ext_level"),
                        unitRow(lpEdit, I18n::tr("sp_ext_level_u"), se));
+    auto *refSel = new QComboBox(se);
+    refSel->addItems({ I18n::tr("sp_ext_ref_wall"), I18n::tr("sp_ext_ref_free") });
+    refSel->setObjectName("facadeRef");
+    refSel->setToolTip(I18n::tr("sp_ext_ref_hint"));
+    lpEdit->setObjectName("facadeLevel");
+    se->form()->addRow(I18n::tr("sp_ext_ref"), refSel);
+    auto *takeBtn = new QPushButton(I18n::tr("sp_ext_take"), se);
+    takeBtn->setObjectName("facadeTake");
+    se->form()->addRow(QString(), takeBtn);
+    se->vbox()->addWidget(makeHint(I18n::tr("sp_ext_ref_hint"), se));
+    auto *tookLbl = makeHint(QString(), se);
+    tookLbl->setObjectName("facadeTook");
+    tookLbl->setVisible(false);
+    se->vbox()->addWidget(tookLbl);
     auto *adaptEdit = numEdit("0", se);
     se->form()->addRow(I18n::tr("sp_ext_adapt"),
                        unitRow(adaptEdit, I18n::tr("sp_ext_adapt_u"), se));
@@ -1880,6 +2013,27 @@ QWidget *SoundproofTab::buildFacadePage()
     sf->form()->addRow(I18n::tr("sp_fac_vent_area"), unitRow(ventArea, "m²", sf));
     v->addWidget(sf);
 
+    auto *sn = new SectionBox(I18n::tr("sp_fn_section"), page);
+    auto *bandChk = makeCheck(I18n::tr("sp_fn_on"), false, sn);
+    bandChk->setObjectName("facadeBands");
+    sn->vbox()->addWidget(bandChk);
+    sn->vbox()->addWidget(makeHint(I18n::tr("sp_fn_hint"), sn));
+    auto *noiseEdit = new QLineEdit(sn), *winEdit = new QLineEdit(sn);
+    noiseEdit->setObjectName("facadeNoiseBands");
+    winEdit->setObjectName("facadeWindowBands");
+    noiseEdit->setPlaceholderText("125, 250, 500, 1k, 2k, 4k");
+    winEdit->setPlaceholderText("125, 250, 500, 1k, 2k, 4k");
+    sn->form()->addRow(I18n::tr("sp_fn_noise"), unitRow(noiseEdit, I18n::tr("sp_fn_noise_u"), sn));
+    sn->form()->addRow(I18n::tr("sp_fn_win"), unitRow(winEdit, I18n::tr("sp_fn_win_u"), sn));
+    for (QLineEdit *e : { noiseEdit, winEdit }) { e->setToolTip(I18n::tr("sp_fn_six")); e->setMinimumWidth(240); e->setMaximumWidth(300); }
+    sn->vbox()->addWidget(makeHint(I18n::tr("sp_fn_six"), sn));
+    auto *bandPlot = new MiniPlot(sn);
+    bandPlot->setLabels(I18n::tr("ax_freq_log"), I18n::tr("sp_fn_ax"));
+    bandPlot->setXTickPow10(true);
+    bandPlot->setMinimumHeight(150);
+    sn->vbox()->addWidget(bandPlot);
+    v->addWidget(sn);
+
     auto *si = new SectionBox(I18n::tr("sp_indoor_section"), page);
     auto *rcvV = numEdit("60", si);
     si->form()->addRow(I18n::tr("sp_fac_rcv_v"), unitRow(rcvV, "m³", si));
@@ -1898,15 +2052,29 @@ QWidget *SoundproofTab::buildFacadePage()
     hb->addStretch(1);
     si->vbox()->addLayout(hb);
     auto *detailLbl = makeHint(QString(), si);
+    lpBadge->setObjectName("facadeLp");
+    detailLbl->setObjectName("facadeDetail");
     si->vbox()->addWidget(detailLbl);
-    si->form()->addRow(I18n::tr("sp_indoor_ref"),
-                       makeHint(I18n::tr("sp_indoor_ref_note"), si));
-    si->vbox()->addWidget(makeHint(I18n::tr("sp_indoor_note"), si));
+    // 折り返す説明なので、行の高さが足りなくなる form ではなく縦に並べる
+    si->vbox()->addWidget(makeHint(I18n::tr("sp_indoor_ref") + QStringLiteral(": ") + I18n::tr("sp_indoor_ref_note"), si));
+    auto *indoorNote = makeHint(I18n::tr("sp_indoor_note"), si);
+    si->vbox()->addWidget(indoorNote);
     v->addWidget(si);
 
-    auto recompute = [type, lpEdit, adaptEdit, adaptHint, wallArea, winArea,
+    auto recompute = [this, type, lpEdit, refSel, adaptEdit, adaptHint, wallArea, winArea,
                       wallRw, win, ventChk, ventArea, rcvV, rcvT, use,
+                      bandChk, noiseEdit, winEdit, bandPlot, indoorNote,
                       lpBadge, okBadge, detailLbl]() {
+        const bool bands = bandChk->isChecked();
+        adaptEdit->setEnabled(!bands);
+        adaptHint->setVisible(!bands);
+        noiseEdit->setEnabled(bands && type->currentIndex() == 4);
+        winEdit->setEnabled(bands);
+        bandPlot->setVisible(bands);
+        bandPlot->setSeries({});
+        indoorNote->setText(I18n::tr(bands ? "sp_fn_note" : "sp_indoor_note"));
+        m_spectra[1] = io::BandSpectrum();
+        m_drops[1] = SoundDrop();
         // ISO 717-1: 道路交通騒音には Ctr、それ以外には C を適用する
         adaptHint->setText(I18n::tr(type->currentIndex() == 0
                                         ? "sp_ext_adapt_ctr"
@@ -1915,7 +2083,8 @@ QWidget *SoundproofTab::buildFacadePage()
 
         bool okLp = false, okAd = false, okSw = false, okSg = false,
              okRw = false, okV = false, okT = false, okVent = false;
-        const double Lp1  = lpEdit->text().toDouble(&okLp);
+        const double raise = refSel->currentIndex() == 1 ? ins::kFreeFieldToFacade_dB : 0.0;
+        const double Lp1  = lpEdit->text().toDouble(&okLp) + raise;
         const double adapt = adaptEdit->text().toDouble(&okAd);
         const double Sw   = wallArea->text().toDouble(&okSw);
         const double Sg   = winArea->text().toDouble(&okSg);
@@ -1928,11 +2097,67 @@ QWidget *SoundproofTab::buildFacadePage()
         const double Rg = kWinRw[win->currentIndex()];
         const double A = (okV && okT) ? ins::sabineAbsorption(V, T) : 0;
         const bool ready = okLp && okSw && okSg && okRw && Sw > 0 && Sg >= 0
-                        && A > 0 && okAd;
-        if (!ready) {
+                        && A > 0 && (okAd || bands);
+        const auto missing = [&](const char *why) {
             lpBadge->setText(I18n::tr("sp_indoor_lp_fmt").arg("—"));
             okBadge->setVisible(false);
-            detailLbl->setText(I18n::tr("sp_indoor_need"));
+            detailLbl->setText(I18n::tr(why));
+        };
+        if (!ready) { missing("sp_indoor_need"); return; }
+        const auto show = [&](double Lp2) {
+            lpBadge->setText(I18n::tr("sp_indoor_lp_fmt")
+                                 .arg(QString::number(Lp2, 'f', 1)));
+            const double limit = kUseLimit[use->currentIndex()];
+            const bool met = Lp2 <= limit;
+            okBadge->setVisible(true);
+            okBadge->setText(I18n::tr(met ? "sp_indoor_ok" : "sp_indoor_ng"));
+            styleBadge(okBadge, met ? kOk : kWarn);
+        };
+        if (bands) {
+            // 窓種別の板厚 [mm] (ガラス 1、空気層、ガラス 2)
+            static const double kPanes[4][3] = { { 5, 0, 0 }, { 5, 12, 5 }, { 5, 12, 8 }, { 8.8, 12, 6.4 } };
+            const double *pane = kPanes[win->currentIndex()];
+            const std::vector<double> noise = type->currentIndex() == 4
+                ? ins::octaveNoiseShape(parseList(noiseEdit->text()))
+                : ins::isoNoiseShape(type->currentIndex() == 0 ? ins::SpectrumTraffic : ins::SpectrumPink);
+            if (noise.empty()) { missing("sp_fn_need_noise"); return; }
+            const std::vector<double> given = parseList(winEdit->text());
+            std::vector<double> glass = winEdit->text().trimmed().isEmpty()
+                ? ins::glassShape(pane[0], pane[1], pane[2], Rg) : ins::octaveReduction(given);
+            for (double r : given) if (r < 0.0) glass.clear();
+            if (glass.empty()) { missing("sp_fn_need_win"); return; }
+            const ins::FacadeResult r = ins::facadeNoise(noise, Lp1,
+                { { Sw, ins::contourShape(Rw) }, { Sg, glass }, { Sv, std::vector<double>(ins::kNumBands, 0.0) } }, A);
+            if (!r.valid) { missing("sp_indoor_need"); return; }
+            MiniSeries out, in;
+            out.color = QColor("#888888");
+            out.dashed = true;
+            out.label = I18n::tr("sp_fn_out");
+            in.color = QColor(kAccAcoustic);
+            in.label = I18n::tr("sp_fn_in");
+            m_spectra[1].scenario = I18n::tr("sp_sc_facade");
+            m_drops[1].what = I18n::tr("sp_drop_facade").arg(T);
+            m_drops[1].reverb_s = T;
+            for (int i = ins::kFacadeFirst; i < ins::kFacadeFirst + ins::kFacadeCount; ++i) {
+                const double f = ins::kThirdOctaveHz[i];
+                if (r.outdoor[i] > -300.0) {        // 騒音にその帯域がある
+                    out.pts.push_back({ std::log10(f), r.outdoor[i] });
+                    in.pts.push_back({ std::log10(f), r.indoor[i] });
+                }
+                m_spectra[1].freqHz.push_back(f);
+                m_spectra[1].value.push_back(r.R[i]);
+                m_drops[1].bandHz.push_back(f);
+                m_drops[1].drop_dB.push_back(-ins::receivingLevel(raise, r.R[i], Sw + Sg + Sv, A));
+            }
+            bandPlot->setSeries({ out, in });
+            show(r.indoor_dBA);
+            QStringList share;
+            for (double s : r.share) share << QString::number(100.0 * s, 'f', 1);
+            detailLbl->setText(I18n::tr("sp_fn_result")
+                                   .arg(QString::number(r.R_A, 'f', 1), QString::number(Sw, 'f', 1),
+                                        QString::number(Sg, 'f', 1), QString::number(Sv, 'f', 3),
+                                        QString::number(A, 'f', 1), share[0], share[1], share[2],
+                                        QString::number(ins::kThirdOctaveHz[r.worst])));
             return;
         }
         // 面積加重の τ 平均。適応項は壁・窓の Rw に加算してから合成する
@@ -1942,13 +2167,7 @@ QWidget *SoundproofTab::buildFacadePage()
         const double Rcomp = ins::compositeReduction(areas, Rs, 3);
         const double S = Sw + Sg + Sv;
         const double Lp2 = ins::receivingLevel(Lp1, Rcomp, S, A);
-        lpBadge->setText(I18n::tr("sp_indoor_lp_fmt")
-                             .arg(QString::number(Lp2, 'f', 1)));
-        const double limit = kUseLimit[use->currentIndex()];
-        const bool met = Lp2 <= limit;
-        okBadge->setVisible(true);
-        okBadge->setText(I18n::tr(met ? "sp_indoor_ok" : "sp_indoor_ng"));
-        styleBadge(okBadge, met ? kOk : kWarn);
+        show(Lp2);
         detailLbl->setText(I18n::tr("sp_indoor_rcomp_fmt")
                                .arg(QString::number(Rcomp, 'f', 1),
                                     QString::number(Sw, 'f', 1),
@@ -1958,18 +2177,41 @@ QWidget *SoundproofTab::buildFacadePage()
                                     QString::number(A, 'f', 1)));
     };
     for (QLineEdit *e : { lpEdit, adaptEdit, wallArea, winArea, wallRw,
-                          ventArea, rcvV, rcvT })
+                          ventArea, rcvV, rcvT, noiseEdit, winEdit })
         connect(e, &QLineEdit::textChanged, this,
                 [recompute](const QString &) { recompute(); });
-    for (QComboBox *c : { type, win, use })
+    for (QComboBox *c : { type, win, use, refSel })
         connect(c, &QComboBox::currentIndexChanged, this,
                 [recompute](int) { recompute(); });
-    connect(ventChk, &QCheckBox::toggled, this,
-            [recompute](bool) { recompute(); });
+    connect(takeBtn, &QPushButton::clicked, this, [this, type, lpEdit, refSel, bandChk, noiseEdit, tookLbl] {
+        const OutdoorLevel o = m_outdoor ? m_outdoor() : OutdoorLevel();
+        tookLbl->setVisible(true);
+        if (!o.valid) { tookLbl->setText(I18n::tr("sp_ext_take_none")); return; }
+        lpEdit->setText(QString::number(o.level_dBA, 'f', 1));
+        refSel->setCurrentIndex(1);                   // 屋外騒音タブは建物の反射を見ない
+        if (!o.octave_dB.isEmpty()) {
+            QStringList bands;
+            for (double v : o.octave_dB) bands << QString::number(v, 'f', 1);
+            noiseEdit->setText(bands.join(QStringLiteral(", ")));
+            type->setCurrentIndex(4);
+            bandChk->setChecked(true);
+        } else if (o.source == 0 || o.source == 1) {
+            type->setCurrentIndex(o.source);          // 道路・鉄道は同じ種別がある
+        } else if (o.source == 4) {
+            type->setCurrentIndex(2);
+        }
+        tookLbl->setText(I18n::tr("sp_ext_took").arg(o.distance_m).arg(o.height_m).arg(o.level_dBA, 0, 'f', 1) + QLatin1Char('\n')
+                         + I18n::tr(o.octave_dB.isEmpty() ? "sp_ext_took_level" : "sp_ext_took_bands") + QLatin1Char('\n')
+                         + I18n::tr("sp_ext_took_once"));
+    });
+    for (QCheckBox *c : { ventChk, bandChk })
+        connect(c, &QCheckBox::toggled, this,
+                [recompute](bool) { recompute(); });
     recompute();
 
     m_saved->add("facade.noise", type, { "road", "rail", "aircraft", "construction", "custom" });
     m_saved->add("facade.level_dB", lpEdit);
+    m_saved->add("facade.level_at", refSel, { "facade", "free_field" });
     m_saved->add("facade.adaptation_dB", adaptEdit);
     m_saved->add("facade.angle_deg", angleEdit);
     m_saved->add("facade.diffuse", diffuseChk);
@@ -1978,6 +2220,9 @@ QWidget *SoundproofTab::buildFacadePage()
     m_saved->add("facade.wall_rw_dB", wallRw);
     m_saved->add("facade.window", win, { "rw25", "rw30", "rw35", "rw40" });
     m_saved->add("facade.sash_a4", sashChk);
+    m_saved->add("facade.bands", bandChk);
+    m_saved->add("facade.noise_bands_dB", noiseEdit);
+    m_saved->add("facade.window_bands_dB", winEdit);
     m_saved->add("facade.vent", ventChk);
     m_saved->add("facade.vent_area_m2", ventArea);
     m_saved->add("facade.room_volume_m3", rcvV);

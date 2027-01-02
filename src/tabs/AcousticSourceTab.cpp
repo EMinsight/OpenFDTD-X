@@ -10,6 +10,7 @@
 #include "AbxPanel.h"
 #include "AuralRender.h"
 #include "RirPhase.h"
+#include "HeadMicBox.h"
 #include "SourceMotionBox.h"
 #include "SpatialRirPanel.h"
 #include "SpeakerSystemPanel.h"
@@ -722,6 +723,7 @@ const bool s_i18n = [] {
               "Partitioned convolution (real-time)");
     I18n::reg("asrc_render_section", "出力", "Render");
     I18n::reg("asrc_outfile", "出力ファイル", "Output file");
+    I18n::reg("asrc_mic", "マイク", "Microphones");
     I18n::reg("asrc_bits", "ビット深度", "Bit depth");
     I18n::reg("asrc_btn_render", "🎧 レンダリング", "🎧 Render");
     I18n::reg("asrc_btn_listen2", "▶ 試聴 (ヘッドホン推奨)",
@@ -2163,6 +2165,7 @@ void AcousticSourceTab::refreshConvBindings()
             m_motion->setSources({}, {});
         }
         m_motion->setEnabled(computed);
+        m_headMic->refresh(computed && s.format == int(acoustics::SpatialFormat::Binaural), computed);
         m_updating = was;
     }
     if (m_convDry) {
@@ -2927,6 +2930,12 @@ QWidget *AcousticSourceTab::buildAuralPage()
     sc->form()->addRow(I18n::tr("asrc_hrtf"), m_headModel);
     m_motion = new SourceMotionBox(m_p, sc);
     sc->form()->addRow(I18n::tr("smot_row"), m_motion);
+    m_headMic = new HeadMicBox(m_p, sc);
+    sc->form()->addRow(I18n::tr("asrc_mic"), m_headMic);
+    connect(m_headMic, &HeadMicBox::presetApplied, this, [this] {
+        refreshConvBindings();
+        m_motion->refresh();
+    });
     // 畳み込みは FFT 重畳加算で固定 (差が出るのは実時間処理だけ)
     auto *conv = new QComboBox(sc);
     conv->addItem(I18n::tr("asrc_cv_direct"));
@@ -3161,6 +3170,7 @@ void AcousticSourceTab::renderAuralWav()
         return;
     job.prep = tabhelp::sourcePrep(m_p->acoustic());
     job.gainMode = o.auralizationGainMode;
+    job.mic = m_p->acoustic().imageSource.microphone;
     static const double kRates[4] = { 44100, 48000, 96000, 192000 };
     job.rate = kRates[qBound(0, m_renderRate->currentIndex(), 3)];
     const int bits = m_renderBits->currentIndex();
@@ -3216,6 +3226,7 @@ void AcousticSourceTab::renderAuralWav()
             const QString w = SpatialRirPanel::warnings(r.rir);
             if (!w.isEmpty()) text += QLatin1Char('\n') + w;
             if (r.moving) text += QLatin1Char('\n') + SourceMotionBox::resultText(r.motion, r.tailPoints, bool(job.spatial.turn));
+            if (r.microphone) text += QLatin1Char('\n') + HeadMicBox::resultText(r, job.mic);
         }
         m_renderStatus->setText(text);
         if (m_p->operaAcoustic().auralizationOutputFile != job.outPath) {

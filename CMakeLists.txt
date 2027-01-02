@@ -372,6 +372,10 @@ set(CORE_SOURCES
     src/io/SpiceNetlist.cpp
     src/io/SpiceNetlist.h
     src/io/BathymetryIO.cpp
+    src/io/ArgoCsv.cpp
+    src/io/ArgoCsv.h
+    src/io/OceanFetch.cpp
+    src/io/OceanFetch.h
     src/io/RayFileIO.cpp
     src/io/RayFileIO.h
     src/io/BsdfCsv.cpp
@@ -472,7 +476,9 @@ set(CORE_SOURCES
     src/kernel/FieldHeating.cpp
     src/kernel/FieldHeating.h
     src/io/SofaIO.cpp
+    src/io/ImpulseText.cpp
     src/io/SofaIO.h
+    src/io/ImpulseText.h
     src/io/AcousticExport.cpp
     src/io/AcousticExport.h
     src/kernel/SpatialRirJob.cpp
@@ -813,12 +819,14 @@ set(GUI_SOURCES
     src/tabs/SpatialRirPanel.h
     src/tabs/SourceMotionBox.h
     src/tabs/AuralRender.cpp
+    src/tabs/HeadMicBox.cpp
     src/tabs/RirPhase.cpp
     src/tabs/AbxPanel.cpp
     src/tabs/ReceivedSoundPanel.cpp
     src/tabs/MaterialAssign.cpp
     src/tabs/ImpactRatingPanel.cpp
     src/tabs/AuralRender.h
+    src/tabs/HeadMicBox.h
     src/tabs/RirPhase.h
     src/tabs/AbxPanel.h
     src/tabs/ReceivedSoundPanel.h
@@ -998,6 +1006,7 @@ add_library(ofdx_acoustic_core STATIC
     # 建築遮音 (質量則/コインシデンス, ISO 717, ASTM E413, ASHRAE, STI) —
     # SoundproofTab の計算実体。selftest から規格の不変量と直接突き合わせる
     src/acoustics/core/SoundInsulation.cpp
+    src/acoustics/core/FacadeNoise.cpp
     # 直方体室の音響固有モード (Rayleigh の閉形式) — CabinAcousticsTab の実体
     src/acoustics/core/RoomModes.cpp
     # 屋外騒音伝搬 (ISO 9613-2 幾何拡散 / 前川チャート / 環境基準) —
@@ -1031,6 +1040,7 @@ add_library(ofdx_acoustic_core STATIC
     src/acoustics/core/ImageSource.cpp
     src/acoustics/core/SphericalHead.cpp
     src/acoustics/core/MeasuredHead.cpp
+    src/acoustics/core/HeadMicrophone.cpp
     src/acoustics/core/SpatialRir.cpp
     src/acoustics/core/MovingSource.cpp
     # スピーカーの指向性 (水平・垂直の測定値と公称の指向角)
@@ -1129,6 +1139,7 @@ if(BUILD_TESTS)
         convolution
         measured_head
         moving_source
+        head_microphone
         direct_sound
         estimator
         fft
@@ -1420,6 +1431,20 @@ if(BUILD_TESTS)
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
+    # ダミーヘッドのマイクで録った音にする可聴化
+    qt_add_executable(ofdx_test_head_mic tests/test_head_mic.cpp)
+    target_include_directories(ofdx_test_head_mic PRIVATE src)
+    target_link_libraries(ofdx_test_head_mic PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_head_mic PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.head_mic COMMAND ofdx_test_head_mic)
+    if(UNIX)
+        set_tests_properties(acoustics.head_mic PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     # ホール解析タブの、席ごとの空間印象の分布
     qt_add_executable(ofdx_test_seat_spatial tests/test_seat_spatial.cpp)
     target_include_directories(ofdx_test_seat_spatial PRIVATE src)
@@ -1503,6 +1528,20 @@ if(BUILD_TESTS)
     add_test(NAME underwater.ocean_urls COMMAND ofdx_test_ocean_urls)
     if(UNIX)
         set_tests_properties(underwater.ocean_urls PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 海洋データの取得画面の、地点と年を指定した取得 (通信は手元の代用サーバーと)
+    qt_add_executable(ofdx_test_ocean_fetch tests/test_ocean_fetch.cpp)
+    target_include_directories(ofdx_test_ocean_fetch PRIVATE src)
+    target_link_libraries(ofdx_test_ocean_fetch PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_ocean_fetch PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME underwater.ocean_fetch COMMAND ofdx_test_ocean_fetch)
+    if(UNIX)
+        set_tests_properties(underwater.ocean_fetch PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
@@ -1988,6 +2027,36 @@ if(BUILD_TESTS)
     set_tests_properties(acoustics.speech_privacy PROPERTIES TIMEOUT 120)
     if(UNIX)
         set_tests_properties(acoustics.speech_privacy PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 外壁・窓の周波数ごとの計算 (acoustics/core/FacadeNoise, tabs/SoundproofTab)
+    qt_add_executable(ofdx_test_facade_noise tests/test_facade_noise.cpp)
+    target_include_directories(ofdx_test_facade_noise PRIVATE src)
+    target_link_libraries(ofdx_test_facade_noise PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_facade_noise PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.facade_noise COMMAND ofdx_test_facade_noise)
+    set_tests_properties(acoustics.facade_noise PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.facade_noise PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # 間仕切壁の扉と隙間 (tabs/SoundproofTab)
+    qt_add_executable(ofdx_test_wall_gaps tests/test_wall_gaps.cpp)
+    target_include_directories(ofdx_test_wall_gaps PRIVATE src)
+    target_link_libraries(ofdx_test_wall_gaps PRIVATE ofdx_gui)
+    set_target_properties(ofdx_test_wall_gaps PROPERTIES
+        WIN32_EXECUTABLE OFF
+        MACOSX_BUNDLE    OFF
+    )
+    add_test(NAME acoustics.wall_gaps COMMAND ofdx_test_wall_gaps)
+    set_tests_properties(acoustics.wall_gaps PROPERTIES TIMEOUT 120)
+    if(UNIX)
+        set_tests_properties(acoustics.wall_gaps PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 

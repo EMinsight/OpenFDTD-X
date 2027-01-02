@@ -1,5 +1,5 @@
 // test_ocean_urls.cpp — 海洋データの取得画面で、URL 欄に公式の配布ページが
-// 最初から入っていて、データセットを選び替えると追従すること (通信はしない)。
+// 選べて、最初はそのまま保存できる URL が入っていて、データセットを選び替えると追従すること (通信はしない)。
 #include "tabs/OceanEnvironmentTab.h"
 
 #include <QApplication>
@@ -32,10 +32,9 @@ int main(int argc, char **argv)
     auto *url = dlg.findChild<QLineEdit *>("oeUrl");
     check(pick && url, "the dataset list and the URL field exist");
     if (!pick || !url) return 1;
-    check(pick->currentText().contains("GEBCO")
-              && url->text().startsWith("https://www.gebco.net/"),
-          "the field starts with the GEBCO page");
-    check(pick->count() == 9, "every dataset that is distributed is listed");
+    check(pick->currentIndex() == 0 && url->text().startsWith("https://coastwatch.pfeg.noaa.gov/erddap/griddap/ETOPO_2022"),
+          "the field starts with an address that is data, not a page");
+    check(pick->count() == 10, "every dataset that is distributed is listed");
     QSet<QString> seen;
     bool valid = true;
     for (int i = 0; i < pick->count(); ++i) {

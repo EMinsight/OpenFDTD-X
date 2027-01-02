@@ -7,6 +7,7 @@
 #include "../core/RoomAcoustics.h"
 #include "../io/SofaIO.h"
 
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QtMath>
 #include <algorithm>
@@ -172,7 +173,7 @@ QString spatialFormatTag(acoustics::SpatialFormat f)
     return QString();
 }
 
-SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool moving, const std::vector<SpatialVoice> &voices)
+SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool moving, const std::vector<SpatialVoice> &voices, int probe)
 {
     using namespace acoustics;
     typedef SpatialRirStatus St;
@@ -218,7 +219,7 @@ SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool mo
         job->sources.push_back(s);
     }
     const AcousticOpts::ImageSource &o = a.imageSource;
-    const int at = std::min(o.probe, int(p.probes().size()) - 1);
+    const int at = std::min(probe < 0 ? o.probe : probe, int(p.probes().size()) - 1);
     const Probe &r = p.probes().at(at);
     const double v[3] = { r.x, r.y, r.z };
     job->number = at + 1;
@@ -353,6 +354,121 @@ SeatMapResult runSeatMap(const SeatMapJob &job, const std::atomic<bool> *cancel,
     for (std::thread &t : crew) t.join();
     out.status = cancel && *cancel ? SpatialRirStatus::Cancelled : bad ? SpatialRirStatus::BadInput : SpatialRirStatus::Ok;
     return out;
+}
+
+SpatialRirStatus prepareSpatialSet(const Project &p, SpatialSetJob *job)
+{
+    typedef SpatialRirStatus St;
+    *job = SpatialSetJob();
+    SpatialRirJob one;
+    std::vector<SpatialRirJob> at;
+    for (int i = 0; i < std::max(1, int(p.probes().size())); ++i) {
+        job->receiver = i + 1;
+        const St s = prepareSpatialRir(p, &one, false, {}, i);
+        if (s != St::Ok) { job->takes = { one }; return s; }
+        at.push_back(one);
+    }
+    job->receiver = 0;
+    const acoustics::SpatialFormat f = one.config.format;
+    if (f == acoustics::SpatialFormat::Surround51 || f == acoustics::SpatialFormat::Surround222) return St::BadInput;
+    for (int k = 0; k < 3; ++k) job->origin[k] = p.mesh(k).min();
+    job->sources = int(one.sources.size());
+    job->receivers = int(at.size());
+    for (std::size_t s = 0; s < one.sources.size(); ++s)
+        for (const SpatialRirJob &q : at) {
+            job->takes.push_back(q);
+            job->takes.back().sources = { q.sources[s] };
+        }
+    return St::Ok;
+}
+
+SpatialSetResult runSpatialSet(const SpatialSetJob &job, const std::atomic<bool> *cancel,
+                               const std::function<void(double)> &progress)
+{
+    using namespace acoustics;
+    typedef SpatialRirStatus St;
+    SpatialSetResult out;
+    if (job.takes.empty()) { out.status = St::BadInput; return out; }
+    out.about.job = job.takes[0];
+    SpatialRirConfig head = job.takes[0].config;
+    if (head.format == SpatialFormat::Binaural) {
+        out.about.job.number = loadHead(&out.about.job.head, &head);
+        if (out.about.job.number) { out.status = St::BadHead; return out; }
+    }
+    const std::size_t m = job.takes.size();
+    std::size_t longest = 0;
+    for (std::size_t i = 0; i < m; ++i) {
+        const SpatialRirJob &t = job.takes[i];
+        SpatialRirConfig c = t.config;
+        c.measured = head.measured;
+        AcousticResult<SpatialRir> r = renderSpatialRir(t.room, t.sources, t.receiver, c, [&](double q) {
+            if (progress) progress((double(i) + q) / double(m));
+            return !(cancel && *cancel);
+        });
+        if (!r.success()) { out.status = cancel && *cancel ? St::Cancelled : St::BadInput; return out; }
+        SpatialRir &v = r.value();
+        // 短い応答も、最も長いものに合わせて 0 で埋めて書く
+        longest = std::max(longest, v.rir.sampleCount());
+        if (double(longest) * double(v.rir.channelCount()) * double(m) > kSpatialSetMaxSamples) {
+            out.tooLarge = true;
+            out.status = St::BadInput;
+            return out;
+        }
+        SpatialRir &a = out.about.rir;
+        if (v.shortened && (!a.shortened || v.rir.sampleCount() < a.rir.sampleCount())) {
+            a.rir.sampleRateHz = v.rir.sampleRateHz;            // 途中で切れたうち、最も短いものの長さを言う
+            a.rir.channels.assign(1, std::vector<double>(v.rir.sampleCount(), 0.0));
+        }
+        a.shortened = a.shortened || v.shortened;
+        a.nearestMeters = std::min(a.nearestMeters, v.nearestMeters);
+        out.rir.push_back(std::move(v.rir));
+    }
+    out.status = out.about.status = St::Ok;
+    return out;
+}
+
+bool writeSpatialSet(const QString &path, const QString &title, const SpatialSetJob &job, const SpatialSetResult &r, QString *err)
+{
+    using acoustics::SpatialFormat;
+    if (job.takes.empty() || r.rir.size() != job.takes.size()) return false;
+    const SpatialRirJob &first = job.takes[0];
+    SofaRoomSet s;
+    s.title = title;
+    s.sampleRateHz = r.rir[0].sampleRateHz;
+    for (int k = 0; k < 3; ++k) {
+        s.corner[0][k] = job.origin[k];
+        s.corner[1][k] = job.origin[k] + first.room.size[k];
+    }
+    s.comment = QStringLiteral("Computed with the image-source method, not measured. Time 0 is the emission of the source. "
+                               "Amplitude 1 is the direct sound of a source of gain 1 at 1 m. The gain, delay and directivity of each "
+                               "source are included. Diffraction and objects in the room are not.");
+    if (first.config.format == SpatialFormat::Binaural) {
+        s.receiver = SofaRoomSet::Ears;
+        s.earRadius_m = first.config.head.radius;
+        if (first.head.file.isEmpty()) s.earAzimuth_deg = first.config.head.earAzimuth_deg;
+        s.listener = first.head.file.isEmpty() ? QStringLiteral("Rigid-sphere head, left ear then right ear")
+                                               : QStringLiteral("Measured head %1, left ear then right ear").arg(QFileInfo(first.head.file).fileName());
+    } else if (first.config.format == SpatialFormat::Mono) {
+        s.listener = QStringLiteral("One omnidirectional receiver");
+    } else {
+        s.receiver = SofaRoomSet::Ambisonics;
+        s.listener = QStringLiteral("Ambisonics (AmbiX): real spherical harmonics in ACN order with SN3D normalisation, x = view of the listener");
+    }
+    for (std::size_t i = 0; i < job.takes.size(); ++i) {
+        const SpatialRirJob &q = job.takes[i];
+        SofaRoomTake t;
+        bool aimed = false;
+        for (int k = 0; k < 3; ++k) {
+            t.source[k] = job.origin[k] + q.sources[0].pos[k];
+            t.listener[k] = job.origin[k] + q.receiver[k];
+            aimed = aimed || q.sources[0].aim[k] != 0.0;
+        }
+        if (aimed) std::copy(q.sources[0].aim, q.sources[0].aim + 3, t.aim);
+        t.facing_deg = q.config.facing_deg;
+        t.ir = &r.rir[i].channels;
+        s.takes.push_back(t);
+    }
+    return writeSofaRoom(path, s, err);
 }
 
 SpatialRirResult runSpatialRir(const SpatialRirJob &job, bool metrics, const std::atomic<bool> *cancel,

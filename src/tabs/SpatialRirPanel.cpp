@@ -6,6 +6,7 @@
 #include "../I18n.h"
 #include "../acoustics/io/WavWriter.h"
 #include "../core/Project.h"
+#include "../io/H5Reader.h"
 #include "../kernel/SpatialRirJob.h"
 #include "../widgets/MiniPlot.h"
 
@@ -28,6 +29,7 @@
 #include <QTableWidget>
 #include <QThread>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -109,6 +111,22 @@ const bool s_i18n = [] {
     I18n::reg("srir_stop", "中止", "Stop");
     I18n::reg("srir_save", "WAV に保存…", "Save WAV…");
     I18n::reg("srir_use", "保存して可聴化・RIR 分析に使う…", "Save and use for auralization and RIR analysis…");
+    I18n::reg("srir_sofa", "SOFA に保存…", "Save SOFA…");
+    I18n::reg("srir_sofa_tip",
+        "音源と受音点の全部の組を計算し、1 つの SOFA ファイル (室の応答の規約 SingleRoomSRIR) に書きます。"
+        "音源は足し合わせません (「複数音源」が切なら 1 番目だけ)。Ambisonics の並びは ACN、規格化は SN3D です。",
+        "Computes every pair of source and receiver and writes them to one SOFA file (the SingleRoomSRIR convention for "
+        "room responses). Sources are not added up (only the first one when multiple sources are off). Ambisonics is in "
+        "ACN order with SN3D normalisation.");
+    I18n::reg("srir_sofa_speakers", "5.1ch と 22.2ch はスピーカーへの信号で、受音の応答ではないため、SOFA には書けません。",
+              "5.1ch and 22.2ch are loudspeaker signals, not responses at a receiver, so they cannot be written as SOFA.");
+    I18n::reg("srir_sofa_nohdf5", "この実行ファイルは HDF5 なしで作られているので、SOFA を書けません。",
+              "This build has no HDF5, so it cannot write SOFA.");
+    I18n::reg("srir_sofa_done", "保存しました: %1\n音源 %2 × 受音点 %3 の %4 通り、%5ch、長さ %6 s。",
+              "Saved: %1\n%2 source(s) x %3 receiver(s) = %4 responses, %5 channels, %6 s long.");
+    I18n::reg("srir_sofa_large", "音源と受音点の組が多すぎて書けません。受音点を減らすか、長さを短くしてください。",
+              "Too many pairs of source and receiver to write. Use fewer receivers or a shorter duration.");
+    I18n::reg("srir_sofa_at", "受音点 #%1: ", "Receiver #%1: ");
     I18n::reg("srir_idle", "まだ計算していません。", "Not computed yet.");
     I18n::reg("srir_running", "計算中… %1 %", "Computing… %1 %");
     I18n::reg("srir_done", "%1 本の経路 (反射は最大 %2 回)、長さ %3 s、%4ch。",
@@ -347,7 +365,9 @@ SpatialRirPanel::SpatialRirPanel(Project *project, QWidget *parent)
     m_run->setObjectName(QStringLiteral("spatialRun"));
     m_save = new QPushButton(I18n::tr("srir_save"), this);
     m_use = new QPushButton(I18n::tr("srir_use"), this);
-    for (QPushButton *b : { m_run, m_use, m_save }) row->addWidget(b);
+    m_sofa = new QPushButton(I18n::tr("srir_sofa"), this);
+    m_sofa->setObjectName(QStringLiteral("spatialSofa"));
+    for (QPushButton *b : { m_run, m_use, m_save, m_sofa }) row->addWidget(b);
     row->addStretch(1);
     v->addLayout(row);
     m_status = text(I18n::tr("srir_idle"));
@@ -393,6 +413,13 @@ SpatialRirPanel::SpatialRirPanel(Project *project, QWidget *parent)
             if (!save(path, b == m_use, &err)) QMessageBox::warning(this, b->text(), I18n::tr("srir_e_write").arg(err));
         });
     }
+    connect(m_sofa, &QPushButton::clicked, this, [this] {
+        if (m_sofaCancel) { exportSofa(QString()); return; }
+        const QString dir = m_p->filePath().isEmpty() ? QString() : QFileInfo(m_p->filePath()).absolutePath() + QLatin1Char('/');
+        const QString name = QStringLiteral("rir_ism_%1.sofa").arg(spatialFormatTag(acoustics::SpatialFormat(m_format->currentIndex())));
+        const QString path = QFileDialog::getSaveFileName(this, I18n::tr("srir_sofa"), dir + name, QStringLiteral("SOFA (*.sofa)"));
+        if (!path.isEmpty()) exportSofa(path);
+    });
     connect(m_p, &Project::changed, this, &SpatialRirPanel::refresh);
     connect(m_p, &Project::loaded, this, &SpatialRirPanel::refresh);
     refresh();
@@ -401,6 +428,7 @@ SpatialRirPanel::SpatialRirPanel(Project *project, QWidget *parent)
 
 SpatialRirPanel::~SpatialRirPanel()
 {
+    if (m_sofaCancel) *m_sofaCancel = true;
     if (m_cancel) *m_cancel = true;       // スレッドは自分の写しだけを使うので、待たなくてよい
 }
 
@@ -430,6 +458,7 @@ void SpatialRirPanel::refresh()
     m_scatter->setEnabled(!g.scatteringIsArray);
     m_scatter->setToolTip(I18n::tr(g.scatteringIsArray ? "srir_scatter_bands" : "srir_scatter_tip"));
     m_updating = false;
+    showButtons();
     if (m_key.isEmpty()) return;
     SpatialRirJob job;
     if (prepareSpatialRir(*m_p, &job) != SpatialRirStatus::Ok || inputKey(job) != m_key) stale();
@@ -468,8 +497,83 @@ void SpatialRirPanel::stale()
     showResult();
 }
 
+void SpatialRirPanel::showButtons()
+{
+    for (QPushButton *b : { m_save, m_use }) b->setEnabled(m_r != nullptr && !m_sofaCancel);
+    m_run->setEnabled(!m_sofaCancel);
+    const acoustics::SpatialFormat f = acoustics::SpatialFormat(m_format->currentIndex());
+    const bool speakers = f == acoustics::SpatialFormat::Surround51 || f == acoustics::SpatialFormat::Surround222;
+    m_sofa->setText(I18n::tr(m_sofaCancel ? "srir_stop" : "srir_sofa"));
+    m_sofa->setEnabled(m_sofaCancel || (!m_cancel && !speakers && H5Reader::available()));
+    m_sofa->setToolTip(I18n::tr(!H5Reader::available() ? "srir_sofa_nohdf5" : speakers ? "srir_sofa_speakers" : "srir_sofa_tip"));
+}
+
+void SpatialRirPanel::exportSofa(const QString &path)
+{
+    if (m_sofaCancel) {
+        *m_sofaCancel = true;
+        m_sofaCancel.reset();
+        m_status->setText(I18n::tr("srir_e_cancel"));
+        showButtons();
+        return;
+    }
+    if (m_cancel) return;
+    SpatialSetJob job;
+    const SpatialRirStatus s = prepareSpatialSet(*m_p, &job);
+    if (s != SpatialRirStatus::Ok) {
+        const bool speakers = s == SpatialRirStatus::BadInput;
+        // 頭の中の音源は、どの受音点のことかも言う
+        m_status->setText(speakers ? I18n::tr("srir_sofa_speakers")
+                                   : (s == SpatialRirStatus::SourceInHead ? I18n::tr("srir_sofa_at").arg(job.receiver) : QString())
+                                         + statusText(s, job.takes[0].number));
+        return;
+    }
+    struct Done { SpatialSetResult r; bool written = false; QString err; };
+    auto out = std::make_shared<Done>();
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_sofaCancel = cancel;
+    showButtons();
+    m_status->setText(I18n::tr("srir_running").arg(0));
+    const QString title = QFileInfo(path).completeBaseName();
+    const QPointer<SpatialRirPanel> self(this);
+    QThread *th = createWorker([job, out, cancel, self, path, title] {
+        int shown = 0;
+        const auto progress = [&](double q) {
+            const int pct = int(100.0 * q);
+            if (pct < shown + 5) return;
+            shown = pct;
+            QMetaObject::invokeMethod(qApp, [self, cancel, pct] {
+                if (self && self->m_sofaCancel == cancel) self->m_status->setText(I18n::tr("srir_running").arg(pct));
+            }, Qt::QueuedConnection);
+        };
+        try {
+            out->r = runSpatialSet(job, cancel.get(), progress);
+            if (out->r.status == SpatialRirStatus::Ok && !*cancel) out->written = writeSpatialSet(path, title, job, out->r, &out->err);
+        } catch (...) { out->r.status = SpatialRirStatus::Failed; }
+    });
+    connect(th, &QThread::finished, th, &QObject::deleteLater);
+    connect(th, &QThread::finished, this, [this, out, cancel, job, path] {
+        if (m_sofaCancel != cancel) return;
+        m_sofaCancel.reset();
+        showButtons();
+        const SpatialSetResult &r = out->r;
+        if (r.status != SpatialRirStatus::Ok) {
+            m_status->setText(r.tooLarge ? I18n::tr("srir_sofa_large") : statusText(r.status, r.about.job.number));
+            return;
+        }
+        if (!out->written) { m_status->setText(I18n::tr("srir_e_write").arg(out->err)); return; }
+        double longest = 0.0;
+        for (const acoustics::AudioBuffer &b : r.rir) longest = std::max(longest, b.durationSeconds());
+        const QString w = warnings(r.about);
+        m_status->setText(I18n::tr("srir_sofa_done").arg(path).arg(job.sources).arg(job.receivers).arg(job.takes.size())
+                              .arg(r.rir[0].channelCount()).arg(num(longest, 2)) + (w.isEmpty() ? QString() : QLatin1Char('\n') + w));
+    });
+    th->start();
+}
+
 void SpatialRirPanel::start()
 {
+    if (m_sofaCancel) return;
     if (m_cancel) { stale(); m_status->setText(I18n::tr("srir_e_cancel")); return; }
     stale();
     SpatialRirJob job;
@@ -480,6 +584,7 @@ void SpatialRirPanel::start()
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     m_cancel = cancel;
     m_run->setText(I18n::tr("srir_stop"));
+    showButtons();
     m_status->setText(I18n::tr("srir_running").arg(0));
     const QPointer<SpatialRirPanel> self(this);
     // 例外 (メモリ不足など) をスレッドの外へ漏らさない
@@ -500,6 +605,7 @@ void SpatialRirPanel::start()
         if (m_cancel != cancel) return;   // 中止したか、設定が変わった
         m_cancel.reset();
         m_run->setText(I18n::tr("srir_run"));
+        showButtons();
         if (out->status != SpatialRirStatus::Ok) { m_status->setText(statusText(out->status, out->job.number)); return; }
         m_r = out;
         const acoustics::SpatialRir &r = out->rir;
@@ -513,7 +619,7 @@ void SpatialRirPanel::start()
 
 void SpatialRirPanel::showResult()
 {
-    for (QPushButton *b : { m_save, m_use }) b->setEnabled(m_r != nullptr);
+    showButtons();
     m_out->setVisible(m_r != nullptr);
     if (!m_r) return;
     const SpatialRirResult &r = *m_r;

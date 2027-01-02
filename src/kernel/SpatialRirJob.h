@@ -57,9 +57,10 @@ struct SpatialVoice {
     SourceMotion motion;
 };
 // moving = true なら、動きの設定 (image_source.motion) を path に入れる。
+// probe は受音点の番号 (0 起点)。負なら設定のもの。
 // voices が空なら feeds() を使う。job->number は voices の並びの番号 (1 起点)
 SpatialRirStatus prepareSpatialRir(const Project &p, SpatialRirJob *job, bool moving = false,
-                                   const std::vector<SpatialVoice> &voices = {});
+                                   const std::vector<SpatialVoice> &voices = {}, int probe = -1);
 
 struct SpatialRirResult {
     SpatialRirStatus status = SpatialRirStatus::Failed;
@@ -80,6 +81,29 @@ struct MovingRender {
 };
 MovingRender runMovingSource(const SpatialRirJob &job, const std::vector<double> &dry, const std::atomic<bool> *cancel = nullptr,
                              const std::function<void(double)> &progress = nullptr);
+
+// ── SOFA の書き出し ─────────────────────────────────────────────────────────
+// 音源と受音点の全部の組を、1 つずつ計算する (音源を足し合わせない)。音源のゲイン・遅延・指向性は入る
+struct SpatialSetJob {
+    std::vector<SpatialRirJob> takes;   // 音源ごとに、受音点の順
+    int    sources = 0, receivers = 0;
+    double origin[3] = { 0, 0, 0 };     // takes の座標の原点 (.ofd の座標)
+    int    receiver = 0;                // prepare が失敗した受音点の番号 (1 起点)
+};
+// 両耳・Ambisonics・モノラルだけ。スピーカーの配置 (5.1ch・22.2ch) は BadInput
+SpatialRirStatus prepareSpatialSet(const Project &p, SpatialSetJob *job);
+struct SpatialSetResult {
+    SpatialRirStatus status = SpatialRirStatus::Failed;
+    SpatialRirResult about;             // 注意の文に使う。job・rir の数値だけで、波形は無い
+    std::vector<acoustics::AudioBuffer> rir;            // takes の順
+    bool   tooLarge = false;            // 全部を覚えられない (status = BadInput)
+};
+constexpr double kSpatialSetMaxSamples = 6e7;           // 波形の標本の合計
+SpatialSetResult runSpatialSet(const SpatialSetJob &job, const std::atomic<bool> *cancel = nullptr,
+                               const std::function<void(double)> &progress = nullptr);
+
+// 上の結果を SOFA (SingleRoomSRIR) に書く。位置は .ofd の座標
+bool writeSpatialSet(const QString &path, const QString &title, const SpatialSetJob &job, const SpatialSetResult &r, QString *err);
 
 // 計算の入力を文字列にしたもの。変わったら結果は古い
 QString spatialInputKey(const acoustics::ShoeboxRoom &room, const std::vector<acoustics::IsmSource> &sources);

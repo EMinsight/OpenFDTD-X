@@ -880,8 +880,20 @@ struct AcousticOpts {
         // 可聴化の書き出しで、1 番目の音源を動かす ("motion" — 既定のままなら書かない)。角度は受音点の正面から
         typedef SourceMotion Motion;
         Motion motion;
+        // 両耳の可聴化を、ダミーヘッドのマイクで録った音にする ("microphone" — 既定のままなら書かない)。初めの値は KU 100 の公表値
+        struct Microphone {
+            bool   on = false;
+            bool   flat = true;         // 拡散音場で平坦になるように補正する
+            double source_dB = 60.0;    // 入力の音の平均を、1 m でこの音圧レベルとみなす (混ぜるときは音源リストのレベル)
+            double noise_dBA = 16.0;    // 自己雑音。0 なら足さない
+            double most_dB = 135.0;     // 歪まずに録れる最大
+            bool operator==(const Microphone &o) const {
+                return on == o.on && flat == o.flat && source_dB == o.source_dB && noise_dBA == o.noise_dBA && most_dB == o.most_dB;
+            }
+        };
+        Microphone microphone;
         bool operator==(const ImageSource &o) const {
-            return mixSources == o.mixSources && hrtf == o.hrtf && motion == o.motion && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
+            return microphone == o.microphone && mixSources == o.mixSources && hrtf == o.hrtf && motion == o.motion && format == o.format && maxOrder == o.maxOrder && duration_s == o.duration_s
                 && faceSource == o.faceSource && facing_deg == o.facing_deg && probe == o.probe;
         }
     };

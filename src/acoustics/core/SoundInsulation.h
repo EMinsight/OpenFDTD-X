@@ -142,6 +142,8 @@ RatingResult contourRating(const double *measured, const double *ref, int n,
 RatingResult weightedReduction(const double *R21);
 // STC (ASTM E413)。
 RatingResult soundTransmissionClass(const double *R21);
+// Rw の基準曲線の、ずらす前の値 (i = 0..15、100..3150 Hz)
+double airborneReference(int i);
 // Ln,w (ISO 717-2)。Ln21 は同じ 21 帯域の規準化床衝撃音レベル。
 RatingResult weightedImpact(const double *Ln21);
 // その基準曲線の、ずらす前の値 (i = 0..15、100..3150 Hz)
@@ -161,6 +163,9 @@ enum SpectrumKind { SpectrumPink = 0, SpectrumTraffic = 1 };
 // (ISO 717-1:2013 §6.2)。ok が false のとき戻り値は無意味。
 int spectrumAdaptation(const double *R21, int spectrumKind, int rwValue,
                        bool *ok);
+
+// 上の 2 つのスペクトルの値 (kIsoCount 個、A 特性をかけた帯域レベル、合計 0 dB)
+const double *adaptationSpectrum(int spectrumKind);
 
 // ── 現場・複合の標準式 ──────────────────────────────────────────────────────
 // 面積加重の透過率平均から複合壁の R を求める:
