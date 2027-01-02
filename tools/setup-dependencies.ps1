@@ -8,6 +8,7 @@ $tools = Join-Path $env:USERPROFILE 'tools'
 $settings = [ordered]@{}
 function Fail($message) { throw $message }
 . "$PSScriptRoot\kernel-deps.ps1"
+. "$PSScriptRoot\dependency-download.ps1"
 
 function Get-Setting($name) {
     foreach ($scope in 'User','Machine','Process') {
@@ -47,12 +48,18 @@ function Get-BuildQt {
         & python.exe -m venv $venv | Out-Host
         if ($LASTEXITCODE) { throw 'Qt の初回取得には Python 3 と venv が必要です。' }
     }
-    & "$venv\Scripts\python.exe" -m pip install aqtinstall==3.3.0 | Out-Host
+    & "$venv\Scripts\python.exe" -m pip install --retries 5 --timeout 60 aqtinstall==3.3.0 | Out-Host
     if ($LASTEXITCODE) { throw 'aqtinstall の導入に失敗しました。' }
     Push-Location -LiteralPath $venv
     try {
-        & "$venv\Scripts\aqt.exe" install-qt windows desktop 6.8.3 win64_msvc2022_64 -O $base | Out-Host
-        if ($LASTEXITCODE) { throw 'Qt の取得に失敗しました。' }
+        # aqt が途中でミラーとの接続を失った場合も、同じ新規配置先で取得をやり直す。
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            & "$venv\Scripts\aqt.exe" install-qt windows desktop 6.8.3 win64_msvc2022_64 -O $base | Out-Host
+            if (!$LASTEXITCODE) { break }
+            if ($attempt -eq 3) { throw 'Qt の取得に失敗しました。' }
+            Write-Host "  [再試行] Qt $($attempt + 1)/3"
+            Start-Sleep -Seconds (2 * $attempt)
+        }
     } finally { Pop-Location }
     return $root
 }
@@ -89,12 +96,10 @@ function Set-UpMpi {
     if (!$bin -and !$WithMpi) { return }
     if (!$bin) {
         Require-Install 'MS-MPI' $dest
-        $archive = Join-Path $env:TEMP ("ofdx-" + [guid]::NewGuid() + '.tar.bz2')
+        $archive = Join-Path $tools 'ofdx-downloads\msmpi-10.1.1-h3502643_7.tar.bz2'
+        Save-DependencyFile -Url 'https://conda.anaconda.org/conda-forge/win-64/msmpi-10.1.1-h3502643_7.tar.bz2' `
+            -Destination $archive -Hash '1C69DC018DBB249E988B4C9CE246FF51AD090EEF0138798727632B4952F754A9'
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://conda.anaconda.org/conda-forge/win-64/msmpi-10.1.1-h3502643_7.tar.bz2' -OutFile $archive
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '1C69DC018DBB249E988B4C9CE246FF51AD090EEF0138798727632B4952F754A9') {
-                throw 'MS-MPI の SHA256 が一致しません。'
-            }
             New-Item -Type Directory -Path $dest | Out-Null
             & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $dest
             if ($LASTEXITCODE) { throw 'MS-MPI 展開失敗' }

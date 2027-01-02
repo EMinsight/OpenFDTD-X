@@ -1,4 +1,6 @@
 ﻿# Windows PowerShell 5.1 用。明示的に選択された場合だけ呼び出す。
+. "$PSScriptRoot\dependency-download.ps1"
+
 function Install-PortableCuda([Parameter(Mandatory)][string]$Destination) {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
@@ -34,7 +36,21 @@ function Install-PortableCuda([Parameter(Mandatory)][string]$Destination) {
     $dest = $dest.TrimEnd('\', '/')
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
     if (!(Test-Path -LiteralPath $tar -PathType Leaf)) { throw "展開用の tar.exe がありません: $tar" }
-    $manifest = Invoke-RestMethod -UseBasicParsing -Uri "$base/redistrib_$release.json" -TimeoutSec 60
+    # Windows PowerShell 5.1 の Invoke-RestMethod は自動再試行に対応しない。
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            $manifest = Invoke-RestMethod -UseBasicParsing -Uri "$base/redistrib_$release.json" -TimeoutSec 60
+            break
+        } catch {
+            $status = 0
+            if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) {
+                $status = [int]$_.Exception.Response.StatusCode
+            }
+            if ($attempt -eq 3 -or ($status -ge 400 -and $status -lt 500 -and $status -notin 408,429)) { throw }
+            Write-Warning "CUDA $release の配布情報を再取得します ($attempt/3): $($_.Exception.Message)"
+            Start-Sleep -Seconds (2 * $attempt)
+        }
+    }
     if ($manifest.release_label -ne $release) { throw "CUDA $release の配布情報が不正です" }
 
     # 配置先と同じボリュームで作成し、全検証後にフォルダー単位で移す。
@@ -43,7 +59,6 @@ function Install-PortableCuda([Parameter(Mandatory)][string]$Destination) {
     $stage = (New-Item -ItemType Directory -Path (Join-Path $parent $name)).FullName
     try {
         $payload = (New-Item -ItemType Directory -Path (Join-Path $stage 'toolkit')).FullName
-        $zip = Join-Path $stage 'package.zip'
         foreach ($key in $packages) {
             $package = $manifest.$key.'windows-x86_64'
             $relative = $package.relative_path
@@ -52,10 +67,8 @@ function Install-PortableCuda([Parameter(Mandatory)][string]$Destination) {
                 throw "CUDA $release の Windows x64 配布情報が不正です: $key"
             }
             Write-Host "  CUDA $release : $key を取得します"
-            Invoke-WebRequest -UseBasicParsing -Uri "$base/$relative" -OutFile $zip -TimeoutSec 600
-            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $package.sha256) {
-                throw "CUDA アーカイブの SHA-256 が一致しません: $key"
-            }
+            $zip = Join-Path $stage "$key.zip"
+            Save-DependencyFile -Url "$base/$relative" -Destination $zip -Hash $package.sha256
             # 配布 ZIP 固有の最上位ディレクトリだけを取り除き、共通ツリーへ展開。
             & $tar -xf $zip -C $payload --strip-components 1
             if ($LASTEXITCODE -ne 0) { throw "CUDA アーカイブの展開に失敗しました: $key" }
