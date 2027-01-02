@@ -749,6 +749,17 @@ int main(int argc, char **argv)
         check(error([](OpticalOpts &q) { q.phcFdtdSlab = true; q.phcSlabCore = 1.0; }) == E::NoSlabMode && error([](OpticalOpts &q) { q.phcDefectR = q.phcRoverA; }) == E::Same
               && error([](OpticalOpts &q) { q.phcDefectR = 0.6; }) == E::Overlap && error([](OpticalOpts &q) { q.phcLineW = 0.3; }) == E::None, "cavity: refused where it cannot be built");
 
+        OpticalOpts l;                                         // 一列に 3 つ抜き、両端の円を外へ 0.15a
+        l.phcFdtdCavity = true;
+        l.phcFdtdRows = 3;
+        l.phcFdtdCavityCount = 3;
+        l.phcFdtdCavityShift = 0.15;
+        s = phcScene(l);
+        check(s.error == PhcScene::Error::None && s.circles == 48 && !count(s, a, 0) && !count(s, -a, 0) && !count(s, 2 * a, 0) && count(s, 2.15 * a, 0) == 1 && count(s, -2.15 * a, 0) == 1 && count(s, 3 * a, 0) == 1
+              && count(s, 4 * a, 0) == 1 && count(s, 2.5 * a, 3 * row * a) == 1 && s.mesh[0].max() > 5 * a, "cavity: three holes in a row with the end holes moved outwards");
+        check(error([](OpticalOpts &q) { q.phcFdtdCavityCount = 3; q.phcFdtdCavityShift = 0.45; }) == E::CavityEnd && error([](OpticalOpts &q) { q.phcFdtdCavityCount = 2; }) == E::Input
+              && error([](OpticalOpts &q) { q.phcDefectR = 0.25; q.phcFdtdCavityShift = -0.5; }) == E::CavityEnd, "cavity: end circles that overlap are refused");
+
         OpticalOpts t;                                         // 板: ガラスの上、円は板の厚みだけ
         t.phcFdtdCavity = t.phcFdtdSlab = true;
         t.phcFdtdRows = 2;
@@ -774,6 +785,10 @@ int main(int argc, char **argv)
         shape->setCurrentIndex(1);
         shape->setCurrentIndex(2);
         check(p.optical().phcFdtdCavity && !p.optical().phcFdtdBend && !read->isHidden() && panel.findChild<QPushButton *>("phxBendRead")->isHidden() && !panel.findChild<QSpinBox *>("phxLength")->isEnabled(), "cavity panel: the cavity is chosen");
+        auto *number = panel.findChild<QSpinBox *>("phxCavityCount");
+        number->setValue(4);
+        panel.findChild<QDoubleSpinBox *>("phxCavityShift")->setValue(0.1);
+        check(p.optical().phcFdtdCavityCount == 5 && number->value() == 5 && p.optical().phcFdtdCavityShift == 0.1 && !number->parentWidget()->isHidden(), "cavity panel: the number of changed circles stays odd");
         panel.build(false);
         check(p.save(dir.filePath("m.ofd")) && p.general().converg < 1e-10, "cavity panel: the model is built");
         Project again;
@@ -966,12 +981,14 @@ int main(int argc, char **argv)
         p.optical().phcFdtdRows = 4;
         p.optical().phcFdtdBend = true;
         p.optical().phcFdtdCavity = true;
+        p.optical().phcFdtdCavityCount = 3;
+        p.optical().phcFdtdCavityShift = 0.15;
         p.optical().phcFdtdCornerR = 0.2;
         p.optical().phcFdtdCornerShift = -0.15;
         p.optical().phcFdtdCells = 16;
         saved(p, dir.path());
         Project r;
-        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476 && r.optical().phcFdtdSlab && r.optical().phcFdtdBend && r.optical().phcFdtdCavity && r.optical().phcFdtdCornerR == 0.2 && r.optical().phcFdtdCornerShift == -0.15 && r.optical().phcFdtdLength == 24 && r.optical().phcFdtdRows == 4 && r.optical().phcFdtdCells == 16, "indices survive save and load");
+        check(OfdxIO::load(dir.path() + "/p.ofdx", r, &err) && r.optical().phcNCircle == 1.5 && r.optical().phcNBack == 2.9 && r.optical().phcDefectR == 0.15 && r.optical().phcLineR == 0.12 && r.optical().phcLineW == 0.9 && r.optical().phcSlabThick_nm == 250.0 && r.optical().phcSlabPol == 1 && r.optical().phcSlabCore == 3.476 && r.optical().phcFdtdSlab && r.optical().phcFdtdBend && r.optical().phcFdtdCavity && r.optical().phcFdtdCavityCount == 3 && r.optical().phcFdtdCavityShift == 0.15 && r.optical().phcFdtdCornerR == 0.2 && r.optical().phcFdtdCornerShift == -0.15 && r.optical().phcFdtdLength == 24 && r.optical().phcFdtdRows == 4 && r.optical().phcFdtdCells == 16, "indices survive save and load");
         OpticalTab tab(&p);
         check(tab.findChild<PhcBandPanel *>() && tab.findChild<PhcDefectPanel *>() && tab.findChild<PhcGuidePanel *>() && tab.findChild<PhcSlabPanel *>() && tab.findChild<PhcFdtdPanel *>(), "the panels are on the optical tab");
     }

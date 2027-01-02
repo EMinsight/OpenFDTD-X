@@ -48,7 +48,7 @@ PhcScene phcScene(const OpticalOpts &o)
     if (inside == outside) return fail(Error::SameIndex);
     if (!opt::isValidCrystal(c) || (cavity ? o.phcDefectR : line) > opt::phcTouchingRadius(c.lattice) * (1.0 + 1e-9)) return fail(Error::Overlap);
     if (cavity) {
-        if (!(o.phcDefectR >= 0.0)) return s;
+        if (!(o.phcDefectR >= 0.0) || o.phcFdtdCavityCount < 1 || o.phcFdtdCavityCount % 2 == 0 || !(std::fabs(o.phcFdtdCavityShift) <= 0.5)) return s;
         if (o.phcDefectR == o.phcRoverA) return fail(Error::Same);
     } else if (w < std::min(1.0, opt::phcMinWidth(c, line)) || !(w <= 3.0)) return fail(Error::Width);
     if (!cavity && line == o.phcRoverA && w == 1.0) return fail(Error::Same);
@@ -99,8 +99,9 @@ PhcScene phcScene(const OpticalOpts &o)
         s.mesh[1].nodes = { bottom - half - edge, bottom - half, top + half, top + half + edge };
         s.mesh[1].divs = { margin, (rows + length) * row + (h ? 1 : 0), margin };
     }
+    const int reach = o.phcFdtdCavityCount / 2;                    // 変える円は −reach 〜 +reach
     if (cavity) {
-        const int nx = int(std::lround((rows + 1.5) * n)), ny = int(std::lround((rows * pitch + 1.5) / pitch * row));
+        const int nx = int(std::lround((rows + reach + 1.5) * n)), ny = int(std::lround((rows * pitch + 1.5) / pitch * row));
         s.mesh[0].nodes = { -nx * a / n, nx * a / n };
         s.mesh[0].divs = { 2 * nx };
         s.mesh[1].nodes = { -ny * pitch * a / row, ny * pitch * a / row };
@@ -175,11 +176,17 @@ PhcScene phcScene(const OpticalOpts &o)
         }
     }
     for (int q = -rows; cavity && q <= rows; ++q)
-        for (int m = -2 * rows; m <= 2 * rows; ++m) {
-            const double x = m + (tri && q % 2 ? 0.5 : 0.0);
+        for (int m = -2 * rows - reach; m <= 2 * rows + reach; ++m) {
+            double x = m + (tri && q % 2 ? 0.5 : 0.0);
             // 中央から rows 周目まで (三角格子は六角形、四角格子は正方形)
-            if (std::fabs(x) + (tri ? 0.5 * std::abs(q) : 0.0) > rows + 1e-6) continue;
-            const bool center = q == 0 && m == 0;
+            if (std::max(0.0, std::fabs(x) - reach) + (tri ? 0.5 * std::abs(q) : 0.0) > rows + 1e-6) continue;
+            const bool center = q == 0 && std::abs(m) <= reach;
+            if (q == 0 && std::abs(m) == reach + 1) {              // 両隣
+                x += m > 0 ? o.phcFdtdCavityShift : -o.phcFdtdCavityShift;
+                const double next = rows > 1 ? reach + 2 - std::fabs(x) - o.phcRoverA : 1.0, last = std::fabs(x) - reach - o.phcDefectR;
+                const double beside = tri ? std::hypot(0.5 - std::fabs(o.phcFdtdCavityShift), pitch) : 1.0;     // 隣の列
+                if (next < o.phcRoverA - 1e-9 || beside < 2.0 * o.phcRoverA - 1e-9 || (o.phcDefectR > 0.0 && last < o.phcRoverA - 1e-9)) return fail(Error::CavityEnd);
+            }
             const double r = (center ? o.phcDefectR : o.phcRoverA) * a, y = q * pitch * a;
             if (!(r > 0.0)) continue;
             add(13, circle, center ? "phx_u_defect" : "phx_u_circle", x * a - r, x * a + r, y - r, y + r, z0, z1);

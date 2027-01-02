@@ -10,7 +10,7 @@
 // 結晶のまわりには格子定数 1 個ぶんの一様な余白を置く。結晶や板が計算領域の端で切れていると、
 // 端の吸収条件が発散する (OpenRCWA で確認した) ため、板も端の a/2 手前で終わらせる。
 //
-// 共振器 (phcFdtdCavity) は、中央の円だけ半径を変え、まわりを phcFdtdRows 周の円で囲んだもの。
+// 共振器 (phcFdtdCavity) は、中央の円か、x 方向に並んだ奇数個の円だけ半径を変え (両隣の円は外側へずらせる)、まわりを phcFdtdRows 周の円で囲んだもの。
 // 波源と 2 つの観測点は対称でない所に置き、どの対称性のモードも励振して観測する。板でも作れ、
 // そのときの波形の減衰には上下への漏れも入る。
 #pragma once
@@ -29,7 +29,7 @@ struct TouchstoneData;
 class Project;
 
 struct PhcScene {
-    enum class Error { None, Input, Honeycomb, Overlap, SameIndex, Width, Same, NoSlabMode, NoGap, BendSlab, BendWidth, BendShort, Corner };
+    enum class Error { None, Input, Honeycomb, Overlap, SameIndex, Width, Same, NoSlabMode, NoGap, BendSlab, BendWidth, BendShort, Corner, CavityEnd };
     Error  error = Error::Input;
     MeshAxis mesh[3];
     QVector<Material> materials;       // 使う材料。Geometry::materialId はこの並びで 2 から (0 = 空気)

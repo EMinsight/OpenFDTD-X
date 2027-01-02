@@ -261,6 +261,8 @@ struct OpticalOpts {
     bool    phcFdtdSlab = false;     // true = 厚みのある板、false = 高さ方向に一様
     bool    phcFdtdBend = false;     // true = 途中で曲げる (四角格子 90°、三角格子 60°)
     bool    phcFdtdCavity = false;   // true = 導波路ではなく、中央の円を 1 つ変えた共振器 (半径 phcDefectR)
+    int     phcFdtdCavityCount = 1;      // 共振器で変える円の数 (x 方向に並ぶ。奇数)
+    double  phcFdtdCavityShift = 0.0;    // その両隣の円を外側へずらす量 [a]
     double  phcFdtdCornerR = 0.0;    // 曲がりの角の円の半径 r/a (0 = 変えた列と同じ)
     double  phcFdtdCornerShift = 0.0;   // 角の円を曲がりの外側へずらす量 [a]
     int     phcFdtdLength = 16;      // 導波路の長さ [周期] (偶数)

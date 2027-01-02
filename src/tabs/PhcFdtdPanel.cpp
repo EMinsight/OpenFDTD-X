@@ -65,8 +65,11 @@ static const bool s_keys = [] {
     I18n::reg("phx_straight", "まっすぐ", "Straight");
     I18n::reg("phx_bend", "途中で曲げる", "With a bend");
     I18n::reg("phx_cavity", "中央の円を変えた共振器", "Cavity: central circle changed");
-    I18n::reg("phx_note_cavity", "中央の円だけを変え (半径は欠陥モードの欄の値、今は r/a = %1)、まわりを「両側の列」の数だけ円で囲みます。「長さ」は使いません。",
-              "Only the central circle is changed (its radius comes from the defect-mode section, now r/a = %1). It is surrounded by as many rings as the rows on each side. The length is not used.");
+    I18n::reg("phx_note_cavity", "中央の円だけを変え (半径は欠陥モードの欄の値、今は r/a = %1)、まわりを「両側の列」の数だけ円で囲みます。「長さ」は使いません。変える円の数を増やすと、横一列に並んだ円をまとめて変えます。その両隣の円を外側へずらすと、板の上下への漏れが減って Q 値が上がることがあります。",
+              "Only the central circle is changed (its radius comes from the defect-mode section, now r/a = %1). It is surrounded by as many rings as the rows on each side. The length is not used. A larger number changes that many circles in a row. Moving the circles next to them outwards can reduce the leakage above and below a slab and raise Q.");
+    I18n::reg("phx_cavity_count", "変える円の数", "Changed circles");
+    I18n::reg("phx_cavity_shift", "両隣の円を外側へずらす量 [a]", "Outward shift of the circles at both ends [a]");
+    I18n::reg("phx_e_cavity_end", "両隣の円が、そのまた隣の円と重なります。ずらす量を小さくしてください。", "The circles at both ends overlap their neighbours. Reduce the shift.");
     I18n::reg("phx_cavity_next", "計算を実行した後、「共振の波長と Q 値を読む」を押すと、光が抜けていく速さから Q 値を求めます。",
               "After the run, press \"Read resonance and Q\" to find Q from how fast the light escapes.");
     I18n::reg("phx_q_read", "共振の波長と Q 値を読む", "Read resonance and Q");
@@ -81,7 +84,7 @@ static const bool s_keys = [] {
               "Strength is relative to the strongest one and depends on where the source and observation points are.");
     I18n::reg("phx_q_pair", "波長がほとんど同じ 2 つは、本来は同じ波長のモードの組が、階段状の円のために分かれたものかもしれません。",
               "Two resonances at almost the same wavelength may be one degenerate pair split by the staircased circles.");
-    I18n::reg("phx_q_least_note", "「以上」と付いたものは、計算した時間の中でほとんど減らなかったので、正確な値は分かりません。", "Values marked \"at least\" hardly decayed in the simulated time, so the exact value is unknown.");
+    I18n::reg("phx_q_least_note", "「以上」と付いたものは、計算した時間の中でほとんど減らなかったので、正確な値は分かりません。「全般」タブの最大反復回数を増やして計算すると分かります。", "Values marked \"at least\" hardly decayed in the simulated time, so the exact value is unknown. Increase the maximum iterations in the General tab and run again.");
     I18n::reg("phx_q_none", "ギャップの中に共振が見つかりませんでした。欠陥モードの欄で、この円の半径にモードがあるか確かめてください。", "No resonance was found inside the gap. Check in the defect-mode section that this radius has a mode.");
     I18n::reg("phx_q_nohdf", "この版は HDF5 を読めないので、Q 値を求められません。", "This build cannot read HDF5, so Q cannot be found.");
     I18n::reg("phx_note_bend", "導波路は途中で、四角格子なら 90°、三角格子なら 60° 曲がります。角の円の半径とずらす量を変えると、反射を減らせることがあります。良い値は波長と結晶によって違います。「長さ」は曲がりの前と後のそれぞれの長さです。",
@@ -261,6 +264,31 @@ PhcFdtdPanel::PhcFdtdPanel(Project *project, QWidget *parent) : QWidget(parent),
         showSearch();
     });
     v->addWidget(m_corner);
+    m_cavity = new QWidget(this);
+    row = new QHBoxLayout(m_cavity);
+    row->setContentsMargins(0, 0, 0, 0);
+    m_count = new QSpinBox(m_cavity);
+    m_count->setObjectName("phxCavityCount");
+    m_count->setRange(1, 9);
+    m_count->setSingleStep(2);
+    m_count->setKeyboardTracking(false);
+    connect(m_count, &QSpinBox::valueChanged, this, [this](int x) {
+        m_p->optical().phcFdtdCavityCount = x | 1;       // 中央に対して対称になる奇数だけ
+        m_p->touch();
+    });
+    row->addWidget(new QLabel(I18n::tr("phx_cavity_count"), m_cavity));
+    row->addWidget(m_count);
+    m_cavityShift = new QDoubleSpinBox(m_cavity);
+    m_cavityShift->setObjectName("phxCavityShift");
+    m_cavityShift->setDecimals(3);
+    m_cavityShift->setRange(-0.5, 0.5);
+    m_cavityShift->setSingleStep(0.05);
+    m_cavityShift->setKeyboardTracking(false);
+    connect(m_cavityShift, &QDoubleSpinBox::valueChanged, this, [this](double x) { m_p->optical().phcFdtdCavityShift = x; m_p->touch(); });
+    row->addWidget(new QLabel(I18n::tr("phx_cavity_shift"), m_cavity));
+    row->addWidget(m_cavityShift);
+    row->addStretch(1);
+    v->addWidget(m_cavity);
     row = new QHBoxLayout;
     m_build = new QPushButton(I18n::tr("phx_build"), this);
     m_build->setObjectName("phxBuild");
@@ -308,6 +336,7 @@ static QString errorText(PhcScene::Error error, const OpticalOpts &o)
         return I18n::tr("phg_e_width").arg(std::ceil(std::min(1.0, optics::phcMinWidth(c, o.phcLineR)) * 1e3) / 1e3, 0, 'f', 3);
     case Error::Same:       return I18n::tr("phg_e_same");
     case Error::NoSlabMode: return I18n::tr("phx_e_mode");
+    case Error::CavityEnd:  return I18n::tr("phx_e_cavity_end");
     case Error::BendSlab:   return I18n::tr("phx_e_bend_slab");
     case Error::BendWidth:  return I18n::tr("phx_e_bend_width");
     case Error::Corner:     return I18n::tr("phx_e_corner");
@@ -321,14 +350,14 @@ static QString shapeOf(const OpticalOpts &o)
 {
     QStringList v;
     for (double x : { double(o.phcLattice), o.phcA_nm, o.phcRoverA, o.phcNCircle, o.phcNBack, o.phcLineR, o.phcLineW, double(o.phcSlabPol), double(o.phcFdtdSlab),
-                      double(o.phcFdtdBend), double(o.phcFdtdCavity), o.phcFdtdCavity ? o.phcDefectR : 0.0, o.phcFdtdCornerR, o.phcFdtdCornerShift, double(o.phcFdtdLength), double(o.phcFdtdRows), double(o.phcFdtdCells) }) v << QString::number(x, 'g', 12);
+                      double(o.phcFdtdBend), double(o.phcFdtdCavity), o.phcFdtdCavity ? o.phcDefectR : 0.0, double(o.phcFdtdCavityCount), o.phcFdtdCavityShift, o.phcFdtdCornerR, o.phcFdtdCornerShift, double(o.phcFdtdLength), double(o.phcFdtdRows), double(o.phcFdtdCells) }) v << QString::number(x, 'g', 12);
     return v.join(' ');
 }
 
 void PhcFdtdPanel::refresh()
 {
     const OpticalOpts &o = m_p->optical();
-    const QSignalBlocker b1(m_kind), b2(m_pol), b3(m_length), b4(m_rows), b5(m_cells), b6(m_bend), b7(m_cornerR), b8(m_cornerShift);
+    const QSignalBlocker b1(m_kind), b2(m_pol), b3(m_length), b4(m_rows), b5(m_cells), b6(m_bend), b7(m_cornerR), b8(m_cornerShift), b9(m_count), b10(m_cavityShift);
     m_kind->setCurrentIndex(o.phcFdtdSlab ? 1 : 0);
     m_pol->setCurrentIndex(o.phcSlabPol);
     m_length->setValue(o.phcFdtdLength);
@@ -339,6 +368,9 @@ void PhcFdtdPanel::refresh()
     m_read->setVisible(bend);
     m_readQ->setVisible(o.phcFdtdCavity);
     m_corner->setVisible(bend);
+    m_cavity->setVisible(o.phcFdtdCavity);
+    m_count->setValue(o.phcFdtdCavityCount);
+    m_cavityShift->setValue(o.phcFdtdCavityShift);
     m_length->setEnabled(!o.phcFdtdCavity);
     m_cornerR->setValue(o.phcFdtdCornerR);
     m_cornerShift->setValue(o.phcFdtdCornerShift);
