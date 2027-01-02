@@ -228,7 +228,7 @@ std::vector<RingMode> ringdown(const std::vector<std::vector<double>> &v, double
         r.freq = fm - std::arg(pole[j]) / (2.0 * kPi * gap);
         if (r.freq < lo || r.freq > hi) continue;
         const double rate = -std::log(std::abs(pole[j])) / gap;
-        const double limit = 0.02 / span;                // 計算した時間で 2 % しか減らない
+        const double limit = 0.005 / span;               // 計算した時間で 0.5 % しか減らない
         if (rate < -limit) continue;                     // 増えていくものは共振ではない
         r.atLeast = rate < limit;
         r.q = kPi * r.freq / std::max(rate, limit);

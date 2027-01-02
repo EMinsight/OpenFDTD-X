@@ -50,7 +50,9 @@ private:
     std::function<void()> m_commit;
     QComboBox *m_kind, *m_pol, *m_bend;
     QDoubleSpinBox *m_cornerR, *m_cornerShift;
-    QWidget *m_corner;
+    QWidget *m_corner, *m_cavity;
+    QSpinBox *m_count;
+    QDoubleSpinBox *m_cavityShift;
     QSpinBox *m_length, *m_rows, *m_cells;
     QPushButton *m_build, *m_read, *m_readQ;
     void cornerDone(int index, const SweepResult &r);
