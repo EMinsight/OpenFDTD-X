@@ -316,7 +316,22 @@ const bool s_i18n = [] {
     I18n::reg("sp_ext_custom", "カスタム スペクトル", "Custom spectrum");
     I18n::reg("sp_ext_level", "ファサード入射レベル Lp1",
               "Incident level at the facade Lp1");
-    I18n::reg("sp_ext_level_u", "dB(A) (壁面入射)", "dB(A) (at the facade)");
+    I18n::reg("sp_ext_level_u", "dB(A)", "dB(A)");
+    I18n::reg("sp_ext_ref", "レベルの基準", "Level refers to");
+    I18n::reg("sp_ext_ref_wall", "壁の前 (壁の反射を含む)", "In front of the facade (reflection included)");
+    I18n::reg("sp_ext_ref_free", "建物が無いときの値 (+3 dB)", "Without the building (+3 dB)");
+    I18n::reg("sp_ext_ref_hint",
+              "騒音の予測値や騒音地図は、ふつう建物が無いときの値です。壁の前では反射で約 3 dB 大きくなります。",
+              "Predicted levels and noise maps usually leave the building out. In front of the facade the reflection adds about 3 dB.");
+    I18n::reg("sp_ext_take", "屋外騒音タブの受音点の値を入れる", "Take the receiver level of the outdoor noise tab");
+    I18n::reg("sp_ext_take_none", "屋外騒音タブで、受音点の騒音がまだ計算できていません。",
+              "The outdoor noise tab has no receiver level yet.");
+    I18n::reg("sp_ext_took", "受音点 (距離 %1 m、高さ %2 m) の %3 dB(A) を入れました。", "Took %3 dB(A) at the receiver (distance %1 m, height %2 m).");
+    I18n::reg("sp_ext_took_bands", "騒音のスペクトルも入れ、周波数ごとに計算しています (125 Hz〜4 kHz の分)。",
+              "The spectrum was taken as well and the calculation is per band (125 Hz to 4 kHz).");
+    I18n::reg("sp_ext_took_level", "スペクトルは、屋外騒音タブで「オクターブ帯域ごとに計算」していないので入っていません。",
+              "No spectrum was taken because the outdoor noise tab does not calculate per octave band.");
+    I18n::reg("sp_ext_took_once", "あとで屋外騒音タブを変えたら、もう一度押してください。", "Press again after changing the outdoor noise tab.");
     I18n::reg("sp_ext_adapt", "スペクトル適応項", "Spectrum adaptation term");
     I18n::reg("sp_ext_adapt_u", "dB (Rw に加算)", "dB (added to Rw)");
     I18n::reg("sp_ext_adapt_ctr",
@@ -1945,6 +1960,20 @@ QWidget *SoundproofTab::buildFacadePage()
     auto *lpEdit = numEdit("75", se);
     se->form()->addRow(I18n::tr("sp_ext_level"),
                        unitRow(lpEdit, I18n::tr("sp_ext_level_u"), se));
+    auto *refSel = new QComboBox(se);
+    refSel->addItems({ I18n::tr("sp_ext_ref_wall"), I18n::tr("sp_ext_ref_free") });
+    refSel->setObjectName("facadeRef");
+    refSel->setToolTip(I18n::tr("sp_ext_ref_hint"));
+    lpEdit->setObjectName("facadeLevel");
+    se->form()->addRow(I18n::tr("sp_ext_ref"), refSel);
+    auto *takeBtn = new QPushButton(I18n::tr("sp_ext_take"), se);
+    takeBtn->setObjectName("facadeTake");
+    se->form()->addRow(QString(), takeBtn);
+    se->vbox()->addWidget(makeHint(I18n::tr("sp_ext_ref_hint"), se));
+    auto *tookLbl = makeHint(QString(), se);
+    tookLbl->setObjectName("facadeTook");
+    tookLbl->setVisible(false);
+    se->vbox()->addWidget(tookLbl);
     auto *adaptEdit = numEdit("0", se);
     se->form()->addRow(I18n::tr("sp_ext_adapt"),
                        unitRow(adaptEdit, I18n::tr("sp_ext_adapt_u"), se));
@@ -1996,7 +2025,7 @@ QWidget *SoundproofTab::buildFacadePage()
     winEdit->setPlaceholderText("125, 250, 500, 1k, 2k, 4k");
     sn->form()->addRow(I18n::tr("sp_fn_noise"), unitRow(noiseEdit, I18n::tr("sp_fn_noise_u"), sn));
     sn->form()->addRow(I18n::tr("sp_fn_win"), unitRow(winEdit, I18n::tr("sp_fn_win_u"), sn));
-    for (QLineEdit *e : { noiseEdit, winEdit }) { e->setToolTip(I18n::tr("sp_fn_six")); e->setMinimumWidth(190); e->setMaximumWidth(260); }
+    for (QLineEdit *e : { noiseEdit, winEdit }) { e->setToolTip(I18n::tr("sp_fn_six")); e->setMinimumWidth(240); e->setMaximumWidth(300); }
     sn->vbox()->addWidget(makeHint(I18n::tr("sp_fn_six"), sn));
     auto *bandPlot = new MiniPlot(sn);
     bandPlot->setLabels(I18n::tr("ax_freq_log"), I18n::tr("sp_fn_ax"));
@@ -2032,7 +2061,7 @@ QWidget *SoundproofTab::buildFacadePage()
     si->vbox()->addWidget(indoorNote);
     v->addWidget(si);
 
-    auto recompute = [this, type, lpEdit, adaptEdit, adaptHint, wallArea, winArea,
+    auto recompute = [this, type, lpEdit, refSel, adaptEdit, adaptHint, wallArea, winArea,
                       wallRw, win, ventChk, ventArea, rcvV, rcvT, use,
                       bandChk, noiseEdit, winEdit, bandPlot, indoorNote,
                       lpBadge, okBadge, detailLbl]() {
@@ -2054,7 +2083,8 @@ QWidget *SoundproofTab::buildFacadePage()
 
         bool okLp = false, okAd = false, okSw = false, okSg = false,
              okRw = false, okV = false, okT = false, okVent = false;
-        const double Lp1  = lpEdit->text().toDouble(&okLp);
+        const double raise = refSel->currentIndex() == 1 ? ins::kFreeFieldToFacade_dB : 0.0;
+        const double Lp1  = lpEdit->text().toDouble(&okLp) + raise;
         const double adapt = adaptEdit->text().toDouble(&okAd);
         const double Sw   = wallArea->text().toDouble(&okSw);
         const double Sg   = winArea->text().toDouble(&okSg);
@@ -2117,7 +2147,7 @@ QWidget *SoundproofTab::buildFacadePage()
                 m_spectra[1].freqHz.push_back(f);
                 m_spectra[1].value.push_back(r.R[i]);
                 m_drops[1].bandHz.push_back(f);
-                m_drops[1].drop_dB.push_back(-ins::receivingLevel(0.0, r.R[i], Sw + Sg + Sv, A));
+                m_drops[1].drop_dB.push_back(-ins::receivingLevel(raise, r.R[i], Sw + Sg + Sv, A));
             }
             bandPlot->setSeries({ out, in });
             show(r.indoor_dBA);
@@ -2150,9 +2180,30 @@ QWidget *SoundproofTab::buildFacadePage()
                           ventArea, rcvV, rcvT, noiseEdit, winEdit })
         connect(e, &QLineEdit::textChanged, this,
                 [recompute](const QString &) { recompute(); });
-    for (QComboBox *c : { type, win, use })
+    for (QComboBox *c : { type, win, use, refSel })
         connect(c, &QComboBox::currentIndexChanged, this,
                 [recompute](int) { recompute(); });
+    connect(takeBtn, &QPushButton::clicked, this, [this, type, lpEdit, refSel, bandChk, noiseEdit, tookLbl] {
+        const OutdoorLevel o = m_outdoor ? m_outdoor() : OutdoorLevel();
+        tookLbl->setVisible(true);
+        if (!o.valid) { tookLbl->setText(I18n::tr("sp_ext_take_none")); return; }
+        lpEdit->setText(QString::number(o.level_dBA, 'f', 1));
+        refSel->setCurrentIndex(1);                   // 屋外騒音タブは建物の反射を見ない
+        if (!o.octave_dB.isEmpty()) {
+            QStringList bands;
+            for (double v : o.octave_dB) bands << QString::number(v, 'f', 1);
+            noiseEdit->setText(bands.join(QStringLiteral(", ")));
+            type->setCurrentIndex(4);
+            bandChk->setChecked(true);
+        } else if (o.source == 0 || o.source == 1) {
+            type->setCurrentIndex(o.source);          // 道路・鉄道は同じ種別がある
+        } else if (o.source == 4) {
+            type->setCurrentIndex(2);
+        }
+        tookLbl->setText(I18n::tr("sp_ext_took").arg(o.distance_m).arg(o.height_m).arg(o.level_dBA, 0, 'f', 1) + QLatin1Char('\n')
+                         + I18n::tr(o.octave_dB.isEmpty() ? "sp_ext_took_level" : "sp_ext_took_bands") + QLatin1Char('\n')
+                         + I18n::tr("sp_ext_took_once"));
+    });
     for (QCheckBox *c : { ventChk, bandChk })
         connect(c, &QCheckBox::toggled, this,
                 [recompute](bool) { recompute(); });
@@ -2160,6 +2211,7 @@ QWidget *SoundproofTab::buildFacadePage()
 
     m_saved->add("facade.noise", type, { "road", "rail", "aircraft", "construction", "custom" });
     m_saved->add("facade.level_dB", lpEdit);
+    m_saved->add("facade.level_at", refSel, { "facade", "free_field" });
     m_saved->add("facade.adaptation_dB", adaptEdit);
     m_saved->add("facade.angle_deg", angleEdit);
     m_saved->add("facade.diffuse", diffuseChk);

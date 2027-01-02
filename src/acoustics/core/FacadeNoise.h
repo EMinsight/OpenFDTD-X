@@ -13,6 +13,12 @@ namespace ofd {
 namespace acoustics {
 namespace insulation {
 
+// 建物が無いときの騒音レベル L を、室内の式に入れる Lp1 に直す量。10·log10(2) ≈ 3 dB。
+// Lp2 = Lp1 − R + 10·log10(S/A) は、壁に当たる強さが p²/(4ρc) の音場 (四方八方から来る音) の式。外からの音は
+// 壁の側の半球からだけ来るので、向きが一様なら同じ音圧でも当たる強さは p²/(2ρc) になる。
+// 壁の前で測ったレベルは、反射した音のエネルギーが加わって同じだけ大きいので、直さなくてよい
+extern const double kFreeFieldToFacade_dB;
+
 const int kFacadeFirst   = 3;     // 100 Hz
 const int kFacadeCount   = 18;    // 100..5000 Hz
 const int kFacadeOctaves = 6;     // 125, 250, 500, 1k, 2k, 4k Hz

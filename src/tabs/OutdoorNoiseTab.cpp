@@ -1373,6 +1373,22 @@ void OutdoorNoiseTab::recompute()
                   .arg(m_areaType->currentText())
                   .arg(I18n::tr(night ? "onz_night" : "onz_day")));
 
+    m_received = OutdoorLevel();
+    if (pred.valid) {
+        m_received.valid = true;
+        m_received.source = m_scenario;
+        m_received.distance_m = recvD;
+        m_received.height_m = recvH;
+        m_received.level_dBA = pred.levelDb;
+        if (model.spectrumEnabled) {
+            double sum = 0.0;
+            for (int i = 1; i <= 6; ++i) {          // 125 Hz〜4 kHz (63 Hz と 8 kHz は除く)
+                sum += std::pow(10.0, pred.bandLevelDb[i] / 10.0);
+                m_received.octave_dB << pred.bandLevelDb[i] - env::aWeightingDb(i);
+            }
+            m_received.level_dBA = 10.0 * std::log10(sum);
+        }
+    }
     if (!pred.valid) {
         m_predResult->setText(!sourceError.isEmpty() ? sourceError
                               : I18n::tr(okBands ? "onz_pred_bad" : "onz_spec_bad"));

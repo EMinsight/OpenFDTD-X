@@ -5,6 +5,7 @@
 #include "acoustics/qt/QtAcousticAdapter.h"
 #include "core/Project.h"
 #include "io/OfdIO.h"
+#include "tabs/OutdoorNoiseTab.h"
 #include "tabs/ReceivedSoundPanel.h"
 #include "tabs/SoundproofTab.h"
 
@@ -17,6 +18,7 @@
 #include <QRegularExpression>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <cmath>
 #include <cstdio>
@@ -79,6 +81,10 @@ int main(int argc, char **argv)
     // オクターブ 1 kHz だけの騒音: A 特性はほぼ 0 dB、3 帯域に分かれる
     const std::vector<double> k = ins::octaveNoiseShape({ -300, -300, -300, 60, -300, -300 });
     check(near(k[13], 60 - 10 * std::log10(3.0), 1e-9) && k[11] < -200 && k[15] < -200 && near(k[12], k[13] - 0.8, 0.05), "octave levels are split into thirds and A-weighted");
+    // 壁に当たる強さの、四方八方から来る音との比: 外の半球から一様に来る音で 4 cos θ の立体角平均
+    double hemisphere = 0;
+    for (int i = 0; i < 1000; ++i) hemisphere += 4 * std::cos((i + 0.5) * 1.5707963267949 / 1000) * std::sin((i + 0.5) * 1.5707963267949 / 1000) * 1.5707963267949 / 1000;
+    check(near(ins::kFreeFieldToFacade_dB, 10 * std::log10(hemisphere), 1e-5), "sound from the outer half space hits the wall 3 dB harder than a diffuse field of the same pressure");
     check(ins::octaveNoiseShape({ 1, 2 }).empty() && ins::octaveReduction({ 1 }).empty()
               && !ins::facadeNoise(road, 75, { { 8, flat } }, 0).valid && !ins::facadeNoise(road, 75, {}, 8).valid, "incomplete input gives no result");
 
@@ -98,6 +104,11 @@ int main(int argc, char **argv)
     // 手計算: 壁 20 m² 55 dB + 窓 8 m² 25 dB、A = 0.161 * 60 / 0.5
     const double A = 0.161 * 60 / 0.5, hand = 75 + 10 * std::log10((20 * std::pow(10, -5.5) + 8 * std::pow(10, -2.5)) / A);
     check(!bands->isChecked() && !noise->isEnabled() && !glass->isEnabled() && near(level(), hand, 0.051), "off by default, with the single-number result");
+
+    auto *ref = tab.findChild<QComboBox *>("facadeRef");
+    ref->setCurrentIndex(1);
+    check(near(level(), hand + 3.01, 0.06), "a level without the building is raised by 3 dB");
+    ref->setCurrentIndex(0);
 
     bands->setChecked(true);
     std::printf("%s\n%s\n", qPrintable(lp->text()), qPrintable(detail->text()));
@@ -139,6 +150,11 @@ int main(int argc, char **argv)
         const QString said = tab.findChild<QLabel *>("rcs_status")->text();
         std::printf("  drop %.2f dB\n%s\n", drop, qPrintable(said));
         check(near(drop, 30 - 10 * std::log10(8 / A), 0.05) && said.contains(I18n::tr("sp_drop_facade").arg(0.5)), "the sound recorded at the facade falls by R - 10 log(S/A) in the room");
+        ref->setCurrentIndex(1);
+        render();
+        const auto louder = QtAcousticAdapter::readWav(dir.filePath("room.wav"));
+        check(louder.success() && near(acoustics::meanLevel_dB(louder.value(), false) - acoustics::meanLevel_dB(y.value(), false), 3.01, 0.02), "recorded without the building, the sound in the room is 3 dB louder");
+        ref->setCurrentIndex(0);
         bands->setChecked(false);
         render();
         check(tab.findChild<QLabel *>("rcs_status")->text() == I18n::tr("rcs_e_drop"), "without the bands there is nothing to apply");
@@ -153,6 +169,42 @@ int main(int argc, char **argv)
     glass->clear();
     type->setCurrentIndex(0);
     check(lp->text() == plain && detail->text() == plainDetail && OfdxIO::serialize(p) == file, "switched off, the result and the file are as before");
+
+    // ── 屋外騒音タブの受音点の値 ──
+    auto *take = tab.findChild<QPushButton *>("facadeTake");
+    auto *took = tab.findChild<QLabel *>("facadeTook");
+    auto *level1 = tab.findChild<QLineEdit *>("facadeLevel");
+    take->click();
+    check(took->text() == I18n::tr("sp_ext_take_none") && lp->text() == plain, "nothing to take changes nothing");
+    OutdoorNoiseTab outdoor(&p);
+    tab.setOutdoor([&outdoor] { return outdoor.received(); });
+    take->click();
+    std::printf("%s\n%s\n", qPrintable(outdoor.findChild<QLabel *>("onz_pred_level")->text()), qPrintable(took->text()));
+    const double shown = QRegularExpression("-?[0-9]+[.][0-9]").match(outdoor.findChild<QLabel *>("onz_pred_level")->text().section("dB", 0, 0).section(' ', -2)).captured().toDouble();
+    check(outdoor.received().valid && outdoor.received().octave_dB.isEmpty() && level1->text() == QString::number(outdoor.received().level_dBA, 'f', 1)
+              && near(shown, outdoor.received().level_dBA, 0.051) && ref->currentIndex() == 1 && type->currentIndex() == 0 && !bands->isChecked(), "the receiver level is taken as a level without the building");
+    check(near(level(), hand - 75 + outdoor.received().level_dBA + 3.01, 0.12), "and the indoor level follows");
+    outdoor.findChild<QLineEdit *>("onz_spec_db")->setText("75 72 70 68 66 62 56 50");
+    outdoor.findChild<QCheckBox *>("onz_spec")->setChecked(true);
+    take->click();
+    std::printf("%s\n%s\n%s\n", qPrintable(took->text()), qPrintable(noise->text()), qPrintable(lp->text()));
+    const QVector<double> o = outdoor.received().octave_dB;
+    // 屋外騒音タブの表 (63 Hz から、A 特性をかけた値) から、IEC 61672-1 の表の A 特性を引いたもの
+    const double a[6] = { -16.1, -8.6, -3.2, 0, 1.2, 1.0 };
+    const auto *table = outdoor.findChild<QTableWidget *>("onz_prop_bands");
+    bool same = o.size() == 6;
+    for (int i = 0; same && i < 6; ++i) same = near(o[i], table->item(i + 1, 5)->text().toDouble() - a[i], 0.06);
+    check(same && type->currentIndex() == 4 && bands->isChecked() && noise->text().startsWith(QString::number(o[0], 'f', 1)), "with octave bands the spectrum comes along, A-weighting removed");
+    double total = 0;                      // 6 つの帯域の A 特性の合計が、渡したレベル
+    for (int i = 0; i < 6; ++i) total += std::pow(10, (o[i] + a[i]) / 10);
+    check(near(10 * std::log10(total), outdoor.received().level_dBA, 0.02), "the level is that of the same six bands");
+    Project r;
+    r.acoustic().soundproof = p.acoustic().soundproof;
+    SoundproofTab third(&r);
+    check(third.findChild<QLabel *>("facadeLp")->text() == lp->text() && third.findChild<QComboBox *>("facadeRef")->currentIndex() == 1, "saved with the project");
+    outdoor.findChild<QLineEdit *>("onz_spec_db")->setText("1 2");
+    take->click();
+    check(took->text() == I18n::tr("sp_ext_take_none") && level1->text() == QString::number(level1->text().toDouble(), 'f', 1), "an invalid outdoor calculation is not taken");
     std::printf("%d failures\n", g_failures);
     return g_failures;
 }

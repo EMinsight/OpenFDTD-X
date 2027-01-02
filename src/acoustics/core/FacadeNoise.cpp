@@ -8,6 +8,8 @@ namespace ofd {
 namespace acoustics {
 namespace insulation {
 
+const double kFreeFieldToFacade_dB = 10.0 * std::log10(2.0);
+
 namespace {
 const double kSilent = -999.0;
 

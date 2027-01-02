@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "../io/BandSpectrumCsv.h"
+#include "OutdoorLevel.h"
 #include "ReceivedSoundPanel.h"
 
 class QButtonGroup;
@@ -40,6 +41,8 @@ class SoundproofTab : public QScrollArea {
 public:
     explicit SoundproofTab(Project *project, QWidget *parent = nullptr);
     ~SoundproofTab() override;
+    // 屋外騒音タブの受音点の値を読む口 (MainWindow がつなぐ)
+    void setOutdoor(std::function<OutdoorLevel()> read) { m_outdoor = std::move(read); }
 
 private slots:
     void refresh();
@@ -72,6 +75,7 @@ private:
     QVector<io::BandSpectrum> m_spectra;
     double m_talkerVolume = 0.0;         // 間仕切壁の送信室の容積 [m³] (会話の漏れで使う)
     std::function<void()> m_wallChanged; // 間仕切壁を計算し直したとき (会話の漏れを計算し直す)
+    std::function<OutdoorLevel()> m_outdoor;
     QVector<SoundDrop> m_drops;       // 同じ並び。受音側の音を作るための、帯域ごとの下がり方
 };
 

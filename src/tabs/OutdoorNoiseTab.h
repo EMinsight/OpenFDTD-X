@@ -14,6 +14,7 @@
 // 計算実体は Qt 非依存の src/acoustics/core/EnvironmentalNoise に置き、
 // selftest から解析解・規格値と直接突き合わせる (GUI に式を書かない)。
 #pragma once
+#include "OutdoorLevel.h"
 #include "../core/Project.h"
 
 #include <QColor>
@@ -75,6 +76,7 @@ class OutdoorNoiseTab : public QScrollArea {
     Q_OBJECT
 public:
     explicit OutdoorNoiseTab(Project *project, QWidget *parent = nullptr);
+    const OutdoorLevel &received() const { return m_received; }   // 受音点の騒音 (計算できていなければ valid でない)
 
 private slots:
     void refresh();
@@ -150,6 +152,7 @@ private:
     QLabel           *m_judge;        // 環境基準への適合判定
     QLabel           *m_stdSource;    // 基準値の出所
     NoiseProfileView *m_profile;
+    OutdoorLevel      m_received;
 };
 
 } // namespace ofd
