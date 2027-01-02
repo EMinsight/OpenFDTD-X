@@ -1,5 +1,6 @@
 // CabinResponsePanel.cpp — 車室の周波数応答。
 #include "CabinResponsePanel.h"
+#include "SavedInputs.h"
 #include "Worker.h"
 #include "../I18n.h"
 #include "../acoustics/core/CavityResponse.h"
@@ -248,6 +249,24 @@ double CabinResponsePanel::cell(int row, int column) const
     return ok && x >= 0.0 && (row == 3 || x <= 1.0) ? x : std::numeric_limits<double>::quiet_NaN();
 }
 
+void CabinResponsePanel::addInputs(SavedInputs &s)
+{
+    static const char *const kAxis[3] = { "x", "y", "z" };
+    for (int d = 0; d < 3; ++d) {
+        s.add(QString("response.source_%1_m").arg(kAxis[d]), m_source[d]);
+        s.add(QString("response.ear_%1_m").arg(kAxis[d]), m_ear[d]);
+    }
+    s.add("response.bare_absorption", m_bare);
+    s.add("response.panel", m_panel);
+    s.add("response.panel_metal", m_metal, { "steel", "aluminium" });
+    s.add("response.panel_x_m", m_panelSize[0]);
+    s.add("response.panel_y_m", m_panelSize[1]);
+    s.add("response.panel_mm", m_thick);
+    s.add("response.panel_loss", m_loss);
+    for (int i = 0; i < 4; ++i)
+        s.addColumn(QString("response.absorption_%1Hz").arg(kBands[i]), m_trim, i + 1);
+}
+
 void CabinResponsePanel::setRoom(const Room &room)
 {
     m_room = room;
@@ -417,6 +436,7 @@ void CabinResponsePanel::render(const QString &in, const QString &out)
 
 void CabinResponsePanel::update()
 {
+    if (m_hold) return;
     const auto stop = [this](const char *why) {
         m_plot->setSeries({});
         m_peaks->setRowCount(0);

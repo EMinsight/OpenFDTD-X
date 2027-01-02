@@ -1,5 +1,6 @@
 // UltrasoundTab.cpp
 #include "UltrasoundTab.h"
+#include "SavedInputs.h"
 #include "UltrasoundImagePanel.h"
 #include "Worker.h"
 #include "TabHelpers.h"
@@ -676,7 +677,6 @@ UltrasoundTab::UltrasoundTab(Project *project, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
 
     connect(m_app, &QComboBox::currentIndexChanged, this, [this](int i) {
-        // ローカル state のみ (Project に対応フィールド無し → 永続化しない)
         if (m_updating) return;
         m_appIdx = i;
         onAppChanged();
@@ -703,16 +703,105 @@ UltrasoundTab::UltrasoundTab(Project *project, QWidget *parent)
     connect(m_planeWave, &QCheckBox::toggled, this, &UltrasoundTab::syncInputs);
     for (QCheckBox *c : { m_powerLaw, m_nonlinear })
         connect(c, &QCheckBox::toggled, this, &UltrasoundTab::updateHifu);
+    onAppChanged();
+    registerInputs();
     refresh();
+}
+
+UltrasoundTab::~UltrasoundTab() = default;
+
+// 用途 → 探触子と検査対象 → 媒質 → ほかの順に登録する (戻すときもこの順)。前のものを変えると、
+// 媒質・非線形・熱の代表値が自動で入れ替わるので、保存した値はその後に入れる
+void UltrasoundTab::registerInputs()
+{
+    using namespace ofd::acoustics::ultrasound;
+    m_saved.reset(new SavedInputs([this] {
+        QJsonObject &saved = m_p->acoustic().ultrasound;
+        const QJsonObject now = m_saved->collect(saved);
+        if (now == saved) return;
+        saved = now;
+        m_p->setModified(true);          // ほかの画面は使わないので touch() はしない
+    }));
+    SavedInputs &s = *m_saved;
+    s.add("use", m_app, { "medical", "hifu", "ndt", "parametric" });
+    s.add("ndt.probe", m_probeType, { "normal", "angle", "paut", "tofd" });
+    s.add("ndt.target", m_ndtTarget, { "weld", "cfrp", "concrete", "pipe" });
+    const auto medium = [this](int row) {
+        return QString::fromLatin1(m_appIdx == 2 ? ndtMedium(row).id : bioMedium(row).id);
+    };
+    s.add("medium", [this, medium] { return QJsonValue(medium(std::max(0, m_medTable->currentRow()))); },
+          [this, medium](const QJsonValue &v) {
+              for (int i = 0; i < m_medTable->rowCount(); ++i)
+                  if (medium(i) == v.toString()) { m_medTable->selectRow(i); return true; }
+              return false;
+          });
+    connect(m_medTable, &QTableWidget::itemSelectionChanged, this, [this] { m_saved->edited("medium"); });
+    s.add("heat.medium", [this] { return QJsonValue(m_heatId); },
+          [this](const QJsonValue &v) { m_heatId = v.toString(); return v.isString(); });
+    s.add("heat.on_s", m_heatOn);
+    s.add("heat.duty_pct", m_heatDuty);
+    s.add("heat.off_s", m_heatOff);
+    s.add("heat.conductivity", m_heatK);
+    s.add("heat.capacity", m_heatC);
+    s.add("heat.perfusion", m_heatFlow);
+    s.add("heat.dose_min", m_heatDose);
+    s.add("heat.cavitation_MPa", m_cavP);
+    s.add("heat.cavitation_spread_MPa", m_cavSigma);
+    s.add("power_law", m_powerLaw);
+    s.add("nonlinear", m_nonlinear);
+    s.add("medical.array", m_arrayType, { "linear", "convex", "phased", "matrix" });
+    s.add("medical.frequency_MHz", m_centerFreq);
+    s.add("medical.pressure_MPa", m_pressure);
+    s.add("medical.power_mW", m_txPower);
+    s.add("array.elements", m_elements);
+    s.add("array.pitch_mm", m_pitch);
+    s.add("array.radius_mm", m_radius);
+    s.add("array.bandwidth_pct", m_bandwidth);
+    s.add("array.focus_mm", m_focusDepth);
+    s.add("hifu.type", m_hifuType, { "bowl", "array" });
+    s.add("hifu.frequency_MHz", m_hifuFreq);
+    s.add("hifu.power_W", m_hifuPower);
+    s.add("hifu.aperture_mm", m_hifuAperture);
+    s.add("hifu.radius_mm", m_hifuFocal);
+    s.add("ndt.frequency_MHz", m_ndtFreq);
+    s.add("ndt.diameter_mm", m_ndtD);
+    s.add("ndt.hole_mm", m_ndtFbh);
+    s.add("ndt.hole_depth_mm", m_ndtDepth);
+    s.add("ndt.thickness_mm", m_ndtT);
+    s.add("ndt.wedge_mps", m_ndtCw);
+    s.add("ndt.separation_mm", m_ndtPcs);
+    s.add("ndt.cycles", m_ndtCycles);
+    s.add("parametric.primary_kHz", m_primFreq);
+    s.add("parametric.difference_kHz", m_diffFreq);
+    s.add("parametric.diameter_mm", m_sonarD);
+    s.add("parametric.level_dB", m_sonarSpl);
+    s.add("parametric.distance_m", m_sonarR);
+    s.add("beam.transmit_focus", m_txFocus);
+    s.add("beam.receive_focus", m_rxFocus);
+    s.add("beam.apodization", m_apod);
+    s.add("beam.plane_waves", m_planeWave);
+    s.add("beam.steer_deg", m_steerAngle);
+    s.add("beam.plane_wave_count", m_pwCount);
+    s.add("beam.plane_wave_deg", m_pwAngle);
+    s.add("output.beam", m_oBeam);
+    s.add("output.psf", m_oPsf);
+    s.add("output.b_mode", m_oBmode);
+    s.add("output.mi_ti", m_oMiTi);
+    s.add("output.ispta", m_oIspta);
+    s.add("output.cem43", m_oCem43);
+    s.add("output.cavitation", m_oCavitation);
+    s.add("output.scan", m_oScan);
+    s.add("output.dac", m_oDac);
+    s.add("output.saft", m_oSaft);
+    s.add("output.conversion", m_oDiffEff);
+    s.add("output.pattern", m_oBeamPattern);
+    m_imagePanel->addInputs(s);
 }
 
 void UltrasoundTab::refresh()
 {
-    m_updating = true;
-    m_app->setCurrentIndex(m_appIdx);
-    m_updating = false;
     refreshMaterials();
-    onAppChanged();
+    m_saved->restore(m_p->acoustic().ultrasound);
 }
 
 void UltrasoundTab::onAppChanged()

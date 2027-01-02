@@ -21,6 +21,7 @@ class QTimer;
 namespace ofd {
 
 class MiniPlot;
+class SavedInputs;
 
 // 縦横の比を保った白黒の画像と、mm の目盛り。クリックした横位置を返す
 class UltrasoundImageView : public QWidget {
@@ -57,6 +58,7 @@ public:
     // sector = 向きを変えて走査する (フェーズドアレイ、斜角の PAUT)
     void setUse(bool testing, bool sector);
     void clear();                  // 設定が変わった: 計算を止めて、結果を消す
+    void addInputs(SavedInputs &s);
 
 private:
     struct Job;
