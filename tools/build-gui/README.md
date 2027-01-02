@@ -37,6 +37,28 @@ zlib のライブラリと HDF5 の DEFLATE 対応を確認できています。
 `MSMPI_LIB64`、`OFDX_HDF5_PARALLEL_DIR`、`CUDA_PATH` です。PATH は書き換えません。
 登録後は端末を開き直してください。既存設定が無効ならその場所を確認してから再実行してください。
 
+### 通信が途中で切れた場合
+
+通常のセットアップで自動的に再試行します。手動でファイルを配置する必要はありません。
+
+- vcpkg が使う PowerShell の Windows x64 版は、vcpkg の配布情報に従って事前取得します。
+  `downloads` に残った同じ ZIP の `.<番号>.part` があれば、元のファイルを残してコピーから再開します。
+- PowerShell、MS-MPI、並列 HDF5、CUDA の各 ZIP、ngspice と展開用 7zr の取得には
+  Windows の `curl.exe` を使います。切断や一時的な HTTP エラー時は 1、2、4、8 秒の間隔を置き、
+  初回を含め最大5回試みます。`[再開]` の数値は受信済みのバイト数です。
+  サーバーが範囲指定に対応しない場合や再開後のハッシュが一致しない場合は、残りの試行枠で全量を取得します。
+  SHA-256 または SHA-512 が一致したファイルだけを使用します。
+- Qt の aqt、vcpkg の clone と bootstrap は最大3回、vcpkg のパッケージ導入は
+  通信エラーを検出した場合に限り最大3回実行します。これらのコマンド自体はバイト単位の再開を保証しません。
+  セットアップ全体やビルド・試験のやり直しは行いません。
+
+ダウンロード処理だけを確認するには、Python 3 のある環境で次のコマンドを実行します。
+試験用のローカル HTTP サーバーで切断、再開、破損、HTTP エラーを再現します。
+
+```bat
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\tests\test-dependency-download.ps1
+```
+
 ## 一括ビルドの操作
 
 1. 対象の OpenFDTD-X フォルダーを確認します。「変更…」で別の clone を選ぶ場合は、

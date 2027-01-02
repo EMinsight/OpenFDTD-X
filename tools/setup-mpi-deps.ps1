@@ -1,5 +1,7 @@
 ﻿# setup-mpi-deps.ps1 — OpenRCWA / OpenBPM の MPI 構成用に並列 HDF5 を用意する。
 # 呼び出し元で MS-MPI の実行環境と SDK (MSMPI_BIN / INC / LIB64) を設定しておく。
+. "$PSScriptRoot\dependency-download.ps1"
+
 function Install-ParallelHdf5([string] $Destination) {
     $ErrorActionPreference = "Stop"
     if ([string]::IsNullOrWhiteSpace($Destination)) { throw "並列 HDF5 の導入先が空です。" }
@@ -48,11 +50,7 @@ function Install-ParallelHdf5([string] $Destination) {
     [void][IO.Directory]::CreateDirectory($work)
     try {
         Write-Host "  並列 HDF5 1.14.6 を取得します: $url"
-        $ProgressPreference = "SilentlyContinue"
-        Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
-        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha256) {
-            throw "HDF5 のアーカイブの SHA-256 が一致しません。"
-        }
+        Save-DependencyFile -Url $url -Destination $archive -Hash $sha256
         & $tar -xf $archive -C $work | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "HDF5 の展開に失敗しました。" }
 

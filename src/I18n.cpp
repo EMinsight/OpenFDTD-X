@@ -241,10 +241,10 @@ void I18n::loadTables() {
     add("ge_shape_51", "円錐台 (X軸)", "Cone (X)");
     add("ge_shape_52", "円錐台 (Y軸)", "Cone (Y)");
     add("ge_shape_53", "円錐台 (Z軸)", "Cone (Z)");
-    add("ge_import", "3Dモデル取込 (STL/OBJ/PLY/3MF/glTF)",
-        "3D model import (STL/OBJ/PLY/3MF/glTF)");
-    add("ge_import_btn", "モデルを取り込む… (STEP/IGES/STL/OBJ/PLY/3MF/glTF)",
-        "Import a model… (STEP/IGES/STL/OBJ/PLY/3MF/glTF)");
+    add("ge_import", "3Dモデル取込 (STL/OBJ/PLY/3MF/glTF/COLLADA)",
+        "3D model import (STL/OBJ/PLY/3MF/glTF/COLLADA)");
+    add("ge_import_btn", "モデルを取り込む… (STEP/IGES/STL/OBJ/PLY/3MF/glTF/COLLADA)",
+        "Import a model… (STEP/IGES/STL/OBJ/PLY/3MF/glTF/COLLADA)");
     add("ge_import_hint",
         "モデルを取り込み後「ボクセル化」で現在のメッシュへ階段近似変換します。",
         "After import, press Voxelize to staircase-map the mesh onto the grid.");

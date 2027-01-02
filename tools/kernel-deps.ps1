@@ -29,6 +29,57 @@ function Select-VcpkgRoot([string[]] $candidates) {
     return $best
 }
 
+# vcpkg のダウンロードは転送途中の切断で再試行しない場合がある。
+# 版やハッシュは使用中の vcpkg の定義に従う。旧形式なら vcpkg 自身に任せる。
+function Save-VcpkgPowerShell([string] $root) {
+    $manifest = Join-Path $root "scripts\vcpkg-tools.json"
+    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return }
+    $tools = (Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json).tools
+    $tool = $tools | Where-Object { $_.name -eq "powershell-core" -and $_.os -eq "windows" -and $_.arch -eq "x64" } |
+        Select-Object -First 1
+    if (-not $tool) { return }
+    $archive = $tool.archive
+    if ($tool.version -notmatch '^\d+\.\d+\.\d+$' -or $archive -ne "PowerShell-$($tool.version)-win-x64.zip" -or
+        $tool.url -ne "https://github.com/PowerShell/PowerShell/releases/download/v$($tool.version)/$archive" -or
+        $tool.sha512 -notmatch '^[0-9a-f]{128}$') {
+        throw "vcpkg の PowerShell 配布情報を確認してください: $manifest"
+    }
+    $downloads = if ($env:VCPKG_DOWNLOADS) { $env:VCPKG_DOWNLOADS } else { Join-Path $root "downloads" }
+    [void][IO.Directory]::CreateDirectory($downloads)
+    $path = Join-Path $downloads $archive
+    if (-not (Test-Path -LiteralPath $path) -and -not (Test-Path -LiteralPath "$path.part")) {
+        # vcpkg 自身の中断ファイルには触れず、最も進んだものを再開用に複製する。
+        $pattern = '^' + [regex]::Escape($archive) + '\.\d+\.part$'
+        $partial = Get-ChildItem -LiteralPath $downloads -File -Filter "$archive.*.part" |
+            Where-Object { $_.Name -match $pattern -and $_.Length -gt 0 } |
+            Sort-Object Length -Descending | Select-Object -First 1
+        if ($partial) { [IO.File]::Copy($partial.FullName, "$path.part", $false) }
+    }
+    . "$PSScriptRoot\dependency-download.ps1"
+    Save-DependencyFile -Url $tool.url -Destination $path -Hash $tool.sha512 -Algorithm SHA512
+}
+
+# clone / bootstrap は最大3回。install は通信失敗が明示された場合に限り再実行する。
+function Invoke-VcpkgStep([string] $program, [string[]] $arguments, [switch] $Install) {
+    $network = 'curl(?: operation failed with error code |:?\s+\(?)(?:5|6|7|16|18|28|35|52|55|56|92)\b|' +
+        'HTTP(?:/\S+| status code| response code)?[: ]+(?:408|429|500|502|503|504)\b|' +
+        'could not resolve host|connection (?:reset|timed out|refused)|failed to connect to|failure when receiving data'
+    # Windows PowerShell 5.1 では stderr のリダイレクトが ErrorRecord を返す。
+    $ErrorActionPreference = "Continue"
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $retry = -not $Install
+        & $program @arguments 2>&1 | ForEach-Object {
+            $text = [string]$_
+            Write-Host $text
+            if ($text -match $network) { $retry = $true }
+        }
+        if ($LASTEXITCODE -eq 0) { return $true }
+        if (-not $retry -or $attempt -eq 3) { return $false }
+        Write-Host "  vcpkg の取得処理を再試行します ($($attempt + 1)/3)"
+        Start-Sleep -Seconds (2 * $attempt)
+    }
+}
+
 # vcpkg を用意して HDF5 と Eigen3 を入れる (-SetupVcpkg)。管理者権限は要らない。
 # 使える vcpkg のフォルダーを返す。失敗したら $null。
 function Install-VcpkgPackages([string] $current) {
@@ -43,16 +94,20 @@ function Install-VcpkgPackages([string] $current) {
     if (-not (Test-Path -LiteralPath $exe)) {
         if (-not (Test-Path -LiteralPath (Join-Path $dest "bootstrap-vcpkg.bat"))) {
             Write-Host "  vcpkg を取得します: $dest"
-            git clone -q --depth 1 https://github.com/microsoft/vcpkg.git $dest | Out-Host
-            if ($LASTEXITCODE -ne 0) { Fail "vcpkg を取得できませんでした"; return $null }
+            if (-not (Invoke-VcpkgStep "git" @("clone", "-q", "--depth", "1", "https://github.com/microsoft/vcpkg.git", $dest))) {
+                Fail "vcpkg を取得できませんでした"; return $null
+            }
         }
-        & (Join-Path $dest "bootstrap-vcpkg.bat") -disableMetrics | Out-Host
-        if ($LASTEXITCODE -ne 0) { Fail "vcpkg の準備に失敗しました ($dest)"; return $null }
+        if (-not (Invoke-VcpkgStep (Join-Path $dest "bootstrap-vcpkg.bat") @("-disableMetrics"))) {
+            Fail "vcpkg の準備に失敗しました ($dest)"; return $null
+        }
     }
     Write-Host "  HDF5 と Eigen3 を入れます (初回は 10 分以上かかることがあります)"
+    try { Save-VcpkgPowerShell $dest }
+    catch { Fail "vcpkg 用 PowerShell の取得に失敗しました: $($_.Exception.Message)"; return $null }
     # VCPKG_ROOT が別の vcpkg を指していても、この vcpkg に入れる
-    & $exe install "hdf5[core,zlib]:$VcpkgTriplet" "eigen3:$VcpkgTriplet" --recurse "--vcpkg-root=$dest" | Out-Host
-    if ($LASTEXITCODE -ne 0 -or @(Get-MissingVcpkgPackages $dest).Count -ne 0) {
+    $packages = @("install", "hdf5[core,zlib]:$VcpkgTriplet", "eigen3:$VcpkgTriplet", "--recurse", "--vcpkg-root=$dest")
+    if (-not (Invoke-VcpkgStep $exe $packages -Install) -or @(Get-MissingVcpkgPackages $dest).Count -ne 0) {
         Fail "HDF5 / Eigen3 を入れられませんでした ($dest)"
         return $null
     }

@@ -377,13 +377,13 @@ const bool s_i18n = [] {
     I18n::reg("rah_col_material", "材質", "Material");
     I18n::reg("rah_model_unit", "取込モデルの単位", "Unit of the imported model");
     I18n::reg("rah_model_hint",
-              "「3Dモデル取込」で室形状 (STL / OBJ / PLY / 3MF / glTF) を読むと、体積 V と "
-              "表面積 S を数えて残響計算へ入れます。3MF と glTF 以外のファイルには "
+              "「3Dモデル取込」で室形状 (STL / OBJ / PLY / 3MF / glTF / COLLADA) を読むと、体積 V と "
+              "表面積 S を数えて残響計算へ入れます。3MF・glTF・COLLADA 以外のファイルには "
               "単位が入っていないので、上の「取込モデルの単位」で指定して "
               "ください (体積は取り違えると 10⁶〜10⁹ 倍ずれます)。",
-              "Import a room shape (STL / OBJ / PLY / 3MF / glTF) with \"Import 3D model\" "
+              "Import a room shape (STL / OBJ / PLY / 3MF / glTF / COLLADA) with \"Import 3D model\" "
               "and its volume V and surface area S are measured and fed into "
-              "the reverberation calculation. Only 3MF and glTF files carry a unit, so "
+              "the reverberation calculation. Only 3MF, glTF and COLLADA files carry a unit, so "
               "for the others "
               "pick one above (getting it wrong scales the volume by 10^6 to "
               "10^9).");
@@ -1530,7 +1530,7 @@ QWidget *RoomAcousticsTab::buildHallPresetSection()
     m_operaPane->setVisible(false);
 
     // 共通: 取込モデルの単位と結果。メッシュのファイルには単位が入って
-    // いない (3MF / glTF 以外) ので、**推測せず利用者に選ばせ、
+    // いない (3MF / glTF / COLLADA 以外) ので、**推測せず利用者に選ばせ、
     // 使った単位を結果に書く**。体積は 1000 倍・10^9 倍で狂う量なので、
     // 黙って決めると RT60 が静かにずれる。
     auto *urow = new QHBoxLayout();
@@ -2147,7 +2147,7 @@ QWidget *RoomAcousticsTab::buildStagePage()
     return page;
 }
 
-// 室形状の 3D モデル (STL / OBJ / PLY / 3MF / glTF) を読んで体積 V と表面積 S を数え、
+// 室形状の 3D モデル (STL / OBJ / PLY / 3MF / glTF / COLLADA) を読んで体積 V と表面積 S を数え、
 // 残響計算のページへ入れる。読み取りは既存の io/MeshImporter、体積と位相は
 // io/MeshDiagnostics を使う (このタブに幾何の計算を書かない)。
 //
@@ -2173,7 +2173,7 @@ void RoomAcousticsTab::importRoomModel()
     }
 
     // ファイル単位 → m。長さが k 倍なら面積は k²、体積は k³ 倍
-    // (3MF / glTF は単位をファイルが持ち、もう m になっているので欄を見ない)
+    // (3MF / glTF / COLLADA は単位をファイルが持ち、もう m になっているので欄を見ない)
     const QString unit = m_modelUnit && !mesh.inMetres ? m_modelUnit->currentText()
                                                        : QStringLiteral("m");
     const double k = (unit == QStringLiteral("mm")) ? 1.0e-3

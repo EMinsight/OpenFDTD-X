@@ -123,9 +123,9 @@ const bool s_i18n = [] {
               "used as a size (the model is flat).");
     I18n::reg("cab_cad_step",
               "STEP / IGES は読めません (CAD カーネルが要ります)。"
-              "STL / OBJ / PLY / 3MF / glTF へ変換してから取り込んでください。",
+              "STL / OBJ / PLY / 3MF / glTF / COLLADA へ変換してから取り込んでください。",
               "STEP / IGES cannot be read (that needs a CAD kernel). Convert "
-              "to STL / OBJ / PLY / 3MF / glTF first.");
+              "to STL / OBJ / PLY / 3MF / glTF / COLLADA first.");
     I18n::reg("cab_cad_done",
               "%1 から寸法を取りました (三角形 %2 枚、L×W×H = %3 × %4 × %5 m)。"
               "外接直方体なので、実際の車室より大きめに出ます。",
@@ -293,8 +293,8 @@ const bool s_i18n = [] {
               "the contribution table below, which sums the levels of the "
               "ticked sources");
     I18n::reg("cab_uw_cad_ok",
-              "▸ 3D モデル (STL / OBJ / PLY / 3MF / glTF) は、外接直方体を下の寸法に使います。吸音内装は「車室の周波数応答」に効きます。",
-              "▸ The bounding box of the 3D model (STL / OBJ / PLY / 3MF / glTF) becomes the size below. The interior absorption acts on "
+              "▸ 3D モデル (STL / OBJ / PLY / 3MF / glTF / COLLADA) は、外接直方体を下の寸法に使います。吸音内装は「車室の周波数応答」に効きます。",
+              "▸ The bounding box of the 3D model (STL / OBJ / PLY / 3MF / glTF / COLLADA) becomes the size below. The interior absorption acts on "
               "“Cabin frequency response”.");
     I18n::reg("cab_resp_section", "車室の周波数応答 (直方体近似)", "Cabin frequency response (rectangular approximation)");
     return true;

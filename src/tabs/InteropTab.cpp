@@ -120,8 +120,8 @@ const bool s_i18n = [] {
         "Opens the acoustics tab. In the image-source section, set the output to "
         "Ambisonics, run it and save the WAV (ACN order, SN3D normalisation).");
     ofd::I18n::reg("iop_why_mesh",
-        "読み手がありません。元のツールで STL か OBJ に書き出せば、形状タブで読めます",
-        "there is no reader. Export STL or OBJ from that tool and load it on the "
+        "読み手がありません。元のツールで STL・OBJ・COLLADA (.dae) に書き出せば、形状タブで読めます",
+        "there is no reader. Export STL, OBJ or COLLADA (.dae) from that tool and load it on the "
         "geometry tab");
     ofd::I18n::reg("iop_go_sofa",
         "音響タブを開きます。鏡像法の欄で出力を Ambisonics か両耳にして「SOFA に保存」を押すと、"
@@ -470,7 +470,7 @@ const OssRow kOptOss[] = {
 const BridgeRow kAcIn[] = {
     { ".wav / .txt (IR)", "REW / ARTA / 測定器",     "測ったインパルス応答 → 実測RIR分析",
       nullptr, BridgeAction::RirImport },
-    { ".glb / .obj / .stl …", "Blender / FreeCAD", "室・障害物の形 (形状タブ)",
+    { ".glb / .dae / .obj …", "Blender / SketchUp", "室・障害物の形 (形状タブ)",
       nullptr, BridgeAction::GoGeometry },
     { ".sofa",       "HRTF DB / 測った頭",      "頭の伝達関数 (鏡像法・可聴化で使う)",
       nullptr, BridgeAction::HeadImport },
@@ -478,7 +478,7 @@ const BridgeRow kAcIn[] = {
     { ".par / .odm", "Odeon",                   "室形状・材料割当" },
     { ".geo / .md9", "CATT-Acoustic",           "室形状" },
     { ".ifc",        "Revit / ArchiCAD (BIM)",  "建築モデル+材料属性", "iop_why_mesh" },
-    { ".skp / .dae", "SketchUp",                "ホール3D形状", "iop_why_mesh" },
+    { ".skp",        "SketchUp",                "ホール3D形状", "iop_why_mesh" },
     { ".gll / .clf", "スピーカーメーカー",       "指向性 (音源タブ)" },
 };
 const BridgeRow kAcOut[] = {
@@ -518,13 +518,13 @@ const ToolRow kAcTools[] = {
     { "Odeon",         "iop_kind_comm", nullptr, nullptr,
       "内蔵レイトレース/ISMで同等解析" },
     { "SketchUp",      "iop_kind_comm", nullptr, nullptr,
-      "SketchUp から STL で書き出して、形状タブで読む" },
+      "SketchUp から .dae か STL で書き出して、形状タブで読む" },
 };
 const OssRow kAcOss[] = {
     { "EASE / Odeon / CATT", "外部ソルバー (OpenAcoustics) / 鏡像法 + pyroomacoustics, RAVEN(学術)",
       "本体で完結、OSS で追検証" },
     { "EASERA / Smaart",     "REW (無償), ARTA(シェアウェア)", "実測IRの取得・比較" },
-    { "SketchUp Pro",        "Blender, FreeCAD",               "形状編集→OBJ/STL取込" },
+    { "SketchUp Pro",        "Blender, FreeCAD",               "形状編集→OBJ/STL/DAE取込" },
 };
 
 // Underwater
